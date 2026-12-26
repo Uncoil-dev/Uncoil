@@ -1,7 +1,7 @@
 "use client";
 
 import { useDeferredValue, useMemo, useState } from "react";
-import { callCost, formatTokens, models, money, PRICES_CHECKED_LABEL } from "@/lib/tools/models";
+import { formatTokens, models, money, oneCallCost, PRICES_CHECKED_LABEL } from "@/lib/tools/models";
 import { countFor, methodLabel } from "@/lib/tools/tokens";
 import { Bench, Badge, buttonClass, Caption, ghostClass, Metric, MetricGrid, NumberField, TableFrame, td, TextArea, th } from "./dark-ui";
 import { useTokenizer } from "./use-tokenizer";
@@ -29,8 +29,8 @@ export function TokenCounter() {
   const rows = useMemo(() => {
     const list = models.map((model) => {
       const count = countFor(model.family, body, openaiCount);
-      const inputCost = callCost(model, count.tokens, 0);
-      const total = callCost(model, count.tokens, reply);
+      const inputCost = oneCallCost(model, count.tokens, 0);
+      const total = oneCallCost(model, count.tokens, reply);
       return { model, count, inputCost, total, windowShare: count.tokens / model.context };
     });
     if (sort === "cheapest") list.sort((a, b) => a.total - b.total);
@@ -65,7 +65,7 @@ export function TokenCounter() {
         <div className="space-y-6">
           <MetricGrid label="Token counts">
             <Metric strong label="GPT-4o and newer" value={gpt ? gpt.count.tokens.toLocaleString("en-US") : "0"} note={tokenizer ? "Exact count, real tokenizer" : "Rough estimate"} />
-            <Metric label="Claude (estimate)" value={claude ? claude.count.tokens.toLocaleString("en-US") : "0"} note="Scaled from the real count, about ±15%" />
+            <Metric label="Claude (estimate)" value={claude ? claude.count.tokens.toLocaleString("en-US") : "0"} note="Rough, for models before 4.7. Newer ones can use about 30% more" />
             <Metric label="Characters" value={body.length.toLocaleString("en-US")} note={`${words.toLocaleString("en-US")} words`} />
             <Metric label="Cheapest to run" value={cheapest && !empty ? money(cheapest.total) : "—"} note={cheapest && !empty ? `${cheapest.model.name}${reply ? ", with the reply" : ", input only"}` : "Paste text to see"} />
           </MetricGrid>

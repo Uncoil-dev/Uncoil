@@ -49,7 +49,7 @@ export function BoardGrid({ layout, tile, onSave, onDropWidget, readOnly = false
   return (
     <div ref={containerRef} className="min-w-0">
       {!mounted ? null : width < PHONE ? (
-        <div className="grid gap-4">{reading.map((item) => <div key={item.i}>{tile(item.i, 0)}</div>)}</div>
+        <div className="grid grid-cols-1 gap-4">{reading.map((item) => <div key={item.i}>{tile(item.i, 0)}</div>)}</div>
       ) : (
         <ReactGridLayout
           width={width}

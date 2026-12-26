@@ -32,7 +32,7 @@ async function latestFixAt(request: Request, projectId: string, runId: string, r
 
 /**
  * Did a fix work? Compares how many runs failed the same way as a failed run (or an error group) since a time,
- * a release, or the newest saved fix note, against the same stretch before it.
+ * a release, or the newest saved fix note, against the same stretch before it, or the last 30 days when that stretch has few runs.
  */
 export async function GET(request: Request) {
   const auth = await projectForApiKeyRequest(request);

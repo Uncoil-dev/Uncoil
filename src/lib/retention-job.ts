@@ -9,6 +9,8 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const MAX_ROUNDS_PER_PROJECT = 20;
 /** Above every plan's cap. A project keeping more than this (say after a downgrade) is left out of the analytics delete. */
 export const MAX_KEPT_PER_PROJECT = MAX_KEPT_RUNS;
+/** Projects in one analytics delete. Their settings are read again in one call right before it. */
+const MAX_PROJECTS_PER_DELETE = 200;
 /** Most kept runs named in one analytics delete, so the statement stays a few MiB at most. */
 const MAX_KEPT_PER_DELETE = 10_000;
 
@@ -26,6 +28,12 @@ async function keptRunIds(convex: Convex, jobSecret: string, projectId: string):
     cursor = page.continueCursor;
   } while (cursor);
   return ids;
+}
+
+/** These projects as they are now, without those whose window is longer than `days`. Someone may have upgraded or chosen a longer window since the job listed them. */
+async function stillExpiring(convex: Convex, jobSecret: string, projectIds: string[], days: number): Promise<Project[]> {
+  const current: Project[] = await convex.query(api.retention.currentRetentionSettings, { jobSecret, projectIds: projectIds as Id<"projects">[] });
+  return current.filter((project) => (effectiveRetentionDays(project.planTier, project.retentionDays) ?? Infinity) <= days);
 }
 
 /**
@@ -46,36 +54,50 @@ export async function runRetention(jobSecret: string, now = Date.now()) {
 
   // Analytics first: one delete per retention length, covering every project on it and naming the runs they keep.
   let errors = 0;
-  const keepsRuns = new Set(projects.filter((project) => project.hasKeptRuns).map((project) => project.projectId));
   const groups = groupProjectsByRetention(projects);
-  for (const [days, ids] of groups) {
-    let chunk: string[] = [];
-    let kept: { projectId: string; runId: string }[] = [];
-    const flush = async () => {
+  for (const [days, listed] of groups) {
+    for (let i = 0; i < listed.length; i += MAX_PROJECTS_PER_DELETE) {
+      const batch = listed.slice(i, i + MAX_PROJECTS_PER_DELETE);
+      let expiring: Project[];
       try {
-        await purgeExpiredAnalytics(chunk, days, kept);
+        expiring = await stillExpiring(convex, jobSecret, batch, days);
       } catch (error) {
+        // Deleted steps cannot be brought back, so without current settings nothing is deleted for these projects today.
         errors++;
-        console.error("Retention analytics delete failed", { days, projects: chunk.length, error });
+        console.error("Could not read current retention settings", { days, projects: batch.length, error });
+        continue;
       }
-      chunk = [];
-      kept = [];
-    };
-    for (const projectId of ids) {
-      let runIds: string[] | null = [];
-      try {
-        if (keepsRuns.has(projectId)) runIds = await keptRunIds(convex, jobSecret, projectId);
-      } catch (error) {
-        runIds = null;
-        console.error("Could not list kept runs", { projectId, error });
+      // The kept runs are read last, so a run someone keeps while the job is busy still counts.
+      const keptByProject = await Promise.all(expiring.map(async ({ projectId, hasKeptRuns }) => {
+        try {
+          return hasKeptRuns ? await keptRunIds(convex, jobSecret, projectId) : [];
+        } catch (error) {
+          console.error("Could not list kept runs", { projectId, error });
+          return null;
+        }
+      }));
+      let chunk: string[] = [];
+      let kept: { projectId: string; runId: string }[] = [];
+      const flush = async () => {
+        try {
+          await purgeExpiredAnalytics(chunk, days, kept);
+        } catch (error) {
+          errors++;
+          console.error("Retention analytics delete failed", { days, projects: chunk.length, error });
+        }
+        chunk = [];
+        kept = [];
+      };
+      for (const [index, { projectId }] of expiring.entries()) {
+        const runIds = keptByProject[index];
+        // Fail closed: when the kept list is unknown or too long, this project's analytics are not deleted today.
+        if (runIds === null) { errors++; continue; }
+        if (kept.length + runIds.length > MAX_KEPT_PER_DELETE && chunk.length) await flush();
+        chunk.push(projectId);
+        kept.push(...runIds.map((runId) => ({ projectId, runId })));
       }
-      // Fail closed: when the kept list is unknown or too long, this project's analytics are not deleted today.
-      if (runIds === null) { errors++; continue; }
-      if (kept.length + runIds.length > MAX_KEPT_PER_DELETE && chunk.length) await flush();
-      chunk.push(projectId);
-      kept.push(...runIds.map((runId) => ({ projectId, runId })));
+      if (chunk.length) await flush();
     }
-    if (chunk.length) await flush();
   }
 
   let deleted = 0;

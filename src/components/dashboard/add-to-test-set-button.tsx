@@ -3,6 +3,7 @@
 import { userInput } from "@/lib/internal-calls";
 import { useState } from "react";
 import { useMutation, useQuery } from "convex/react";
+import { useProjectAccess } from "./project-access";
 import { api } from "../../../convex/_generated/api";
 import type { Id } from "../../../convex/_generated/dataModel";
 
@@ -21,13 +22,14 @@ export function runInputForTestSet(spans: ReadonlyArray<{ parentSpanId?: string;
  * "Test set" and adds the run to it. A run already in the set is not added twice.
  */
 export function AddToTestSetButton({ projectId, runId, input, className }: { projectId: string; runId: string; input: string; className: string }) {
+  const { canChange } = useProjectAccess(projectId);
   const sets = useQuery(api.evaluation.listDatasets, { projectId: projectId as Id<"projects"> });
   const addRun = useMutation(api.evaluation.promoteTraceToDataset);
   const createSet = useMutation(api.evaluation.createDataset);
   const [open, setOpen] = useState(false);
   const [note, setNote] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
-  if (sets === undefined) return null;
+  if (sets === undefined || !canChange) return null;
   const disabled = pending || !input;
 
   async function add(datasetId?: string) {

@@ -1,4 +1,4 @@
-import { INTERNAL_PROMPT_PATTERN } from "./trace-list-sql";
+import { INTERNAL_PROMPT_PATTERN } from "./trace-list-sql.ts";
 
 const PROMPT = new RegExp(INTERNAL_PROMPT_PATTERN, "i");
 

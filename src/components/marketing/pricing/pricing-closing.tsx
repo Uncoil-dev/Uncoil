@@ -5,6 +5,7 @@ import Link from "next/link";
 import { ArrowRight } from "lucide-react";
 import { appHref } from "@/lib/app-links";
 import { pricingCheckoutHref, type BillingInterval } from "@/lib/billing-links";
+import { TRIAL_DAYS } from "@/lib/checkout-trial";
 import { formatPrice, monthlyPrice, plans } from "@/lib/pricing-plans";
 import { INK_GRID, InkMarks } from "@/components/marketing/home/paper";
 import { Band } from "@/components/marketing/home/rounds/dark-field";
@@ -106,7 +107,8 @@ export function PricingClosing({ founding, interval = "monthly" }: { founding: b
           </Link>
           <Link href={appHref("/demo/project")} className={secondary("ink")}>Open the live demo</Link>
         </div>
-        {founding && <p className="mt-6 max-w-xl text-[15px] leading-6 text-[#eceae3]/75">Founding members: the first 20 paying teams get 40% off for as long as they stay. Use FOUNDING40 at checkout.</p>}
+        <p className="mt-6 max-w-xl text-[15px] leading-6 text-[#eceae3]/75">Pro and Team start with {TRIAL_DAYS} days free. You add a card at checkout, and it is not charged until they end. One trial per account.</p>
+        {founding && <p className="mt-3 max-w-xl text-[15px] leading-6 text-[#eceae3]/75">Founding members: the first 20 paying teams get 40% off for as long as they stay. Use FOUNDING40 at checkout.</p>}
 
         <div className="mt-14 grid gap-8 border-t border-[#eceae3]/15 pt-8 md:grid-cols-[minmax(0,6fr)_minmax(0,6fr)] md:gap-16">
           <div>

@@ -88,6 +88,7 @@ export function langsmithBill(input: BillInput): BillRow {
   const members = Math.max(1, clean(input.members));
   const what = `${traces.toLocaleString("en-US")} traces, ${members} seat${members === 1 ? "" : "s"}`;
   if (members === 1 && traces <= 5_000) return { tool: "LangSmith", plan: "Developer", amount: 0, kind: "exact", what, note: "1 seat and 5k base traces included." };
+  if (members === 1) return { tool: "LangSmith", plan: "Developer", amount: 0, kind: "from", what, note: "1 seat and 5k base traces included. Above that is pay as you go, and the rate is not on their pricing page, so we do not guess it." };
   const amount = 39 * members;
   if (traces <= 10_000) return { tool: "LangSmith", plan: "Plus", amount, kind: "exact", what, note: "$39 per seat. 10k base traces included. 14 days of history." };
   return { tool: "LangSmith", plan: "Plus", amount, kind: "from", what, note: "$39 per seat covers 10k base traces. Above that is pay as you go, and the rate is not on their pricing page, so we do not guess it." };
@@ -97,9 +98,9 @@ export function heliconeBill(input: BillInput): BillRow {
   const requests = clean(input.runsPerMonth) * clean(input.modelCallsPerRun);
   const members = Math.max(1, clean(input.members));
   const what = `${requests.toLocaleString("en-US")} requests`;
-  if (requests <= 10_000 && members === 1) return { tool: "Helicone", plan: "Hobby", amount: 0, kind: "exact", what, note: "10,000 requests and 1 seat included. 7 days of history." };
-  if (requests <= 10_000) return { tool: "Helicone", plan: "Pro", amount: 79, kind: "exact", what, note: "$79 with unlimited seats and 10k requests." };
-  return { tool: "Helicone", plan: "Pro", amount: 79, kind: "from", what, note: "$79 covers 10k requests. Usage-based pricing applies above that, and the rate is not on their pricing page, so we do not guess it." };
+  if (requests <= 10_000 && members === 1) return { tool: "Helicone", plan: "Hobby", amount: 0, kind: "exact", what, note: "10,000 requests and 1 seat included. 7 days of history. Not open to new sign-ups now." };
+  if (requests <= 10_000) return { tool: "Helicone", plan: "Pro", amount: 79, kind: "exact", what, note: "$79 with unlimited seats and 10k requests. Not open to new sign-ups now." };
+  return { tool: "Helicone", plan: "Pro", amount: 79, kind: "from", what, note: "$79 covers 10k requests. Usage-based pricing applies above that; their page has an estimator for the exact amount. Not open to new sign-ups now." };
 }
 
 export function allBills(input: BillInput): BillRow[] {

@@ -56,13 +56,15 @@ test("save trims patterns and notes and stores the cleaned list", async () => {
     prices: [
       { pattern: "  gpt-4o  ", inputPerM: 2.5, outputPerM: 10, note: "  list price  " },
       { pattern: "mini", inputPerM: 0.1, outputPerM: 0.4, note: "   " },
+      { pattern: "astra", inputPerM: 8, outputPerM: 40, cacheReadPerM: 0.4, cacheWritePerM: 10, cacheWriteLongPerM: 20 },
     ],
   });
-  expect(result).toEqual({ saved: 2 });
+  expect(result).toEqual({ saved: 3 });
   const project = await t.run((ctx) => ctx.db.get(projectId));
   expect(project?.modelPrices).toEqual([
     { pattern: "gpt-4o", inputPerM: 2.5, outputPerM: 10, note: "list price" },
     { pattern: "mini", inputPerM: 0.1, outputPerM: 0.4 },
+    { pattern: "astra", inputPerM: 8, outputPerM: 40, cacheReadPerM: 0.4, cacheWritePerM: 10, cacheWriteLongPerM: 20 },
   ]);
 });
 test("save rejects a list the price check flags and keeps the stored prices", async () => {

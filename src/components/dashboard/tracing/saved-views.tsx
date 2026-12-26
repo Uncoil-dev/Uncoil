@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { savedViewState } from "@/lib/saved-view-state";
 import { STARTER_VIEWS } from "@/lib/starter-views";
+import { useProjectAccess } from "../project-access";
 import { returnFocus } from "./focus-return";
 type View = {
   _id: string;
@@ -28,6 +29,22 @@ function viewHref(projectId: string, view: View) {
   return `/dashboard/${encodeURIComponent(projectId)}/${view.target === "traces" ? "tracing" : "steps"}?${params}`;
 }
 
+/** Sharing puts a view in front of the whole project, so people who can't change the project keep theirs private. */
+export function ShareChoice({ canShare, share, onShare, stopsSharing }: { canShare: boolean; share: boolean; onShare: (share: boolean) => void; stopsSharing: boolean }) {
+  if (!canShare)
+    return (
+      <p role="note" className="text-[11px] text-[#8B93A1]">
+        Only you will see this view.{stopsSharing ? " Updating the current one stops sharing it." : ""} Ask a developer or an admin to share a view with the project.
+      </p>
+    );
+  return (
+    <label className="flex items-center gap-2 text-xs">
+      <input type="checkbox" checked={share} onChange={(e) => onShare(e.target.checked)} />
+      Share with project members
+    </label>
+  );
+}
+
 export function SavedViews({
   projectId,
   target,
@@ -40,12 +57,13 @@ export function SavedViews({
     [loading, setLoading] = useState(false),
     [error, setError] = useState("");
   const [name, setName] = useState(""),
-    [shared, setShared] = useState(false),
+    [share, setShared] = useState(false),
     [busy, setBusy] = useState(false),
     [active, setActive] = useState<View | null>(null);
   const [editing, setEditing] = useState<"new" | "edit" | false>(false),
     [message, setMessage] = useState("");
   const router = useRouter();
+  const { canChange } = useProjectAccess(projectId);
   const applied = useRef<string | null>(null);
   const dialog = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -126,6 +144,7 @@ export function SavedViews({
     savedViewState(query, columns) !==
       savedViewState(active.query, active.columns);
   async function save(update: boolean) {
+    const shared = share && canChange;
     setBusy(true);
     setError("");
     try {
@@ -353,14 +372,7 @@ export function SavedViews({
                   className="mt-1 w-full rounded border border-[#262C35] bg-[#0B0D10] px-2 py-1.5"
                 />
               </label>
-              <label className="flex items-center gap-2 text-xs">
-                <input
-                  type="checkbox"
-                  checked={shared}
-                  onChange={(e) => setShared(e.target.checked)}
-                />
-                Share with project members
-              </label>
+              <ShareChoice canShare={canChange} share={share} onShare={setShared} stopsSharing={Boolean(active?.editable && active.shared)} />
               <p className="text-[11px] text-[#8B93A1]">
                 Relative ranges stay relative. Fixed dates stay fixed.
               </p>

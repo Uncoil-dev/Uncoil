@@ -6,12 +6,16 @@ export function isReasoningModel(model: string) {
   return /^(gpt-5|gpt-6|o\d)/i.test(model);
 }
 
+/** gpt-6-luna replaces models that never reasoned, so it answers without reasoning: no hidden tokens to pay for or to use up a short limit. Other reasoning models get low, which every one of them accepts. */
+export function reasoningEffort(model: string) {
+  return /^(openai\/)?gpt-6-luna$/i.test(model) ? "none" : "low";
+}
+
 export function buildOpenAiBody(model: string, messages: Array<{ role: "system" | "user"; content: string }>, options: { temperature?: number; maxOutputTokens: number }) {
   const body: Record<string, unknown> = { model, messages };
   if (isReasoningModel(model)) {
     body.max_completion_tokens = options.maxOutputTokens;
-    // Low reasoning keeps answers fast and cheap; every reasoning model accepts it.
-    body.reasoning_effort = "low";
+    body.reasoning_effort = reasoningEffort(model);
   } else {
     body.max_tokens = options.maxOutputTokens;
     if (options.temperature !== undefined) body.temperature = options.temperature;

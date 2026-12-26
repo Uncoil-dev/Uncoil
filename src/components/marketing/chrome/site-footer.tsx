@@ -26,7 +26,7 @@ export function SiteFooter() {
         <div className="grid items-end gap-10 lg:grid-cols-[1.3fr_0.7fr]">
           <div>
             <h2 className={H2}>See every step<br />your agent takes.</h2>
-            <p className={`mt-5 max-w-xl text-[#eceae3]/75 ${BODY}`}>Every run recorded. When one fails, the step that caused it is marked.</p>
+            <p className={`mt-5 max-w-xl text-[#eceae3]/75 ${BODY}`}>Every run recorded. When one fails, the step that failed is marked, with its error.</p>
             <div className="mt-8 grid w-full gap-4 sm:flex sm:w-fit sm:flex-wrap">
               <Link href={appHref("/sign-up")} className={primary("ink")}>
                 Start tracing free <ArrowRight className="size-4 transition-transform group-hover:translate-x-1" aria-hidden="true" />
@@ -37,7 +37,7 @@ export function SiteFooter() {
             </div>
           </div>
           <div className="grid content-start gap-4 border-2 border-[#eceae3] bg-[#090909] p-6 shadow-[6px_6px_0_0_#f4d44d]">
-            <p className={LABEL}>The dispatch · one email a month</p>
+            <p className={LABEL}>The dispatch · at most one email a month</p>
             <p className="font-pixel text-[1.75rem] leading-none tracking-[-0.05em]">Notes on debugging agents, plus what shipped.</p>
             <NewsletterCapture />
           </div>

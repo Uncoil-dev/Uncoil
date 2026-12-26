@@ -2,7 +2,12 @@
  * Lifecycle emails in the site palette: cream page, near-black panels, yellow as the only accent,
  * square corners. Email clients ignore web fonts and most CSS, so everything is inline tables.
  */
+import { FAILURE_EMAILS_PER_OWNER_PER_DAY } from "./failure-email-limits.ts";
 import { suggestGroupFix, type GroupFix } from "./error-group-fix.ts";
+import { TRIAL_DAYS } from "./checkout-trial.ts";
+import { FREE_DAILY_SPAN_LIMIT } from "./plan-limits.ts";
+import { planById } from "./pricing-plans.ts";
+import { freeDay, latePayment, latePaymentText, oldRunsDeleted, type PaymentState } from "./late-payment.ts";
 
 const CREAM = "#eceae3";
 const INK = "#090909";
@@ -30,10 +35,15 @@ function codePanel(label: string, lines: string[], wrap = false) {
   return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:${INK};margin:0 0 8px;"><tr><td style="padding:16px 18px 6px;font-family:${MONO};font-size:11px;letter-spacing:1.5px;text-transform:uppercase;color:${YELLOW};">${escapeHtml(label)}</td></tr><tr><td style="padding:0 18px 16px;font-family:${MONO};font-size:13px;line-height:21px;color:${CREAM};">${body}</td></tr></table>`;
 }
 
-/** The yellow "why it failed / fix" box, the same two lines the failing step shows in the dashboard. */
-function fixPanel(fix: GroupFix) {
+/** A yellow box with a small label above each line. */
+function notePanel(rows: [label: string, body: string][]) {
   const row = (label: string, body: string) => `<tr><td style="padding:14px 18px 0;font-family:${MONO};font-size:11px;letter-spacing:1.5px;text-transform:uppercase;color:${INK};">${escapeHtml(label)}</td></tr><tr><td style="padding:2px 18px 0;font-family:${SANS};font-size:15px;line-height:23px;color:${INK};">${escapeHtml(body)}</td></tr>`;
-  return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:${YELLOW};margin:0 0 8px;">${row("Why it failed", fix.cause)}${row("Fix", fix.fix)}<tr><td style="height:16px;"></td></tr></table>`;
+  return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:${YELLOW};margin:0 0 8px;">${rows.map(([label, body]) => row(label, body)).join("")}<tr><td style="height:16px;"></td></tr></table>`;
+}
+
+/** Why it failed and the fix, the same two lines the failing step shows in the dashboard. */
+function fixPanel(fix: GroupFix) {
+  return notePanel([["Why it failed", fix.cause], ["Fix", fix.fix]]);
 }
 
 function step(n: number, title: string, body: string) {
@@ -79,9 +89,9 @@ function signoff() {
 export function renderWelcomeEmail(args: { name?: string; origin: string; assets?: string }): RenderedEmail {
   const hi = `Hi ${firstName(args.name)},`;
   const url = `${args.origin}/onboarding`;
-  const content = `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:0 0 24px;">${step(1, "Install the SDK", "One line for Python or TypeScript.")}${step(2, "Call init() once", "One line at startup traces every OpenAI and Anthropic call. Your agent keeps working as before. It reads your API key from UNCOIL_API_KEY, which <code>npx @uncoil.dev/sdk login</code> saves to .env.local.")}${step(3, "Run it once", "The trace shows up in your dashboard within seconds.")}</table>${codePanel("Python", ["pip install uncoil-sdk", "", "import uncoil", "uncoil.init()"])}${codePanel("TypeScript", ["npm install @uncoil.dev/sdk", "", 'import { init } from "@uncoil.dev/sdk";', "init();"])}<div style="height:16px;"></div>${button("Send your first trace", url)}<p style="margin:28px 0 0;font-family:${SANS};font-size:15px;line-height:25px;color:#33332f;">Building something real? Reply to this email and tell me what. I read every answer and I'm happy to help you get the first trace working.</p>${signoff()}`;
-  const html = shell({ tag: "Welcome", hero: "welcome-hero.png", heroAlt: "A trace waterfall: spans cascading across the screen, the first trace arriving in yellow.", assets: args.assets ?? args.origin, greeting: hi.replace(/,$/, ""), heading: `See what your agent ${mark("actually did.")}`, intro: "Your account is ready. Send one trace and you'll see every step, model call, tool call, cost and failure in one place.", content, footer: `You're getting this because you created a Uncoil account. Questions? Just reply, or write to <a href="mailto:kb@uncoil.dev" style="color:${YELLOW};">kb@uncoil.dev</a>.` });
-  const text = `${hi}\n\nYour Uncoil account is ready. Send one trace and you'll see every step, model call, tool call, cost and failure in one place.\n\n1. Install the SDK\n   pip install uncoil-sdk   (Python)\n   npm install @uncoil.dev/sdk   (TypeScript)\n2. Call init() once at startup (it reads your API key from UNCOIL_API_KEY, which npx @uncoil.dev/sdk login saves to .env.local)\n   import uncoil; uncoil.init()   (Python)\n   import { init } from "@uncoil.dev/sdk"; init();   (TypeScript)\n3. Run it once. The trace shows up in your dashboard within seconds.\n\nSend your first trace: ${url}\n\nBuilding something real? Reply and tell me what. I'm happy to help you get the first trace working.\n\nKristoffer\nFounder, Uncoil\nkb@uncoil.dev`;
+  const content = `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:0 0 24px;">${step(1, "Open your setup page", "Pick “Use my coding agent” for one prompt, or “Do it step by step” for the Python or TypeScript code.")}${step(2, "Mark your agent and its tools", "The setup page shows where. It takes a few lines, and one question becomes one run with every step in it.")}${step(3, "Run it once", "The trace shows up in your dashboard within seconds.")}</table>${button("Send your first trace", url)}<p style="margin:28px 0 0;font-family:${SANS};font-size:15px;line-height:25px;color:#33332f;">Building something real? Reply to this email and tell me what. I read every answer and I'm happy to help you get the first trace working.</p>${signoff()}`;
+  const html = shell({ tag: "Welcome", hero: "welcome-hero.png", heroAlt: "A trace waterfall: spans cascading across the screen, the first trace arriving in yellow.", assets: args.assets ?? args.origin, greeting: hi.replace(/,$/, ""), heading: `See what your agent ${mark("actually did.")}`, intro: "Your account is ready. Send one trace and you'll see every step, model call, tool call, cost and failure in one place.", content, footer: `You're getting this because you created an Uncoil account. Questions? Just reply, or write to <a href="mailto:kb@uncoil.dev" style="color:${YELLOW};">kb@uncoil.dev</a>.` });
+  const text = `${hi}\n\nYour Uncoil account is ready. Send one trace and you'll see every step, model call, tool call, cost and failure in one place.\n\n1. Open your setup page: ${url}\n   Pick “Use my coding agent” for one prompt, or “Do it step by step” for the Python or TypeScript code.\n2. Mark your agent and its tools. The setup page shows where. It takes a few lines, and one question becomes one run with every step in it.\n3. Run it once. The trace shows up in your dashboard within seconds.\n\nBuilding something real? Reply and tell me what. I'm happy to help you get the first trace working.\n\nKristoffer\nFounder, Uncoil\nkb@uncoil.dev`;
   return { subject: "Welcome to Uncoil. Send your first trace", html, text };
 }
 
@@ -121,7 +131,7 @@ export function renderInviteEmail(args: { inviterName?: string; inviterEmail?: s
   return { subject: `${inviter} invited you to ${workspace} on Uncoil`, html, text };
 }
 
-/** Tells the project owner a run failed, or that an error they resolved came back. Sent at most once an hour per project. */
+/** Tells the project owner a run failed, or that an error they resolved came back. Sent at most once an hour per project, with a daily limit per owner. */
 export function renderFailureEmail(args: { projectName: string; projectId: string; runId: string; message: string; cameBack: boolean; unsubscribe: string; origin: string; assets?: string }): RenderedEmail {
   const project = args.projectName.trim().slice(0, 80) || "your project";
   const error = args.message.trim().slice(0, 300) || "No error message was sent.";
@@ -130,7 +140,84 @@ export function renderFailureEmail(args: { projectName: string; projectId: strin
   const lead = args.cameBack ? `An error you marked resolved came back in <strong>${escapeHtml(project)}</strong>.` : `A run in <strong>${escapeHtml(project)}</strong> failed.`;
   const fix = suggestGroupFix({ message: error });
   const content = `${codePanel("Error", [error], true)}${fix ? fixPanel(fix) : ""}<div style="height:16px;"></div>${button(fix ? "Open the run to fix it" : "Open the run", run)}<p style="margin:28px 0 0;font-family:${SANS};font-size:15px;line-height:25px;color:#33332f;">The run shows each step, so you can see where it broke. More failures within the hour are on the <a href="${escapeHtml(`${base}/tracing`)}" style="color:${INK};font-weight:700;">Tracing page</a>, not in more emails.</p>${signoff()}`;
-  const html = shell({ tag: args.cameBack ? "Came back" : "Failed run", hero: "no-trace-hero.png", heroAlt: "A trace waterfall with one yellow bar where the run stopped.", assets: args.assets ?? args.origin, greeting: "Heads up", heading: args.cameBack ? `An error ${mark("came back.")}` : `A run ${mark("failed.")}`, intro: `${lead} Here is what it said.`, content, footer: `You get at most one of these an hour, per project you own. <a href="${escapeHtml(args.unsubscribe)}" style="color:${YELLOW};">Stop failure emails</a>. Questions? <a href="mailto:kb@uncoil.dev" style="color:${YELLOW};">kb@uncoil.dev</a>.` });
-  const text = `${args.cameBack ? `An error you marked resolved came back in "${project}".` : `A run in "${project}" failed.`}\n\nError: ${error}${fix ? `\n\nWhy it failed: ${fix.cause}\nFix: ${fix.fix}` : ""}\n\nOpen the run: ${run}\n\nYou get at most one of these an hour, per project you own. Stop failure emails: ${args.unsubscribe}\n\nKristoffer\nFounder, Uncoil`;
+  const html = shell({ tag: args.cameBack ? "Came back" : "Failed run", hero: "no-trace-hero.png", heroAlt: "A trace waterfall with one yellow bar where the run stopped.", assets: args.assets ?? args.origin, greeting: "Heads up", heading: args.cameBack ? `An error ${mark("came back.")}` : `A run ${mark("failed.")}`, intro: `${lead} Here is what it said.`, content, footer: `You get at most one of these an hour per project you own, and ${FAILURE_EMAILS_PER_OWNER_PER_DAY} a day in total. <a href="${escapeHtml(args.unsubscribe)}" style="color:${YELLOW};">Stop failure emails</a>. Questions? <a href="mailto:kb@uncoil.dev" style="color:${YELLOW};">kb@uncoil.dev</a>.` });
+  const text = `${args.cameBack ? `An error you marked resolved came back in "${project}".` : `A run in "${project}" failed.`}\n\nError: ${error}${fix ? `\n\nWhy it failed: ${fix.cause}\nFix: ${fix.fix}` : ""}\n\nOpen the run: ${run}\n\nYou get at most one of these an hour per project you own, and ${FAILURE_EMAILS_PER_OWNER_PER_DAY} a day in total. Stop failure emails: ${args.unsubscribe}\n\nKristoffer\nFounder, Uncoil`;
   return { subject: args.cameBack ? `Uncoil: an error came back in ${project}` : `Uncoil: a run failed in ${project}`, html, text };
+}
+
+/**
+ * Tells a Free account's owner that the daily limit turned data away: what is not saved, when saving starts again and how to
+ * upgrade. Sent at most once a month per account. `at` is when data was refused.
+ */
+export function renderDayLimitEmail(args: { projectName: string; projectId: string; projects: number; trial: boolean; at: number; origin: string; assets?: string }): RenderedEmail {
+  const project = args.projectName.trim().slice(0, 80) || "Your project";
+  const limit = FREE_DAILY_SPAN_LIMIT.toLocaleString("en-US");
+  const pro = planById("pro");
+  const refused = new Date(args.at);
+  const reset = new Date(Date.UTC(refused.getUTCFullYear(), refused.getUTCMonth(), refused.getUTCDate() + 1)).toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric", timeZone: "UTC" });
+  const billing = `${args.origin}/dashboard/${encodeURIComponent(args.projectId)}/billing`;
+  const settings = `${args.origin}/dashboard/account?tab=email`;
+  const lead = `The Free plan saves ${limit} spans a day. A span is one step of a run. ${args.projects > 1 ? `Your ${args.projects} projects share that limit, and together they reached it.` : `"${project}" reached that limit.`}`;
+  const rows: [string, string][] = [
+    ["Not saved", "New steps that go over the limit, with their text, cost and errors. Runs from the rest of the day can be missing or incomplete."],
+    ["Saved again from", `${reset}, 00:00 UTC. Everything saved before the limit stays.`],
+  ];
+  const upgrade = `Pro has no daily limit. It is $${pro.monthly} a month for ${pro.spans} spans${args.trial ? `, and the first ${TRIAL_DAYS} days are free` : ""}. New data is saved again within about a minute of upgrading.`;
+  const leave = "If this was one busy day, you can leave it as it is.";
+  const often = "You get this at most once a month, even if you reach the limit again.";
+  const paragraph = (text: string) => `<p style="margin:24px 0;font-family:${SANS};font-size:15px;line-height:25px;color:#33332f;">${escapeHtml(text)}</p>`;
+  const content = `${notePanel(rows)}${paragraph(upgrade)}${button("Upgrade to Pro", billing)}${paragraph(leave)}${signoff()}`;
+  const html = shell({ tag: "Daily limit", hero: "no-trace-hero.png", heroAlt: "A trace waterfall with one yellow bar where the data stopped.", assets: args.assets ?? args.origin, greeting: "Heads up", heading: `You reached the ${mark("daily limit.")}`, intro: escapeHtml(lead), content, footer: `${often} To stop it, switch off Setup help in your <a href="${escapeHtml(settings)}" style="color:${YELLOW};">email settings</a>. Questions? <a href="mailto:kb@uncoil.dev" style="color:${YELLOW};">kb@uncoil.dev</a>.` });
+  const text = `${lead}\n\n${rows.map(([label, body]) => `${label}: ${body}`).join("\n")}\n\n${upgrade}\n\nUpgrade to Pro: ${billing}\n\n${leave}\n\n${often} To stop it, switch off Setup help in your email settings: ${settings}\n\nKristoffer\nFounder, Uncoil`;
+  return { subject: "You reached Uncoil's daily Free limit, so new data is not saved", html, text };
+}
+
+/** Tells the person who pays that a plan payment failed, the day the account moves to Free, and where to update the card. Sent once per failed payment. */
+export function renderLatePaymentEmail(args: { state: PaymentState; now: number; origin: string; assets?: string }): RenderedEmail {
+  const late = latePayment(args.state, args.now) ?? { plan: null, freeAt: null };
+  const plan = late.plan ?? "your plan";
+  const url = `${args.origin}/dashboard/projects`;
+  const { failed, next } = latePaymentText(late);
+  const lead = late.freeAt ? `${failed} You keep ${plan} until ${freeDay(late.freeAt)}.` : `${failed} ${next}`;
+  const loss = late.freeAt ? `If it is still unpaid then, your account moves to Free. ${oldRunsDeleted()}, except the ones you kept. Pay before ${freeDay(late.freeAt)} (UTC) to keep your plan and its history.` : "";
+  const how = "Press Update card at the top of the page, or open a project's Billing page and press Manage billing. Then change the card and pay the open invoice.";
+  const done = "If you have already paid, there is nothing to do.";
+  const paragraph = (text: string) => `<p style="margin:24px 0;font-family:${SANS};font-size:15px;line-height:25px;color:#33332f;">${escapeHtml(text)}</p>`;
+  const content = `${loss ? paragraph(loss) : ""}${button("Update your card", url)}${paragraph(how)}${paragraph(done)}${signoff()}`;
+  const html = shell({ tag: "Payment", hero: "no-trace-hero.png", heroAlt: "A trace waterfall with one yellow bar where the payment stopped.", assets: args.assets ?? args.origin, greeting: "Heads up", heading: `Your payment ${mark("failed.")}`, intro: escapeHtml(lead), content, footer: `You get this once for each failed payment, because you pay for this Uncoil account. Questions? <a href="mailto:kb@uncoil.dev" style="color:${YELLOW};">kb@uncoil.dev</a>.` });
+  const text = `${[lead, loss, `Update your card: ${url}`, how, done].filter(Boolean).join("\n\n")}\n\nKristoffer\nFounder, Uncoil`;
+  return { subject: late.freeAt ? `Your Uncoil payment failed: you keep ${plan} until ${freeDay(late.freeAt)}` : "Your Uncoil payment failed, and your account is on Free", html, text };
+}
+
+/**
+ * Tells the addresses on an alert rule what went over its limit and in which project, with a button to the run behind it.
+ * A rule with no single run to blame opens the list of runs it looked at.
+ */
+export function renderAlertEmail(args: { projectName: string; projectId: string; ruleName: string; message: string; runs: { runId: string; url: string; about: string }[]; runsLink: { label: string; href: string }; origin: string; assets?: string }): RenderedEmail {
+  const project = args.projectName.trim().slice(0, 80) || "your project";
+  const alerts = `${args.origin}/dashboard/${encodeURIComponent(args.projectId)}/alerts`;
+  const all = { label: args.runsLink.label, url: `${args.origin}${args.runsLink.href}` };
+  const [first, ...others] = args.runs;
+  const main = first ? { label: "Open the run", url: first.url } : all;
+  const short = (runId: string) => (runId.length > 60 ? `${runId.slice(0, 59)}…` : runId);
+  const link = (label: string, url: string) => `<a href="${escapeHtml(url)}" style="color:${INK};font-weight:700;">${escapeHtml(label)}</a>`;
+  const paragraph = (html: string) => `<p style="margin:16px 0 0;font-family:${SANS};font-size:15px;line-height:25px;color:#33332f;word-break:break-word;">${html}</p>`;
+  const more = others.length ? paragraph(`Also behind this alert:${others.map((run) => `<br>${link(short(run.runId), run.url)}: ${escapeHtml(run.about)}`).join("")}`) : "";
+  const content = `${first ? codePanel("Run behind it", [`${short(first.runId)}: ${first.about}`], true) : ""}<div style="height:16px;"></div>${button(main.label, main.url)}<div style="height:12px;"></div>${more}${first ? paragraph(link(all.label, all.url)) : ""}${signoff()}`;
+  const why = `You get this because your address is on the alert rule "${args.ruleName}".`;
+  const html = shell({ tag: "Alert", hero: "no-trace-hero.png", heroAlt: "A trace waterfall with one yellow bar where the run stopped.", assets: args.assets ?? args.origin, greeting: "Heads up", heading: `An alert ${mark("fired.")}`, intro: `A rule in <strong>${escapeHtml(project)}</strong> went over its limit. ${escapeHtml(args.message)}`, content, footer: `${escapeHtml(why)} Change or pause it on the <a href="${escapeHtml(alerts)}" style="color:${YELLOW};">Alerts page</a>. Questions? <a href="mailto:kb@uncoil.dev" style="color:${YELLOW};">kb@uncoil.dev</a>.` });
+  const text = `An alert fired in "${project}".\n\n${args.message}${first ? `\n\nRun behind it: ${short(first.runId)}: ${first.about}` : ""}\n\n${main.label}: ${main.url}${others.length ? `\n\nAlso behind this alert:\n${others.map((run) => `${run.about}\n${run.url}`).join("\n")}` : ""}${first ? `\n\n${all.label}: ${all.url}` : ""}\n\n${why} Change or pause it: ${alerts}\n\nKristoffer\nFounder, Uncoil`;
+  return { subject: `Uncoil alert: ${args.ruleName} in ${project}`, html, text };
+}
+
+/** Tells the project owner their Free key was paused for sending too much. Sent once per pause. */
+export function renderKeyPausedEmail(args: { projectName: string; projectId: string; origin: string; assets?: string }): RenderedEmail {
+  const project = args.projectName.trim().slice(0, 80) || "your project";
+  const keys = `${args.origin}/dashboard/${encodeURIComponent(args.projectId)}/settings?tab=API+Keys`;
+  const why = "It kept sending far more than the Free plan's 300 calls a minute, so new runs are not saved while it is paused. The runs you already have are safe. Agents that use the SDK keep running, but model calls sent through the Uncoil gateway are refused until the key is back on.";
+  const next = "Look for a loop, or lower the sample rate. Then turn the same key back on from the API keys page. If the traffic was not yours, make a new key there instead.";
+  const content = `${button("Open the API keys page", keys)}<p style="margin:28px 0 0;font-family:${SANS};font-size:15px;line-height:25px;color:#33332f;">${next}</p>${signoff()}`;
+  const html = shell({ tag: "Key paused", hero: "no-trace-hero.png", heroAlt: "A trace waterfall with one yellow bar where the data stopped.", assets: args.assets ?? args.origin, greeting: "Heads up", heading: `Your API key ${mark("is paused.")}`, intro: `We paused the API key of <strong>${escapeHtml(project)}</strong>. ${why}`, content, footer: `You get this once each time a key is paused. Questions? <a href="mailto:kb@uncoil.dev" style="color:${YELLOW};">kb@uncoil.dev</a>.` });
+  const text = `We paused the API key of "${project}". ${why}\n\n${next}\n\nAPI keys page: ${keys}\n\nKristoffer\nFounder, Uncoil`;
+  return { subject: `Uncoil: the API key of ${project} is paused`, html, text };
 }

@@ -6,7 +6,6 @@ import {
   BookOpen,
   ChevronRight,
   FlaskConical,
-  History,
   House,
   LayoutDashboard,
   MessageSquareText,
@@ -24,10 +23,11 @@ import { useFramed } from "@/components/dashboard/demo-cta";
 import { DashboardCommandMenu } from "@/components/dashboard/dashboard-command-menu";
 import { usePathname, useParams, useSearchParams } from "next/navigation";
 import { cn } from "@/lib/utils";
+import { parseRange } from "@/lib/projects-overview";
 import { HelpMenu } from "@/components/dashboard/help-menu";
 import { DEMO_BASE_PATH } from "@/lib/demo/demo-config";
 import { lockedForVisitors, observeLeaves, scrollFades, sessionInvestigationHref, type SidebarLeaf } from "@/components/dashboard/sidebar-nav";
-import { FinishSetupCard, PinButton, PinnedSection, recordRecent, useRecents, usePins, useSavedViews } from "@/components/dashboard/sidebar-extras";
+import { FinishSetupCard, PinButton, PinnedSection, usePins, useSavedViews } from "@/components/dashboard/sidebar-extras";
 
 type Icon = React.ComponentType<{ className?: string; strokeWidth?: number }>;
 
@@ -46,25 +46,6 @@ type NavSection = { id: string; label: string; rows: NavRow[] };
 
 const COLLAPSED_WIDTH = 64;
 const EXPANDED_WIDTH = 232;
-const DETAIL_NOUNS: Record<string, string> = {
-  runs: "Run",
-  traces: "Trace",
-  sessions: "Session",
-  users: "User",
-  prompts: "Prompt",
-  "prompt-management": "Prompt",
-  datasets: "Dataset",
-  experiments: "Experiment",
-  evaluators: "Evaluator",
-  alerts: "Alert",
-  dashboards: "Dashboard",
-};
-
-function titleCase(segment: string) {
-  const words = decodeURIComponent(segment).replace(/[-_]+/g, " ").trim();
-  return words ? words.charAt(0).toUpperCase() + words.slice(1) : "Page";
-}
-
 const MARKETING_ORIGIN = process.env.NEXT_PUBLIC_MARKETING_ORIGIN || "https://www.uncoil.dev";
 /** Sidebar parts a demo visitor can see but not use. */
 const LOCKED = "opacity-40 grayscale select-none";
@@ -129,6 +110,8 @@ export function DashboardSidebar({
   );
 
   const hasProject = isSynthetic || demo || Boolean(projectId);
+  // The project list stands open on its own page, which has no other pages to list. On a phone the menu stays closed until tapped.
+  const onAllProjects = !hasProject && (pathname === "/dashboard" || pathname === "/dashboard/projects") && !isMobileOpen;
   // While collapsed, pointing at the sidebar opens it over the page and moving away closes it again.
   const [peeking, setPeeking] = useState(false);
   const [pointerInside, setPointerInside] = useState(false);
@@ -145,8 +128,6 @@ export function DashboardSidebar({
   const liveProject = !isSynthetic && !demo && !projectIdOverride && Boolean(projectId);
   const { pins, toggle: togglePin, isPinned } = usePins(projectId);
   const savedViews = useSavedViews(projectId, liveProject && showPanel);
-  const recentsKey = projectId || (isSynthetic ? "playground" : demo ? "demo" : "");
-  const recents = useRecents(recentsKey).recents;
 
   const home = useMemo<NavRow[]>(
     () => [
@@ -254,46 +235,10 @@ export function DashboardSidebar({
     [currentSearch, pathname, projectId, projectIdOverride],
   );
 
-  // The page you are on, as a recents entry. Menu pages keep their menu name; anything deeper
-  // (a single trace, session, prompt…) is named from its address so you can jump back to it.
-  const dashboardBase = isSynthetic ? "/playground" : projectDashboardHref;
-  const activeEntry = useMemo(() => {
-    const here = pathname.replace(/\/$/, "");
-    let exact: { href: string; title: string; section: string } | null = null;
-    const consider = (leaf: NavLeaf, section: string) => {
-      if (leaf.external || here !== leaf.href.split("?")[0] || !isLeafActive(leaf.href)) return;
-      if (!exact || leaf.href.length > exact.href.length) exact = { href: leaf.href, title: leaf.title, section };
-    };
-    for (const row of home) if (row.href) consider({ title: row.title, href: row.href }, "Overview");
-    for (const section of sections) {
-      for (const row of section.rows) {
-        if (row.children) row.children.forEach((child) => consider(child, row.title));
-        else if (row.href) consider({ title: row.title, href: row.href, external: row.external }, section.label);
-      }
-    }
-    if (exact) return exact as { href: string; title: string; section: string };
-    if (!here.startsWith(`${dashboardBase}/`)) return null;
-    const [first, ...rest] = here.slice(dashboardBase.length + 1).split("/");
-    const noun = DETAIL_NOUNS[first];
-    if (noun && rest.length) {
-      const id = decodeURIComponent(rest[0]);
-      return { href: here, title: `${noun} ${id.length > 14 ? `${id.slice(0, 12)}…` : id}`, section: titleCase(first) };
-    }
-    return { href: here, title: titleCase(rest.length ? rest[rest.length - 1] : first), section: titleCase(first) };
-  }, [dashboardBase, home, isLeafActive, pathname, sections]);
-  const activeHref = activeEntry?.href;
-  const activeTitle = activeEntry?.title;
-  const activeSection = activeEntry?.section;
-  useEffect(() => {
-    if (!hasProject || !activeHref || !activeTitle || !activeSection) return;
-    recordRecent(recentsKey, { href: activeHref, title: activeTitle, section: activeSection });
-  }, [activeHref, activeSection, activeTitle, hasProject, recentsKey]);
-
   // Rows with children open on their own while you are inside them; clicking a row overrides that for the session.
   const [rowOverrides, setRowOverrides] = useState<Record<string, boolean>>({});
   const rowOpen = (row: NavRow) => rowOverrides[row.id] ?? Boolean(row.children?.some((child) => isLeafActive(child.href)));
   const toggleRow = (row: NavRow) => setRowOverrides((current) => ({ ...current, [row.id]: !rowOpen(row) }));
-  const recentsOpen = rowOverrides.recents ?? false;
 
   useEffect(() => {
     function onShellToggle() {
@@ -332,7 +277,6 @@ export function DashboardSidebar({
     expandRow,
   };
 
-  const recentsRow = recents.length > 0 && hasProject;
   const [fades, setFades] = useState({ top: false, bottom: false });
   // The nav remounts when the panel opens or closes, so this is a callback ref that re-attaches.
   const navRef = useCallback((nav: HTMLElement | null) => {
@@ -358,7 +302,6 @@ export function DashboardSidebar({
       mutation.disconnect();
     };
   }, []);
-  const recentsActive = false;
 
   return (
     <aside
@@ -396,9 +339,9 @@ export function DashboardSidebar({
 
       <div className={cn("shrink-0 space-y-2 pb-2", showPanel ? "px-3" : "flex flex-col items-center")}>
         <div inert={locked("project")} className={cn(isSynthetic && "captured-sidebar-project", locked("project") && LOCKED)}>
-          <ProjectSwitcher isCollapsed={!showPanel} previewProjectName={previewProjectName} synthetic={isSynthetic || demo} />
+          <ProjectSwitcher isCollapsed={!showPanel} previewProjectName={previewProjectName} synthetic={isSynthetic || demo} standing={onAllProjects} range={parseRange(searchParams.get("range"))} />
         </div>
-        <button
+        {onAllProjects ? null : <button
           type="button"
           onClick={openSearch}
           aria-label="Quick search (Ctrl K)"
@@ -415,59 +358,13 @@ export function DashboardSidebar({
               <kbd className="ml-auto shrink-0 font-mono text-[10px] !text-white/45">Ctrl <span className="font-semibold !text-white/70">K</span></kbd>
             </>
           ) : null}
-        </button>
+        </button>}
       </div>
 
-      <nav key={showPanel ? "open" : "rail"} ref={navRef} style={fadeMask(fades)} className="min-h-0 flex-1 animate-in fade-in-0 overflow-y-auto pb-3 duration-300 scrollbar-hide motion-reduce:animate-none" aria-label="Dashboard">
-        {home.map((row) => (
+      <nav key={showPanel ? "open" : "rail"} ref={navRef} style={fadeMask(fades)} className={cn("min-h-0 flex-1 animate-in fade-in-0 overflow-y-auto pb-3 duration-300 scrollbar-hide motion-reduce:animate-none", onAllProjects && "flex flex-col justify-end")} aria-label="Dashboard">
+        {onAllProjects ? null : home.map((row) => (
           <SidebarRow key={row.id} row={row} ctx={ctx} />
         ))}
-
-        {recentsRow ? (
-          showPanel ? (
-            <>
-              <button
-                type="button"
-                aria-expanded={recentsOpen}
-                onClick={() => setRowOverrides((current) => ({ ...current, recents: !recentsOpen }))}
-                className={cn(rowClass, "mx-2 w-[calc(100%-1rem)] text-left", recentsActive ? rowActive : rowIdle)}
-              >
-                <History className="size-[16px] shrink-0" strokeWidth={1.7} />
-                <span className="truncate">Recents</span>
-                <Chevron open={recentsOpen} className="ml-auto size-4" />
-              </button>
-              <Collapsible open={recentsOpen}>
-                <div className="mx-2 ml-[23px] border-l !border-white/15">
-                  {recents.map((recent) => {
-                    const active = isLeafActive(recent.href);
-                    return (
-                      <Link
-                        key={recent.href}
-                        prefetch={prefetch} href={resolveHref(recent.href)}
-                        onClick={close}
-                        aria-current={active ? "page" : undefined}
-                        title={recent.section}
-                        className={cn(leafClass, active ? leafActive : leafIdle)}
-                      >
-                        <span className="w-full truncate">{recent.title}</span>
-                      </Link>
-                    );
-                  })}
-                </div>
-              </Collapsible>
-            </>
-          ) : (
-            <button
-              type="button"
-              aria-label="Recents"
-              title="Recents"
-              onClick={() => expandRow("recents")}
-              className={cn(rowClass, "mx-auto w-10 justify-center px-0", rowIdle)}
-            >
-              <History className="size-[16px]" strokeWidth={1.7} />
-            </button>
-          )
-        ) : null}
 
         {liveProject && showPanel ? <PinnedSection pins={pins} pathname={pathname} onToggle={togglePin} onNavClick={close} /> : null}
 

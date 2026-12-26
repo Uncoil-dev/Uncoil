@@ -9,7 +9,7 @@ vi.mock("@/lib/convex", () => ({ getConvexClient: () => ({ query }) }));
 
 process.env.UNCOIL_API_KEY_HASH_SECRET = "test-secret";
 const { GET } = await import("./route");
-const { apiKeyProjectCache } = await import("@/lib/ingest-cache");
+const { apiKeyProjectCache, pausedKeyCache } = await import("@/lib/ingest-cache");
 
 const KEY = ["uncoil", "sk", "live", "abcdef0123456789"].join("_");
 
@@ -19,6 +19,7 @@ function get(headers: Record<string, string> = { authorization: `Bearer ${KEY}` 
 
 beforeEach(() => {
   apiKeyProjectCache.clear();
+  pausedKeyCache.clear();
   query.mockReset();
   consumeRateLimit.mockReset();
   consumeRateLimit.mockResolvedValue({ allowed: true, remaining: 119, retryAfterSeconds: 60 });
@@ -26,6 +27,16 @@ beforeEach(() => {
 });
 
 describe("GET /api/v1/projects/me", () => {
+  it("says a paused key is paused, and answers repeat calls without asking the database again", async () => {
+    query.mockResolvedValueOnce(null).mockResolvedValueOnce(true);
+    for (let call = 0; call < 3; call++) {
+      const response = await get();
+      expect(response.status).toBe(403);
+      expect(await response.json()).toMatchObject({ code: "key_paused", error: expect.stringContaining("Turn it back on") });
+    }
+    expect(query).toHaveBeenCalledTimes(2);
+  });
+
   it("returns the id and name of the key's project and nothing else", async () => {
     const response = await get();
     expect(response.status).toBe(200);

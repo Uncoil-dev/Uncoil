@@ -10,7 +10,6 @@ import { cn } from "@/lib/utils";
 
 const EVENT = "uncoil:sidebar-extras";
 const pinsKey = (projectId: string) => `uncoil.sidebar.pins.${projectId}`;
-const recentsKey = (projectId: string) => `uncoil.sidebar.recents.${projectId || "none"}`;
 const setupKey = (projectId: string) => `uncoil.sidebar.setupDismissed.${projectId}`;
 
 function read(key: string) {
@@ -63,36 +62,6 @@ export function usePins(projectId: string) {
     write(pinsKey(projectId), next.length ? JSON.stringify(next) : "");
   }
   return { pins, toggle, isPinned: (href: string) => pins.some((p) => p.href === href) };
-}
-
-/** The pages visited most recently in this project, newest first, remembered in this browser. */
-export type Recent = { href: string; title: string; section: string };
-const MAX_RECENTS = 5;
-
-function parseRecents(raw: string): Recent[] {
-  try {
-    const list = JSON.parse(raw || "[]");
-    if (!Array.isArray(list)) return [];
-    return list
-      .filter((r): r is Recent => typeof r?.href === "string" && typeof r?.title === "string" && typeof r?.section === "string")
-      .slice(0, MAX_RECENTS);
-  } catch {
-    return [];
-  }
-}
-
-export function useRecents(projectId: string) {
-  const raw = useStored(recentsKey(projectId));
-  const recents = parseRecents(raw);
-  return { recents };
-}
-
-/** Puts a page at the top of the project's recents; reads storage fresh so callers never act on stale lists. */
-export function recordRecent(projectId: string, entry: Recent) {
-  const current = parseRecents(read(recentsKey(projectId)));
-  if (current[0]?.href === entry.href) return;
-  const next = [entry, ...current.filter((r) => r.href !== entry.href)].slice(0, MAX_RECENTS);
-  write(recentsKey(projectId), JSON.stringify(next));
 }
 
 const closedSectionsKey = "uncoil.sidebar.closedSections";
@@ -231,6 +200,16 @@ export function markFailedRunSeen(projectId: string) {
   if (read(failedSeenKey(projectId)) !== "1") write(failedSeenKey(projectId), "1");
 }
 
+/**
+ * Tracing keeps its filters and open run in its own state and only reads the address when it loads. A link to
+ * another view of the page someone is already on would change the address and leave the old run open, so load it.
+ */
+export function loadIfSamePage(event: { preventDefault: () => void }, href: string, location: Pick<Location, "href" | "pathname" | "assign">) {
+  if (new URL(href, location.href).pathname !== location.pathname) return;
+  event.preventDefault();
+  location.assign(href);
+}
+
 export function FinishSetupCard({
   projectId,
   tracingHref,
@@ -248,7 +227,6 @@ export function FinishSetupCard({
   return (
     <FinishSetupView
       projectId={projectId}
-      hasKey={Boolean(project.apiKeyCreatedAt) && project.apiKeyStatus !== "revoked"}
       hasTrace={Boolean(project.apiKeyLastUsedAt)}
       hasAlert={Boolean(hasAlert)}
       tracingHref={tracingHref}
@@ -264,7 +242,6 @@ export function FinishSetupCard({
  */
 export function FinishSetupView({
   projectId,
-  hasKey,
   hasTrace,
   hasAlert,
   tracingHref,
@@ -272,7 +249,6 @@ export function FinishSetupView({
   onNavClick,
 }: {
   projectId: string;
-  hasKey: boolean;
   hasTrace: boolean;
   hasAlert: boolean;
   tracingHref: string;
@@ -284,7 +260,7 @@ export function FinishSetupView({
   if (dismissed) return null;
   const errorsHref = `${tracingHref}${tracingHref.includes("?") ? "&" : "?"}status=error`;
   const steps = [
-    { id: "connect", label: "Connect your agent", why: "One prompt in Claude Code or Cursor does it.", done: hasKey || hasTrace, href: `/dashboard/${projectId}/quickstart` },
+    { id: "connect", label: "Connect your agent", why: "One prompt in Claude Code or Cursor does it.", done: hasTrace, href: `/dashboard/${projectId}/quickstart` },
     { id: "run", label: "See your first run", why: "Every step, what it cost and how long it took.", done: hasTrace, href: tracingHref },
     { id: "broke", label: "Find what broke", why: "Failed runs open on the step that failed, with a fix to hand to your agent.", done: failedSeen, href: hasTrace ? errorsHref : "/demo/project/tracing?status=error" },
     { id: "alert", label: "Get told next time", why: "An alert when runs fail or spend jumps.", done: hasAlert, href: alertsHref },
@@ -322,8 +298,9 @@ export function FinishSetupView({
             <li key={step.id}>
               <Link
                 href={step.href}
-                onClick={() => {
+                onClick={(event) => {
                   if (step.id === "broke") write(failedSeenKey(projectId), "1");
+                  loadIfSamePage(event, step.href, window.location);
                   onNavClick();
                 }}
                 className={cn(

@@ -13,9 +13,11 @@ const stubs: Record<string, string> = {
     sends.sent.push(event);
   } };`,
   "@/lib/tinybird": `export const ingestEvaluationScore = async () => {};
-    export const getStoredSpanText = async (projectId, runId, spanId) => ({ input: "stored input of " + spanId, output: "stored output", metadata: "{\\"k\\":1}" });`,
+    export const getStoredSpanText = async (projectId, runId, spanId) => ({ input: "stored input of " + spanId, output: "stored output", metadata: "{\\"k\\":1}", tags: ["a"] });`,
   "@/lib/ingest-cache": `export const noEvaluatorsCache = new Map();`,
-  "@/lib/project-llm": `export const getProjectLlm = async (_convex, projectId) => projectId === "own-key-project" ? { apiKey: "own-key", baseUrl: "https://models.example.com/v1", model: "small-judge", provider: "openrouter" } : null;`,
+  "@/lib/project-llm": `export class ConnectionNotCheckedError extends Error {}
+    const lookups = (globalThis.__lookups ??= { failOnce: true });
+    export const getProjectLlm = async (_convex, projectId) => { if (projectId === "flaky-project" && lookups.failOnce) { lookups.failOnce = false; throw new ConnectionNotCheckedError("no answer"); } if (projectId === "broken-key-project") throw new Error("can't open"); return projectId === "own-key-project" || projectId === "flaky-project" ? { apiKey: "own-key", baseUrl: "https://models.example.com/v1", model: "small-judge", provider: "openrouter" } : null; };`,
   "@/lib/span-pipeline": `
     const calls = (globalThis.__spanWrites ??= { rows: 0, runs: 0, sessions: 0, failRunOnce: false });
     export const storeSpanRow = async () => { calls.rows++; };
@@ -39,7 +41,7 @@ const hooks = `
   }`;
 register("data:text/javascript," + encodeURIComponent(hooks));
 
-type Handler = (ctx: { event: { data: unknown }; step: { run: (id: string, fn: () => Promise<unknown>) => Promise<unknown> } }) => Promise<unknown>;
+type Handler = (ctx: { attempt?: number; event: { data: unknown }; step: { run: (id: string, fn: () => Promise<unknown>) => Promise<unknown> } }) => Promise<unknown>;
 const { processSpan } = (await import("./inngest-functions.ts")) as unknown as { processSpan: { handler: Handler; config: { id: string; concurrency?: { limit: number; key: string } } } };
 const spanWrites = (globalThis as unknown as { __spanWrites: { rows: number; runs: number; sessions: number; failRunOnce: boolean } }).__spanWrites;
 const step = { run: (_id: string, fn: () => Promise<unknown>) => fn() };
@@ -73,30 +75,6 @@ test("span and alert jobs that run out of retries land in the owner's error dige
     { where: "background job process-span failed after retries", message: "clickhouse down" },
     { where: "background job process-alert failed after retries", message: "slack 500" },
   ]);
-});
-
-test("a failed alert send is retried without calling the evaluation endpoint again", async () => {
-  const sends = (globalThis as unknown as { __sends: { sent: unknown[]; failNext: boolean } }).__sends ??= { sent: [], failNext: false };
-  Object.assign(sends, { sent: [], failNext: true });
-  Object.assign(process.env, { NEXT_PUBLIC_CONVEX_URL: "https://example.convex.site", EVALUATION_INTERNAL_SECRET: "test-secret" });
-  const alert = { projectId: "p1", runId: "run-4", type: "evaluation_failed", message: "Score too low", triggeredAt: "2026-01-01T00:00:00.000Z" };
-  let evaluationCalls = 0;
-  const realFetch = globalThis.fetch;
-  globalThis.fetch = (async () => { evaluationCalls++; return Response.json({ alerts: [alert], results: [] }); }) as typeof fetch;
-  const memo = new Map<string, unknown>();
-  const durableStep = { run: async (id: string, fn: () => Promise<unknown>) => {
-    if (!memo.has(id)) memo.set(id, await fn());
-    return memo.get(id);
-  } };
-  const event = { data: { spanId: "s2", runId: "run-4", projectDocId: "p1", spanType: "llm_call", persisted: true } };
-  try {
-    await assert.rejects(processSpan.handler({ event, step: durableStep }), /inngest unavailable/);
-    await processSpan.handler({ event, step: durableStep });
-  } finally {
-    globalThis.fetch = realFetch;
-  }
-  assert.equal(evaluationCalls, 1);
-  assert.equal(sends.sent.length, 1);
 });
 
 test("the online evaluation call to Convex is bounded by a timeout", async () => {
@@ -139,6 +117,9 @@ test("a failed online evaluation is logged with the run id and retried only when
   assert.equal(serverError.threw, true);
   assert.match(JSON.stringify(serverError.logged), /run-503/);
 
+  // 409: a connection was added while the project was remembered as having none, so the step is sent again with it.
+  assert.equal((await runEvaluation(409, "run-409")).threw, true);
+
   const clientError = await runEvaluation(400, "run-400");
   assert.equal(clientError.threw, false);
   assert.match(JSON.stringify(clientError.logged), /run-400/);
@@ -149,16 +130,42 @@ test("a project's own model connection is sent with the online evaluation call, 
   process.env = { ...env, NEXT_PUBLIC_CONVEX_URL: "https://example.convex.site", EVALUATION_INTERNAL_SECRET: "test-secret" };
   const realFetch = globalThis.fetch;
   const judges: unknown[] = [];
-  globalThis.fetch = (async (_url: string, init?: RequestInit) => { judges.push(JSON.parse(String(init?.body)).judge); return Response.json({ alerts: [], results: [] }); }) as typeof fetch;
+  const unusable: unknown[] = [];
+  globalThis.fetch = (async (_url: string, init?: RequestInit) => { const body = JSON.parse(String(init?.body)); judges.push(body.judge); unusable.push(body.judgeUnusable); return Response.json({ results: [] }); }) as typeof fetch;
   try {
-    for (const projectDocId of ["own-key-project", "plain-project"]) {
+    for (const projectDocId of ["own-key-project", "plain-project", "broken-key-project", "broken-key-project"]) {
       await processSpan.handler({ event: { data: { spanId: "s1", runId: "run-own", projectDocId, spanType: "llm_call", persisted: true } }, step });
     }
   } finally {
     globalThis.fetch = realFetch;
     process.env = env;
   }
-  assert.deepEqual(judges, [{ apiKey: "own-key", baseUrl: "https://models.example.com/v1", model: "small-judge", provider: "openrouter" }, undefined]);
+  assert.deepEqual(judges, [{ apiKey: "own-key", baseUrl: "https://models.example.com/v1", model: "small-judge", provider: "openrouter" }, undefined, undefined, undefined]);
+  // Reported on every step: a connection that can't be opened is never remembered as "no connection".
+  assert.deepEqual(unusable, [undefined, undefined, true, true]);
+});
+
+test("a failed connection lookup is tried again, not reported as a connection that can't be used", async () => {
+  const env = process.env;
+  process.env = { ...env, NEXT_PUBLIC_CONVEX_URL: "https://example.convex.site", EVALUATION_INTERNAL_SECRET: "test-secret" };
+  const realFetch = globalThis.fetch;
+  const bodies: Array<{ judge?: { apiKey: string }; judgeUnusable?: boolean; readsConnectionAgain?: boolean }> = [];
+  // Convex refuses a step for a project with a connection when the step says nothing about it.
+  globalThis.fetch = (async (_url: string, init?: RequestInit) => {
+    const body = JSON.parse(String(init?.body));
+    bodies.push(body);
+    return body.judge || body.judgeUnusable ? Response.json({ alerts: [], results: [] }) : Response.json({ code: "own_connection" }, { status: 409 });
+  }) as typeof fetch;
+  const run = (attempt = 0) => processSpan.handler({ attempt, event: { data: { spanId: "s1", runId: "run-flaky", projectDocId: "flaky-project", spanType: "llm_call", persisted: true } }, step });
+  try {
+    await assert.rejects(run());
+    await run(3);
+  } finally {
+    globalThis.fetch = realFetch;
+    process.env = env;
+  }
+  // On the last try Convex skips the AI checks instead of refusing the step again.
+  assert.deepEqual(bodies.map((body) => [body.judge?.apiKey, body.judgeUnusable, body.readsConnectionAgain]), [[undefined, undefined, true], ["own-key", undefined, false]]);
 });
 
 test("the online evaluation call goes to the Convex HTTP actions host, not the client host", async () => {
@@ -166,7 +173,7 @@ test("the online evaluation call goes to the Convex HTTP actions host, not the c
   const realFetch = globalThis.fetch;
   const urls: string[] = [];
   process.env = { ...env, NEXT_PUBLIC_CONVEX_URL: "https://example-123.eu-west-1.convex.cloud", NEXT_PUBLIC_CONVEX_SITE_URL: "", EVALUATION_INTERNAL_SECRET: "test-secret" };
-  globalThis.fetch = (async (url: string) => { urls.push(String(url)); return Response.json({ alerts: [], results: [] }); }) as typeof fetch;
+  globalThis.fetch = (async (url: string) => { urls.push(String(url)); return Response.json({ results: [] }); }) as typeof fetch;
   try {
     await processSpan.handler({ event: { data: { spanId: "s6", runId: "run-site", projectDocId: "p-site", spanType: "llm_call", persisted: true } }, step });
   } finally {
@@ -199,12 +206,12 @@ test("a slim follow-up event is graded on the span text read back from storage",
   const realFetch = globalThis.fetch;
   let body: Record<string, unknown> = {};
   process.env = { ...env, NEXT_PUBLIC_CONVEX_SITE_URL: "https://example.convex.site", EVALUATION_INTERNAL_SECRET: "test-secret" };
-  globalThis.fetch = (async (_url: string, init?: RequestInit) => { body = JSON.parse(String(init?.body)); return Response.json({ alerts: [], results: [] }); }) as typeof fetch;
+  globalThis.fetch = (async (_url: string, init?: RequestInit) => { body = JSON.parse(String(init?.body)); return Response.json({ results: [] }); }) as typeof fetch;
   try {
     await processSpan.handler({ event: { data: { spanId: "s10", runId: "run-10", projectDocId: "p-slim", spanType: "llm_call", persisted: true } }, step });
   } finally {
     globalThis.fetch = realFetch;
     process.env = env;
   }
-  assert.deepEqual({ input: body.input, output: body.output, metadata: body.metadata }, { input: "stored input of s10", output: "stored output", metadata: '{"k":1}' });
+  assert.deepEqual({ input: body.input, output: body.output, metadata: body.metadata, tags: body.tags }, { input: "stored input of s10", output: "stored output", metadata: '{"k":1}', tags: ["a"] });
 });

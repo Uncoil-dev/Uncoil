@@ -27,13 +27,11 @@ from crewai.tools import tool
 
 uncoil.init(client=rec)
 
-def search(query: str) -> str:
+@tool("web_search")
+@uncoil.observe(type="tool", client=rec)
+def web_search(query: str) -> str:
     """Search the web."""
     return "Uncoil is an agent observability platform."
-
-# Wrap the function first, then hand it to CrewAI.
-traced = uncoil.trace_tools({"web_search": search}, client=rec)
-web_search = tool("web_search")(traced["web_search"])
 
 researcher = Agent(role="Researcher", goal="Find facts", backstory="You research.", llm="gpt-4o-mini", tools=[web_search])
 task = Task(description="Research {topic}", expected_output="One sentence", agent=researcher)

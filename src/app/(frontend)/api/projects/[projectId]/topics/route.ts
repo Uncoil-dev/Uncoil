@@ -20,7 +20,7 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
 
   try {
     const filters = await resolveTraceFlowFilters(projectId, { ...parseTraceFilters(request.nextUrl.searchParams), topic: undefined });
-    const { total: matched, traces } = await traceTopicInputs(projectId, filters);
+    const { total: matched, traces } = await traceTopicInputs(projectId, filters, { errors: true });
     const { total, topics } = groupTraceTopics(traces);
     return NextResponse.json({ total, sampled: matched > traces.length, topics });
   } catch (error) {
@@ -59,7 +59,8 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     const [map, project, connection, mayRefresh] = await Promise.all([
       convex.query(api.topics.getMap, { projectId: id }),
       convex.query(api.modelDefinitions.get, { projectId: id }),
-      getProjectLlm(convex, projectId),
+      // The map never runs on Uncoil's key. With a connection that can't be used, the built-in rules summarize, as they do with none.
+      getProjectLlm(convex, projectId).catch(() => null),
       convex.query(api.topics.canRefresh, { projectId: id }),
     ]);
     if (action === "refresh" && !mayRefresh) return NextResponse.json({ error: "Only project administrators can refresh the map." }, { status: 403 });

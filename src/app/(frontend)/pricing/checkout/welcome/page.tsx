@@ -53,7 +53,7 @@ function Welcome() {
       <h1 className={`${H3} mt-5`} aria-live="polite">{heading}</h1>
       <p className="mt-6 text-sm leading-6 text-black/70">
         {!valid
-          ? "This link is missing its payment. Open the link from your Stripe email, or go back to pricing."
+          ? "This link is missing its payment. If you have paid, write to us with your receipt, or go back to pricing."
           : error
             ? `${error} Your payment is safe.`
             : "Your plan goes on your account and covers all your projects. The Projects page opens next."}

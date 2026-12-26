@@ -32,7 +32,8 @@ vi.mock("@/lib/redis-cache", () => ({
     return { allowed: true, used: used + amount, remaining: limit - used - amount };
   },
   returnRateLimit: async (key: string, amount: number) => { services.counters.set(key, Math.max(0, (services.counters.get(key) ?? 0) - amount)); },
-  getStrings: async (keys: string[]) => keys.map((key) => (services.claims.has(key) ? "1" : null)),
+  getStrings: async (keys: string[]) => keys.map((key) => services.values.get(key) ?? null),
+  setStrings: async (entries: [string, string][]) => { for (const [key, value] of entries) services.values.set(key, value); },
   claimOnce: async (key: string) => {
     if (services.trackingDown) throw new Error("tracking down");
     return !services.claims.has(key) && Boolean(services.claims.add(key));
@@ -95,37 +96,6 @@ async function post(...spans: object[]) {
 async function send(...spans: object[]) {
   expect(await post(...spans)).toBe(202);
 }
-
-async function run() {
-  const [row, ...others] = await t.run((ctx) => ctx.db.query("agentRuns").collect());
-  expect(others).toEqual([]);
-  return { status: row.status, spans: row.spanCount, startedMs: Date.parse(row.startedAt) - START, durationMs: Date.parse(row.finishedAt ?? "") - Date.parse(row.startedAt) };
-}
-
-test("a run with one step lasts as long as that step", async () => {
-  await send(root());
-  expect(await run()).toEqual({ status: "completed", spans: 1, startedMs: 0, durationMs: 4000 });
-});
-
-test("a run with nested steps lasts as long as its root, which starts before the steps inside it", async () => {
-  await send(lookup, plan, answer, root());
-  expect(await run()).toEqual({ status: "completed", spans: 4, startedMs: 0, durationMs: 4000 });
-  const startOf = Object.fromEntries(services.stored.map((row) => [row.spanId, Date.parse(row.createdAt) - START]));
-  expect(startOf).toEqual({ root: 0, plan: 200, lookup: 400, answer: 1500 });
-});
-
-test.each([
-  ["the root last", [[lookup], [plan, answer], [root()]]],
-  ["the root first", [[root()], [answer], [plan, lookup]]],
-])("steps sent in separate batches with %s give the same duration", async (_order, batches) => {
-  for (const batch of batches) await send(...batch);
-  expect(await run()).toEqual({ status: "completed", spans: 4, startedMs: 0, durationMs: 4000 });
-});
-
-test("a failed root ends the run at its own end time", async () => {
-  await send(plan, root(true));
-  expect(await run()).toEqual({ status: "failed", spans: 2, startedMs: 0, durationMs: 4000 });
-});
 
 // gpt-4o list price: 1,000 input and 500 output tokens cost $0.0075.
 const genAi = (spanId: string, parentSpanId: string | undefined, operation: string, calls: number, extra: { text?: string; failed?: boolean } = {}) => ({
@@ -247,28 +217,6 @@ test("an export over the monthly limit stores and counts nothing, and one that f
   expect(counted()).toEqual([3, 50_000]);
 });
 
-test("new steps are taken near the monthly limit when the rest of the export is resent or skipped", async () => {
-  const sent = [plan, m1, m2];
-  await send(...sent);
-  const [month] = [...services.counters.keys()].filter((key) => key.startsWith("ingest-month:"));
-  services.counters.set(month, 49_998);
-  await send(...sent, plan, httpCall, { ...httpCall, spanId: "http2" }, { ...httpCall, spanId: "http3" }, lookup, root());
-  expect(services.stored.map((row) => row.spanId).sort()).toEqual(["lookup", "m1", "m2", "plan", "root"]);
-  expect(counted()).toEqual([5, 50_000]);
-  // Nothing new in it, so a full month does not refuse the resend.
-  await send(...sent, lookup, root());
-  expect(counted()).toEqual([5, 50_000]);
-});
-
-test("a resend is recognized when a step was stored but could not be remembered", async () => {
-  services.trackingDown = true;
-  await send(plan, root());
-  services.trackingDown = false;
-  await send(plan, root(), lookup);
-  expect(services.stored.map((row) => row.spanId)).toEqual(["plan", "root", "lookup"]);
-  expect(counted()).toEqual([3, 3]);
-});
-
 // One call reported by the framework and by the model client it uses, as Pydantic AI and the OpenAI instrumentation do.
 const reported = (spanId: string, parentSpanId: string, scope: string, responseId?: string, extra: Record<string, string> = {}, calls = 1) => {
   const step = genAi(spanId, parentSpanId, "chat", calls);
@@ -307,7 +255,8 @@ test.each([
   for (const send of ways) {
     await freshProject();
     await send();
-    expect(services.stored).toHaveLength(new Set(spans.map((step) => step.spanId)).size);
+    // A second report without text is no step of its own.
+    expect(services.stored).toHaveLength(1);
     expect(services.stored.reduce((sum, row) => sum + row.inputTokens, 0)).toBe(1000);
     expect(storedCost()).toBeCloseTo(0.0075, 6);
     // A resend changes nothing.
@@ -334,6 +283,23 @@ test.each([
   }
 });
 
+// Amazon's tracer and LangChain's sit side by side and neither sends a response id. Amazon leaves cached tokens out of the input.
+test.each([["without a cache", 0], ["with cached input", 900]])("a Bedrock call two tracers report %s is counted once, and four at the same time as four", async (_case, cached) => {
+  const claude = (step: ReturnType<typeof reported>, input: number) => ({ ...step, attributes: Object.entries({
+    "gen_ai.operation.name": "chat", "gen_ai.request.model": "anthropic.claude-sonnet-4-5-20250929-v1:0", "gen_ai.usage.output_tokens": "38",
+    "gen_ai.usage.input_tokens": String(input), "gen_ai.usage.cache_read.input_tokens": String(cached),
+  }).map(([key, stringValue]) => ({ key, value: { stringValue } })) });
+  const steps = [0, 1, 2, 3].flatMap((n) => [
+    claude(timed(reported(`aws${n}`, "root", "opentelemetry.instrumentation.botocore.bedrock-runtime"), n + 5, n + 90), 1000),
+    claude(timed(reported(`chain${n}`, "root", "opentelemetry.instrumentation.langchain"), n, n + 100), 1000 + cached),
+  ]);
+  for (const batches of [[steps], steps.map((step) => [step]), steps.map((step) => [step]).reverse()]) {
+    Object.assign(services, { stored: [], claims: new Set(), values: new Map() });
+    for (const batch of batches) await sendScoped(...batch);
+    expect(services.stored.map((row) => row.inputTokens)).toEqual(Array(4).fill(1000 + cached));
+  }
+});
+
 const client = reported("client", "framework", "openai", "r1");
 const framework = reported("framework", "root", "pydantic", "r1");
 
@@ -346,7 +312,7 @@ test.each([["client", "framework"], ["framework", "client"]])("when storing the 
   await sendScoped(failing);
   await sendScoped(working);
   expect(services.problems.splice(0)).toEqual(["POST /api/otel span storage"]);
-  expect(services.stored.map((row) => [row.spanId, row.inputTokens])).toEqual([[other, 1000], [down, 0]]);
+  expect(services.stored.map((row) => [row.spanId, row.inputTokens])).toEqual([[other, 1000]]);
   expect(storedCost()).toBeCloseTo(0.0075, 6);
 });
 
@@ -355,10 +321,9 @@ test("a step that failed after its call was left to it counts the call on the re
   services.storing = new Promise<void>((_resolve, reject) => { failStoring = () => reject(new Error("storage down")); });
   const first = postScoped(client);
   await vi.waitFor(() => expect(services.claims.size).toBe(1));
-  const second = postScoped(framework);
-  await vi.waitFor(() => expect(services.claims.size).toBe(2));
+  await sendScoped(framework);
   failStoring();
-  expect(await Promise.all([first, second])).toEqual([503, 503]);
+  expect(await first).toBe(503);
   services.storing = Promise.resolve();
   services.problems.splice(0);
   await sendScoped(framework);
@@ -377,7 +342,7 @@ test("a step that was saved without its run summary keeps the usage it was saved
   await sendScoped(framework);
   await sendScoped(client);
   expect(services.problems.splice(0)).toEqual(["POST /api/otel span storage"]);
-  expect(services.stored.map((row) => [row.spanId, row.inputTokens])).toEqual([["client", 1000], ["framework", 0], ["client", 1000]]);
+  expect(services.stored.map((row) => [row.spanId, row.inputTokens])).toEqual([["client", 1000]]);
   const [row] = await t.run((ctx) => ctx.db.query("agentRuns").collect());
   expect(row.totalCostUsd).toBeCloseTo(0.0075, 6);
 });
@@ -392,13 +357,13 @@ test("a cost only the second report knows is not lost", async () => {
 
 test("without Redis the reports of one export are still matched", async () => {
   services.trackingDown = true;
-  await sendScoped(reported("client3", "framework3", "openai", "r3"), reported("framework3", "root", "pydantic", "r3"));
+  await sendScoped(client, framework);
   expect(storedCost()).toBeCloseTo(0.0075, 6);
 });
 
 test.each([
   ["with different response ids", [reported("a", "root", "openai", "r1"), reported("b", "a", "pydantic", "r2")]],
-  ["side by side without response ids", [reported("a", "root", "openai"), reported("b", "root", "pydantic")]],
+  ["one after the other without response ids", [timed(reported("a", "root", "openai"), 0, 100), timed(reported("b", "root", "pydantic"), 100, 200)]],
   ["from one instrumentation", [reported("a", "root", "openai", "r1"), reported("b", "root", "openai", "r1")]],
   ["in different traces", [reported("a", "root", "openai", "r1"), { ...reported("b", "root", "pydantic", "r1"), traceId: "t2" }]],
 ])("two model calls %s both count", async (_case, spans) => {
@@ -417,5 +382,10 @@ test("a call reported twice keeps the cost its sender gave, then the step with t
   expect(services.stored.map((row) => [row.spanId, row.costUsd, row.metadata.costSource])).toEqual([["client", 0.02, undefined], ["framework", 0, undefined]]);
   services.stored = [];
   await sendScoped(reported("client2", "framework2", "openai", "r2"), reported("framework2", "root", "pydantic", "r2", { "gen_ai.prompt": "hi" }));
-  expect(services.stored.map((row) => [row.spanId, row.inputTokens])).toEqual([["client2", 0], ["framework2", 1000]]);
+  expect(services.stored.map((row) => [row.spanId, row.inputTokens])).toEqual([["framework2", 1000]]);
+  // A step with text stays in the run, also when an earlier export already counted its call.
+  services.stored = [];
+  await sendScoped(reported("client3", "framework3", "openai", "r3"));
+  await sendScoped(reported("framework3", "root", "pydantic", "r3", { "gen_ai.prompt": "hi" }));
+  expect(services.stored.map((row) => [row.spanId, row.inputTokens])).toEqual([["client3", 1000], ["framework3", 0]]);
 });

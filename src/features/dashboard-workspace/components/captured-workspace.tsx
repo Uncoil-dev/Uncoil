@@ -83,6 +83,7 @@ export function CapturedWorkspace({
   onProjectSettingsSave,
   dataPanel,
   generalFacts,
+  canRename,
   projectCreatedAt,
   tabPanels,
   onAnnotationClaim,
@@ -102,6 +103,7 @@ export function CapturedWorkspace({
   onProjectSettingsSave?: (input: { name: string }) => Promise<void>;
   dataPanel?: ReactNode;
   generalFacts?: ProjectFact[];
+  canRename?: boolean;
   projectCreatedAt?: string;
   tabPanels?: Record<string, ReactNode>;
   onAnnotationClaim?: () => Promise<string | null>;
@@ -254,7 +256,7 @@ export function CapturedWorkspace({
       ) : surface === "sessions" && recordId ? (
         <SessionDetailSurface workspace={workspace} sessionId={recordId} basePath={basePath} onReadOnly={handleAction} onAnnotate={onSessionAnnotate} onAddToDataset={onSessionAddToDataset} />
       ) : surface === "settings" ? (
-        <SettingsSurface workspace={workspace} onReadOnly={handleAction} onSave={onProjectSettingsSave} dataPanel={dataPanel} tabPanels={tabPanels} generalFacts={generalFacts} createdAt={projectCreatedAt} />
+        <SettingsSurface canRename={canRename} workspace={workspace} onReadOnly={handleAction} onSave={onProjectSettingsSave} dataPanel={dataPanel} tabPanels={tabPanels} generalFacts={generalFacts} createdAt={projectCreatedAt} />
       ) : surface === "playground" ? (
         <PromptPlaygroundSurface workspace={workspace} onReadOnly={handleAction} />
       ) : surface === "dashboards" ? (
@@ -644,7 +646,7 @@ function PromptPlaygroundSurface({ workspace, onReadOnly }: { workspace: Dashboa
   </main>;
 }
 
-function SettingsSurface({ workspace, onReadOnly, onSave, dataPanel, tabPanels, generalFacts, createdAt }: { generalFacts?: ProjectFact[]; createdAt?: string; workspace: DashboardWorkspace; onReadOnly: (action: string) => void; onSave?: (input: { name: string }) => Promise<void>; dataPanel?: ReactNode; tabPanels?: Record<string, ReactNode> }) {
+function SettingsSurface({ workspace, onReadOnly, onSave, dataPanel, tabPanels, generalFacts, createdAt, canRename }: { canRename?: boolean; generalFacts?: ProjectFact[]; createdAt?: string; workspace: DashboardWorkspace; onReadOnly: (action: string) => void; onSave?: (input: { name: string }) => Promise<void>; dataPanel?: ReactNode; tabPanels?: Record<string, ReactNode> }) {
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const groups = SETTINGS_TAB_GROUPS;
@@ -667,7 +669,7 @@ function SettingsSurface({ workspace, onReadOnly, onSave, dataPanel, tabPanels, 
     window.history.replaceState(null, "", query ? `${pathname}?${query}` : pathname);
   }
   async function save() { if (!onSave) { onReadOnly("Save project settings"); return; } setSaving(true); setNotice(null); try { await onSave({ name }); setNotice("Settings saved"); } catch (error) { setNotice(error instanceof Error ? error.message : "Unable to save settings"); } finally { setSaving(false); } }
-  return <SettingsTabContext.Provider value={selectTab}><main className="captured-settings"><nav aria-label="Project settings">{groups.map((group) => <div key={group.label} className="captured-settings-group"><p>{group.label}</p>{group.items.map((item) => <button key={item} type="button" aria-current={tab === item ? "page" : undefined} className={tab === item ? "active" : ""} onClick={() => selectTab(item)}>{item}</button>)}</div>)}</nav><section className="relative">{tab === "General" || ((tab === "Privacy" || tab === "Audit log") && tabPanels?.[tab]) ? null : <><span>{groups.find((group) => group.items.includes(tab))?.label} / {tab}</span><h2>{tab}</h2></>}{tab === "General" ? <ProjectGeneralPanel projectId={workspace.project.id} name={name} onName={setName} onSave={() => void save()} saving={saving} notice={notice} facts={generalFacts ?? []} createdAt={createdAt} onOpenTab={selectTab} />: tab === "Data" && dataPanel ? dataPanel : tabPanels?.[tab] ? tabPanels[tab] : <><p className="captured-settings-placeholder">{tab} controls are available in the live project workspace.</p><button type="button" onClick={() => onReadOnly(`Open ${tab}`)}>Open {tab}</button></>}</section></main></SettingsTabContext.Provider>;
+  return <SettingsTabContext.Provider value={selectTab}><main className="captured-settings"><nav aria-label="Project settings">{groups.map((group) => <div key={group.label} className="captured-settings-group"><p>{group.label}</p>{group.items.map((item) => <button key={item} type="button" aria-current={tab === item ? "page" : undefined} className={tab === item ? "active" : ""} onClick={() => selectTab(item)}>{item}</button>)}</div>)}</nav><section className="relative">{tab === "General" || ((tab === "Privacy" || tab === "Audit log") && tabPanels?.[tab]) ? null : <><span>{groups.find((group) => group.items.includes(tab))?.label} / {tab}</span><h2>{tab}</h2></>}{tab === "General" ? <ProjectGeneralPanel canRename={canRename} projectId={workspace.project.id} name={name} onName={setName} onSave={() => void save()} saving={saving} notice={notice} facts={generalFacts ?? []} createdAt={createdAt} onOpenTab={selectTab} />: tab === "Data" && dataPanel ? dataPanel : tabPanels?.[tab] ? tabPanels[tab] : <><p className="captured-settings-placeholder">{tab} controls are available in the live project workspace.</p><button type="button" onClick={() => onReadOnly(`Open ${tab}`)}>Open {tab}</button></>}</section></main></SettingsTabContext.Provider>;
 }
 
 function SessionsSurface({ workspace, basePath, recordId, onReadOnly }: { workspace: DashboardWorkspace; basePath: string; recordId?: string; onReadOnly?: (action: string) => void }) {

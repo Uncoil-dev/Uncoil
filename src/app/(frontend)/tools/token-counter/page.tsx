@@ -32,7 +32,7 @@ export default function Page() {
       toolTitle="Count once, price everywhere."
       steps={steps}
       faqs={faqs}
-      notes={<p>{`OpenAI (GPT-4o, GPT-4.1, GPT-5 and o-series) counts are exact. Anthropic, Google, Meta, Mistral, DeepSeek and xAI do not publish an offline tokenizer for their current models, so those counts are the real OpenAI count scaled by a typical ratio (for example about 12% more tokens for Claude). Expect roughly \u00b115% on normal English text, more on code and other languages. Prices are public list prices checked ${PRICES_CHECKED_LABEL}.`}</p>}
+      notes={<p>{`OpenAI (GPT-4o, GPT-4.1, GPT-5 and o-series) counts are exact. For Anthropic, Google, Meta, Mistral, DeepSeek and xAI models this page does not load their own tokenizers, so those counts are the real OpenAI count scaled by a typical ratio (about 12% more tokens for Claude models before 4.7; newer ones use about 30% more than those). Expect roughly \u00b115% on normal English text (newer Claude models run higher), more on code and other languages. Prices are public list prices checked ${PRICES_CHECKED_LABEL}.`}</p>}
     >
       <TokenCounter />
     </ToolPage>

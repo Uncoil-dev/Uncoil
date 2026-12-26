@@ -22,7 +22,7 @@ import { Id } from "../../../convex/_generated/dataModel";
 
 import { buttonVariants } from "@/components/ui/button";
 import { getOnboardingHref } from "@/lib/onboarding-navigation";
-import { getUncoilRegion } from "@/lib/regions";
+import { getAvailableRegions, getUncoilRegion } from "@/lib/regions";
 import { topbarControlsFor } from "@/lib/dashboard-topbar-controls";
 import { WhatsNewPanel } from "@/components/dashboard/whats-new-panel";
 import { AlertBellItem } from "@/components/dashboard/alerts/alert-bell-item";
@@ -204,12 +204,14 @@ export function DashboardTopbar({ title, description }: DashboardTopbarProps) {
             </DropdownMenuGroup>
             <DropdownMenuSeparator />
             <DropdownMenuGroup>
-              <DropdownMenuItem asChild>
-                <Link href={`/cloud/region?next=${encodeURIComponent(pathname)}`}>
-                  <span aria-hidden="true">{region.flag}</span>
-                  <span>{region.shortName} cloud · switch region</span>
-                </Link>
-              </DropdownMenuItem>
+              {getAvailableRegions().length > 1 ? (
+                <DropdownMenuItem asChild>
+                  <Link href={`/cloud/region?next=${encodeURIComponent(pathname)}`}>
+                    <span aria-hidden="true">{region.flag}</span>
+                    <span>{region.shortName} cloud · switch region</span>
+                  </Link>
+                </DropdownMenuItem>
+              ) : null}
               <DropdownMenuItem asChild>
                 <Link href={projectDocsHref}>
                   <Book size={14} className="opacity-60" />

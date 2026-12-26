@@ -53,7 +53,7 @@ function TopMarks() {
 /** The light top of a compare page: pixel title with the shadowed period, one line, actions, then the picker or the short answer. */
 export function CompareTop({ title, lede, meta, actions, children }: { title: string; lede: string; meta?: ReactNode; actions: ReactNode; children?: ReactNode }) {
   const calm = useCalm();
-  const fade = (d: number) => (calm ? {} : { initial: { opacity: 0, y: 18 }, animate: { opacity: 1, y: 0 }, transition: { duration: 0.9, delay: d, ease: EASE } });
+  const fade = (d: number) => ({ initial: { opacity: 0, y: 18 }, animate: { opacity: 1, y: 0 }, transition: calm ? { duration: 0 } : { duration: 0.9, delay: d, ease: EASE } });
   return (
     <section aria-labelledby="compare-title" className="relative isolate overflow-hidden text-[#090909]" style={PAPER}>
       <span aria-hidden="true" className="pointer-events-none absolute inset-0 -z-20" style={GRAIN} />
@@ -162,9 +162,9 @@ function PlanTile({ name, price, includes, hot, seen, i }: { name: string; price
   const calm = useCalm();
   return (
     <motion.li
-      initial={calm ? false : { opacity: 0, y: 16 }}
+      initial={{ opacity: 0, y: 16 }}
       animate={seen || calm ? { opacity: 1, y: 0 } : undefined}
-      transition={{ duration: 0.5, delay: i * 0.08, ease: EASE }}
+      transition={calm ? { duration: 0 } : { duration: 0.5, delay: i * 0.08, ease: EASE }}
       className={`flex flex-col border-2 p-5 ${hot ? "border-[#eceae3] bg-[#eceae3] text-[#090909] shadow-[6px_6px_0_0_#f4d44d]" : "border-[#eceae3]/30 bg-[#090909]"}`}
     >
       <p className={`${LABEL} ${hot ? "text-[#090909]/65" : "text-[#eceae3]/60"}`}>{name}</p>
@@ -251,7 +251,7 @@ export function MoveOver({ c }: { c?: Comparison }) {
         <div className="grid gap-6 lg:grid-cols-[minmax(0,7fr)_minmax(0,5fr)] lg:items-end lg:gap-14">
           <h2 id="move-over" className={H2}>{c?.switching ? `Moving from ${c.name}.` : "Run it next to your current tool."}</h2>
           <p className={`max-w-[40ch] text-[#090909]/70 ${BODY}`}>
-            {c?.switching ? "Most of it is a new endpoint and key. Run both on the same traffic before you turn anything off." : "Send traces to both for a week. Old traces stay in the old tool."}
+            {c?.switching ? "Add Uncoil next to your current tool. Run both on the same traffic before you turn anything off." : "Send traces to both for a week. Old traces stay in the old tool."}
           </p>
         </div>
         <ol ref={ref} className={`mt-10 grid gap-3 md:mt-12 md:gap-10 ${steps.length > 3 ? "md:grid-cols-2 lg:grid-cols-4" : "md:grid-cols-3"}`}>

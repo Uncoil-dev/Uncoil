@@ -164,12 +164,14 @@ test("deleteProjectAnalytics issues one delete per table and surfaces failures",
 });
 
 test("findSubjectRuns lists one end user's or one session's runs with their step counts", async () => {
-  reply = () => Response.json({ data: [{ runId: "r1", sessionId: "s1", steps: "3" }, { runId: "r2", sessionId: "", steps: "2" }, { runId: "r3", sessionId: "s1", steps: "1" }] });
+  reply = () => Response.json({ data: [{ runId: "r1", runSession: "s1", steps: "3" }, { runId: "r2", runSession: "", steps: "2" }, { runId: "r3", runSession: "s1", steps: "1" }] });
   const found = await findSubjectRuns("p'1", { kind: "endUser", value: "user'7" });
-  assert.match(String(calls[0].init.body), /WHERE projectId = 'p''1' AND endUserId = 'user''7' GROUP BY runId/);
+  assert.match(String(calls[0].init.body), /WHERE projectId = 'p''1' AND endUserId = 'user''7'\)/);
   assert.deepEqual(found, { runIds: ["r1", "r2", "r3"], sessionIds: ["s1"], steps: 6 });
   await findSubjectRuns("p", { kind: "session", value: "s1" });
-  assert.match(String(calls[1].init.body), /WHERE projectId = 'p' AND sessionId = 's1' GROUP BY runId/);
+  assert.match(String(calls[1].init.body), /WHERE projectId = 'p' AND sessionId = 's1'\)/);
+  // ClickHouse reads a result column named like a filtered column as that result, and refuses the whole query.
+  for (const call of calls) assert.doesNotMatch(String(call.init.body), /AS (sessionId|endUserId)\b/);
   await assert.rejects(findSubjectRuns("p", { kind: "endUser", value: "" }), /needs a value/);
 });
 
@@ -221,15 +223,19 @@ test("failureImpact compares with the period just before and reads latest labels
   assert.match(String(calls[1].init.body), /toStartOfDay\(createdAt\) AS bucket/);
 });
 
-test("failureImpact creates the missing labels table and reads again instead of failing", async () => {
-  let missing = true;
+test("failureImpact creates the missing labels table or column and reads again instead of failing", async () => {
+  let missing = true, oldLayout = true;
   reply = (call) => {
     if (/CREATE TABLE IF NOT EXISTS run_labels/.test(String(call.init.body))) { missing = false; return new Response(""); }
-    return missing ? new Response("Code: 60. DB::Exception: Unknown table run_labels. (UNKNOWN_TABLE)", { status: 404 }) : Response.json({ data: [] });
+    if (/^ALTER TABLE run_labels ADD COLUMN IF NOT EXISTS/.test(String(call.init.body))) { oldLayout = false; return new Response(""); }
+    if (missing) return new Response("Code: 60. DB::Exception: Unknown table run_labels. (UNKNOWN_TABLE)", { status: 404 });
+    return oldLayout ? new Response("Code: 47. DB::Exception: Unknown expression identifier `steps`. (UNKNOWN_IDENTIFIER)", { status: 404 }) : Response.json({ data: [] });
   };
   calls.length = 0;
-  const result = await failureImpact("p", 0, 86_400_000);
-  assert.deepEqual(result, { types: [], series: [] });
+  const empty = { types: [], series: [], runs: [], pending: { runs: 0, failed: 0, ready: 0 } };
+  assert.deepEqual(await failureImpact("p", 0, 86_400_000), empty);
+  oldLayout = true;
+  assert.deepEqual(await failureImpact("p", 0, 86_400_000), empty);
 });
 
 test("daily costs turn the string counts ClickHouse sends into numbers", async () => {
@@ -263,6 +269,9 @@ test("insertRunLabels sends one JSON row per line and skips an empty batch", asy
   await insertRunLabels([row, { ...row, runId: "r2" }]);
   assert.match(String(calls[0].url), /INSERT\+INTO\+run_labels\+FORMAT\+JSONEachRow/);
   assert.deepEqual(String(calls[0].init.body).split("\n").map((line) => JSON.parse(line).runId), ["r1", "r2"]);
+  calls.length = 0;
+  await insertRunLabels([{ ...row, evidence: "half \uD83D whole 😀" }]);
+  assert.equal(JSON.parse(String(calls[0].init.body)).evidence, "half \uFFFD whole 😀");
   reply = () => new Response("", { status: 500 });
   await assert.rejects(insertRunLabels([row]), /Could not save run labels: 500/);
 });
@@ -456,6 +465,20 @@ test("subsecond step order survives whole-second storage for single and batch in
   assert.equal(JSON.parse(String(spans[0].metadata)).source, "test");
 });
 
+test("steps of the same millisecond show a parent before its children", async () => {
+  const row = (spanId: string, parentSpanId: string) => ({ spanId, parentSpanId, runId: "r", createdAt: "2026-01-01 12:00:00", metadata: '{"uncoil.start_ms":42}' });
+  // Broken data may hold two steps that name each other as parent; they must still come back once each.
+  reply = () => Response.json({ data: [row("a-leaf", "m-tool"), row("m-tool", "z-root"), row("z-root", ""), row("loop1", "loop2"), row("loop2", "loop1")] });
+  const ids = (await getSpansForRun("r", "p")).map((span) => span.spanId);
+  assert.deepEqual(ids.filter((id) => !id.startsWith("loop")), ["z-root", "m-tool", "a-leaf"]);
+  assert.equal(ids.length, 5);
+});
+
+test("a data export gives each step its exact start time and leaves out the storage key", async () => {
+  reply = () => Response.json({ data: [{ spanId: "s1", createdAt: "2026-01-01 12:00:00", metadata: '{"custom":7,"uncoil.start_ms":42}' }] });
+  assert.deepEqual(await exportAnalyticsPage("spans", "p", 0), [{ spanId: "s1", createdAt: "2026-01-01 12:00:00.042", metadata: '{"custom":7}' }]);
+});
+
 test("client metadata cannot override span timing or leak the storage key", async () => {
   const { ingestSpan, metadataKey } = await import("./tinybird.ts");
   assert.equal(metadataKey("uncoil.start_ms"), null);
@@ -484,4 +507,19 @@ test("topic inputs flag only runs that ended failed", async () => {
   ] });
   const { traces } = await traceTopicInputs("proj_1", { fromMs: 0, toMs: 1 } as Parameters<typeof traceTopicInputs>[1]);
   assert.deepEqual(traces.map((trace) => [trace.runId, trace.hasError]), [["retried", false], ["failed", true], ["clean", false]]);
+});
+
+test("topic error text is read only when asked, and only for the failed runs returned", async () => {
+  reply = () => Response.json({ data: [
+    { runId: "failed", firstInput: "b", errorCount: 1, recovered: 0, timeoutCount: 0, matched: 2, errorText: "it broke" },
+    { runId: "clean", firstInput: "c", errorCount: 0, recovered: 0, timeoutCount: 0, matched: 2 },
+  ] });
+  const filters = { fromMs: 0, toMs: 1 } as Parameters<typeof traceTopicInputs>[1];
+  const before = calls.length;
+  await traceTopicInputs("proj_1", filters);
+  assert.equal(calls.length - before, 1);
+  const { traces } = await traceTopicInputs("proj_1", filters, { errors: true });
+  assert.deepEqual(traces.map((trace) => trace.errorMessage), ["it broke", undefined]);
+  const errorQuery = String(calls.at(-1)!.init.body);
+  assert.match(errorQuery, /runId IN \('failed'\)/);
 });

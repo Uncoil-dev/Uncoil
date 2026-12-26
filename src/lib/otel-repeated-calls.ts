@@ -21,17 +21,16 @@ const MAX_CALLS = 500;
  * How surely two steps report the same call: lower is surer, and undefined means they are two calls.
  * 1. The same response id.
  * 2. One sits directly inside the other, and at least one has no response id.
- * 3. They sit side by side for the same model, and the one with a response id ran within the time of the one without.
- *    LangChain sends no response id for a streamed call, while the model client under it does.
+ * 3. They sit side by side for the same model, at least one has no response id, and one ran within the time of the other.
+ *    LangChain starts no step around the model client, and its tracer or the client's often leaves the id out.
  */
 function distance(a: Member, b: Member): number | undefined {
   if (a.responseId && b.responseId) return a.responseId === b.responseId ? 0 : undefined;
   if (a.parentSpanId === b.spanId || b.parentSpanId === a.spanId) return 1;
-  if (!a.responseId === !b.responseId || !a.parentSpanId || a.parentSpanId !== b.parentSpanId) return undefined;
-  const [client, framework] = a.responseId ? [a, b] : [b, a];
-  if (client.startMs < framework.startMs || client.endMs > framework.endMs) return undefined;
-  if (!client.models.some((model) => framework.models.includes(model))) return undefined;
-  return BY_TIME + (client.startMs - framework.startMs) + (framework.endMs - client.endMs);
+  if (!a.parentSpanId || a.parentSpanId !== b.parentSpanId || !a.models.some((model) => b.models.includes(model))) return undefined;
+  const [outer, inner] = a.startMs <= b.startMs && a.endMs >= b.endMs ? [a, b] : [b, a];
+  if (inner.startMs < outer.startMs || inner.endMs > outer.endMs) return undefined;
+  return BY_TIME + (inner.startMs - outer.startMs) + (outer.endMs - inner.endMs);
 }
 
 /** Distances from here on come from the time of side by side steps, which is a guess when calls run in parallel. */

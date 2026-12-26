@@ -1,8 +1,9 @@
 import { after, NextRequest } from "next/server";
 import { api } from "convex/_generated/api";
 import type { FunctionReturnType } from "convex/server";
-import { SUGGESTED_PRICES } from "convex/modelPricing";
+import { suggestedPricesAt } from "convex/modelPricing";
 import { getConvexClient } from "@/lib/convex";
+import { pausedKeyResponse } from "@/lib/api-key-auth";
 import { getWrongRegionApiKeyResponse, hashApiKey, isUncoilApiKey } from "@/lib/api-keys";
 import { apiKeyProjectCache, cachedProjectForKey } from "@/lib/ingest-cache";
 import {
@@ -38,7 +39,7 @@ async function handle(request: NextRequest, { params }: Context) {
   const project = await cachedProjectForKey<Project>(apiKeyProjectCache, apiKeyHash, () =>
     getConvexClient().query(api.projects.getProjectByApiKey, { apiKeyHash }),
   );
-  if (!project) return Response.json({ error: MISSING_KEY_MESSAGE }, { status: 401 });
+  if (!project) return (await pausedKeyResponse(apiKeyHash)) ?? Response.json({ error: MISSING_KEY_MESSAGE }, { status: 401 });
 
   const hasBody = request.method !== "GET" && request.method !== "HEAD";
   let body = hasBody ? await request.text() : undefined;
@@ -96,10 +97,10 @@ async function handle(request: NextRequest, { params }: Context) {
         modelId: usage.model,
         inputTokens: usage.inputTokens + usage.cacheReadTokens + usage.cacheWriteTokens,
         outputTokens: usage.outputTokens,
-        costUsd: gatewayCostUsd(usage, project.modelPrices, SUGGESTED_PRICES),
+        costUsd: gatewayCostUsd(usage, project.modelPrices, suggestedPricesAt(started)),
         ...(stream ? { ttftMs: firstByteMs } : {}),
         ...(ok ? {} : { errorType: `http_${upstream.status}`, errorMessage: clip(raw).slice(0, 2_000) }),
-        metadata: { gateway: provider, status: upstream.status, cacheReadTokens: usage.cacheReadTokens, cacheWriteTokens: usage.cacheWriteTokens },
+        metadata: { gateway: provider, status: upstream.status, cacheReadTokens: usage.cacheReadTokens, cacheWriteTokens: usage.cacheWriteTokens, ...(usage.fast || usage.cacheWriteLongTokens ? { usage: { ...(usage.fast ? { speed: "fast" } : {}), cache_creation: { ephemeral_1h_input_tokens: usage.cacheWriteLongTokens ?? 0 } } } : {}) },
       });
       if (ok) await ingestSpan(key, { ...common, spanId: rootId, spanType: "run_end", input: traceName, output: usage.model || provider });
     } catch (error) {

@@ -1,4 +1,4 @@
-import { CONSENT_COOKIE, CONSENT_KEY, CONSENT_VERSION } from "./consent.ts";
+import { CONSENT_COOKIE, CONSENT_KEY, CONSENT_VERSION, consentCookieDomain } from "./consent.ts";
 
 /**
  * Inline script that must run before the GTM container loads. It sets Google
@@ -17,18 +17,33 @@ type ConsentWindow = {
   dataLayer?: unknown[];
   gtag?: (...args: unknown[]) => void;
   clarity?: (...args: unknown[]) => void;
+  document?: { cookie: string };
+  location?: { hostname: string };
 };
+
+/** Clarity only runs on public pages, so pages without it remove its cookies themselves. */
+function clearClarityCookies({ document, location }: ConsentWindow) {
+  if (!document || !location) return;
+  const domain = consentCookieDomain(location.hostname);
+  for (const name of ["_clck", "_clsk"]) {
+    document.cookie = `${name}=; Max-Age=0; Path=/`;
+    if (domain) document.cookie = `${name}=; Max-Age=0; Path=/; Domain=${domain}`;
+  }
+}
 
 /**
  * Applies a consent banner choice. Google tags get a consent mode update:
  * analytics storage follows the analytics choice and the Google ad signals
  * follow the marketing choice. On accept, a dataLayer event lets GTM start
  * Microsoft Clarity right away instead of on the next page load. On
- * withdrawal, Clarity is told to clear its cookies and stop.
+ * withdrawal, Clarity is told to stop and its cookies are removed.
  */
 export function applyAnalyticsConsent(win: ConsentWindow, { analytics, marketing }: { analytics: boolean; marketing: boolean }) {
   const ads = marketing ? "granted" : "denied";
   win.gtag?.("consent", "update", { analytics_storage: analytics ? "granted" : "denied", ad_storage: ads, ad_user_data: ads, ad_personalization: ads });
   if (analytics) (win.dataLayer ??= []).push({ event: "analytics_consent_granted" });
-  else win.clarity?.("consent", false);
+  else {
+    win.clarity?.("consent", false);
+    clearClarityCookies(win);
+  }
 }

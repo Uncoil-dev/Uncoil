@@ -20,10 +20,10 @@ disclosing it publicly, and avoid accessing data that is not your own.
 
 ## What to expect
 
-- We acknowledge every report within 5 working days.
+- We aim to answer every report within 5 working days.
 - We keep you updated while we investigate and fix the issue.
-- If a report confirms that user data was affected, affected users are
-  notified within 72 hours, as described on the security page.
+- If a report confirms that user data was affected, we tell affected users
+  without undue delay, and we aim to do it within 72 hours.
 
 ## Supported versions
 

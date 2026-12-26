@@ -1,11 +1,12 @@
 "use client";
 
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { fillBuckets } from "@/lib/time-series";
 import { ActivityCalendar } from "./activity-calendar";
-import { compactNumber, formatCost, formatDuration } from "./format";
+import { compactNumber, costText, formatCost, formatDuration } from "./format";
 
 export type ChartBucket = {
-  bucket: string; traces: number; errors: number; costUsd: number; tokens: number;
+  bucket: string; traces: number; errors: number; costUsd: number; unknownCostSteps?: number; tokens: number;
   p50DurationMs: number | null; p95DurationMs: number | null;
 };
 type Histogram = { bucketSeconds: number; buckets: ChartBucket[] };
@@ -19,17 +20,6 @@ const BLUE = "#8AB4FF";
 const GRAY = "#8B93A1";
 const MAX_BAR = 28;
 const MARGIN = { left: 50, right: 8, top: 8, bottom: 22 };
-
-const bucketStart = (bucket: ChartBucket) => Date.parse(bucket.bucket.replace(" ", "T") + "Z");
-
-/** Every bucket across the range, including empty ones, so a quiet hour shows as a gap instead of being skipped. */
-function fillBuckets(histogram: Histogram, range?: { from: number; to: number }): Point[] {
-  const step = histogram.bucketSeconds * 1000;
-  const byStart = new Map(histogram.buckets.map((bucket) => [bucketStart(bucket), bucket]));
-  const starts = new Set(byStart.keys());
-  if (range) for (let at = Math.floor(range.from / step) * step; at <= range.to && starts.size < 500; at += step) starts.add(at);
-  return [...starts].sort((a, b) => a - b).map((start) => ({ start, data: byStart.get(start) ?? null }));
-}
 
 function niceMax(value: number) {
   if (!(value > 0)) return 1;
@@ -286,10 +276,10 @@ function RangeCharts({ histogram, range, onZoom }: { histogram?: Histogram; rang
             series={[{ key: "p50", color: GRAY, values: p50 }, { key: "p95", color: YELLOW, values: p95 }]}
             tooltip={(i) => [{ label: "p95", color: YELLOW, value: p95[i] === null ? "—" : formatDuration(p95[i]) }, { label: "p50", color: GRAY, value: p50[i] === null ? "—" : formatDuration(p50[i]) }]} />
         </Card>
-        <Card title="Cost" summary={`${formatCost(totals.cost)} total`}>
+        <Card title="Cost" summary={`${costText(totals.cost, points.reduce((sum, point) => sum + (point.data?.unknownCostSteps ?? 0), 0))} total`}>
           <SeriesChart {...common} kind="bars" label="Cost in US dollars over time" format={(v) => formatCost(v)}
             series={[{ key: "cost", color: BLUE, values: value((b) => b.costUsd, 0) }]}
-            tooltip={(i) => [{ label: "Cost", color: BLUE, value: formatCost(points[i]!.data?.costUsd ?? 0) }]} />
+            tooltip={(i) => [{ label: "Cost", color: BLUE, value: costText(points[i]!.data?.costUsd, points[i]!.data?.unknownCostSteps) }]} />
         </Card>
         <Card title="Tokens" summary={`${compactNumber(totals.tokens)} total`}>
           <SeriesChart {...common} kind="bars" label="Tokens used over time" format={(v) => compactNumber(Math.round(v))}
@@ -310,7 +300,7 @@ function RangeCharts({ histogram, range, onZoom }: { histogram?: Histogram; rang
                     <td className="px-3 py-1">{fullLabel(point.start)}</td><td className="px-3 py-1">{b.traces}</td><td className="px-3 py-1">{b.errors}</td>
                     <td className="px-3 py-1">{b.traces ? `${((b.errors / b.traces) * 100).toFixed(1)}%` : "—"}</td>
                     <td className="px-3 py-1">{b.p50DurationMs === null ? "—" : formatDuration(b.p50DurationMs)}</td><td className="px-3 py-1">{b.p95DurationMs === null ? "—" : formatDuration(b.p95DurationMs)}</td>
-                    <td className="px-3 py-1">{formatCost(b.costUsd)}</td><td className="px-3 py-1">{compactNumber(b.tokens)}</td>
+                    <td className="px-3 py-1">{costText(b.costUsd, b.unknownCostSteps)}</td><td className="px-3 py-1">{compactNumber(b.tokens)}</td>
                   </tr>
                 );
               })}

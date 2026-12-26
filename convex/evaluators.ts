@@ -1,7 +1,9 @@
 import { v } from "convex/values";
-import { internalMutation, internalQuery, mutation, query } from "./_generated/server";
+import { internalMutation, internalQuery, mutation, query } from "./functions";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
+import { readableResults } from "./evaluationEngine";
+import { roleCanChange } from "./memberRoles";
 import { checkTrigger, judgeModel } from "./autoScoring";
 import { internal } from "./_generated/api";
 import { aiCheckDailyLimit, aiCheckMonthlyLimit, FREE_AI_CHECKS_PER_MONTH_ALL_PROJECTS, monthKey, utcDay } from "../src/lib/plan-limits";
@@ -21,7 +23,14 @@ async function requireProject(ctx: QueryCtx | MutationCtx, projectId: Id<"projec
   if (!identity) throw new Error("Unauthorized");
   const project = await ctx.db.get(projectId);
   if (!project || !canAccess(project, identity)) throw new Error("Project not found or access denied");
-  return { identity };
+  return { identity, project };
+}
+
+/** For changes to the checks themselves: viewers and annotators are refused. */
+async function requireDeveloper(ctx: MutationCtx, projectId: Id<"projects">) {
+  const found = await requireProject(ctx, projectId);
+  if (!roleCanChange(found.project, found.identity)) throw new Error("Developer access required");
+  return found;
 }
 
 export const list = query({
@@ -38,7 +47,7 @@ export const list = query({
 export const create = mutation({
   args: { projectId: v.id("projects"), name: v.string(), type: v.union(v.literal("code"), v.literal("llm_judge")), criteria: v.string() },
   handler: async (ctx, args) => {
-    const { identity } = await requireProject(ctx, args.projectId);
+    const { identity } = await requireDeveloper(ctx, args.projectId);
     const name = args.name.trim();
     const criteria = args.criteria.trim();
     if (!name || !criteria) throw new Error("Evaluator name and criteria are required");
@@ -52,7 +61,7 @@ export const create = mutation({
 export const setActive = mutation({
   args: { projectId: v.id("projects"), evaluatorId: v.id("evaluators"), active: v.boolean() },
   handler: async (ctx, args) => {
-    await requireProject(ctx, args.projectId);
+    await requireDeveloper(ctx, args.projectId);
     const evaluator = await ctx.db.get(args.evaluatorId);
     if (!evaluator || evaluator.projectId !== args.projectId) throw new Error("Evaluator not found");
     await ctx.db.patch(args.evaluatorId, { active: args.active, deactivatedAt: args.active ? undefined : Date.now(), updatedAt: Date.now() });
@@ -142,7 +151,7 @@ export const recentResults = query({
     if (!project || !canAccess(project, identity)) return [];
     const evaluator = await ctx.db.get(args.evaluatorId);
     if (!evaluator || evaluator.projectId !== args.projectId) return [];
-    return ctx.db.query("evaluationResults").withIndex("by_evaluatorId", (q) => q.eq("evaluatorId", args.evaluatorId)).order("desc").take(30);
+    return readableResults(ctx, await ctx.db.query("evaluationResults").withIndex("by_evaluatorId", (q) => q.eq("evaluatorId", args.evaluatorId)).order("desc").take(30), identity);
   },
 });
 
@@ -164,7 +173,7 @@ export const update = mutation({
     template: v.optional(v.union(v.literal("groundedness"), v.literal("toxicity"), v.literal("pii"), v.literal("jailbreak"), v.literal("prompt_injection"), v.literal("policy"), v.literal("looks_wrong"))),
   },
   handler: async (ctx, args) => {
-    await requireProject(ctx, args.projectId);
+    await requireDeveloper(ctx, args.projectId);
     const triggerProblem = checkTrigger(args.trigger);
     if (triggerProblem) throw new Error(triggerProblem);
     const evaluator = await ctx.db.get(args.evaluatorId);
@@ -215,8 +224,9 @@ export const update = mutation({
 export const gradesToday = internalQuery({
   args: { evaluatorId: v.id("evaluators"), since: v.number(), limit: v.number() },
   handler: async (ctx, args) => {
-    const recent = await ctx.db.query("evaluationResults").withIndex("by_evaluatorId", (q) => q.eq("evaluatorId", args.evaluatorId)).order("desc").take(args.limit);
-    return recent.filter((result) => result.createdAt >= args.since).length;
+    // Skipped checks graded nothing. Each status is read apart, so a day full of skipped rows is never read.
+    const counts = await Promise.all((["passed", "failed", "error"] as const).map(async (status) => (await ctx.db.query("evaluationResults").withIndex("by_evaluatorId_and_status", (q) => q.eq("evaluatorId", args.evaluatorId).eq("status", status).gte("_creationTime", args.since)).take(args.limit)).length));
+    return counts.reduce((sum, count) => sum + count, 0);
   },
 });
 

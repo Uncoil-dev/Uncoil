@@ -44,3 +44,8 @@ test("key prefix picks provider", () => {
   assert.equal(providerForKey("sk-ant-abc"), "anthropic");
   assert.equal(providerForKey("sk-proj-abc"), "openai");
 });
+
+test("gpt-6-luna answers without hidden reasoning, other reasoning models use a little", () => {
+  assert.equal(buildOpenAiBody("gpt-6-luna", [], { maxOutputTokens: 300 }).reasoning_effort, "none");
+  assert.equal(buildOpenAiBody("gpt-6-sol", [], { maxOutputTokens: 300 }).reasoning_effort, "low");
+});

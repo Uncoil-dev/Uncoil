@@ -15,3 +15,4 @@ test("save requests explain a bad body or a missing name before reaching the bac
   expect(await readSavedViewRequest(savedViewPost(JSON.stringify({action:"delete",id:"v1"})))).toEqual({body:{action:"delete",id:"v1"}});
   expect(await readSavedViewRequest(savedViewPost(JSON.stringify({name:"Slow runs"})))).toEqual({body:{name:"Slow runs"}});
 });
+test("the failed runs filter is kept in saved views",()=>{expect(savedViewQuery({failedOnly:"1",trace:"run"})).toEqual({failedOnly:"1"});});

@@ -37,7 +37,7 @@ const NO_PROJECT = "projectId is missing. Ask the person for the grading prompt 
 const TOOLS = [
   {
     name: "list_runs",
-    description: "List recent agent runs for this project, newest first. One line per run. Looks back 1 day unless you give days.",
+    description: "List recent agent runs for this project, newest first. One line per run with its outcome: running, failed, recovered (a step failed and the run got past it) or succeeded. status failed lists runs that ended failed, succeeded lists runs where no step failed, and any also shows recovered and running ones. Looks back 1 day unless you give days.",
     inputSchema: { type: "object", properties: { status: { type: "string", enum: ["any", "failed", "succeeded"] }, limit: { type: "number", minimum: 1, maximum: MAX_LIMIT }, days: { type: "number", minimum: 1, maximum: MAX_DAYS } } },
   },
   {
@@ -47,7 +47,7 @@ const TOOLS = [
   },
   {
     name: "find_failed_runs",
-    description: "Find runs that failed in the last 24 hours.",
+    description: "Find runs that ended failed in the last 24 hours. Runs that hit an error and recovered, or are still running, are not listed; list_runs shows them.",
     inputSchema: { type: "object", properties: { limit: { type: "number", minimum: 1, maximum: MAX_LIMIT } } },
   },
   {
@@ -95,14 +95,16 @@ function limitArg(value: unknown) {
 
 function runLine(run: ReturnType<typeof toRunSummary>) {
   const error = run.firstError ? ` | error: ${run.firstError.replace(/\s+/g, " ").slice(0, MAX_TEXT)}` : "";
-  return `${run.runId} | ${run.name.replace(/\s+/g, " ").slice(0, MAX_TEXT)} | ${run.status} | ${run.startedAt} | ${run.durationMs}ms | $${run.totalCostUsd.toFixed(4)}${error}`;
+  return `${run.runId} | ${run.name.replace(/\s+/g, " ").slice(0, MAX_TEXT)} | ${run.outcome} | ${run.startedAt} | ${run.durationMs}ms | $${run.totalCostUsd.toFixed(4)}${error}`;
 }
 
-async function recentRuns(projectId: string, rules: Rules, status: "all" | "error" | "healthy", limit: number, days = 1) {
+async function recentRuns(projectId: string, rules: Rules, status: "all" | "failed" | "healthy", limit: number, days = 1) {
   const toMs = Date.now();
-  const { rows } = await listTraces(projectId, { fromMs: toMs - days * 86_400_000, toMs, status, sort: "startedAt", direction: "desc", pageSize: 20, page: 0 }, { extras: ["firstErrorMessage"] });
+  const { rows } = await listTraces(projectId, { fromMs: toMs - days * 86_400_000, toMs, ...(status === "failed" ? { status: "all", failedOnly: true, endedOnly: true } : { status }), sort: "startedAt", direction: "desc", pageSize: 20, page: 0 }, { extras: ["firstErrorMessage", "running"] });
   const lines = rows.slice(0, limit).map((row) => runLine(toRunSummary(row, rules)));
-  return lines.length ? lines.join("\n") : `No runs found in the last ${days === 1 ? "24 hours" : `${days} days`}.`;
+  if (lines.length) return lines.join("\n");
+  const window = days === 1 ? "24 hours" : `${days} days`;
+  return status === "failed" ? `No run ended failed in the last ${window}. list_runs also shows runs that recovered or are still running.` : `No runs found in the last ${window}.`;
 }
 
 /** The newest fix note saved for this failure, as one line. A lookup problem never fails the run request. */
@@ -143,10 +145,10 @@ async function callTool(request: Request, projectId: string, rules: Rules, name:
     }
   }
   if (name === "list_runs") {
-    const status = args.status === "failed" ? "error" : args.status === "succeeded" ? "healthy" : "all";
+    const status = args.status === "failed" ? "failed" : args.status === "succeeded" ? "healthy" : "all";
     return recentRuns(projectId, rules, status, limitArg(args.limit), Math.min(MAX_DAYS, Math.max(1, Number(args.days) || 1)));
   }
-  if (name === "find_failed_runs") return recentRuns(projectId, rules, "error", limitArg(args.limit));
+  if (name === "find_failed_runs") return recentRuns(projectId, rules, "failed", limitArg(args.limit));
   if (name === "check_fix") {
     const runId = typeof args.runId === "string" ? args.runId.trim() : undefined;
     const group = typeof args.group === "string" ? args.group.trim() : undefined;
@@ -158,7 +160,7 @@ async function callTool(request: Request, projectId: string, rules: Rules, name:
   if (name === "get_run") {
     const runId = String(args.runId ?? "");
     if (!runId || runId.length > 200) return null;
-    const row = await getRunSummary(projectId, runId, { extras: ["firstErrorMessage"] });
+    const row = await getRunSummary(projectId, runId, { extras: ["firstErrorMessage", "running"] });
     if (!row) return null;
     const lines = [runLine(toRunSummary(row, rules)), `steps: ${Number(row.spanCount)}, errors: ${Number(row.errorCount)}`];
     const spans = oneRowPerStep(await getStepsForRun(runId, projectId));

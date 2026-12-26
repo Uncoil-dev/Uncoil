@@ -7,7 +7,7 @@ type DigestGroup = {
   count: number; traces: number; users?: number; sampleRunId?: string; resolved?: boolean;
 };
 
-/** How a group moved against the day before: first seen yesterday, more errors, fewer, or about the same. */
+/** How a group moved against the day before: failed no run then, more errors, fewer, or about the same. */
 export type DailyChange = "new" | "up" | "down" | "same";
 
 export type DailyFailure = Omit<DigestGroup, "resolved"> & { previousCount: number; change: DailyChange; fix: GroupFix | null };

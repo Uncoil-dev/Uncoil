@@ -518,6 +518,8 @@ export type TraceListFilters = {
   status?: "all" | "error" | "healthy";
   /** Only runs whose final outcome is failed. */
   failedOnly?: boolean;
+  /** With failedOnly: leave out runs that hit an error and are still going, because they may yet recover. */
+  endedOnly?: boolean;
   /** Checkbox filters: a trace matches when one of its steps has any of the chosen values (per field). */
   facets?: Partial<Record<FacetKey, string[]>>;
   /** Exclusions: a trace is dropped when one of its steps has any of these values (per field). */
@@ -557,7 +559,7 @@ export type TraceListRow = {
   /** Optional columns, present only when the list asked for them. */
   meta?: Record<string, string>;
   llmCalls?: number; toolCalls?: number; slowestStepMs?: number; slowestStepName?: string; avgStepMs?: number; ttftMs?: number; retries?: number; timeouts?: number;
-  firstErrorType?: string; firstErrorMessage?: string; tools?: string; models?: string; rootType?: string;
+  firstErrorType?: string; firstErrorMessage?: string; tools?: string; models?: string; rootType?: string; running?: number;
   runId: string; traceName: string; startedAt: string; lastSeenAt: string; durationMs: number;
   spanCount: number; errorCount: number; recovered?: number | boolean; totalCostUsd: number; unknownCostSteps?: number; inputTokens: number; outputTokens: number;
   modelId: string; endUserId: string; sessionId: string; environment: string; release: string;
@@ -597,7 +599,7 @@ function traceListClauses(projectId: string, filters: TraceListFilters) {
     `createdAt >= toDateTime(${Math.floor(filters.fromMs / 1000)})`,
     `createdAt <= toDateTime(${Math.ceil(filters.toMs / 1000)})`,
   ];
-  if (filters.failedOnly) where.push(`runId IN (${failedRunIdsSql(rangeScope(projectId, filters))})`);
+  if (filters.failedOnly) where.push(`runId IN (${failedRunIdsSql(rangeScope(projectId, filters), filters.endedOnly ? FINISHED_EXPR : undefined)})`);
   // Facet counts use steps inside the range, so facet filters use the same range and the counts match the list.
   for (const key of FACET_KEYS) {
     const values = filters.facets?.[key];
@@ -695,6 +697,7 @@ const EXTRA_COLUMNS: Record<string, { sql: string; numeric?: boolean }> = {
   tools: { sql: `arrayStringConcat(arraySlice(arraySort(groupUniqArrayIf(toolName, toolName != '')), 1, 6), ', ')` },
   models: { sql: `arrayStringConcat(arraySlice(arraySort(groupUniqArrayIf(spans.modelId, spans.modelId != '')), 1, 4), ', ')` },
   rootType: { sql: `anyIf(${STEP_TYPE}, parentSpanId = '')` },
+  running: { sql: `NOT ${FINISHED_EXPR}`, numeric: true },
 };
 export const EXTRA_COLUMN_IDS = Object.keys(EXTRA_COLUMNS);
 export const MAX_META_COLUMNS = 20;

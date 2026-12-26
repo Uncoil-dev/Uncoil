@@ -78,31 +78,31 @@ describe("init()", () => {
     vi.stubGlobal(key as unknown as string, storage);
     await init({ client: telemetry }).ready;
     const ai = new OpenAI({ apiKey: "fake", fetch: async () => json(completion) });
-    const callIn = (type: string) => storage.run({ active: true, span: { spanId: "s1", traceId: "trace_1", spanData: { type } } }, () => ai.chat.completions.create({ model: "test-model", messages: [] }));
-    await callIn("generation");
+    const callInside = (type: string) => storage.run({ active: true, span: { spanId: "s1", traceId: "trace_1", spanData: { type } } }, () => ai.chat.completions.create({ model: "test-model", messages: [] }));
+    await callInside("generation");
     expect(llms()).toHaveLength(1); // no processor of ours is on, so init() is the one that records it
     const processor = new UncoilTracingProcessor({ client: telemetry });
     await processor.onTraceStart({ traceId: "trace_1", name: "support" });
-    await callIn("generation");
+    await callInside("generation");
     expect(llms()).toHaveLength(1);
     // With traceIncludeSensitiveData off the span has no usage, so it comes from the call.
     const span = { spanId: "s1", traceId: "trace_1", parentId: null, spanData: { type: "generation" } };
     await processor.onSpanStart(span);
     await processor.onSpanEnd(span);
     expect(llms().slice(1)).toMatchObject([{ inputTokens: 12, outputTokens: 4, modelId: "test-model" }]);
-    await callIn("function");
+    await callInside("function");
     expect(llms()).toHaveLength(3);
     // The processor cannot stop a run, so the call has to.
     const calls = vi.fn();
     const looping = traceAgent(async () => {
       currentGuard()!.kill();
-      await callIn("generation");
+      await callInside("generation");
       calls();
     }, { client: telemetry, guard: { maxSteps: 5 } });
     await expect(looping()).rejects.toThrow(GuardStopError);
     expect(calls).not.toHaveBeenCalled();
     await processor.onTraceEnd({ traceId: "trace_1", name: "support" });
-    await callIn("generation");
+    await callInside("generation");
     expect(llms()).toHaveLength(4);
     vi.unstubAllGlobals();
   });

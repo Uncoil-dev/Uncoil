@@ -17,10 +17,14 @@ function failedTry(model: string, policy: object | string, extra: object = {}, m
 test("a failed try from an older SDK ends the run only when no other model is certain to follow", () => {
   const send = (...args: Parameters<typeof failedTry>) => withoutFalseRunFailure(failedTry(...args));
   const followed = send("a", chain);
-  assert.deepEqual([followed.spanType, followed.errorType, followed.createdAt], ["llm_call", "Error", "2026-01-01T00:00:01.000Z"]);
+  assert.deepEqual([followed.spanType, followed.errorType, followed.createdAt], ["llm_call", "Error", "2026-01-01T00:00:01.001Z"]);
   assert.equal(send("a", { ...chain, enforcementMode: "enforce" }).spanType, "llm_call");
   assert.equal(send("a", { ...chain, maxCostPerRun: 1 }).spanType, "llm_call");
   assert.equal(send("a", chain, { latencyMs: 9e15 }).createdAt, "2026-01-01T00:00:05.000Z", "an impossible duration leaves the time alone");
+
+  const retried = send("b", chain, { spanType: "llm_call" }, { orchestrationWillRetry: true });
+  assert.deepEqual([retried.spanType, retried.errorType, retried.createdAt], ["llm_call", undefined, "2026-01-01T00:00:01.001Z"], "a retried try gets its start too");
+  assert.equal(send("a", chain, { spanType: "llm_call", errorType: "Error" }).createdAt, "2026-01-01T00:00:05.000Z", "newer SDKs send the start");
 
   assert.equal(send("b", chain).spanType, "error", "last model");
   assert.equal(send("a", { ...chain, fallbackChain: [] }).spanType, "error", "no fallback");

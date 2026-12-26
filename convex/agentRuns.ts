@@ -14,6 +14,7 @@ import { effectiveRetentionDays, isWithinRetention } from "../src/lib/retention"
 import { RUN_TREND_LIMIT, bucketRunsByDay, p95DurationMs } from "../src/lib/run-trend";
 import { projectPlanTier } from "../src/lib/past-due-grace";
 import { touchProjectActivity } from "./projectActivity";
+import { recordAlert } from "./alerts";
 import { isInternalProject } from "../src/lib/internal-test";
 
 const MAX_COUNTABLE_RUNS = 1000;
@@ -76,11 +77,16 @@ const NEXT_TRY_MAX_AGE_MS = 24 * 60 * 60_000;
 
 /** Marks a run failed when the try that had to follow a failed one never came: the agent was stopped in between. */
 export const failIfNoNextTry = internalMutation({
-  args: { runDocId: v.id("agentRuns"), failedTryStartedAt: v.string(), failedTryEndedAt: v.string() },
-  handler: async (ctx, { runDocId, failedTryStartedAt, failedTryEndedAt }) => {
+  args: { runDocId: v.id("agentRuns"), failedTryEndedAt: v.string() },
+  handler: async (ctx, { runDocId, failedTryEndedAt }) => {
     const run = await ctx.db.get(runDocId);
-    if (!run || run.status !== "running" || run.waitingForTry !== failedTryStartedAt) return false;
+    if (!run || run.status !== "running" || run.waitingForTry !== failedTryEndedAt) return false;
     await ctx.db.patch(runDocId, { status: "failed", finishedAt: failedTryEndedAt, failureCheck: await scheduleFailureCheck(ctx, runDocId, run.failureCheck) });
+    // An error step gets its alert from ingest. Nothing was sent here, so the alert (email and chat) is recorded with the failure.
+    await recordAlert(ctx, {
+      projectId: run.projectId, runId: run.runId, type: "run_failed", triggeredAt: new Date().toISOString(),
+      message: "The run stopped after a failed model call. The next try never arrived.",
+    });
     return true;
   },
 });
@@ -115,7 +121,7 @@ async function upsertRunSummary(
   const finishedAt = isFailed || isCompleted ? endsAt : undefined;
   const nextTryExpected = args.nextTryExpected && status === "running" && Date.now() - Date.parse(args.createdAt) < NEXT_TRY_MAX_AGE_MS;
   const checkNextTry = (runDocId: Id<"agentRuns">) =>
-    ctx.scheduler.runAfter(NEXT_TRY_WAIT_MS, internal.agentRuns.failIfNoNextTry, { runDocId, failedTryStartedAt: args.createdAt, failedTryEndedAt: endsAt });
+    ctx.scheduler.runAfter(NEXT_TRY_WAIT_MS, internal.agentRuns.failIfNoNextTry, { runDocId, failedTryEndedAt: endsAt });
 
   const existing = await ctx.db
     .query("agentRuns")
@@ -152,7 +158,7 @@ async function upsertRunSummary(
       testTrace: args.testTrace || undefined,
       guardStop: args.guardStop,
       errorCount: isFailed ? 1 : undefined,
-      waitingForTry: nextTryExpected ? args.createdAt : undefined,
+      waitingForTry: nextTryExpected ? endsAt : undefined,
     });
     if (nextTryExpected) await checkNextTry(id);
     await countSpan(ctx, args.projectId, { createdAt: args.createdAt, creationTime: Number.MAX_SAFE_INTEGER }, args.testTrace);
@@ -170,16 +176,17 @@ async function upsertRunSummary(
   // Spans can be stored out of order, so the run's time range only ever widens.
   const isLater = args.createdAt >= (existing.lastSpanAt ?? "");
   // The missing try came after all: the run was slow, not stopped.
-  const resumes = existing.status === "failed" && existing.waitingForTry !== undefined && isLater && status === "running";
+  const triedAgain = existing.waitingForTry !== undefined && args.createdAt >= existing.waitingForTry;
+  const resumes = existing.status === "failed" && triedAgain && status === "running";
   const nextStatus =
     existing.status === "cancelled"
       ? existing.status
       : existing.status === "running" || isLaterTerminal || resumes
         ? status
         : existing.status;
-  // A later step that was stored first already answers the failed try.
-  const startsWait = nextTryExpected && nextStatus === "running" && args.createdAt > (existing.lastSpanAt ?? "");
-  const waitingForTry = startsWait ? args.createdAt : isLater || finishedAt !== undefined ? undefined : existing.waitingForTry;
+  // Only a step that starts once the failed try has ended is the next one. Steps recorded inside the try start before that.
+  const startsWait = nextTryExpected && nextStatus === "running" && (existing.lastSpanAt ?? "") < endsAt;
+  const waitingForTry = startsWait ? endsAt : triedAgain || finishedAt !== undefined ? undefined : existing.waitingForTry;
   // Each time the run turns failed it gets a new failure check; the check stays quiet if a retry recovers the run first.
   const failureCheck =
     nextStatus === "failed" && existing.status !== "failed"

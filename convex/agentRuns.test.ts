@@ -225,7 +225,8 @@ describe("a run whose failed model call must be followed by another try", () => 
       }
     };
     const run = () => t.run((ctx) => ctx.db.query("agentRuns").first());
-    return { send, pass, run, fetchMock };
+    const alerts = () => t.run((ctx) => ctx.db.query("alerts").collect());
+    return { send, pass, run, alerts, fetchMock };
   };
   const WAIT = NEXT_TRY_WAIT_MS / MINUTE;
 
@@ -237,6 +238,28 @@ describe("a run whose failed model call must be followed by another try", () => 
     await pass(200);
     expect(await run()).toMatchObject({ status: "failed", finishedAt: "2026-01-01T12:00:00.000Z" });
     expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  test("fails also when the model client inside the try is recorded as its own step", async () => {
+    for (const nestedFirst of [true, false]) {
+      const { send, pass, run } = await setup();
+      const nested = () => send("llm_call", { latencyMs: 900, endedAgo: 50 });
+      if (nestedFirst) await nested();
+      await send("llm_call", { failedTry: true });
+      if (!nestedFirst) await nested();
+      await pass(WAIT + 5);
+      expect(await run()).toMatchObject({ status: "failed" });
+    }
+  });
+
+  test("records one failed-run alert, which email and chat messages are sent from", async () => {
+    const { send, pass, alerts } = await setup();
+    await send("llm_call", { failedTry: true });
+    await pass(WAIT - 1);
+    expect(await alerts()).toHaveLength(0);
+    await pass(200);
+    expect(await alerts()).toMatchObject([{ type: "run_failed", state: "active", failureCheck: 1 }]);
+    expect(await alerts()).toHaveLength(1);
   });
 
   test("is left alone while a slow agent is alive", async () => {
@@ -270,7 +293,7 @@ describe("a run whose failed model call must be followed by another try", () => 
     await send("llm_call", { failedTry: true });
     await pass(WAIT + 30);
     expect(await run()).toMatchObject({ status: "failed" });
-    await send("llm_call");
+    await send("llm_call", { latencyMs: 1000 });
     const resumed = await run();
     expect(resumed?.status).toBe("running");
     expect(resumed?.finishedAt).toBeUndefined();

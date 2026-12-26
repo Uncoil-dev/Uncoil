@@ -164,7 +164,7 @@ test("counts failures from scoped run outcomes without applying group search to 
   expectOutcomeScope(sql);
   function expectOutcomeScope(value: string) {
     assert.match(value, /uniqExactIf\(runId, runId IN \(SELECT runId FROM \(/);
-    assert.match(value, /AS runOutcomes\s+WHERE \(errorCount > 0 AND NOT recovered\)/);
+    assert.match(value, /AS runOutcomes\s+WHERE \(errorCount > 0 AND NOT recovered AND NOT running\)/);
     const inner = value.slice(value.indexOf("SELECT runId, "), value.indexOf("AS runOutcomes"));
     assert.match(inner, /projectId = 'p''1'/);
     assert.doesNotMatch(inner, /needle|environment =/);

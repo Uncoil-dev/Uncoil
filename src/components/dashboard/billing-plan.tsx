@@ -16,6 +16,7 @@ import { keptRunsLine } from "@/lib/retention";
 import { TRIAL_DAYS } from "@/lib/checkout-trial";
 import { RoleNote, useProjectAccess } from "@/components/dashboard/project-access";
 import { openBillingPortal } from "./billing-portal";
+import { BillingPortalButton } from "./billing-portal-button";
 import { ChangePlanDialog, type PickablePlan } from "./change-plan-dialog";
 import { useRefreshedQuery } from "@/hooks/use-refreshed-query";
 import { useMonthlyUsage } from "@/hooks/use-monthly-usage";
@@ -135,7 +136,7 @@ export function BillingPlan({ projectId }: { projectId: string }) {
         action={
           <div className="flex items-center gap-2">
             {canPay ? <button type="button" onClick={() => setDialogPlan(currentPlan === "free" ? "pro" : currentPlan === "pro" ? "team" : currentPlan)} className={adminButtonPrimary}>Change plan</button> : null}
-            {canAdmin && account?.hasCustomer ? <PortalButton projectId={projectId} /> : null}
+            {canAdmin && account?.hasCustomer ? <BillingPortalButton projectId={projectId} className={adminButton} /> : null}
             <div className="flex border border-[#262C35] p-0.5" aria-label="Billing interval">
               <button type="button" aria-pressed={!annual} onClick={() => setAnnual(false)} className={cn("px-3 py-1.5 font-mono text-[10px] uppercase text-[#8B93A1]", !annual && "bg-[#E6E9EE] text-[#0B0D10]")}>Monthly</button>
               <button type="button" aria-pressed={annual} onClick={() => setAnnual(true)} className={cn("px-3 py-1.5 font-mono text-[10px] uppercase text-[#8B93A1]", annual && "bg-[#E6E9EE] text-[#0B0D10]")}>Annual −20%</button>
@@ -270,13 +271,4 @@ export function CheckoutButton({ projectId, plan, interval }: { projectId: strin
       {error ? <p role="alert" className="mt-2 font-mono text-[11px] text-[#8B93A1]">{error}</p> : null}
     </>
   );
-}
-
-function PortalButton({ projectId }: { projectId: string }) {
-  const [pending, setPending] = useState(false);
-  const onClick = async () => {
-    setPending(true);
-    if (!(await openBillingPortal(projectId))) setPending(false);
-  };
-  return <button type="button" onClick={onClick} disabled={pending} className={adminButton}>{pending ? "Opening…" : "Manage billing"}</button>;
 }

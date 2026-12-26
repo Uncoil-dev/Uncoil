@@ -561,3 +561,37 @@ test("an account whose first payment expired can choose a plan again", async () 
   await t.run(async (ctx) => { const row = (await ctx.db.query("billingAccounts").first())!; await ctx.db.patch(row._id, { stripeSubscriptionStatus: "incomplete" }); });
   expect(await t.withIdentity({ subject: "owner" }).query(api.billing.getMyPlan, {})).toMatchObject({ hasSubscription: false });
 });
+
+test("the delete box says what happens to the plans around a project", async () => {
+  const t = convexTest(schema, modules);
+  const add = (name: string, extra: Partial<Doc<"projects">> = {}) => t.run((ctx) => ctx.db.insert("projects", { name, clerkOrgId: "org", clerkUserId: "owner", ownerId: "owner", ...extra }));
+  const notice = (projectId: Id<"projects">, subject = "owner", orgRole = "org:owner") => t.withIdentity({ subject, orgId: "org", orgRole }).query(api.billing.getDeleteNotice, { projectId });
+  const nothing = { planLeft: null, endsOldPlan: false, endsAiChecks: false };
+  const first = await add("First");
+  expect(await notice(first)).toEqual(nothing);
+  const accountId = await t.run((ctx) => ctx.db.insert("billingAccounts", { ownerId: "owner", planTier: "pro", stripeCustomerId: "cus_1", stripeSubscriptionId: "sub_1", stripeSubscriptionStatus: "active", updatedAt: 1 }));
+  expect(await notice(first)).toEqual({ ...nothing, planLeft: "pro" });
+  // Another admin is not told about the owner's plan, and people who cannot delete the project get nothing.
+  expect(await notice(first, "colleague", "org:admin")).toEqual(nothing);
+  expect(await notice(first, "colleague", "member")).toBeNull();
+  // An old plan of its own cannot move to an account that already has one, so it ends with the project.
+  const second = await add("Second", { stripeSubscriptionId: "sub_2", stripeSubscriptionStatus: "active", planTier: "pro", aiCheckLevel: 5_000, aiCheckLevelSubscriptionId: "sub_level" });
+  expect(await notice(first)).toEqual(nothing);
+  expect(await notice(second)).toEqual({ planLeft: null, endsOldPlan: true, endsAiChecks: true });
+  await t.run((ctx) => ctx.db.delete(first));
+  await t.run((ctx) => ctx.db.patch(accountId, { stripeSubscriptionStatus: "canceled", planTier: "free" }));
+  // Now the old plan moves to the account and stays on.
+  expect(await notice(second)).toEqual({ planLeft: "pro", endsOldPlan: false, endsAiChecks: true });
+  await t.run((ctx) => ctx.db.patch(second, { cancelAtPeriodEnd: true }));
+  expect((await notice(second))?.planLeft).toBeNull();
+});
+
+test("getMyUsage still says there is a plan to manage when the last project is gone", async () => {
+  const t = convexTest(schema, modules);
+  const owner = t.withIdentity({ subject: "owner" });
+  await t.run((ctx) => ctx.db.insert("billingAccounts", { ownerId: "owner", planTier: "pro", stripeCustomerId: "cus_1", stripeSubscriptionId: "sub_1", stripeSubscriptionStatus: "active", updatedAt: 1 }));
+  const projectId = await t.run((ctx) => ctx.db.insert("projects", { name: "Last", clerkUserId: "owner", ownerId: "owner" }));
+  expect(await owner.query(api.billing.getMyUsage, {})).toMatchObject({ projects: 1, billingProjectId: projectId });
+  await owner.mutation(api.projects.deleteProject, { projectId, confirmationName: "Last", confirmationWord: "DELETE" });
+  expect(await owner.query(api.billing.getMyUsage, {})).toMatchObject({ projects: 0, billingProjectId: null, planTier: "pro", hasCustomer: true, hasSubscription: true, cancelAtPeriodEnd: false });
+});

@@ -1,9 +1,9 @@
 import { v } from "convex/values";
 import { internalQuery, mutation, query, type MutationCtx, type QueryCtx } from "./functions";
 import type { Doc, Id } from "./_generated/dataModel";
-import { adoptProjectSubscription, billingAccountFor, copyPlanToProjects, ensureBillingAccount, ownedProjects, planFields, projectOwner, workspaceTiers } from "./billingAccounts";
+import { adoptProjectSubscription, billingAccountFor, canAdoptPlan, copyPlanToProjects, ensureBillingAccount, ownedProjects, planFields, projectOwner, workspaceTiers } from "./billingAccounts";
 import { components } from "./_generated/api";
-import { canAccessProject } from "./projects";
+import { canAccessProject, canAdminProject } from "./projects";
 import { trialDaysFor } from "../src/lib/checkout-trial";
 import { planHeld } from "../src/lib/plan-status";
 import { nextPastDueSince, projectPlanTier } from "../src/lib/past-due-grace";
@@ -295,7 +295,33 @@ export const getMyUsage = query({
     const account = await billingAccountFor(ctx, identity.subject);
     const usage = await monthSpans(ctx, projects);
     const planTier = projectPlanTier({ planTier: account?.planTier, pastDueSince: account?.pastDueSince }, Date.now());
-    return { planTier, spans: usage.spans, truncated: usage.truncated, projects: projects.length, maxProjects: maxProjects(planTier), status: account?.stripeSubscriptionStatus ?? null, billingProjectId: projects[0]?._id ?? null };
+    return { planTier, spans: usage.spans, truncated: usage.truncated, projects: projects.length, maxProjects: maxProjects(planTier), status: account?.stripeSubscriptionStatus ?? null,
+      // The billing page needs a project this person can manage; without one the Projects page opens the portal itself.
+      billingProjectId: projects.find((project) => canAdminProject(project, identity))?._id ?? null,
+      hasCustomer: Boolean(account?.stripeCustomerId), hasSubscription: isRunning(account), cancelAtPeriodEnd: account?.cancelAtPeriodEnd ?? false };
+  },
+});
+
+/** What deleting a project does to the plans around it, for the delete box. Only for people who may delete it. */
+export const getDeleteNotice = query({
+  args: { projectId: v.id("projects") },
+  handler: async (ctx, { projectId }) => {
+    const identity = await ctx.auth.getUserIdentity();
+    const project = identity && await ctx.db.get(projectId);
+    if (!identity || !project || !canAccessProject(project, identity) || !canAdminProject(project, identity)) return null;
+    const ownerId = projectOwner(project);
+    const account = ownerId ? await billingAccountFor(ctx, ownerId) : null;
+    // A plan bought for this project before plans moved to the account: it moves there if it can and stops if it cannot.
+    const oldPlan = isRunning(project);
+    const moves = oldPlan && ownerId !== undefined && canAdoptPlan(account, project);
+    const kept = moves ? project : isRunning(account) ? account : null;
+    const last = ownerId === identity.subject && (await ownedProjects(ctx, ownerId)).length === 1;
+    return {
+      // The person's own plan that goes on charging with no project left.
+      planLeft: last && kept && !kept.cancelAtPeriodEnd ? projectPlanTier(kept, Date.now()) : null,
+      endsOldPlan: oldPlan && !moves,
+      endsAiChecks: Boolean(project.aiCheckLevelSubscriptionId) && (project.aiCheckLevel ?? 0) > 0,
+    };
   },
 });
 

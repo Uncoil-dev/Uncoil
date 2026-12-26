@@ -203,7 +203,7 @@ export function renderLatePaymentEmail(args: { state: PaymentState; now: number;
 }
 
 /**
- * Tells the addresses on an alert rule what went over its limit and in which project, with a button to the run behind it.
+ * Tells the addresses on an alert rule what went over its limit and in which project, with a button to the run behind it,
  * and its error when the rule sends error text. A rule with no single run to blame opens the list of runs it looked at.
  */
 export function renderAlertEmail(args: { projectName: string; projectId: string; ruleName: string; message: string; runs: { runId: string; url: string; about: string; error?: string }[]; runsLink: { label: string; href: string }; origin: string; assets?: string }): RenderedEmail {

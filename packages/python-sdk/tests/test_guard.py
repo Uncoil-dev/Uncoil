@@ -599,3 +599,103 @@ def test_stops_like_the_typescript_sdk(case):
             assert receipt[key] == case[key]
     for key, value in case.get("spent", {}).items():
         assert receipt["spent"][key] == value
+
+
+# An agent with a guard inside another agent with a guard.
+
+@pytest.fixture
+def nested(monkeypatch):
+    sent = []
+    monkeypatch.setattr(uncoil.UncoilClient, "_send_span", lambda self, span: sent.append(span))
+    client = lambda: uncoil.UncoilClient(api_key="uncoil_sk_live_eu_test", failure_links=False)
+    events = []
+
+    def build(outer_guard, inner_guard, body, calls=5):
+        @uncoil.trace_agent(client=client(), name="inner", guard=inner_guard)
+        def inner():
+            events.append(uncoil.current_guard().stopped_event)
+            for i in range(calls):
+                with uncoil.span("chat", type="llm", input=i) as step: step.set(cost_usd=0.3).set_output(i)
+
+        return uncoil.trace_agent(client=client(), name="outer", guard=outer_guard, end_user_id="u1")(lambda: body(inner))
+    uncoil.reset_guard_spend()
+    yield build, sent, events
+    uncoil.reset_guard_spend()
+
+
+def count(sent): return len([s for s in sent if s["toolName"] == "chat"])
+
+
+def test_a_nested_guard_stops_its_own_agent_and_the_outer_one_goes_on_having_counted_the_spend(nested):
+    build, sent, _ = nested
+
+    def body(inner):
+        with pytest.raises(GuardStopError): inner()
+        assert uncoil.current_guard().stopped is None
+        return uncoil.current_guard().kill("look").receipt["spent"]["costUsd"]
+
+    with pytest.raises(GuardStopError) as stop: build(GuardPolicy(max_cost_usd=5), GuardPolicy(max_cost_usd=0.7), body)()
+    assert stop.value.primitive == "kill_switch" and stop.value.receipt["spent"]["costUsd"] == pytest.approx(0.6)
+    assert count(sent) == 2
+    own = next(s for s in sent if s["toolName"] == "guard_stop")
+    assert (own["spanType"], own["endUserId"], own["metadata"]["guardReceipt"]["agent"]) == ("tool", "u1", "inner")
+    assert "primitive" not in own["metadata"]  # the server reads it as "the whole run was stopped"
+
+
+def test_the_outer_guard_stops_a_nested_agent(nested):
+    build, sent, events = nested
+    with pytest.raises(GuardStopError) as stop: build(GuardPolicy(max_cost_usd=0.7), GuardPolicy(max_cost_usd=5), lambda inner: inner())()
+    assert (stop.value.reason, stop.value.limit, count(sent)) == ("max_cost_usd", 0.7, 2)
+    assert events[0].is_set()
+
+
+def test_loops_are_looked_for_within_one_agent_not_between_agents_side_by_side(nested):
+    @uncoil.trace_agent(name="inner", client=uncoil.UncoilClient(api_key="uncoil_sk_live_eu_test", failure_links=False))
+    async def inner(i, reads):
+        await asyncio.sleep(i * 0.005)
+        for _ in range(reads):
+            with uncoil.span("get_schema", type="tool", input={"db": "main"}) as step: step.set_output({"tables": 3})
+            await asyncio.sleep(0.001)
+        await asyncio.sleep(0.04)
+        return i
+
+    @uncoil.trace_agent(name="outer", client=uncoil.UncoilClient(api_key="uncoil_sk_live_eu_test", failure_links=False), guard=GuardPolicy(loop={"max_repeats": 3, "max_tool_repeats": 3}))
+    async def outer(agents, reads):
+        return await asyncio.gather(*[inner(i, reads) for i in range(agents)])
+
+    assert asyncio.run(outer(6, 2)) == list(range(6))
+    with pytest.raises(GuardStopError) as stop: asyncio.run(outer(1, 9))
+    assert stop.value.reason == "repeated_action"
+
+
+def test_a_users_spend_is_added_once_when_both_agents_cap_it(nested):
+    build, sent, _ = nested
+    policy = GuardPolicy(max_cost_per_user_usd=1)
+    build(policy, policy, lambda inner: inner(), calls=3)()
+    assert count(sent) == 3
+    guard = SpendGuard(policy, user_id="u1")
+    step = GuardStep("chat", "llm")
+    guard.after_step(step, {"cost_usd": 0.2}, guard.before_step(step))
+    with pytest.raises(GuardStopError) as stop: guard.before_step(step)
+    assert stop.value.observed == pytest.approx(1.1)
+
+
+def test_a_step_reported_late_counts_once_in_the_outer_guard_too_and_a_finished_answer_stands_for_both():
+    outer = SpendGuard(GuardPolicy(max_cost_usd=1, max_steps=4))
+    inner = SpendGuard(GuardPolicy(max_cost_usd=5), outer=outer)
+    llm = lambda text: GuardStep("openai", "llm", text)
+    inner.record(llm("a"), {"cost_usd": 0.1, "output": "a"})
+    inner.add_spend(0.2, 10, 0.3)
+    again = llm("a")
+    inner.forget(again, inner.before_step(again))  # checked and counted again by its own observer
+    inner.record(llm("b"), {"cost_usd": 0.6, "output": "b"})
+    inner.record(llm("c"), {"cost_usd": 0.2, "output": "c"})
+    with pytest.raises(GuardStopError) as stop: inner.check(llm("d"))
+    assert stop.value.receipt["reason"] == "max_cost_usd"
+    spent = outer.stopped["spent"]
+    assert (spent["steps"], spent["tokens"], round(spent["costUsd"], 6)) == (3, 10, 1.1)
+    assert inner.stopped_event.is_set() and not inner.ran_past_stop and not outer.ran_past_stop
+    inner.note_outran(None)
+    assert inner.ran_past_stop and outer.ran_past_stop
+    inner.note_obeyed()
+    assert not inner.ran_past_stop and not outer.ran_past_stop

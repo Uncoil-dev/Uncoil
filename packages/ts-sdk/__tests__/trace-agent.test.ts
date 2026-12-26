@@ -1,5 +1,5 @@
 import { describe, it, expect, afterEach, vi } from "vitest";
-import { currentRunId, flush, span, traceAgent, llmCall, GuardStopError } from "../src/index";
+import { currentGuard, currentRunId, flush, span, traceAgent, llmCall, GuardStopError } from "../src/index";
 
 // These tests look at text that is only sent with this setting on. all-text.test.ts covers the default.
 process.env.UNCOIL_CAPTURE_ALL_TEXT = "true";
@@ -431,5 +431,165 @@ describe("traceAgent with a streamed Response", () => {
     await reader.cancel().catch(() => {}); // rejects like the plain stream, which is already broken
     await reading;
     expect(oneRun(sent, [])).toMatchObject({ spanType: "run_end", metadata: { cancelled: true } });
+  });
+});
+
+describe("a traced agent called inside another one", () => {
+  const closing = (sent: Array<Record<string, any>>) => sent.filter((s) => s.spanType === "run_end" || s.spanType === "error");
+  const named = (sent: Array<Record<string, any>>, name: string) => sent.filter((s) => s.toolName === name);
+  const child = (config = {}) => traceAgent(async function child(name: string) {
+    await llmCall({ modelId: name, costUsd: 0.02 });
+    return name;
+  }, { apiKey, ...config });
+
+  it("is a step of the outer run, with its own steps below it and the run's name, session and user", async () => {
+    const sent = recordFetch() as Array<Record<string, any>>;
+    const middle = traceAgent(async function middle(name: string) { return child({ endUserId: "u1" })(name); }, { apiKey, tags: ["mid"] });
+    const outer = traceAgent(async function outer() { return Promise.all([middle("a"), middle("b")]); }, { apiKey, sessionId: "s1", endUserId: "u1", environment: "prod" });
+    expect(await outer()).toEqual(["a", "b"]);
+
+    const [root] = named(sent, "outer");
+    expect(sent).toHaveLength(7);
+    expect(closing(sent)).toEqual([root]);
+    for (const s of sent) expect(s).toMatchObject({ runId: root!.runId, traceName: "outer", sessionId: "s1", endUserId: "u1", environment: "prod" });
+    for (const name of ["a", "b"]) {
+      const inner = named(sent, "child").find((s) => s.output === name)!;
+      const above = named(sent, "middle").find((s) => s.output === name)!;
+      expect(sent.find((s) => s.modelId === name)!.parentSpanId).toBe(inner.spanId);
+      expect(inner).toMatchObject({ spanType: "agent", parentSpanId: above.spanId, costUsd: 0 });
+      expect(above).toMatchObject({ spanType: "agent", parentSpanId: root!.spanId, tags: ["mid"] });
+    }
+    expect(sent.reduce((sum, s) => sum + s.costUsd, 0)).toBeCloseTo(0.04);
+  });
+
+  it("stays a run of its own with separateRun, another key, or once the outer agent has ended", async () => {
+    const sent = recordFetch() as Array<Record<string, any>>;
+    let later!: Promise<unknown>;
+    let release!: () => void;
+    const ended = new Promise<void>((resolve) => { release = resolve; });
+    await traceAgent(async function outer() {
+      await child({ separateRun: true })("batch");
+      await child({ apiKey: "uncoil_sk_live_eu_other" })("other key");
+      later = ended.then(() => child()("later"));
+    }, { apiKey, sessionId: "s1" })();
+    release();
+    await later;
+    expect(new Set(sent.map((s) => s.runId)).size).toBe(4);
+    expect(named(sent, "child")).toHaveLength(3);
+    for (const root of named(sent, "child")) {
+      expect(root).toMatchObject({ spanType: "run_end" });
+      expect(root).not.toHaveProperty("parentSpanId");
+      expect(root).not.toHaveProperty("sessionId");
+    }
+  });
+
+  it("stays a run of its own when it names a session or user that is not the run's", async () => {
+    const sent = recordFetch() as Array<Record<string, any>>;
+    const jobs = async () => { for (const endUserId of ["u1", "u2"]) await child({ endUserId, sessionId: "s1" })(endUserId); };
+    await traceAgent(jobs, { apiKey, name: "outer" })();
+    expect(named(sent, "child").map((s) => [s.spanType, s.endUserId])).toEqual([["run_end", "u1"], ["run_end", "u2"]]);
+    expect(new Set(sent.map((s) => s.runId)).size).toBe(3);
+    sent.length = 0;
+    await traceAgent(jobs, { apiKey, name: "outer", endUserId: "u1", sessionId: "s1" })();
+    expect(named(sent, "child").map((s) => [s.spanType, s.endUserId])).toEqual([["agent", "u1"], ["run_end", "u2"]]);
+    expect(new Set(sent.map((s) => s.runId)).size).toBe(2);
+  });
+
+  it.each([{ maxSteps: 2 }, { guard: { maxCostUsd: 0.01 } }, { guard: { maxDurationMs: 30 } }])("is let go by the limits of an outer agent that has ended (%j)", async (limits) => {
+    const sent = recordFetch() as Array<Record<string, any>>;
+    let release!: () => void;
+    const ended = new Promise<void>((resolve) => { release = resolve; });
+    const work = (i: number) => span("work", (step) => { step.set({ costUsd: 0.01 }); }, { type: "llm", input: i });
+    const job = traceAgent(async function job() { await work(0); await ended; for (let i = 1; i < 4; i++) await work(i); return "done"; }, { apiKey });
+    let running!: Promise<string>;
+    await traceAgent(async function outer() { running = job(); await new Promise((r) => setTimeout(r, 5)); }, { apiKey, ...limits })();
+    await new Promise((r) => setTimeout(r, 40));
+    release();
+    expect(await running).toBe("done");
+    expect(named(sent, "work")).toHaveLength(4);
+    expect(closing(sent)).toEqual(named(sent, "outer"));
+    expect(named(sent, "outer")[0]!.spanType).toBe("run_end");
+  });
+
+  it.each([{ maxSteps: 2 }, { guard: { maxSteps: 2 } }])("leaves an agent's own unfinished work under its limits after it has ended (%j)", async (limits) => {
+    recordFetch();
+    let release!: () => void;
+    const ended = new Promise<void>((resolve) => { release = resolve; });
+    let done = 0, left!: Promise<void>;
+    await traceAgent(async function outer() {
+      left = (async () => { await ended; for (let i = 0; i < 4; i++) { await span("work", () => i, { input: i }); done += 1; } })();
+    }, { apiKey, ...limits })();
+    release();
+    await expect(left).rejects.toThrow();
+    expect(done).toBe(2);
+  });
+
+  it("does not end or fail the run when it fails or reaches its own step limit and the outer agent goes on", async () => {
+    const sent = recordFetch() as Array<Record<string, any>>;
+    const limited = traceAgent(async function limited() { await span("a", () => 1); await span("b", () => 2); }, { apiKey, maxSteps: 1 });
+    const broken = traceAgent(async function broken() { throw new TypeError("no answer"); }, { apiKey });
+    await traceAgent(async function outer() {
+      await limited().catch(() => {});
+      await broken().catch(() => {});
+      await span("c", () => 3);
+    }, { apiKey, maxSteps: 5 })();
+    expect(closing(sent)).toEqual(named(sent, "outer"));
+    expect(named(sent, "outer")[0]!.spanType).toBe("run_end");
+    expect(named(sent, "limited")[0]).toMatchObject({ spanType: "agent", errorType: "StepLimitError" });
+    expect(named(sent, "loop_aborted")[0]).toMatchObject({ spanType: "tool", metadata: { maxSteps: 1 } });
+    expect(named(sent, "broken")[0]).toMatchObject({ spanType: "agent", errorType: "TypeError", errorMessage: "no answer" });
+  });
+
+  it("counts its steps toward the outer step limit, which ends the run", async () => {
+    const sent = recordFetch() as Array<Record<string, any>>;
+    const inner = traceAgent(async function inner() { for (let i = 0; i < 9; i++) await span("tick", () => i); }, { apiKey, maxSteps: 8 });
+    await expect(traceAgent(async function outer() { await inner(); }, { apiKey, maxSteps: 3 })()).rejects.toMatchObject({ maxSteps: 3 });
+    expect(named(sent, "tick")).toHaveLength(2);
+    expect(closing(sent).map((s) => s.toolName)).toEqual(["loop_aborted", "outer"]);
+  });
+
+  it("keeps its own privacy setting, and is kept or dropped with the outer run", async () => {
+    const sent = recordFetch() as Array<Record<string, any>>;
+    const outer = (sampleRate: number) => traceAgent(async function outer() { return child({ captureContent: false, sampleRate: 0 })("private"); }, { apiKey, sampleRate })();
+    await outer(0);
+    expect(sent).toEqual([]);
+    await outer(1);
+    expect(sent).toHaveLength(3);
+    expect(named(sent, "child")[0]!.output).toBe("");
+    expect(named(sent, "outer")[0]!.output).toBe("private");
+  });
+
+  it("streams inside the outer run", async () => {
+    const sent = recordFetch() as Array<Record<string, any>>;
+    const stream = traceAgent(async function* stream() { yield await span("one", () => 1); yield await span("two", () => 2); }, { apiKey });
+    await traceAgent(async function outer() { for await (const _ of stream()) await span("read", () => 0); }, { apiKey })();
+    const [root] = named(sent, "outer");
+    const [step] = named(sent, "stream");
+    expect(new Set(sent.map((s) => s.runId)).size).toBe(1);
+    expect(step).toMatchObject({ spanType: "agent", parentSpanId: root!.spanId, output: "[1,2]" });
+    expect([...named(sent, "one"), ...named(sent, "two")].map((s) => s.parentSpanId)).toEqual([step!.spanId, step!.spanId]);
+    expect(named(sent, "read").map((s) => s.parentSpanId)).toEqual([root!.spanId, root!.spanId]);
+  });
+
+  it("does not take a worker that calls the same agent for a loop", async () => {
+    let calls = 0;
+    const job = traceAgent(async () => { calls += 1; await span("chat", () => `answer ${calls}`, { type: "llm", input: calls }); }, { apiKey, name: "job" });
+    const worker = traceAgent(async () => { for (let i = 0; i < 8; i++) await job(); return currentGuard(); }, { apiKey, name: "worker", guard: { maxCostUsd: 5 } });
+    const guard = await worker();
+    expect(calls).toBe(8);
+    expect(guard!.kill("look").receipt.spent.steps).toBe(16);
+  });
+
+  it("does not take spread out failures of different jobs for a loop", async () => {
+    const letters = [..."abcdefghijklmnopqrst"];
+    const done: string[] = [];
+    const job = traceAgent(async (id: string) => {
+      await span("chat", () => `answer ${id}`, { type: "llm", input: id });
+      done.push(id);
+      if ("ciq".includes(id)) throw new Error("429 rate limited");
+      return id;
+    }, { apiKey, name: "job" });
+    await traceAgent(async () => { for (const id of letters) await job(id).catch(() => {}); }, { apiKey, name: "batch", guard: { maxCostUsd: 5 } })();
+    expect(done).toEqual(letters);
   });
 });

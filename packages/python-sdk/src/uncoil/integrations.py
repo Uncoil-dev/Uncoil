@@ -83,7 +83,7 @@ class Observation:
 
     def leave_guard(self):
         """Another Observation of the same call tells the guard about it."""
-        if self.guard and self.checked: self.guard.forget(self.reserved)
+        if self.guard and self.guard_step and self.checked: self.guard.forget(self.guard_step, self.reserved)
         self.guard = None
 
     def count(self, output=None, error=None, vague_error=False, also=None):

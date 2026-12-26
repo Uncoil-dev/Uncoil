@@ -15,6 +15,7 @@ import { effectiveRetentionDays, isWithinRetention } from "../src/lib/retention"
 import { RUN_TREND_LIMIT, bucketRunsByDay, p95DurationMs } from "../src/lib/run-trend";
 import { projectPlanTier } from "../src/lib/past-due-grace";
 import { touchProjectActivity } from "./projectActivity";
+import { recordAlert } from "./alerts";
 import { isInternalProject } from "../src/lib/internal-test";
 
 const MAX_COUNTABLE_RUNS = 1000;
@@ -61,7 +62,32 @@ export const announceFailureIfStillFailed = internalMutation({
     if (check !== undefined && run.failureCheck !== check) return false;
     const { projectId, runId, environment } = run;
     if (isInternalProject(await ctx.db.get(projectId))) return false;
-    await ctx.scheduler.runAfter(0, internal.automationRuntime.dispatch, { projectId, source: "run.failed", title: "A run failed", message: `Run ${runId} ended in an error${environment ? ` in ${environment}` : ""}.`, data: { runId, environment } });
+    await ctx.scheduler.runAfter(0, internal.automationRuntime.dispatch, { projectId, source: "run.failed", title: "A run failed", message: `Run ${runId} ${run.waitingForTry ? "stopped after a failed model call" : "ended in an error"}${environment ? ` in ${environment}` : ""}.`, data: { runId, environment } });
+    return true;
+  },
+});
+
+/**
+ * How long a run may wait for the try that must follow a failed one before it counts as failed. A step is sent when
+ * it ends, so a slow model call is silent while it runs: the model clients give up after 10 minutes and try up to
+ * three times, and an hour leaves room for that and for the pauses between tries.
+ */
+export const NEXT_TRY_WAIT_MS = 60 * 60_000;
+/** A failed try older than this is imported history, and nobody is told that such a run stopped. */
+const NEXT_TRY_MAX_AGE_MS = 24 * 60 * 60_000;
+
+/** Marks a run failed when the try that had to follow a failed one never came: the agent was stopped in between. */
+export const failIfNoNextTry = internalMutation({
+  args: { runDocId: v.id("agentRuns"), failedTryEndedAt: v.string() },
+  handler: async (ctx, { runDocId, failedTryEndedAt }) => {
+    const run = await ctx.db.get(runDocId);
+    if (!run || run.status !== "running" || run.waitingForTry !== failedTryEndedAt) return false;
+    await ctx.db.patch(runDocId, { status: "failed", finishedAt: failedTryEndedAt, failureCheck: await scheduleFailureCheck(ctx, runDocId, run.failureCheck) });
+    // An error step gets its alert from ingest. Nothing was sent here, so the alert (email and chat) is recorded with the failure.
+    await recordAlert(ctx, {
+      projectId: run.projectId, runId: run.runId, type: "run_failed", triggeredAt: new Date().toISOString(),
+      message: "The run stopped after a failed model call. The next try never arrived.",
+    });
     return true;
   },
 });
@@ -82,6 +108,7 @@ async function upsertRunSummary(
     testTrace?: boolean;
     guardStop?: string;
     latencyMs?: number;
+    nextTryExpected?: boolean;
   },
 ) {
   const sessionId = args.sessionId?.trim() || undefined;
@@ -93,6 +120,9 @@ async function upsertRunSummary(
   const latencyMs = Number.isFinite(args.latencyMs) && (args.latencyMs ?? 0) > 0 ? args.latencyMs! : 0;
   const endsAt = latencyMs ? new Date(Date.parse(args.createdAt) + latencyMs).toISOString() : args.createdAt;
   const finishedAt = isFailed || isCompleted ? endsAt : undefined;
+  const nextTryExpected = args.nextTryExpected && status === "running" && Date.now() - Date.parse(args.createdAt) < NEXT_TRY_MAX_AGE_MS;
+  const checkNextTry = (runDocId: Id<"agentRuns">) =>
+    ctx.scheduler.runAfter(NEXT_TRY_WAIT_MS, internal.agentRuns.failIfNoNextTry, { runDocId, failedTryEndedAt: endsAt });
 
   const existing = await ctx.db
     .query("agentRuns")
@@ -129,7 +159,9 @@ async function upsertRunSummary(
       testTrace: args.testTrace || undefined,
       guardStop: args.guardStop,
       errorCount: isFailed ? 1 : undefined,
+      waitingForTry: nextTryExpected ? endsAt : undefined,
     });
+    if (nextTryExpected) await checkNextTry(id);
     await countSpan(ctx, args.projectId, { createdAt: args.createdAt, creationTime: Number.MAX_SAFE_INTEGER }, args.testTrace);
     if (status === "failed") await ctx.db.patch(id, { failureCheck: await scheduleFailureCheck(ctx, id, undefined) });
     return { id, created: true };
@@ -138,19 +170,24 @@ async function upsertRunSummary(
   // A run's status follows its latest terminal span by time, so a retry that succeeds after an
   // error completes the run, and spans that arrive out of order cannot undo a later outcome.
   // Runs stored before errorCount existed count their earlier failure as one error.
-  const priorErrors = existing.errorCount ?? (existing.status === "failed" ? 1 : 0);
+  const priorErrors = existing.errorCount ?? (existing.status === "failed" && !existing.waitingForTry ? 1 : 0);
   const errorCount = isFailed ? priorErrors + 1 : existing.errorCount;
   const isLaterTerminal =
     finishedAt !== undefined && (existing.finishedAt === undefined || finishedAt > existing.finishedAt);
+  // Spans can be stored out of order, so the run's time range only ever widens.
+  const isLater = args.createdAt >= (existing.lastSpanAt ?? "");
+  // The missing try came after all: the run was slow, not stopped.
+  const triedAgain = existing.waitingForTry !== undefined && args.createdAt >= existing.waitingForTry;
+  const resumes = existing.status === "failed" && triedAgain && status === "running";
   const nextStatus =
     existing.status === "cancelled"
       ? existing.status
-      : existing.status === "running" || isLaterTerminal
+      : existing.status === "running" || isLaterTerminal || resumes
         ? status
         : existing.status;
-
-  // Spans can be stored out of order, so the run's time range only ever widens.
-  const isLater = args.createdAt >= (existing.lastSpanAt ?? "");
+  // Only a step that starts once the failed try has ended is the next one. Steps recorded inside the try start before that.
+  const startsWait = nextTryExpected && nextStatus === "running" && (existing.lastSpanAt ?? "") < endsAt;
+  const waitingForTry = startsWait ? endsAt : triedAgain || finishedAt !== undefined ? undefined : existing.waitingForTry;
   // Each time the run turns failed it gets a new failure check; the check stays quiet if a retry recovers the run first.
   const failureCheck =
     nextStatus === "failed" && existing.status !== "failed"
@@ -162,7 +199,8 @@ async function upsertRunSummary(
     totalCostUsd: existing.totalCostUsd + args.costUsd,
     startedAt: args.createdAt < existing.startedAt ? args.createdAt : existing.startedAt,
     lastSpanAt: isLater ? args.createdAt : existing.lastSpanAt,
-    finishedAt: isLaterTerminal ? finishedAt : existing.finishedAt,
+    finishedAt: isLaterTerminal ? finishedAt : resumes ? undefined : existing.finishedAt,
+    waitingForTry,
     errorCount,
     failureCheck,
     primaryModel: existing.primaryModel ?? args.modelId ?? undefined,
@@ -173,6 +211,7 @@ async function upsertRunSummary(
     recentSpanIds,
     guardStop: existing.guardStop ?? args.guardStop,
   });
+  if (startsWait) await checkNextTry(existing._id);
 
   await countSpan(ctx, args.projectId, { createdAt: existing.createdAt ?? existing.startedAt, creationTime: existing._creationTime }, existing.testTrace);
   return { id: existing._id, created: false };
@@ -194,6 +233,8 @@ export const upsertRunFromSpan = mutation({
     testTrace: v.optional(v.boolean()),
     guardStop: v.optional(v.string()),
     latencyMs: v.optional(v.number()),
+    // A failed model call after which the SDK always sends another step.
+    nextTryExpected: v.optional(v.boolean()),
   },
   handler: async (ctx, { serverSecret, ...args }) => {
     requireServer(serverSecret);

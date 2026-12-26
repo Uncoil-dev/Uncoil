@@ -10,6 +10,8 @@ Uncoil records each agent run as one trace: every model call, tool call, retry, 
 pip install uncoil-sdk
 ```
 
+The package name is `uncoil-sdk`, and you import it as `uncoil`. The PyPI package named `uncoil` is a different tool by another author, so `pip install uncoil` does not install this SDK.
+
 Requires Python 3.8 or newer. CI runs the full test suite on Python 3.12 and checks that the package installs and imports on 3.8. The SDK does not install the model libraries it traces. Add the extras for the ones you use, for example `pip install 'uncoil-sdk[openai]'` (also `anthropic`, `google-genai`, `langgraph`, `llamaindex`, `smolagents`, `openai-agents`, `claude-agent`, and `login` for `uncoil login`), or install `openai` and the others yourself.
 
 ## Quickstart
@@ -39,7 +41,7 @@ uncoil.init()
 
 client = OpenAI()
 reply = client.chat.completions.create(
-    model="gpt-4o",
+    model="gpt-6-luna",
     messages=[{"role": "user", "content": "Say hello"}],
 )
 print(reply.choices[0].message.content)

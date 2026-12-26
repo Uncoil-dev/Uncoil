@@ -12,6 +12,7 @@ import { noEvaluatorsCache } from "@/lib/ingest-cache";
 import { recordRunSummary, recordSessionSummary, storeSpanRow, type SpanEvent } from "@/lib/span-pipeline";
 import { runRetention } from "@/lib/retention-job";
 import { convexSiteUrl } from "./convex-site-url.ts";
+import { redactErrorText } from "./redaction.ts";
 
 /**
  * Puts a job that ran out of retries into the owner's error digest. Without this a lost span or alert
@@ -148,11 +149,13 @@ export const processSpan = inngest.createFunction(
   },
 );
 
-/** The step's own error for the alert and failure email, cut to 500 characters; a generic line when the step sent none. */
+/** The step's own error for the alert and failure email, without keys, passwords and tokens, cut to 500 characters; a generic line when the step sent none. */
 function failedRunMessage(span: { runId?: unknown; errorType?: unknown; errorMessage?: unknown }): string {
   const text = [span.errorType, span.errorMessage].map((part) => (typeof part === "string" ? part.trim() : "")).filter(Boolean).join(": ");
   if (!text) return `Run ${String(span.runId)} encountered an error span.`;
-  return text.length > 500 ? `${text.slice(0, 499)}…` : text;
+  // Cleaned before the cut, because half a secret is harder to recognize.
+  const shown = redactErrorText(text);
+  return shown.length > 500 ? `${shown.slice(0, 499)}…` : shown;
 }
 
 export const processAlert = inngest.createFunction(

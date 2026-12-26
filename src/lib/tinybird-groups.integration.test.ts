@@ -48,6 +48,44 @@ describe.skipIf(!url)("sessions and users against ClickHouse", () => {
     ]);
     await insert([{ run: "x1", session: "s1", user: "anna", cost: 100, at: 5 }], "other_project");
   });
+  it("shows a chat by the customer's newest message, however the app passes the messages", async () => {
+    const project = "proj_chat_preview_test";
+    await run(`ALTER TABLE spans DELETE WHERE projectId = '${project}' SETTINGS mutations_sync = 2`);
+    const chat = [{ role: "system", content: "Be kind" }, { role: "user", content: "Where is A1?" }, { role: "assistant", content: "On its way" }, { role: "user", content: 'It says "lost"\nI want a refund ☕ {now}' }];
+    const newest = chat[3].content;
+    const asParts = chat.map((m) => ({ role: m.role, content: [{ type: "text", text: m.content }] }));
+    const long = JSON.stringify([...chat.slice(0, 2), { role: "assistant", content: "x".repeat(400) }]);
+    const inputs: Record<string, [string, string]> = {
+      list: [JSON.stringify(chat), newest],
+      "with a prompt": [JSON.stringify([chat, "You are the support agent"]), newest],
+      "python arguments": [JSON.stringify({ args: [chat], kwargs: {} }, null, 1), newest],
+      "text parts": [JSON.stringify({ messages: asParts }), newest],
+      "tool result last": [JSON.stringify([...asParts, { role: "user", content: [{ type: "tool_result", tool_use_id: "t", content: "ok" }] }]), newest],
+      "image first": [JSON.stringify([chat[1], { role: "user", content: [{ type: "image_url", image_url: { url: "x" } }, { type: "text", text: "Is this broken?" }] }]), "Is this broken?"],
+      "other key order": [JSON.stringify([chat[1], { content: [{ text: "New", type: "text" }], name: "bob", role: "user" }]), "New"],
+      "ui metadata": [JSON.stringify([chat[1], { role: "user", metadata: {}, parts: [{ type: "file", url: "x" }, { type: "text", text: "New" }] }]), "New"],
+      "tool result and text": [JSON.stringify([chat[1], { role: "user", content: [{ type: "tool_result", tool_use_id: "t", content: "ok" }, { type: "text", text: "New" }] }]), "New"],
+      gemini: [JSON.stringify({ contents: [{ role: "user", parts: [{ text: "Hallo" }] }] }), "Hallo"],
+      langchain: [JSON.stringify({ messages: [{ content: "Hi", type: "human" }, { content: "Yes?", type: "ai" }, { content: "Refund", type: "human" }] }), "Refund"],
+      "example in another argument": [JSON.stringify({ args: [chat], kwargs: { examples: [{ role: "user", content: "EXAMPLE" }] } }), newest],
+      "history and a new question": [JSON.stringify([chat.slice(0, 3), "NEW"]), JSON.stringify([chat.slice(0, 3), "NEW"])],
+      "history and a new input": [JSON.stringify({ messages: chat.slice(0, 3), input: "NEW" }), JSON.stringify({ messages: chat.slice(0, 3), input: "NEW" })],
+      "tool call last": [JSON.stringify([...chat, { role: "assistant", content: "Let me look", tool_calls: [{ id: "t" }] }, { role: "tool", content: "ok" }]), newest],
+      "other role name": [JSON.stringify([...chat.slice(0, 2), { role: "Human", content: "New" }]), "New"],
+      "blank newest message": [JSON.stringify([chat[1], { role: "user", content: " \n " }]), JSON.stringify([chat[1], { role: "user", content: " \n " }])],
+      "only an image": [JSON.stringify([chat[1], { role: "user", content: [{ type: "image", source: {} }] }]), JSON.stringify([chat[1], { role: "user", content: [{ type: "image", source: {} }] }])],
+      "ui parts": [JSON.stringify([{ id: "m1", role: "user", parts: [{ type: "text", text: "Hello" }] }]), "Hello"],
+      "quoted chat": [JSON.stringify([{ role: "user", content: 'My log: {"role":"user","content":"old"}' }]), 'My log: {"role":"user","content":"old"}'],
+      "plain text": ['Explain "role":"user","content":"x" to me', 'Explain "role":"user","content":"x" to me'],
+      "other json": ['{"orderId":"A1"}', '{"orderId":"A1"}'],
+      "no user message": ['[{"role":"assistant","content":"Hi"}]', '[{"role":"assistant","content":"Hi"}]'],
+      "cut short": [`${long.slice(0, 300)}… [truncated 200 chars]`, long.slice(0, 280)],
+    };
+    await run(`INSERT INTO spans (spanId,runId,projectId,spanType,input,output,sessionId,createdAt) VALUES ${Object.entries(inputs).map(([id, [input]]) => `('${id}','${id}','${project}','run_end','${esc(input)}','ok','chat',${ts(5)})`).join(",")}`);
+    const { rows } = await listTraces(project, parseTraceFilters(new URLSearchParams({ range: "1h" })));
+    expect(Object.fromEntries(rows.map((row) => [row.runId, row.inputPreview]))).toEqual(Object.fromEntries(Object.entries(inputs).map(([id, [, shown]]) => [id, shown])));
+  });
+
   it("counts a cause once, whether or not the phone agent claimed it had worked", async () => {
     const project = "proj_one_cause_test";
     await run(`ALTER TABLE spans DELETE WHERE projectId = '${project}' SETTINGS mutations_sync = 2`);

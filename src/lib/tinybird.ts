@@ -6,7 +6,7 @@ import { DURATION_EXPR, ERROR_COUNT_EXPR, FAILED_RUN, INTERNAL_CALL, IS_ERROR, L
 export { IS_ERROR };
 import { TYPE_ALIASES } from "@/components/dashboard/tracing/format";
 import { flowGraph, collapseFlowReturns, flowPairId, median, type FlowEdge, type FlowStep } from "./trace-flow";
-import { RUN_NAME, START_MS, START_MS_EXPR, STEP_ORDER } from "./trace-list-sql";
+import { latestUserTextSql, RUN_NAME, START_MS, START_MS_EXPR, STEP_ORDER } from "./trace-list-sql";
 import { createHash } from "node:crypto";
 import { getJsonCache, setJsonCache } from "./redis-cache";
 import { topicRunIds } from "./trace-topics";
@@ -633,24 +633,12 @@ function matchingRunIds(where: string, having: string) {
   return `SELECT runId FROM (SELECT runId, ${DURATION_EXPR} AS durationMs, ${ERROR_COUNT_EXPR} AS errorCount, sum(costUsd) AS totalCostUsd, sum(inputTokens) AS inputTokens, sum(outputTokens) AS outputTokens FROM ${uniqueSpans(where)} GROUP BY runId ${having})`;
 }
 
-/**
- * What the person asked, from a recorded model input: the text of its last user message (a list of messages, or one
- * under messages, prompt, contents or input). A long system prompt or tool list comes first there and would fill the
- * preview. Anything else comes back unchanged.
- */
-function questionText(input: string) {
-  const messages = `if(startsWith(raw, '['), JSONExtractArrayRaw(raw), arrayConcat(${["messages", "prompt", "contents", "input"].map((key) => `JSONExtractArrayRaw(raw, '${key}')`).join(", ")}))`;
-  const asked = `arrayLast(message -> JSONExtractString(message, 'role') = 'user', ${messages})`;
-  const parts = `arrayStringConcat(arrayFilter(text -> text != '', arrayMap(part -> JSONExtractString(part, 'text'), arrayConcat(JSONExtractArrayRaw(question, 'content'), JSONExtractArrayRaw(question, 'parts')))), ' ')`;
-  return `arrayMap(raw -> arrayMap(question -> multiIf(JSONType(question, 'content') = 'String', JSONExtractString(question, 'content'), ${parts} != '', ${parts}, raw), [${asked}])[1], [${input}])[1]`;
-}
-
-const ROOT_INPUT = `argMinIf(input, ${STEP_ORDER}, parentSpanId = '' AND input != '')`;
-/** The root step is the person's own function and its input is an object of arguments, not a call to a model. */
-const ROOT_ARGUMENTS = `argMinIf(${STEP_TYPE} != 'llm' AND startsWith(input, '{'), ${STEP_ORDER}, parentSpanId = '' AND input != '')`;
-
-/** The run's first user input: the root step's when it has one, otherwise the earliest step that is not a side call. Arguments of the root step are shown as they are. */
-export const INPUT_PREVIEW_EXPR = `substring(if(${ROOT_ARGUMENTS}, ${ROOT_INPUT}, ${questionText(`multiIf(countIf(parentSpanId = '' AND input != '') > 0, ${ROOT_INPUT}, countIf(input != '' AND NOT ${INTERNAL_CALL}) > 0, argMinIf(input, ${STEP_ORDER}, input != '' AND NOT ${INTERNAL_CALL}), argMinIf(input, ${STEP_ORDER}, input != ''))`)}), 1, 280)`;
+/** The input a run is shown by: the root step's when it has one, otherwise the earliest step's that is not a side call. */
+const RUN_INPUT = `multiIf(countIf(parentSpanId = '' AND input != '') > 0, argMinIf(input, ${STEP_ORDER}, parentSpanId = '' AND input != ''), countIf(input != '' AND NOT ${INTERNAL_CALL}) > 0, argMinIf(input, ${STEP_ORDER}, input != '' AND NOT ${INTERNAL_CALL}), argMinIf(input, ${STEP_ORDER}, input != ''))`;
+/** The root step is the person's own function, so its input holds arguments and not a call to a model. */
+const ROOT_ARGUMENTS = `argMinIf(${STEP_TYPE} != 'llm', ${STEP_ORDER}, parentSpanId = '' AND input != '')`;
+/** What the user asked in this run: the newest user message when the input is a chat, otherwise the start of the input. */
+export const INPUT_PREVIEW_EXPR = `substring(${latestUserTextSql(RUN_INPUT, ROOT_ARGUMENTS)}, 1, 280)`;
 
 const TRACE_AGGREGATE = `
   runId,

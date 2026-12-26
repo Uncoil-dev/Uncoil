@@ -12,7 +12,7 @@ export interface SetCapOptions {
 export function guardTarget(options: SetCapOptions): { apiKey: string; host: string } | string {
   const env = options.env ?? process.env;
   const apiKey = (options.apiKey || env.UNCOIL_API_KEY || "").trim();
-  if (!apiKey) return "No API key was found. Set UNCOIL_API_KEY or pass --key.";
+  if (!apiKey) return "No API key was found. Set UNCOIL_API_KEY, run `npx @uncoil.dev/sdk login`, or pass --key.";
   const region: UncoilRegion = options.region ?? (/^uncoil_sk_live_us_/.test(apiKey) ? "us" : (env.UNCOIL_REGION?.toLowerCase() === "us" ? "us" : "eu"));
   return { apiKey, host: (options.host || env.UNCOIL_HOST || UNCOIL_REGION_HOSTS[region]).replace(/\/$/, "") };
 }

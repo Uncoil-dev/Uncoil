@@ -216,7 +216,7 @@ client.feedback(run_id, True, kind="thumb", comment="Helpful answer")`,
   },
   "runtime-control": {
     title: "Run the model call through a policy.",
-    lede: "orchestrate wraps a call with your fallback chain, retry policy and time budget. Start in observe mode and switch to enforce when the numbers look right. To cap what a run spends, use Spend Guard: the cost ceilings in orchestrate do not follow real spend in SDK 0.8.1, the current version.",
+    lede: "orchestrate wraps a call with your fallback chain, retry policy and time budget. Start in observe mode and switch to enforce when the numbers look right. To cap what a run spends, use Spend Guard: the cost ceilings in orchestrate do not follow real spend in SDK 0.8.2 and older.",
     ts: `import { UncoilClient } from "@uncoil.dev/sdk";
 
 const client = new UncoilClient({ apiKey: process.env.UNCOIL_API_KEY, projectId: "your-project-id" });

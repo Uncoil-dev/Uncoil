@@ -15,6 +15,31 @@ export const UNKNOWN_COST = `(spans.costUsd = 0 AND NOT (spans.modelId = '' AND 
 /** Added next to every summed cost, so the page can say when the sum is only the known part. */
 export const UNKNOWN_COST_STEPS = `countIf(${UNKNOWN_COST}) AS unknownCostSteps`;
 
+/** Where a chat's message list sits in a stored input: the input itself, a field of it, or the first argument of the traced function. */
+const MESSAGE_LISTS = ["", ", 'messages'", ", 'prompt'", ", 'contents'", ", 'input'", ", 1", ", 1, 'messages'", ", 'args', 1", ", 'args', 1, 'messages'", ", 'kwargs', 'messages'"];
+/** The text of one message, from `content` or `parts`: a string, or its text parts joined. Images, files and tool results have no text. */
+const MESSAGE_TEXT = `if(JSONType(m, 'content') = 'String', JSONExtractString(m, 'content'), arrayStringConcat(arrayFilter(t -> t != '', arrayMap(p -> if(JSONType(p) = 'String', JSONExtractString(p), JSONExtractString(p, 'text')), arrayConcat(JSONExtractArrayRaw(m, 'content'), JSONExtractArrayRaw(m, 'parts')))), '\\n'))`;
+const TOOL_RESULTS_ONLY = `(notEmpty(JSONExtractArrayRaw(m, 'content')) AND arrayAll(p -> JSONExtractString(p, 'type') = 'tool_result', JSONExtractArrayRaw(m, 'content')))`;
+const FROM_USER = `(lowerUTF8(JSONExtractString(m, 'role')) IN ('user', 'human') OR JSONExtractString(m, 'type') = 'human')`;
+const FROM_MODEL = `(lowerUTF8(JSONExtractString(m, 'role')) NOT IN ('', 'user', 'human', 'system', 'developer', 'tool', 'function') OR JSONExtractString(m, 'type') = 'ai')`;
+const CALLS_TOOL = `(notEmpty(JSONExtractArrayRaw(m, 'tool_calls')) OR arrayExists(p -> JSONExtractString(p, 'type') IN ('tool_use', 'tool-call') OR JSONHas(p, 'functionCall'), arrayConcat(JSONExtractArrayRaw(m, 'content'), JSONExtractArrayRaw(m, 'parts'))))`;
+/** An argument that is a plain text, which can be the new question next to an older chat. */
+const HAS_TEXT_ARGUMENT = `arrayExists(kv -> startsWith(kv.2, '"') AND kv.2 != '""', arrayConcat(JSONExtractKeysAndValuesRaw(j), JSONExtractKeysAndValuesRaw(j, 'kwargs')))`;
+/**
+ * The newest message a user wrote in a stored chat, or the payload itself when it is no chat or that message has no text
+ * to show (only an image, a payload the SDK cut short, or history that ends on an answer). An older message is never shown in its place.
+ * `ownArguments` says the payload holds the arguments of the person's own function: with a text among them, the chat may be history.
+ */
+export function latestUserTextSql(payload: string, ownArguments: string) {
+  const lists = MESSAGE_LISTS.map((path) => `JSONExtractArrayRaw(j${path})`).join(", ");
+  const chat = `arrayFirst(l -> notEmpty(l) AND arrayAll(m -> JSONExtractString(m, 'role') != '' OR JSONExtractString(m, 'type') IN ('human', 'ai', 'system', 'tool'), l), [${lists}])`;
+  // The last turn that holds text or comes from the user. A chat that ends on an answer is history, passed next to a new question.
+  const last = `arrayLast(m -> ${FROM_USER} AND NOT ${TOOL_RESULTS_ONLY} OR ${FROM_MODEL} AND ${MESSAGE_TEXT} != '' AND NOT ${CALLS_TOOL}, ${chat})`;
+  const newest = `arrayFirst(m -> ${FROM_USER}, [${last}])`;
+  const text = `arrayMap(m -> ${MESSAGE_TEXT}, [${newest}])[1]`;
+  return `arrayMap((j, own) -> if(NOT match(j, '^\\\\s*[\\\\[{]') OR own AND ${HAS_TEXT_ARGUMENT} OR NOT match(${text} AS found, '\\\\S'), j, found), [${payload}], [${ownArguments}])[1]`;
+}
+
 /** A step that failed; the same rule as a trace's errorCount. */
 export const IS_ERROR = `(spanType = 'error' OR errorType != '')`;
 export const DURATION_EXPR = `if(countIf(parentSpanId = '') > 0, maxIf(latencyMs, parentSpanId = ''), greatest(dateDiff('millisecond', min(createdAt), max(createdAt)), max(latencyMs)))`;

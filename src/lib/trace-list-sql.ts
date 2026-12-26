@@ -60,14 +60,18 @@ const END_MS = `(toUnixTimestamp(createdAt) * 1000 + latencyMs)`;
  * inside a run (it has a parent and OpenTelemetry's 16-digit hex id) does not end it.
  */
 export const CLOSES_RUN = `(spanType = 'run_end' OR (spanType = 'error' AND NOT (parentSpanId != '' AND match(spanId, '^[0-9a-fA-F]{16}$'))))`;
-/** Nothing ended in the last five minutes. An end far in the future is a wrong clock and does not keep a run open. */
-const QUIET = `(countIf(${END_MS} BETWEEN (toUnixTimestamp(now()) - 300) * 1000 AND (toUnixTimestamp(now()) + 300) * 1000) = 0)`;
+/** Nothing ended in the five minutes before `now`. An end far in the future is a wrong clock and does not keep a run open. */
+const quietSql = (now: string) => `(countIf(${END_MS} BETWEEN (${now} - 300) * 1000 AND (${now} + 300) * 1000) = 0)`;
 /**
  * No closing step yet, and heard from in the last five minutes. A step is stored when it ends, so a stored step without
  * a parent means the outermost work is over: a single model call outside an agent is never shown as running. The SDK
- * setup check and the onboarding connection test are not either.
+ * setup check and the onboarding connection test are not either. `nowMs` asks how the run stood at that time.
  */
-export const RUNNING_EXPR = `(countIf(${CLOSES_RUN}) = 0 AND countIf(parentSpanId = '') = 0 AND NOT ${QUIET} AND NOT startsWith(runId, 'doctor_') AND NOT startsWith(runId, 'onboarding-'))`;
+export function runningSql(nowMs?: number) {
+  const now = nowMs === undefined ? "toUnixTimestamp(now())" : String(Math.floor(nowMs / 1000));
+  return `(countIf(${CLOSES_RUN}) = 0 AND countIf(parentSpanId = '') = 0 AND NOT ${quietSql(now)} AND NOT startsWith(runId, 'doctor_') AND NOT startsWith(runId, 'onboarding-'))`;
+}
+export const RUNNING_EXPR = runningSql();
 /**
  * No run_end or error step, and a step that went well ended after the last failed one. Starts are stored in whole
  * seconds, so ends less than a second apart cannot be ordered and the run then counts as failed. A quiet OpenTelemetry run

@@ -126,6 +126,14 @@ describe("fixStatus", () => {
     expect(fixStatus({ ...returned, failedAfter: 1, recoveredAfter: 1, cleanRunsAfter: 149, runsSinceReturn: 1 })).toBe("recovered");
   });
 
+  it("waits for runs that hit the error and are still going, unless it already failed again", () => {
+    const clean = { runsBefore: 100, failedBefore: 20, runsAfter: 100, failedAfter: 0 };
+    expect(fixStatus(clean)).toBe("fixed");
+    expect(fixStatus({ ...clean, runningAfter: 1 })).toBe("too_early");
+    expect(fixStatus({ ...clean, failedBefore: 0, runningAfter: 1 })).toBe("too_early");
+    expect(fixStatus({ ...clean, failedAfter: 20, runningAfter: 1 })).toBe("still_failing");
+  });
+
   it("never calls it fixed when the failure was not seen before the fix", () => {
     expect(fixStatus({ runsBefore: 100, failedBefore: 0, runsAfter: 100, failedAfter: 0 })).toBe("no_baseline");
     expect(fixStatus({ runsBefore: 0, failedBefore: 0, runsAfter: 100, failedAfter: 2 })).toBe("still_failing");
@@ -768,11 +776,11 @@ describe.skipIf(!url)("a new project with a handful of runs", () => {
   });
 
   it("says still failing after the first run that fails again", async () => {
-    expect(await check("broken", [{ run: "a", at: ago(1), error: "broken timeout" }])).toMatchObject({ runsAfter: 1, failedAfter: 1, status: "still_failing", lastFailedRunId: "a" });
+    expect(await check("broken", [{ run: "a", at: ago(1), spanType: "error", error: "broken timeout" }])).toMatchObject({ runsAfter: 1, failedAfter: 1, status: "still_failing", lastFailedRunId: "a" });
   });
 
   it("does not hide that the error came again among clean runs", async () => {
-    expect(await check("flaky", [{ run: "a0", at: ago(2) }, { run: "a1", at: ago(2) + 1000 }, { run: "a2", at: ago(1), error: "flaky timeout" }])).toMatchObject({
+    expect(await check("flaky", [{ run: "a0", at: ago(2) }, { run: "a1", at: ago(2) + 1000 }, { run: "a2", at: ago(1), spanType: "error", error: "flaky timeout" }])).toMatchObject({
       runsAfter: 3, failedAfter: 1, status: "too_early", latestRunFailed: true, runsNeeded: null,
     });
   });
@@ -830,5 +838,105 @@ describe.skipIf(!url)("a new project with a handful of runs", () => {
       ...Array.from({ length: 20 }, (_, i) => ({ run: `a${i}`, hoursAgo: 9 - i * 0.4 })),
     ], project);
     expect(await checkFix(project, (await errorGroupOfRun(project, "b0"))!, NOW - 10 * HOUR, NOW)).toMatchObject({ runsBefore: 20, failedBefore: 5, runsAfter: 20, status: "fixed" });
+  });
+});
+
+describe.skipIf(!url)("runs that got past the error without a closing step", () => {
+  it("applies to runs outside the compared setup too", async () => {
+    const project = P + "_elsewhere_state";
+    const other = { parent: "root", environment: "staging" };
+    await insert([
+      ...Array.from({ length: 24 }, (_, i) => ({ run: `b${i}`, hoursAgo: 20 - i * 0.3, error: i % 4 === 0 ? "far timeout" : undefined })),
+      ...Array.from({ length: 24 }, (_, i) => ({ run: `a${i}`, hoursAgo: 9 - i * 0.3 })),
+    ], project);
+    const group = (await errorGroupOfRun(project, "b0"))!;
+    expect(await checkFix(project, group, NOW - 10 * HOUR, NOW)).toMatchObject({ status: "fixed", runningAfter: 0 });
+    await insert([{ run: "far-going", at: NOW - 60_000, error: "far timeout", ...other }], project);
+    expect(await checkFix(project, group, NOW - 10 * HOUR, NOW)).toMatchObject({ status: "too_early", runningAfter: 1, failedElsewhere: 0, lastFailedRunId: null });
+    await insert([{ run: "far-saved", at: NOW - 2 * HOUR, error: "far timeout", ...other }, { run: "far-saved", at: NOW - 2 * HOUR + 5000, ...other }], project);
+    expect(await checkFix(project, group, NOW - 10 * HOUR, NOW)).toMatchObject({ failedAfter: 0, runningAfter: 1, failedElsewhere: 1, recoveredElsewhere: 1, status: "too_early" });
+    expect(await checkFix(project, group, NOW - 10 * HOUR, NOW + 10 * 60_000)).toMatchObject({ failedElsewhere: 2, recoveredElsewhere: 1, status: "still_failing" });
+  });
+
+  it("raises no came-back alert when the run went on, and still alerts when its last step failed", async () => {
+    const project = P + "_went_on";
+    const step = (run: string, hoursAgo: number, seconds: number, error?: string) => ({ run, at: NOW - hoursAgo * HOUR + seconds * 1000, error, parent: "root" });
+    await insert([{ run: "old", hoursAgo: 8, error: "quiet timeout" }, step("went-on", 3, 0, "quiet timeout"), step("went-on", 3, 5)], project);
+    const group = (await errorGroupOfRun(project, "old"))!;
+    expect(await cameBackGroups(project, { [group]: NOW - 6 * HOUR }, NOW)).toEqual([]);
+    await insert([step("died", 2, 0), step("died", 2, 5, "quiet timeout")], project);
+    expect(await cameBackGroups(project, { [group]: NOW - 6 * HOUR }, NOW)).toMatchObject([{ id: group, runId: "died" }]);
+  });
+
+  it("does not call a run that failed after days of work recovered", async () => {
+    const project = P + "_days";
+    const error = "days timeout";
+    // The root started four days ago and fails now. The error it hit earlier was followed by a good step.
+    await insert([
+      { run: "old", hoursAgo: 80, error },
+      { run: "long", at: NOW - 96 * HOUR, spanType: "error", latencyMs: 96 * HOUR - 60_000 },
+      { run: "long", hoursAgo: 3, error, parent: "root" }, { run: "long", hoursAgo: 2, parent: "root" },
+    ], project);
+    const group = (await errorGroupOfRun(project, "old"))!;
+    expect(await cameBackGroups(project, { [group]: NOW - 72 * HOUR }, NOW)).toMatchObject([{ id: group, runId: "long" }]);
+  });
+
+  it("reads the closing step of a run that began before the resolve", async () => {
+    const project = P + "_earlier_root";
+    const resolved = NOW - 6 * HOUR;
+    // Both roots started a minute before the resolve and ended two minutes later; the error came in between.
+    const run = (name: string, spanType: string) => [{ run: name, at: resolved - 60_000, spanType, latencyMs: 180_000 }, { run: name, at: resolved + 30_000, error: "root timeout", parent: "root" }];
+    await insert([{ run: "old", hoursAgo: 8, error: "root timeout" }, ...run("ended-well", "run_end")], project);
+    const group = (await errorGroupOfRun(project, "old"))!;
+    expect(await cameBackGroups(project, { [group]: resolved }, NOW)).toEqual([]);
+    await insert(run("ended-failed", "error"), project);
+    expect(await cameBackGroups(project, { [group]: resolved }, NOW)).toMatchObject([{ id: group, runId: "ended-failed" }]);
+  });
+
+  it("counts them as recovered in the fix check, and leaves out a run that hit the error and is still running", async () => {
+    const project = P + "_open_runs";
+    const steps: Step[] = [];
+    for (let i = 0; i < 24; i++) {
+      steps.push({ run: `b${i}`, at: NOW - (23.5 - i * 0.45) * HOUR, error: i % 4 === 0 ? "open timeout" : undefined });
+      const at = NOW - (11.5 - i * 0.45) * HOUR;
+      steps.push({ run: `a${i}`, at, error: i % 4 === 0 ? "open timeout" : undefined }, { run: `a${i}`, at: at + 5000 });
+    }
+    await insert(steps, project);
+    const group = (await errorGroupOfRun(project, "b0"))!;
+    const settled = { runsBefore: 24, failedBefore: 6, recoveredBefore: 0, runsAfter: 24, failedAfter: 6, recoveredAfter: 6, status: "recovered", latestRunFailed: false };
+    expect(await checkFix(project, group, NOW - 12 * HOUR, NOW)).toMatchObject({ ...settled, runningAfter: 0 });
+    await insert([{ run: "going", at: NOW - 60_000, error: "open timeout", parent: "root" }], project);
+    expect(await checkFix(project, group, NOW - 12 * HOUR, NOW)).toMatchObject({ ...settled, runningAfter: 1, status: "too_early" });
+    // Ten minutes later it is quiet and never got past the error.
+    expect(await checkFix(project, group, NOW - 12 * HOUR, NOW + 10 * 60_000)).toMatchObject({ runsAfter: 25, failedAfter: 7, recoveredAfter: 6, status: "still_failing", latestRunFailed: true, lastFailedRunId: "going" });
+  });
+
+  it("does not say fixed while runs since the fix are hitting the error", async () => {
+    const project = P + "_open_hits";
+    const error = "live timeout";
+    await insert([
+      ...Array.from({ length: 40 }, (_, i) => ({ run: `b${i}`, hoursAgo: 8, error: i % 4 === 0 ? error : undefined })),
+      ...Array.from({ length: 40 }, (_, i) => ({ run: `a${i}`, hoursAgo: 2 })),
+    ], project);
+    const group = (await errorGroupOfRun(project, "b0"))!;
+    const since = NOW - 5 * HOUR;
+    expect(await checkFix(project, group, since, NOW)).toMatchObject({ status: "fixed", runningAfter: 0 });
+    // A run that started before the fix is no sign that the fix did not work.
+    await insert([{ run: "older", at: since - 60_000, parent: "root" }, { run: "older", at: NOW - 60_000, error, parent: "root" }], project);
+    expect(await checkFix(project, group, since, NOW)).toMatchObject({ status: "fixed", runningAfter: 0 });
+    await insert(Array.from({ length: 10 }, (_, i) => ({ run: `live${i}`, at: NOW - 60_000, error, parent: "root" })), project);
+    expect(await checkFix(project, group, since, NOW)).toMatchObject({ status: "too_early", runningAfter: 10, runsAfter: 40, failedAfter: 0, latestRunFailed: false });
+    // No such failure before the fix: the same answer, instead of "it has not happened since".
+    expect(await checkFix(project, group, NOW - HOUR, NOW)).toMatchObject({ status: "too_early", runsBefore: 0 });
+  });
+
+  it("does not let a run still going pick the setup to compare and hide a real failure in another one", async () => {
+    const project = P + "_open_setup";
+    await insert([
+      { run: "going", at: NOW - 120_000, parent: "root", environment: "staging" }, { run: "going", at: NOW - 60_000, error: "setup timeout", parent: "root", environment: "staging" },
+      { run: "real", at: NOW - 30_000, error: "setup timeout", parent: "root" }, { run: "real", at: NOW - 20_000, spanType: "error" },
+    ], project);
+    const group = (await errorGroupOfRun(project, "real"))!;
+    expect(await checkFix(project, group, NOW - 90_000, NOW)).toMatchObject({ failedAfter: 1, status: "still_failing", lastFailedRunId: "real", latestRunFailed: true });
   });
 });

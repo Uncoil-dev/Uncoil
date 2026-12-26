@@ -76,12 +76,18 @@ const savedElsewhere = (check: FixCheck) => (check.recoveredElsewhere ? ` A retr
 const elsewhere = (check: FixCheck) => (check.failedElsewhere ? ` ${plural(check.failedElsewhere, "run")} failed the same way in another setup.${savedElsewhere(check)}` : "");
 const otherErrors = (check: FixCheck) => (check.otherErrorsAfter ? ` ${compactNumber(check.otherErrorsAfter)} failed at the same step with a different error.` : "");
 
+const stillRunning = (check: FixCheck) => (check.runningAfter ? ` ${compactNumber(check.runningAfter)} ${check.runningAfter === 1 ? "run that hit it is" : "runs that hit it are"} still running.` : "");
+
 /** Too few runs for a verdict: what has been seen since the fix, and what would settle it. */
 function unprovenLine(check: FixCheck, since: string, before: string) {
   const latest = check.latestRunFailed ? " The latest run failed this way." : "";
   const saved = check.recoveredAfter ? ` A retry saved ${compactNumber(check.recoveredAfter)} of them.` : "";
   if (check.failedAfter) {
-    return `Happened again · ${compactNumber(check.failedAfter)} of ${plural(check.runsAfter, "run")} since resolution ${since} failed the same way, previously ${before}.${saved}${latest}${otherErrors(check)} Too little seen to tell whether it happens less often.`;
+    return `Happened again · ${compactNumber(check.failedAfter)} of ${plural(check.runsAfter, "run")} since resolution ${since} failed the same way, previously ${before}.${saved}${latest}${otherErrors(check)}${stillRunning(check)} Too little seen to tell whether it happens less often.`;
+  }
+  if (check.runningAfter) {
+    const ended = check.runsAfter ? ` None of the ${plural(check.runsAfter, "run")} that ended failed the same way.` : "";
+    return `Error seen again since resolution ${since}.${stillRunning(check)}${ended}${otherErrors(check)} Previously ${before}. Check again when they end.`;
   }
   const quiet = (check.quietRunsBefore ?? 0) > 10 ? ` It had already stayed away for the last ${compactNumber(check.quietRunsBefore!)} runs before.` : "";
   const next = check.runsNeeded
@@ -95,15 +101,16 @@ export function fixCheckLine(check: FixCheck, clock: number) {
   const cohort = fixCohortLabel(check);
   if (check.status === "not_comparable") return `Cannot compare. The failing step names no trace and no tool or model, so no runs can be matched to it.${cohort ? ` ${cohort}` : ""}`;
   if (!check.runsBefore || check.status === "no_baseline") {
-    return check.failedAfter || (check.failedElsewhere && check.status === "still_failing")
-      ? `Error seen again since resolution ${since}. No comparable baseline.`
+    return check.failedAfter || check.runningAfter || (check.failedElsewhere && check.status === "still_failing")
+      ? `Error seen again since resolution ${since}.${stillRunning(check)} No comparable baseline.`
       : `Nothing to compare. This error did not happen in the stretch right before resolution ${since}, and has not since.`;
   }
   const setup = cohort ? ` ${cohort}` : "";
   const before = `${compactNumber(check.failedBefore)} of ${compactNumber(check.runsBefore)}`;
   if (!check.runsAfter && check.failedElsewhere && check.status === "still_failing") {
-    return `Still failing · ${plural(check.failedElsewhere, "run")} since resolution ${since} failed the same way in another setup.${savedElsewhere(check)} Before: ${before} runs hit this error.${setup}`;
+    return `Still failing · ${plural(check.failedElsewhere, "run")} since resolution ${since} failed the same way in another setup.${savedElsewhere(check)}${stillRunning(check)} Before: ${before} runs hit this error.${setup}`;
   }
+  if (!check.runsAfter && check.runningAfter) return `${unprovenLine(check, since, before)}${elsewhere(check)}${setup}`;
   if (!check.runsAfter && check.runsWithoutStep) {
     return `Not tested yet · ${plural(check.runsWithoutStep, "run")} since resolution ${since}, but none reached the step that failed. Run the input that failed before, or check whether the step was removed or renamed. Before: ${before} runs hit this error.${elsewhere(check)}${setup}`;
   }
@@ -124,7 +131,7 @@ export function fixCheckLine(check: FixCheck, clock: number) {
   const returned = check.returned && check.cleanRunsAfter !== undefined && check.runsSinceReturn
     ? ` The first ${compactNumber(check.cleanRunsAfter)} runs were clean, then ${compactNumber(check.failedAfter)} of the next ${compactNumber(check.runsSinceReturn)} hit it.`
     : "";
-  return `${verdict} · ${compactNumber(check.failedAfter)} of ${compactNumber(check.runsAfter)} runs in the checked setup hit this error since resolution ${since}, previously ${compactNumber(check.failedBefore)} of ${compactNumber(check.runsBefore)}.${saved}${returned}${latest}${elsewhere(check)}${otherErrors(check)}${recent}${cohort ? ` ${cohort}` : ""}`;
+  return `${verdict} · ${compactNumber(check.failedAfter)} of ${compactNumber(check.runsAfter)} runs in the checked setup hit this error since resolution ${since}, previously ${compactNumber(check.failedBefore)} of ${compactNumber(check.runsBefore)}.${saved}${returned}${latest}${stillRunning(check)}${elsewhere(check)}${otherErrors(check)}${recent}${cohort ? ` ${cohort}` : ""}`;
 }
 function CopyMessage({ text }: { text: string }) {
   const [state, setState] = useState<"idle" | "copied" | "failed">("idle");

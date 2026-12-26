@@ -184,7 +184,7 @@ test("the Next.js guide shows what init() needs: the next.config line and one ca
 });
 
 test("AI SDK samples build in a new Next.js app with the published SDK", () => {
-  // Up to SDK 0.8.1 the return type of uncoilMiddleware() does not fit wrapLanguageModel, so a sample without the cast fails `next build`.
+  // Before SDK 0.9.0 the return type of uncoilMiddleware() does not fit wrapLanguageModel, so a sample without the cast fails `next build`.
   const samples = integrationPages.flatMap((p) => [p.code, ...(p.steps ?? []).map((s) => s.code)]).filter((c) => c?.includes("middleware: uncoilMiddleware("));
   expect(samples.length).toBeGreaterThan(0);
   for (const code of samples) expect(code).toMatch(/middleware: uncoilMiddleware\([^)]*\) as never/);

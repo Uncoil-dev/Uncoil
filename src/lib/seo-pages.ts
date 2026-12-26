@@ -636,7 +636,7 @@ researcher = Agent(role="Researcher", goal="Find facts", backstory="...", llm=ll
     doc: "python",
     faq: [
       { q: "Can I see which agent in a crew caused a failure?", a: "Yes. Each model call and tool call is its own step in the run, so you open the failing one and see its input, error and time." },
-      { q: "Does tracing change what my crew does?", a: "No. The SDK records a copy of each call, and your prompts and answers are not changed. In SDK 0.8.1, streamed OpenAI chat calls get one extra last chunk with the token counts and an empty choices list. If the SDK cannot reach Uncoil, your crew keeps running." },
+      { q: "Does tracing change what my crew does?", a: "No. The SDK records a copy of each call, and your prompts and answers are not changed. In SDK versions before 0.9.0, streamed OpenAI chat calls get one extra last chunk with the token counts and an empty choices list. If the SDK cannot reach Uncoil, your crew keeps running." },
       { q: "Do I need to change my agents or tasks?", a: "No. init() and one decorator are enough. Your agents, tasks and prompts stay as they are." },
       { q: "Is personal data in prompts sent to Uncoil?", a: "The SDK masks emails, card numbers and common phone formats in prompts and answers before it sends anything, unless you switch that off. It matches patterns, so treat it as a safety net and not a guarantee." },
       { q: "Can I use it with the Uncoil cost view?", a: "Yes. Tokens are recorded for every traced call. Well-known models are priced from public list prices. Use calculate_cost for your own rates." },
@@ -661,7 +661,7 @@ const model = wrapLanguageModel({
     steps: [
       { title: "Install", body: "The Uncoil SDK sits next to the AI SDK and the provider you already use.", language: "bash", code: `npm install @uncoil.dev/sdk ai @ai-sdk/openai zod`, time: "1 min" },
       KEY_STEP,
-      { title: "Wrap the model", body: "wrapLanguageModel is part of the AI SDK. uncoilMiddleware records every generateText, streamText and generateObject call made with the wrapped model: input, output, tokens and errors. In TypeScript, SDK 0.8.1 and older need the \"as never\", because their types do not match the AI SDK's. Leave it out in plain JavaScript.", language: "typescript", code: `import { openai } from "@ai-sdk/openai";
+      { title: "Wrap the model", body: "wrapLanguageModel is part of the AI SDK. uncoilMiddleware records every generateText, streamText and generateObject call made with the wrapped model: input, output, tokens and errors. In TypeScript, SDK versions before 0.9.0 need the \"as never\", because their types do not match the AI SDK's. Leave it out in plain JavaScript.", language: "typescript", code: `import { openai } from "@ai-sdk/openai";
 import { wrapLanguageModel } from "ai";
 import { uncoilMiddleware } from "@uncoil.dev/sdk";
 
@@ -842,7 +842,7 @@ async def run_team(task: str):
       verify("Your team run"),
     ],
     notes: [
-      { title: "Streamed answers", body: "With Python SDK 0.8.1 and older, model_client_stream=True fails once init() is on. Leave it off on those versions." },
+      { title: "Streamed answers", body: "In Python SDK versions before 0.9.0, model_client_stream=True fails once init() is on. Leave it off on those versions." },
     ],
     troubleshooting: [
       {
@@ -884,7 +884,7 @@ export const mastra = new Mastra({
     steps: [
       { title: "Install", body: "The exporter is in the Uncoil SDK. Mastra's own observability package runs it.", language: "bash", code: `npm install @uncoil.dev/sdk @mastra/core @mastra/observability`, time: "1 min" },
       KEY_STEP,
-      { title: "Add the exporter", body: "Put it in the config of the Mastra instance that holds your agents. In TypeScript, SDK 0.8.1 and older need the \"as never\", because their types do not match Mastra's. Leave it out in plain JavaScript.", language: "typescript", code: `import { Mastra } from "@mastra/core";
+      { title: "Add the exporter", body: "Put it in the config of the Mastra instance that holds your agents. In TypeScript, SDK versions before 0.9.0 need the \"as never\", because their types do not match Mastra's. Leave it out in plain JavaScript.", language: "typescript", code: `import { Mastra } from "@mastra/core";
 import { Observability } from "@mastra/observability";
 import { UncoilMastraExporter } from "@uncoil.dev/sdk";
 
@@ -1061,7 +1061,7 @@ except MaxTurnsExceeded:
       { q: "Do I lose OpenAI's own trace viewer?", a: "No. Uncoil records alongside it, so you keep both." },
       { q: "Can I turn off OpenAI's trace export and keep tracing in Uncoil?", a: "Yes. Call set_tracing_disabled(True) from the agents package, or set OPENAI_AGENTS_DISABLE_TRACING=1, and the SDK stops sending traces to OpenAI. Uncoil keeps recording, because it traces the model calls through uncoil.init(), not through the SDK's trace exporter." },
       { q: "Will I see handoffs between agents?", a: "Yes. Each agent's model calls are steps in the same run, in the order they happened, so you can follow the handoff from one agent to the next." },
-      { q: "Does tracing change my agent's answers?", a: "No. The SDK records a copy of each call, and your prompts and answers are not changed. In SDK 0.8.1, streamed OpenAI chat calls get one extra last chunk with the token counts and an empty choices list. If Uncoil is unreachable, your agent keeps running." },
+      { q: "Does tracing change my agent's answers?", a: "No. The SDK records a copy of each call, and your prompts and answers are not changed. In SDK versions before 0.9.0, streamed OpenAI chat calls get one extra last chunk with the token counts and an empty choices list. If Uncoil is unreachable, your agent keeps running." },
       { q: "Do I need to rewrite my agents?", a: "No. init() and one decorator are enough. Agents, instructions and tools stay as they are." },
       { q: "Is personal data in prompts sent to Uncoil?", a: "The SDK masks emails, card numbers and common phone formats in prompts and answers before it sends anything, unless you switch that off. It matches patterns, so treat it as a safety net and not a guarantee." },
     ],

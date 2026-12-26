@@ -993,7 +993,7 @@ class OrdersPlugin:
     notes: [
       { title: "Python only for now", body: "The Uncoil SDKs are available for Python and TypeScript. For Semantic Kernel in .NET or Java, you can send traces to the Uncoil API directly." },
       { title: "Model calls", body: "Semantic Kernel's OpenAI, Azure OpenAI and Anthropic connectors use the official libraries, so uncoil.init() records their calls. With another connector, open a step around the call and set the model and tokens yourself." },
-      { title: "Streamed answers", body: "With Python SDK 0.8.1 and older, streamed OpenAI answers in Semantic Kernel fail once init() is on. On those versions call kernel.invoke, not kernel.invoke_stream." },
+      { title: "Streamed answers", body: "In Python SDK versions before 0.9.0, streamed OpenAI answers in Semantic Kernel fail once init() is on. On those versions call kernel.invoke, not kernel.invoke_stream." },
     ],
     doc: "python",
     faq: [
@@ -1148,7 +1148,7 @@ export async function POST(request: Request) {
       { title: "Install", body: "The Uncoil SDK plus the Vercel AI SDK and a provider.", language: "bash", code: `npm install @uncoil.dev/sdk ai @ai-sdk/openai zod` },
       { title: "Add your key", body: "Put the key in .env.local for development and in your Vercel project settings for production.", language: "bash", code: `UNCOIL_API_KEY=uncoil_sk_live_...` },
       { title: "Keep the route on Node.js", body: "Route handlers run on Node.js by default, so there is nothing to set. If the file has a line that sets runtime to edge, remove it: the SDK needs Node.js to keep concurrent requests in separate traces. Leave out a line that sets it to nodejs too, because a Next.js app with Cache Components switched on does not build with it." },
-      { title: "Wrap the model and the handler", body: "uncoilMiddleware records every generateText and streamText call made with the wrapped model. traceAgent turns each request into one run. In TypeScript, SDK 0.8.1 and older need the \"as never\", because their types do not match the AI SDK's. Leave it out in plain JavaScript.", language: "typescript", code: `// app/api/chat/route.ts
+      { title: "Wrap the model and the handler", body: "uncoilMiddleware records every generateText and streamText call made with the wrapped model. traceAgent turns each request into one run. In TypeScript, SDK versions before 0.9.0 need the \"as never\", because their types do not match the AI SDK's. Leave it out in plain JavaScript.", language: "typescript", code: `// app/api/chat/route.ts
 import { openai } from "@ai-sdk/openai";
 import { streamText, wrapLanguageModel } from "ai";
 import { traceAgent, uncoilMiddleware } from "@uncoil.dev/sdk";

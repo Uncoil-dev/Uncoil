@@ -516,9 +516,13 @@ export const checkAll = internalAction({
         if (ruleIds.length === 1 && shared.unread.length > 0) console.warn("[alerts] too much to read for one rule", shared.unread[0]);
         // Alone, a rule may read more: only its own window and what its metric needs.
         for (const ruleId of ruleIds.length > 1 ? shared.unread : []) {
-          const alone: Measured = await ctx.runQuery(internal.alertRules.measure, { projectId, ruleIds: [ruleId] });
-          readings.push(...alone.readings);
-          if (alone.unread.length > 0) console.warn("[alerts] too much to read for one rule", ruleId);
+          try {
+            const alone: Measured = await ctx.runQuery(internal.alertRules.measure, { projectId, ruleIds: [ruleId] });
+            readings.push(...alone.readings);
+            if (alone.unread.length > 0) console.warn("[alerts] too much to read for one rule", ruleId);
+          } catch (error) {
+            console.error("[alerts] could not read a rule on its own", ruleId, error);
+          }
         }
       } catch (error) {
         console.error("[alerts] could not read a project's counters", projectId, error);

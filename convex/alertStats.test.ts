@@ -5,6 +5,7 @@ import { api, internal } from "./_generated/api";
 import type { Doc } from "./_generated/dataModel";
 import { metricAt, topRunIdsAt } from "./alertMetrics";
 import { BACKFILL_PAGE, FOLD_DELAY_MS, KEEP_MS, MAX_CATCH_UP_PAGES, MAX_READ_BYTES, MAX_READ_ROWS_WITH_DURATIONS, ROW_MS, loadStats, minutesFromRuns } from "./alertStats";
+import * as alertStats from "./alertStats";
 import schema from "./schema";
 
 const modules = import.meta.glob("./**/*.ts");
@@ -399,6 +400,23 @@ test("one-day rules are judged in a project with many environments, and the page
   expect(Math.max(...page[0].series)).toBeLessThan(20);
   await fill(Date.now(), (ago) => (ago < 1 ? 10 : 1));
   expect(await check()).toBe(1);
+}, 60_000);
+
+test("a rule that cannot be read does not stop the rules after it", async () => {
+  const { t, projectId, owner, check } = await setup();
+  for (const environment of ["e0", "e1", "e2"]) await owner.mutation(api.alertRules.create, { projectId, name: environment, metric: "cost_change_pct", threshold: 50, windowMinutes: 1_440, environment, emailTo: ["me@example.com"] });
+  // More rows than the shared read takes. Spend goes up tenfold on the last day.
+  await t.run(async (ctx) => {
+    for (let i = 0; i < 4 * 288; i++) for (let e = 0; e < 14; e++) await ctx.db.insert("alertStats", { projectId, environment: `e${e}`, start: (Math.floor(Date.now() / ROW_MS) - i) * ROW_MS, minutes: [{ m: 0, runs: 1, failedRuns: 0, failedSteps: 0, costUsd: i < 288 ? 10 : 1, maxSteps: 1 }], top: { failedRuns: [], failedSteps: [], cost: [], steps: [] } });
+  });
+  const real = alertStats.loadStats;
+  const read = vi.spyOn(alertStats, "loadStats").mockImplementation((ctx, id, since, needs) => {
+    if (needs.environments.join() === "e0") throw new Error("read limit");
+    return real(ctx, id, since, needs);
+  });
+  expect(await check()).toBe(2);
+  read.mockRestore();
+  expect(await check()).toBe(3);
 }, 60_000);
 
 test("a run whose next try never came counts as failed when that is found out, and no more once it goes on", async () => {

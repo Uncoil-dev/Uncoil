@@ -125,7 +125,7 @@ export const no: Copy = {
         ["Span-størrelse", "256 KB, lengre tekst kortes ned", "1 MB per forespørsel", "1 MB per forespørsel", "Forkortede spans vises fortsatt, bare kortere."]
       ] },
       { title: "Folk og data", rows: [
-        ["Prosjekter", "2", "3", "10", "Planen ligger på kontoen din, ikke på et prosjekt. Alle prosjektene dine deler de månedlige spennene."],
+        ["Prosjekter", "2", "3", "10", "Planen ligger på kontoen din, ikke på et prosjekt. Alle prosjektene du lager, deler de månedlige spennene. Team dekker også prosjekter som kolleger lager i arbeidsområder du har opprettet."],
         ["Medlemmer", "2", "3", "10", ""],
         ["Lagring", "30 dager", "90 dager", "90 dager", "Hvor lenge spor lagres."]
       ] },
@@ -151,7 +151,7 @@ export const no: Copy = {
       ["Finnes det en prøveperiode for Pro og Team?", "Ja. Nye betalte abonnementer starter med 7 dager gratis. Du legger inn et kort i kassen, og det belastes ikke før prøveperioden er over. Sier du opp før det, betaler du ingenting. Hver konto får én prøveperiode."],
       ["Kan jeg prøve uten å betale?", "Ja. Gratis gir 50 000 spans i måneden, opptil 2 prosjekter og 30 dagers historikk. Uten kort. Du bekrefter e-posten før du lager den første nøkkelen."],
       ["Hva skjer når jeg når grensen?", "Gratis slutter å lagre nye data ved 50 000 spans i måneden, eller 10 000 på én dag. Pro og Team får først 10 % buffer. Du får aldri ekstra regning, og det som er lagret blir liggende. Tellerne nullstilles hver måned (UTC), eller du oppgraderer når som helst."],
-      ["Betaler jeg per plass eller per prosjekt?", "Ingen av delene. Du betaler per konto: én plan dekker alle prosjektene dine (Free 2, Pro 3, Team 10), og de deler planens månedlige spenn. Hver plan har en medlemsgrense, men ingen pris per plass."],
+      ["Betaler jeg per plass eller per prosjekt?", "Ingen av delene. Du betaler per konto: én plan dekker alle prosjektene dine (Free 2, Pro 3, Team 10), og de deler planens månedlige spenn. Team dekker også prosjekter som kolleger lager i arbeidsområder du har opprettet. Hver plan har en medlemsgrense, men ingen pris per plass."],
       ["Hvordan fungerer årlig fakturering?", "Velg årlig, så er Pro og Team omtrent 20 % billigere per måned. Du faktureres én gang i året i stedet for hver måned. Bryteren øverst viser den nøyaktige prisen."],
       ["Hvordan starter jeg en betalt plan?", "Velg Pro eller Team, så kommer du til en kort betalingsside. Planen dekker alle prosjektene dine, og Stripe åpnes for betalingen. Kortopplysninger håndteres av Stripe."],
       ["Er mva. inkludert, og får jeg faktura?", "Prisene er uten mva. Stripe legger til eventuell mva. der du bor og viser hele beløpet før du bekrefter. Etter hver betaling sender Link (betalingstjenesten til Stripe) faktura og kvittering på e-post som PDF. Trekket på kontoutskriften starter med LINK.COM."],

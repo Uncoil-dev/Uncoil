@@ -30,4 +30,7 @@ crons.interval("clean device logins", { hours: 1 }, internal.deviceLogins.cleanu
 // Deletes cost counters nobody has written to for 30 days. Daily 03:30 UTC.
 crons.daily("prune cost counters", { hourUTC: 3, minuteUTC: 30 }, internal.costCounters.pruneOld, {});
 
+// Puts each paying workspace owner's plan on the workspace's projects, and takes it off where it no longer applies. Daily 02:30 UTC.
+crons.daily("refresh workspace plans", { hourUTC: 2, minuteUTC: 30 }, internal.workspacePlans.refreshAll, { from: "accounts", cursor: null });
+
 export default crons;

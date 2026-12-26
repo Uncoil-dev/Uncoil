@@ -58,6 +58,11 @@ export function AccountPlanBarView({ usage, justPaid }: { usage: Usage; justPaid
         {portal ? <BillingPortalButton label="Billing →" className={link} /> : null}
         {upgrade || !portal ? <Link href={upgrade ? "/pricing" : billing} className={link}>{upgrade ? "Upgrade" : "Billing"} →</Link> : null}
       </div>
+      {usage.workspaceTier ? (
+        <p className="border-t border-[#1F242C] px-3 py-2.5 text-[12px] leading-5 text-[#E6E9EE]">
+          Projects in this workspace are on its owner&apos;s {planById(usage.workspaceTier as PlanId).name} plan. They don&apos;t count toward yours.
+        </p>
+      ) : null}
       {leftOn ? (
         <p className="border-t border-[#1F242C] px-3 py-2.5 text-[12px] leading-5 text-[#E6E9EE]">
           You have no project, but your {tier === "free" ? "paid plan" : `${plan.name} plan`} stays on and you keep being charged until you cancel it in billing.

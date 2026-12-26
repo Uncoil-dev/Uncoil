@@ -1,12 +1,12 @@
 import { v } from "convex/values";
 import { internalQuery, mutation, query, type MutationCtx, type QueryCtx } from "./functions";
 import type { Doc, Id } from "./_generated/dataModel";
-import { adoptProjectSubscription, billingAccountFor, canAdoptPlan, copyPlanToProjects, ensureBillingAccount, ownedProjects, planFields, projectOwner, workspaceTiers } from "./billingAccounts";
+import { adoptProjectSubscription, billingAccountFor, canAdoptPlan, copyPlanToProjects, ensureBillingAccount, ownedProjects, planFields, planProjects, projectOwner, projectPayer, workspacePlanFor, workspaceTiers } from "./billingAccounts";
 import { components } from "./_generated/api";
 import { canAccessProject, canAdminProject } from "./projects";
 import { trialDaysFor } from "../src/lib/checkout-trial";
 import { planHeld } from "../src/lib/plan-status";
-import { nextPastDueSince, projectPlanTier } from "../src/lib/past-due-grace";
+import { TIER_RANK, coveringPlan, effectivePlanTier, nextPastDueSince, projectPlanTier } from "../src/lib/past-due-grace";
 import { AI_CHECK_LEVELS, AI_CHECK_TOPUP_DAYS, memberLimit, memberLimitMessage } from "../src/lib/plan-limits";
 import { aiCheckPack } from "../src/lib/ai-check-packs";
 import { maxProjects } from "../src/lib/free-plan-limits";
@@ -171,9 +171,16 @@ export const syncSubscription = mutation({
       ...(args.eventCreated !== undefined ? { lastStripeEventAt: args.eventCreated } : {}),
       updatedAt: Date.now(),
     });
-    const projects = await copyPlanToProjects(ctx, (await ctx.db.get(account._id))!);
-    // A monthly AI check level only works on a paid plan, so it must stop billing once the plan has ended.
-    const cancelAiCheckLevels = args.status === "canceled" ? projects.flatMap((project) => project.aiCheckLevelSubscriptionId ? [project.aiCheckLevelSubscriptionId] : []) : [];
+    const covered = await ctx.db.query("projects").withIndex("by_workspacePlanOwner", (q) => q.eq("workspacePlan.ownerId", account.ownerId)).collect();
+    await copyPlanToProjects(ctx, (await ctx.db.get(account._id))!);
+    // A monthly AI check level only works on a paid plan, so it must stop billing once no plan covers the project any more.
+    const cancelAiCheckLevels: string[] = [];
+    if (args.status === "canceled") {
+      for (const { _id } of new Map([...(await ownedProjects(ctx, account.ownerId)), ...covered].map((project) => [project._id, project])).values()) {
+        const project = await ctx.db.get(_id);
+        if (project?.aiCheckLevelSubscriptionId && projectPlanTier(project, Date.now()) === "free") cancelAiCheckLevels.push(project.aiCheckLevelSubscriptionId);
+      }
+    }
     return { synced: true as const, cancelAiCheckLevels };
   },
 });
@@ -269,7 +276,13 @@ export async function monthSpans(ctx: QueryCtx, projects: Doc<"projects">[], bud
   return { spans: [...perProject.values()].reduce((a, b) => a + b, 0), perProject, truncated };
 }
 
-/** Spans saved this calendar month (UTC) across all projects of the project's owner, since one plan covers them all. */
+/** The projects that share one monthly span count with this one. */
+async function sharedProjects(ctx: QueryCtx, project: Doc<"projects">, now: number) {
+  const payer = projectPayer(project, now);
+  return payer ? planProjects(ctx, payer, now) : [project];
+}
+
+/** Spans saved this calendar month (UTC) across all projects on the same plan as this one, since they share its spans. */
 export const getMonthlyUsage = query({
   args: { projectId: v.id("projects") },
   handler: async (ctx, { projectId }) => {
@@ -277,11 +290,14 @@ export const getMonthlyUsage = query({
     if (!identity) return null;
     const project = await ctx.db.get(projectId);
     if (!project || !canAccessProject(project, identity)) return null;
+    const now = Date.now();
     const ownerId = projectOwner(project);
-    const projects = ownerId ? await ownedProjects(ctx, ownerId) : [project];
+    const projects = await sharedProjects(ctx, project, now);
     const usage = await monthSpans(ctx, projects);
     const account = ownerId ? await billingAccountFor(ctx, ownerId) : null;
-    return { spans: usage.spans, projectSpans: usage.perProject.get(projectId) ?? 0, projects: projects.length, truncated: usage.truncated, planTier: projectPlanTier(project, Date.now()), trialAvailable: trialDaysFor(account ?? project) > 0 };
+    return { spans: usage.spans, projectSpans: usage.perProject.get(projectId) ?? 0, projects: projects.length, truncated: usage.truncated, planTier: projectPlanTier(project, now), trialAvailable: trialDaysFor(account ?? project) > 0,
+      // Someone else, an owner of the workspace, pays for the plan this project is on.
+      paidByOwner: ![undefined, identity.subject].includes(coveringPlan(project, now)?.ownerId) };
   },
 });
 
@@ -291,14 +307,18 @@ export const getMyUsage = query({
   handler: async (ctx) => {
     const identity = await ctx.auth.getUserIdentity();
     if (!identity) return null;
-    const projects = await ownedProjects(ctx, identity.subject);
+    const now = Date.now();
+    const projects = await planProjects(ctx, identity.subject, now);
     const account = await billingAccountFor(ctx, identity.subject);
     const usage = await monthSpans(ctx, projects);
-    const planTier = projectPlanTier({ planTier: account?.planTier, pastDueSince: account?.pastDueSince }, Date.now());
+    const planTier = effectivePlanTier(account?.planTier, account?.pastDueSince, now);
+    // The plan of the open workspace's owner, when it covers what this person makes there.
+    const shared = typeof identity.org_id === "string" && identity.org_id ? await workspacePlanFor(ctx, identity.org_id, identity.subject, now) : undefined;
     return { planTier, spans: usage.spans, truncated: usage.truncated, projects: projects.length, maxProjects: maxProjects(planTier), status: account?.stripeSubscriptionStatus ?? null,
       // The billing page needs a project this person can manage; without one the Projects page opens the portal itself.
       billingProjectId: projects.find((project) => canAdminProject(project, identity))?._id ?? null,
-      hasCustomer: Boolean(account?.stripeCustomerId), hasSubscription: isRunning(account), cancelAtPeriodEnd: account?.cancelAtPeriodEnd ?? false };
+      hasCustomer: Boolean(account?.stripeCustomerId), hasSubscription: isRunning(account), cancelAtPeriodEnd: account?.cancelAtPeriodEnd ?? false,
+      workspaceTier: shared && TIER_RANK[shared.planTier] >= TIER_RANK[planTier] ? shared.planTier : null };
   },
 });
 
@@ -315,10 +335,11 @@ export const getDeleteNotice = query({
     const oldPlan = isRunning(project);
     const moves = oldPlan && ownerId !== undefined && canAdoptPlan(account, project);
     const kept = moves ? project : isRunning(account) ? account : null;
-    const last = ownerId === identity.subject && (await ownedProjects(ctx, ownerId)).length === 1;
+    const onPlan = ownerId === identity.subject ? [...(await ownedProjects(ctx, ownerId)), ...(await planProjects(ctx, ownerId, Date.now()))] : [];
+    const last = ownerId === identity.subject && onPlan.every((other) => other._id === projectId);
     return {
       // The person's own plan that goes on charging with no project left.
-      planLeft: last && kept && !kept.cancelAtPeriodEnd ? projectPlanTier(kept, Date.now()) : null,
+      planLeft: last && kept && !kept.cancelAtPeriodEnd ? effectivePlanTier(kept.planTier, kept.pastDueSince, Date.now()) : null,
       endsOldPlan: oldPlan && !moves,
       endsAiChecks: Boolean(project.aiCheckLevelSubscriptionId) && (project.aiCheckLevel ?? 0) > 0,
     };
@@ -326,8 +347,8 @@ export const getDeleteNotice = query({
 });
 
 /**
- * Spans and runs saved per UTC day this month, for the usage chart and its CSV download. Counts every project of
- * the owner and skips test traces, the same runs the plan meter (getMonthlyUsage) adds up, so the two always agree.
+ * Spans and runs saved per UTC day this month, for the usage chart and its CSV download. Counts every project on
+ * the same plan and skips test traces, the same runs the plan meter (getMonthlyUsage) adds up, so the two always agree.
  */
 export const getDailyUsage = query({
   args: { projectId: v.id("projects") },
@@ -339,8 +360,7 @@ export const getDailyUsage = query({
 
     const now = new Date();
     const monthStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)).toISOString();
-    const ownerId = projectOwner(project);
-    const projects = ownerId ? await ownedProjects(ctx, ownerId) : [project];
+    const projects = await sharedProjects(ctx, project, now.getTime());
     const counted: Doc<"agentRuns">[] = [];
     let truncated = false;
     for (const owned of projects) {

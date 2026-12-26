@@ -111,7 +111,11 @@ export function BillingPlan({ projectId }: { projectId: string }) {
   }
 
   const currentPlan = summary.project.planTier ?? "free";
-  const status = subscriptionLine(currentPlan === "enterprise" ? "Enterprise" : planById(currentPlan).name, account);
+  const planName = currentPlan === "enterprise" ? "Enterprise" : planById(currentPlan).name;
+  // On a workspace owner's plan there is nothing for anyone else to buy or change here.
+  const payer = summary.project.workspacePlanOwnerId;
+  const paidByOwner = payer !== null && account !== undefined && payer !== account?.ownerId;
+  const status = paidByOwner ? "Paid by the workspace owner" : subscriptionLine(planName, account);
 
   return (
     <div className="space-y-6">
@@ -132,7 +136,9 @@ export function BillingPlan({ projectId }: { projectId: string }) {
 
       <Panel
         title="Plans"
-        hint="One plan covers every project on your account, and they share its spans. Paid plans use Stripe Checkout; change plan, card and invoices in the billing portal."
+        hint={paidByOwner
+          ? `This project is on the workspace owner's ${planName} plan and uses its spans, so you don't need a plan for it. Only that owner can change the plan.`
+          : "One plan covers every project you create, and they share its spans. Team also covers the projects teammates make in workspaces you created. Paid plans use Stripe Checkout; change plan, card and invoices in the billing portal."}
         action={
           <div className="flex items-center gap-2">
             {canPay ? <button type="button" onClick={() => setDialogPlan(currentPlan === "free" ? "pro" : currentPlan === "pro" ? "team" : currentPlan)} className={adminButtonPrimary}>Change plan</button> : null}
@@ -144,7 +150,7 @@ export function BillingPlan({ projectId }: { projectId: string }) {
           </div>
         }
       >
-        {known && !canPay ? <RoleNote need="pay" className="mb-4" /> : null}
+        {known && !canPay && !paidByOwner ? <RoleNote need="pay" className="mb-4" /> : null}
         <div className="grid gap-4 md:grid-cols-2 2xl:grid-cols-4">
           {buildPlanCards(annual ? "annual" : "monthly").map((plan) => (
             <PlanCard

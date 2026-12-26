@@ -11,7 +11,8 @@ import { planById } from "../src/lib/pricing-plans";
 import { siteBase } from "./alertMessages";
 import { requireServer } from "./serverAuth";
 import { monthSpans, USAGE_FALLBACK_RUN_BUDGET } from "./billing";
-import { billingAccountFor, ownedProjects, projectOwner, spanPool } from "./billingAccounts";
+import { billingAccountFor, ownedProjects, projectOwner, projectPayer, spanPool } from "./billingAccounts";
+import { coveringPlan } from "../src/lib/past-due-grace";
 import { isInternalProject } from "../src/lib/internal-test";
 
 type Due = { projectId: Id<"projects">; name: string; ownerId: string; spans: number; tier: string; projects: number; kind: "warn" | "paused" | "reached" };
@@ -32,7 +33,8 @@ export const pageToCheck = internalQuery({
     // Projects of a limit already handled on this page, so an owner with many projects is read once.
     const seen = new Set<Id<"projects">>();
     for (const project of page.page) {
-      const ownerId = projectOwner(project);
+      // The person who pays for the plan is told, since only they can change it.
+      const ownerId = projectPayer(project, now);
       if (!ownerId || seen.has(project._id) || isInternalProject(project)) continue;
       const { tier, projects } = await spanPool(ctx, project, now);
       for (const shared of projects) seen.add(shared._id);
@@ -239,7 +241,8 @@ export const reportDayLimit = mutation({
     requireServer(serverSecret);
     const project = await ctx.db.get(projectId);
     const ownerId = project ? projectOwner(project) : undefined;
-    if (!project || !ownerId || isInternalProject(project)) return null;
+    // A workspace owner's plan can have started after ingest refused the data.
+    if (!project || !ownerId || isInternalProject(project) || coveringPlan(project, at)) return null;
     const month = monthKey(new Date(at));
     if (dayLimitTaken(await dayLimitRow(ctx, ownerId), month)) return null;
     const { projects } = await spanPool(ctx, project, at);

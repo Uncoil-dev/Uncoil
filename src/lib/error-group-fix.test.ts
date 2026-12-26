@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { billingEvidence, readsData, suggestGroupFix, suggestStepFix } from "./error-group-fix.ts";
+import { billingEvidence, failsByItself, readsData, suggestGroupFix, suggestStepFix } from "./error-group-fix.ts";
 
 test("suggestGroupFix names a cause and fix for the common agent failures", () => {
   const cases: Array<[Parameters<typeof suggestGroupFix>[0], RegExp]> = [
@@ -552,4 +552,14 @@ test("a tool that failed while the agent confirmed it says so, and keeps the adv
     assert.match(step(reason).fix, advice);
   }
   assert.equal(suggestStepFix({ toolName: "book_slot", errorType: "ToolFailed", errorMessage: "Slot already taken" }), null);
+});
+
+test("failsByItself tells a refused or broken service from an error an earlier step can cause", () => {
+  for (const errorMessage of ["401 invalid api key", "503 upstream unavailable", "HTTP 403", "connect ECONNREFUSED 127.0.0.1:80", "connection refused", "Rate limit reached", "503 Service Unavailable: carrier API is down", "Invalid API key provided for search service", "card declined"]) {
+    assert.equal(failsByItself({ errorType: "Error", errorMessage }), true, errorMessage);
+  }
+  assert.equal(failsByItself({ errorType: "AuthError", errorMessage: "rejected" }), true);
+  for (const errorMessage of ["500 orders exceed the limit", "refund of $503 is more than the $42 paid", "404 policy not found", "no user with id 401", "date is in the past", "total is not a number", ""]) {
+    assert.equal(failsByItself({ errorType: "ValidationError", errorMessage }), false, errorMessage);
+  }
 });

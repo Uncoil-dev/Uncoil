@@ -31,10 +31,17 @@ const VIEWS: readonly ReactNode[] = [
   </div>,
   <div key="guard" className="relative">
     <Shot src={ALERTS} w={2000} h={952} crop={{ x: 26, y: 160, w: 1650, h: 280 }} mark={{ x: 30, y: 382, w: 1642, h: 56 }} alt="Alert rules, including daily spend over $35 sent to a finance webhook." className="border-2 border-[#eceae3]/25" />
-    <pre className="relative -mb-8 ml-auto mt-6 w-[78%] overflow-x-auto border-2 border-[#090909] bg-[#eceae3] p-5 font-mono text-[14px] leading-7 text-[#090909] shadow-[8px_8px_0_0_#f4d44d] md:-mr-6">{`traceAgent(run, {
+    <pre className="relative -mb-8 ml-auto mt-6 w-full overflow-x-auto border-2 border-[#090909] bg-[#eceae3] p-4 font-mono text-[13px] leading-7 text-[#090909] shadow-[8px_8px_0_0_#f4d44d] md:-mr-6 md:w-[78%] md:p-5 md:text-[14px]">{`traceAgent(run, {
   name: "support-agent",
-  guard: "safe", // $5 a run, 100 steps
-});`}</pre>
+`}
+      {/* On phones the comment sits on its own line, so the code fits without scrolling. */}
+      <span className="md:hidden">{`  // $5 a run, 100 steps
+`}</span>
+      {`  guard: "safe",`}
+      <span className="max-md:hidden">{` // $5 a run, 100 steps`}</span>
+      {`
+});`}
+    </pre>
   </div>,
 ];
 
@@ -84,8 +91,8 @@ export function Money() {
         <DarkField />
       </span>
       <div className="mx-auto w-full max-w-[1280px]">
-        <div className="grid gap-10 lg:grid-cols-[minmax(0,4fr)_minmax(0,8fr)] lg:gap-12" onMouseLeave={() => setHeld(false)}>
-          <ul className="grid content-start gap-2 lg:py-14">
+        <div className="grid grid-cols-1 gap-10 lg:grid-cols-[minmax(0,4fr)_minmax(0,8fr)] lg:gap-12" onMouseLeave={() => setHeld(false)}>
+          <ul className="grid grid-cols-1 content-start gap-2 lg:py-14">
             <li className="mb-6 md:mb-8">
               <h2 id="money-title" className="font-pixel text-[clamp(2.4rem,3.4vw,3.5rem)] leading-[0.9] tracking-[-0.07em] text-balance">
                 Know what it costs.
@@ -139,7 +146,7 @@ export function Money() {
             <span aria-hidden="true" className="absolute inset-0 lg:hidden" style={DOTS} />
             {/* Every answer sits in the same cell, only the open one shown, so the block keeps the
                 height of the tallest and the page below never moves as the questions step on. */}
-            <div aria-live="polite" className="relative grid w-full">
+            <div aria-live="polite" className="relative grid w-full grid-cols-1">
               {VIEWS.map((v, i) => (
                 <div key={i} aria-hidden={i !== on} className={`[grid-area:1/1] self-center ${i === on ? "" : "invisible"}`}>
                   {v}

@@ -232,7 +232,7 @@ export function BrokeBento() {
             </Link>
           </div>
         </div>
-        <div className="relative mt-8 grid gap-3 md:grid-cols-3">
+        <div className="relative mt-8 grid grid-cols-1 gap-3 md:grid-cols-3">
           <Card title="Marked failed" text="The run is marked failed, with the step and its error on one line.">
             {({ play }) => <Marked play={play} />}
           </Card>

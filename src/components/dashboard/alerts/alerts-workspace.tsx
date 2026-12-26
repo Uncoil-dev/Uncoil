@@ -13,7 +13,7 @@ import { RoleNote, useProjectAccess } from "../project-access";
 import { UpgradePrompt } from "../upgrade-prompt";
 import { useMonthlyUsage } from "@/hooks/use-monthly-usage";
 import { AlertRuleForm } from "./alert-rule-form";
-import { METRICS } from "./alert-metrics";
+import { METRICS, sendsErrors } from "./alert-metrics";
 import { DeliveryLine, SendTest } from "./delivery-status";
 import { lastFiredLabel } from "./alert-history-view";
 import { QuietHoursBar } from "./quiet-hours-bar";
@@ -73,6 +73,7 @@ export function AlertsWorkspace({ projectId, startCreating = false }: { projectI
   const { data, refresh } = useRefreshedQuery(api.alertRules.overview, { projectId: projectId as Id<"projects"> }, [projectId], fired?.items.filter((item) => item.ruleId).map((item) => [item._id, item.state]));
   const setEnabled = useMutation(api.alertRules.setEnabled);
   const setTags = useMutation(api.alertRules.setTags);
+  const setIncludeError = useMutation(api.alertRules.setIncludeError);
   const remove = useMutation(api.alertRules.remove);
   const snooze = useMutation(api.alertRules.snooze);
   const { data: session } = authClient.useSession();
@@ -214,6 +215,7 @@ export function AlertsWorkspace({ projectId, startCreating = false }: { projectI
                         <div className="mb-2 mt-3 flex items-baseline gap-2.5"><span className="font-mono text-3xl font-bold leading-none" style={{ color: rule.status === "paused" ? "#6B7380" : color }}>{config.format(rule.value)}</span><span className="font-mono text-[11px] text-[#6B7380]">limit {config.condition(rule.threshold, rule.windowMinutes).replace("> ", "")}</span></div>
                         <AlertChart series={rule.series} threshold={rule.threshold} color={rule.status === "paused" ? "#3A4250" : color} label={`${rule.name}, last 24 hours`} />
                         <TagEditor canChange={canChange} name={rule.name} tags={rule.tags ?? []} onChange={(next) => setTags({ ruleId: rule._id, tags: next }).finally(refresh)} />
+                        {sendsErrors(rule.metric) ? <ErrorTextToggle canChange={canChange} name={rule.name} on={Boolean(rule.includeError)} onChange={(includeError) => setIncludeError({ ruleId: rule._id, includeError }).finally(refresh)} /> : null}
                         {rule.hasSlack || rule.webhookHost ? (
                           <div className="mt-2 space-y-0.5 text-[11px]">
                             {rule.hasSlack ? <div><DeliveryLine label="Slack" delivery={rule.slackDelivery} now={data.now} /></div> : null}
@@ -239,7 +241,7 @@ export function AlertsWorkspace({ projectId, startCreating = false }: { projectI
                     return (
                       <tr key={rule._id} className="h-9 border-t border-[#1F242C] hover:bg-[#111418]">
                         <td className="px-3 font-mono text-[10px] font-semibold tracking-[0.1em]" style={{ color }}><i className="mr-1.5 inline-block size-1.5" style={{ background: color }} />{rule.status.toUpperCase()}</td>
-                        <td className="px-3"><b>{rule.name}</b><TagEditor canChange={canChange} name={rule.name} tags={rule.tags ?? []} onChange={(next) => setTags({ ruleId: rule._id, tags: next }).finally(refresh)} /></td>
+                        <td className="px-3"><b>{rule.name}</b><TagEditor canChange={canChange} name={rule.name} tags={rule.tags ?? []} onChange={(next) => setTags({ ruleId: rule._id, tags: next }).finally(refresh)} />{sendsErrors(rule.metric) ? <ErrorTextToggle canChange={canChange} name={rule.name} on={Boolean(rule.includeError)} onChange={(includeError) => setIncludeError({ ruleId: rule._id, includeError }).finally(refresh)} /> : null}</td>
                         <td className="px-3 font-mono text-[12px] text-[#8B93A1]">{config.condition(rule.threshold, rule.windowMinutes)}</td>
                         <td className="px-3 text-[#8B93A1]">{rule.environment ?? "all"}</td>
                         <td className="w-[130px] px-3"><AlertChart series={rule.series} threshold={rule.threshold} color={color} height={22} label={`${rule.name}, last 24 hours`} /></td>
@@ -295,6 +297,25 @@ function TagEditor({ canChange, name, tags, onChange }: { canChange: boolean; na
       ) : canChange && tags.length < 8 ? <button type="button" onClick={() => setAdding(true)} aria-label={`Add a tag to ${name}`} className="h-5 border border-dashed border-[#262C35] px-1.5 font-mono text-[10px] text-[#6B7380] hover:text-[#E6E9EE]">+ tag</button> : null}
       {failed ? <span role="alert" className="text-[10px] text-[#FF8A8A]">Couldn’t save</span> : null}
     </div>
+  );
+}
+
+/** Whether a saved rule's messages carry the error text. */
+function ErrorTextToggle({ canChange, name, on, onChange }: { canChange: boolean; name: string; on: boolean; onChange: (next: boolean) => Promise<unknown> }) {
+  const [saving, setSaving] = useState<boolean | null>(null);
+  const [failed, setFailed] = useState(false);
+  async function save(next: boolean) {
+    setSaving(next);
+    setFailed(false);
+    try { await onChange(next); } catch { setFailed(true); }
+    setSaving(null);
+  }
+  return (
+    <label className="mt-2 flex w-fit items-center gap-2 text-[11px] text-[#8B93A1]" title="Passwords and keys are hidden. Names and other words in the error are not.">
+      <input type="checkbox" aria-label={`Include error text in messages from ${name}`} checked={saving ?? on} disabled={!canChange} onChange={(event) => void save(event.target.checked)} className="size-3.5 accent-[#F4D44D]" />
+      Include error text in messages
+      {failed ? <span role="alert" className="text-[#FF8A8A]">Couldn’t save</span> : null}
+    </label>
   );
 }
 

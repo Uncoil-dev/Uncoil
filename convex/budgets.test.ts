@@ -61,6 +61,26 @@ test("warns once, then once more when over, and not again in the same period", a
   expect(await check()).toHaveLength(2);
 });
 
+test("Home hears about a budget that is over in its current period, until someone mutes its alert", async () => {
+  const { t, projectId, owner, outsider, step, check } = await setup();
+  const id = await owner.mutation(api.budgets.create, { projectId, ...budget });
+  const firing = (as = owner) => as.query(api.alertRules.firing, { projectId });
+  await step(85);
+  await check();
+  expect(await firing()).toEqual([]);
+  await step(20);
+  await check();
+  expect(await firing()).toMatchObject([{ name: "Monthly spend", metric: "cost_budget", message: "$105.00 spent this month, over the $100 budget." }]);
+  expect(await firing(outsider)).toEqual([]);
+  await t.run((ctx) => ctx.db.patch(id, { overPeriod: "2020-01" }));
+  expect(await firing()).toEqual([]);
+  await t.run((ctx) => ctx.db.patch(id, { overPeriod: new Date().toISOString().slice(0, 7) }));
+  expect(await firing()).toHaveLength(1);
+  const over = await t.run(async (ctx) => (await ctx.db.query("alerts").collect()).find((alert) => alert.runId.endsWith(":over"))!);
+  await owner.mutation(api.alerts.updateState, { alertId: over._id, state: "muted" });
+  expect(await firing()).toEqual([]);
+});
+
 test("counts every run of the month on a project with more than 5,000 runs, and names the real top spender", async () => {
   const { t, projectId, owner, stored, step, check, shown } = await setup();
   const startOfMonth = "2026-01-01T00:00:00.000Z";

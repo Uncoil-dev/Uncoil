@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildFeed, feedSince, hoursFromBuckets, isFirstVisit, type FeedGroup } from "./home-feed";
+import { buildFeed, calmLine, feedSince, hoursFromBuckets, isFirstVisit, type FeedGroup } from "./home-feed";
 
 const now = Date.parse("2026-12-12T12:00:00Z");
 const since = Date.parse("2026-12-12T03:00:00Z");
@@ -104,6 +104,30 @@ describe("buildFeed", () => {
       group({ id: "n2", firstSeen: "2026-12-12 06:00:00" }),
     ] });
     expect(items.map((i) => i.id)).toEqual(["new:n2", "new:n1", "fixed:done"]);
+  });
+});
+
+describe("what Home puts first", () => {
+  it("leads with a rule that is still over its limit, even when it fired before the last visit", () => {
+    const rule = { ruleId: "a1", name: "Failed runs", metric: "failed_runs", environment: "production", message: "3 failed runs in the last hour (limit 0).", triggeredAt: "2026-12-11T03:00:00Z" };
+    const items = feed({ firing: [{ ...rule, ruleId: "a2", name: "Slow", metric: "slow_p95_seconds" }, rule], groups: [group({})] });
+    expect(items.map((i) => i.title)).toEqual(["Alert firing: Failed runs", "Alert firing: Slow", "New problem: search_orders · TimeoutError"]);
+    expect(items[0].actions).toEqual([
+      { label: "Open the failed runs", href: "/dashboard/p1/tracing?failedOnly=1&environment=production&range=24h" },
+      { label: "See the alert", href: "/dashboard/p1/alerts" },
+    ]);
+  });
+
+  it("leads with a cost budget that is over its limit", () => {
+    const [first] = feed({ firing: [{ ruleId: "b1", name: "Monthly spend", metric: "cost_budget", message: "$105.00 spent this month, over the $100 budget.", triggeredAt: "2026-12-11T03:00:00Z" }] });
+    expect(first).toMatchObject({ tone: "bad", title: "Over budget: Monthly spend" });
+    expect(first.actions[0]).toEqual({ label: "See the spend", href: "/dashboard/p1/costs" });
+  });
+
+  it("is all clear only when no older problem is open", () => {
+    expect(calmLine("p1", 0).heading).toBe("All clear");
+    expect(calmLine("p1", 1)).toMatchObject({ heading: "Nothing new", title: "1 older problem is still open" });
+    expect(calmLine("p1", 20, true).title).toBe("20+ older problems are still open");
   });
 });
 

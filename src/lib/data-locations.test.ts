@@ -1,9 +1,11 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { HOSTED_AI } from "./hosted-ai";
+import { deletesLinkedRecords } from "../../convex/linkedRecords";
+import { PURGE_NAMES } from "../../convex/projectData";
 import { BACKUP_DAYS, TRACE_STORE_LOCATION, dataLocations, dataPlaceSummary, retentionRows, traceStorageSentence } from "./data-locations";
 
 describe("dataLocations", () => {
@@ -108,6 +110,24 @@ describe("security page promises", () => {
       expect(text).toMatch(/we aim to answer (every report )?within 5 working days/i);
       expect(text).toContain("without undue delay, and we aim to do it within 72 hours");
     }
+  });
+
+  it("says what deleting a project and the daily clean-up really do", () => {
+    const card = readFileSync(new URL("../components/marketing/security/your-data.tsx", import.meta.url), "utf8");
+    const answer = readFileSync(new URL("../app/(frontend)/api/projects/[projectId]/delete/route.ts", import.meta.url), "utf8");
+    expect(answer).toContain("so the project was not deleted");
+    expect(card).toContain("if that fails, the project is not deleted");
+    // Payment records are the one kind the deletion leaves, and a missed hourly job would make the terminal key sentence untrue.
+    expect(PURGE_NAMES).not.toContain("aiCheckTopups");
+    expect(card).toContain("Payment records stay.");
+    const crons = readFileSync(new URL("../../convex/crons.ts", import.meta.url), "utf8");
+    expect(crons).toMatch(/hours: 1 \}, internal\.deviceLogins\.cleanup/);
+    expect(page).toContain("Requests that expire are deleted every hour.");
+    // Alerts and check results are only counted unless the deployment is told to delete them.
+    vi.stubEnv("UNCOIL_RETENTION_LINKED", "");
+    expect(deletesLinkedRecords()).toBe(false);
+    vi.unstubAllEnvs();
+    expect(card).toContain("Alerts, comments and AI check results stay until you delete the project.");
   });
 
   it("does not say redaction is unconditional or name cipher versions it cannot show", () => {

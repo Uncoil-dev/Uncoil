@@ -47,7 +47,7 @@ export function buildTiles({ projectId, stats, previous, openProblems, openCappe
 export function feedTag(item: FeedItem) {
   if (item.id === "older") return "STILL";
   const kind = item.id.split(":")[0];
-  return ({ new: "NEW", back: "BACK", fixed: "FIXED", prompt: "PROMPT", alert: item.title === "Slow run" ? "SLOW" : "COST" } as Record<string, string>)[kind] ?? "NOTE";
+  return ({ new: "NEW", back: "BACK", fixed: "FIXED", prompt: "PROMPT", rule: "ALERT", alert: item.title === "Slow run" ? "SLOW" : "COST" } as Record<string, string>)[kind] ?? "NOTE";
 }
 
 /** Unresolved error groups, most runs first, for the "Top failures" list. */

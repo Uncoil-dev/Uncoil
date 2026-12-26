@@ -124,6 +124,19 @@ test("alert rules: adding, pausing, turning on, snoozing, waking and deleting ar
   ]);
 });
 
+test("alert rules: choosing whether messages carry error text is recorded", async () => {
+  const { member, projectId, by } = await changes();
+  const ruleId = await member.mutation(api.alertRules.create, { projectId, metric: "cost_usd", threshold: 5, windowMinutes: 1440, ...PRIVATE });
+  await member.mutation(api.alertRules.setIncludeError, { ruleId, includeError: false });
+  await member.mutation(api.alertRules.setIncludeError, { ruleId, includeError: true });
+  await member.mutation(api.alertRules.setIncludeError, { ruleId, includeError: false });
+  const rule = "alert rule: cost in dollars over 5, window 1440 min";
+  expect((await by("member", "member@example.com")).slice(1)).toEqual([
+    `alert_rule.updated: Added error text to the messages of ${rule}`,
+    `alert_rule.updated: Took error text out of the messages of ${rule}`,
+  ]);
+});
+
 test("quiet hours: turning them on and off is recorded", async () => {
   const { member, projectId, by } = await changes();
   const save = (enabled: boolean) => member.mutation(api.alertRules.setQuietHours, { projectId, enabled, startMinute: 1350, endMinute: 420, timezone: "Europe/Oslo" });

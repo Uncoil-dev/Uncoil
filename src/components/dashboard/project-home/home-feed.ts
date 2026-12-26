@@ -1,6 +1,7 @@
 import { formatCost, formatDuration, parseTime } from "@/components/dashboard/tracing/format";
 import { attentionHref } from "@/components/dashboard/hub/attention-items";
 import { homeTracingHref } from "@/lib/tracing-href";
+import { alertRunsLink } from "@/lib/alert-links";
 import type { AgentVersions } from "@/lib/tinybird";
 
 export type FeedGroup = {
@@ -13,6 +14,8 @@ export type FeedGroup = {
   fixCheck?: { status: string; since: string; runsAfter: number; failedAfter: number };
 };
 export type FeedAlert = { _id: string; runId: string; type: string; message: string; triggeredAt: string };
+/** An alert rule or cost budget that is over its limit right now. */
+export type FiringRule = { ruleId: string; name: string; metric: string; environment?: string; message: string; triggeredAt: string };
 export type FeedTone = "bad" | "warn" | "good" | "info";
 export type FeedItem = { id: string; at: number; tone: FeedTone; title: string; detail: string; actions: { label: string; href: string }[] };
 
@@ -56,9 +59,9 @@ const openRuns = (g: FeedGroup, runs: (filters: Record<string, string>) => strin
   href: runs({ ...groupFilters(g), ...(g.traces === 1 && g.sampleRunId ? { trace: g.sampleRunId } : {}) }),
 });
 
-/** What changed in a project since `since`: new, returning and fixed errors, prompt changes and cost or speed alerts. */
-export function buildFeed({ projectId, since, groups, versions, alerts, firstVisit = false }: {
-  projectId: string; since: number; groups: FeedGroup[]; versions: AgentVersions[]; alerts: FeedAlert[];
+/** What changed in a project since `since`: new, returning and fixed errors, prompt changes and cost or speed alerts. Rules over their limit come first, failures before cost and speed, however long ago they fired. */
+export function buildFeed({ projectId, since, groups, versions, alerts, firing = [], firstVisit = false }: {
+  projectId: string; since: number; groups: FeedGroup[]; versions: AgentVersions[]; alerts: FeedAlert[]; firing?: FiringRule[];
   /** With no stored visit, open problems from the whole window are listed even if last seen before `since`. */
   firstVisit?: boolean;
 }): FeedItem[] {
@@ -127,7 +130,20 @@ export function buildFeed({ projectId, since, groups, versions, alerts, firstVis
       actions: [{ label: "Open the run", href: attentionHref(projectId, hits[0].runId) }] });
   }
 
-  return items.sort((a, b) => TONE_RANK[a.tone] - TONE_RANK[b.tone] || b.at - a.at);
+  items.sort((a, b) => TONE_RANK[a.tone] - TONE_RANK[b.tone] || b.at - a.at);
+  const failure = (rule: FiringRule) => (rule.metric.startsWith("failed_") ? 0 : 1);
+  return [...[...firing].sort((a, b) => failure(a) - failure(b)).map((rule): FeedItem => ({
+    id: `rule:${rule.ruleId}`, at: Date.parse(rule.triggeredAt), tone: "bad", title: `${rule.metric === "cost_budget" ? "Over budget" : "Alert firing"}: ${rule.name}`, detail: rule.message,
+    actions: [alertRunsLink(projectId, rule), { label: "See the alert", href: `/dashboard/${projectId}/alerts` }],
+  })), ...items];
+}
+
+/** What Home says when nothing new came up. It is only all clear when no older problem is still open. */
+export function calmLine(projectId: string, openProblems: number, capped = false) {
+  if (!openProblems) return { heading: "All clear", title: "Nothing needs you right now", detail: "No open problems, and no alert needs you.", actions: [{ label: "Open Tracing", href: homeTracingHref(projectId, 1) }] };
+  const one = openProblems === 1 && !capped;
+  return { heading: "Nothing new", title: `${openProblems}${capped ? "+" : ""} older ${one ? "problem is" : "problems are"} still open`, detail: "Nothing new since you were last here, and no alert needs you.",
+    actions: [{ label: one ? "Open the problem" : "Open the problems", href: homeTracingHref(projectId, FEED_DAYS, { panel: "errors" }) }] };
 }
 
 /** Where "since your last visit" starts: the stored visit, at most 7 days back; a day back on a first visit. */

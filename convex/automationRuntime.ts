@@ -2,6 +2,7 @@ import { v } from "convex/values";
 import { internalAction } from "./_generated/server";
 import { internal } from "./_generated/api";
 import type { Doc } from "./_generated/dataModel";
+import { slackProjectLine } from "./alertMessages";
 
 export type AutomationEvent = { source: string; title: string; message: string; data?: Record<string, unknown> };
 
@@ -11,7 +12,7 @@ const THROTTLE_MS: Record<string, number> = { "run.failed": 60_000 };
 export function buildDelivery(actionType: string, destination: string, event: AutomationEvent, projectId: string, at: string) {
   const headers: Record<string, string> = { "Content-Type": "application/json", "User-Agent": "Uncoil-Automations/1.0" };
   if (actionType === "slack") {
-    return { url: destination, headers, body: { text: `:zap: *${event.title}*\n${event.message}` } };
+    return { url: destination, headers, body: { text: `:zap: *${event.title}*\n${slackProjectLine(event.data?.projectName as string | undefined)}${event.message}` } };
   }
   if (actionType === "github_dispatch") {
     const token = process.env.AUTOMATIONS_GITHUB_TOKEN;
@@ -26,13 +27,19 @@ export function buildDelivery(actionType: string, destination: string, event: Au
 }
 
 export async function deliver(actionType: string, destination: string, event: AutomationEvent, projectId: string): Promise<{ ok: true } | { ok: false; error: string }> {
+  let request: ReturnType<typeof buildDelivery>;
   try {
-    const request = buildDelivery(actionType, destination, event, projectId, new Date().toISOString());
+    request = buildDelivery(actionType, destination, event, projectId, new Date().toISOString());
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : "Could not build the message" };
+  }
+  try {
     const response = await fetch(request.url, { method: "POST", headers: request.headers, body: JSON.stringify(request.body), redirect: "manual", signal: AbortSignal.timeout(10_000) });
     if (!response.ok) return { ok: false, error: `The other side answered ${response.status}` };
     return { ok: true };
-  } catch (error) {
-    return { ok: false, error: error instanceof Error ? error.message : "Could not reach the destination" };
+  } catch {
+    // The error of a failed fetch names the full address, and this text is shown to everyone in the project.
+    return { ok: false, error: "Could not reach the destination" };
   }
 }
 

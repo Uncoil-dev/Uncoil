@@ -156,7 +156,7 @@ export function Hero({ locale = "en" }: { locale?: Locale }) {
           className="mb-4 w-[280px] border border-[#f4d44d] bg-[#090909]/90 p-4 text-left font-mono backdrop-blur-sm"
         >
           <p className="flex items-center justify-between text-[9px] uppercase tracking-[0.14em] text-[#f4d44d]">
-            <span>Root cause found</span>
+            <span>What led to it</span>
             <span className="size-2 animate-ping bg-[#f4d44d]" />
           </p>
           <p className="mt-3 text-sm text-white">docs.search returned 0 results</p>

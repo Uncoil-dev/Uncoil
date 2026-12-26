@@ -1,5 +1,5 @@
 import { v } from "convex/values";
-import { mutation, query } from "./_generated/server";
+import { mutation, query } from "./functions";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx } from "./_generated/server";
 import { roleCanAnnotate, roleCanChange } from "./memberRoles";
@@ -27,6 +27,10 @@ async function requireManager(ctx: MutationCtx, projectId: Id<"projects">) {
   if (!roleCanChange(found.project, found.identity)) throw new Error("Developer access required");
   return found;
 }
+/** An item handed to, or finished by, another person. Only developers and up may change it. */
+function belongsToSomeoneElse(annotation: Doc<"annotations">, project: Doc<"projects">, identity: { subject: string }) {
+  return annotation.status !== "queued" && Boolean(annotation.assignee) && annotation.assignee !== identity.subject && !roleCanChange(project, identity);
+}
 
 export const list = query({
   args: { projectId: v.id("projects"), status: v.optional(v.union(v.literal("queued"), v.literal("in_review"), v.literal("completed"))) },
@@ -49,18 +53,19 @@ export const create = mutation({
     const { identity } = await requireAnnotator(ctx, args.projectId);
     if (!args.traceId.trim()) throw new Error("Trace ID is required");
     if (args.confidence !== undefined && (args.confidence < 0 || args.confidence > 1)) throw new Error("Confidence must be between 0 and 1");
-    return ctx.db.insert("annotations", { projectId: args.projectId, traceId: args.traceId.trim(), spanId: args.spanId?.trim() || undefined, status: "queued", label: args.label?.trim() || undefined, labels: args.labels, notes: args.notes?.trim() || undefined, confidence: args.confidence, agreementGroupId: args.agreementGroupId?.trim() || undefined, createdBy: identity.subject, createdAt: Date.now() });
+    return ctx.db.insert("annotations", { projectId: args.projectId, traceId: args.traceId.trim(), spanId: args.spanId?.trim() || undefined, status: "queued", label: args.label?.trim() || undefined, labels: args.labels, notes: args.notes?.trim() || undefined, confidence: args.confidence, agreementGroupId: args.agreementGroupId?.trim() || undefined, createdBy: identity.subject, createdAt: Date.now(), queuedAt: Date.now() });
   },
 });
 
 export const update = mutation({
   args: { projectId: v.id("projects"), annotationId: v.id("annotations"), status: v.union(v.literal("queued"), v.literal("in_review"), v.literal("completed")), label: v.optional(v.string()), labels: v.optional(v.array(v.string())), notes: v.optional(v.string()), confidence: v.optional(v.number()) },
   handler: async (ctx, args) => {
-    await requireAnnotator(ctx, args.projectId);
+    const { identity, project } = await requireAnnotator(ctx, args.projectId);
     const annotation = await ctx.db.get(args.annotationId);
     if (!annotation || annotation.projectId !== args.projectId) throw new Error("Annotation not found");
+    if (belongsToSomeoneElse(annotation, project, identity)) throw new Error("This item is being reviewed by someone else");
     if (args.confidence !== undefined && (args.confidence < 0 || args.confidence > 1)) throw new Error("Confidence must be between 0 and 1");
-    await ctx.db.patch(args.annotationId, { status: args.status, label: args.label?.trim() || annotation.label, labels: args.labels ?? annotation.labels, notes: args.notes?.trim() || annotation.notes, confidence: args.confidence ?? annotation.confidence, completedAt: args.status === "completed" ? Date.now() : undefined });
+    await ctx.db.patch(args.annotationId, { status: args.status, label: args.label?.trim() || annotation.label, labels: args.labels ?? annotation.labels, notes: args.notes?.trim() || annotation.notes, confidence: args.confidence ?? annotation.confidence, completedAt: args.status === "completed" ? Date.now() : undefined, queuedAt: args.status === "queued" && annotation.status !== "queued" ? Date.now() : annotation.queuedAt });
   },
 });
 
@@ -76,13 +81,15 @@ export const assign = mutation({
   },
 });
 
+/** Hands out the item that has waited longest. Annotators may only take it for themselves; developers may pass any reviewers. */
 export const assignNext = mutation({
   args: { projectId: v.id("projects"), reviewerIds: v.array(v.string()), strategy: v.union(v.literal("round_robin"), v.literal("least_loaded")) },
   handler: async (ctx, args) => {
-    await requireManager(ctx, args.projectId);
+    const { identity, project } = await requireAnnotator(ctx, args.projectId);
     const reviewers = args.reviewerIds.map((reviewer) => reviewer.trim()).filter(Boolean);
     if (!reviewers.length) throw new Error("At least one reviewer is required");
-    const next = await ctx.db.query("annotations").withIndex("by_projectId_and_status", (q) => q.eq("projectId", args.projectId).eq("status", "queued")).order("asc").first();
+    if (!roleCanChange(project, identity) && reviewers.some((reviewer) => reviewer !== identity.subject)) throw new Error("Developer access required");
+    const next = await ctx.db.query("annotations").withIndex("by_projectId_and_status_and_queuedAt", (q) => q.eq("projectId", args.projectId).eq("status", "queued")).order("asc").first();
     if (!next) return null;
     let assignee = reviewers[next.createdAt % reviewers.length];
     if (args.strategy === "least_loaded") {
@@ -133,10 +140,11 @@ export const claim = mutation({
   },
 });
 
+/** Saves the caller's review and finishes the item. On an item another person holds, an annotator's review is kept as a second opinion and the item stays as it is. */
 export const submitReview = mutation({
   args: { projectId: v.id("projects"), annotationId: v.id("annotations"), label: v.optional(v.string()), score: v.optional(v.number()), notes: v.optional(v.string()) },
   handler: async (ctx, args) => {
-    const { identity } = await requireAnnotator(ctx, args.projectId);
+    const { identity, project } = await requireAnnotator(ctx, args.projectId);
     const annotation = await ctx.db.get(args.annotationId);
     if (!annotation || annotation.projectId !== args.projectId) throw new Error("Annotation not found");
     if (args.score !== undefined && (args.score < 0 || args.score > 1)) throw new Error("Review score must be between 0 and 1");
@@ -144,6 +152,7 @@ export const submitReview = mutation({
     const values = { label: args.label?.trim() || undefined, score: args.score, notes: args.notes?.trim() || undefined, status: "submitted" as const, updatedAt: Date.now() };
     if (existing) await ctx.db.patch(existing._id, values);
     else await ctx.db.insert("annotationReviews", { projectId: args.projectId, annotationId: args.annotationId, reviewerId: identity.subject, reviewerName: identity.name || "Reviewer", ...values, createdAt: Date.now() });
+    if (belongsToSomeoneElse(annotation, project, identity)) return;
     await ctx.db.patch(args.annotationId, { status: "completed", completedAt: Date.now(), label: values.label ?? annotation.label, notes: values.notes ?? annotation.notes, confidence: args.score ?? annotation.confidence });
   },
 });
@@ -157,7 +166,7 @@ export const release = mutation({
     if (!annotation || annotation.projectId !== args.projectId) throw new Error("Annotation not found");
     if (annotation.status !== "in_review") throw new Error("Only an item in review can be put back");
     if (annotation.assignee && annotation.assignee !== identity.subject) throw new Error("This item is being reviewed by someone else");
-    await ctx.db.patch(args.annotationId, { status: "queued", assignee: undefined, assignedAt: undefined, assignmentMethod: undefined });
+    await ctx.db.patch(args.annotationId, { status: "queued", queuedAt: Date.now(), assignee: undefined, assignedAt: undefined, assignmentMethod: undefined });
   },
 });
 

@@ -21,4 +21,9 @@ describe("audit log", () => {
     expect(html).toContain("Defined score");
     expect(html).not.toContain("Nothing logged yet");
   });
+
+  it("says when a change was made with an API key", () => {
+    const html = renderToStaticMarkup(createElement(AuditLogTable, { logs: [{ _id: "1", action: "stop_switch.on", resource: "stop_switch", summary: "Stop switch turned on for every run", actorId: "api_key", createdAt: 0 }] }));
+    expect(html).toContain(">API key<");
+  });
 });

@@ -19,7 +19,7 @@ export function ExperimentLab({ projectId }: { projectId: string }) {
   const [promptVersionId, setPromptVersionId] = useState<string>();
   const [suiteId, setSuiteId] = useState<string>();
   const [name, setName] = useState("");
-  const [model, setModel] = useState("gpt-4o-mini");
+  const [model, setModel] = useState("gpt-6-luna");
   const [status, setMessage] = useState("");
   const [selectedExperiment, setSelectedExperiment] = useState<string>();
   const [itemId, setItemId] = useState<string>();

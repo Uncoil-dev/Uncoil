@@ -1,6 +1,7 @@
 -- Table layout for the run_labels table in ClickHouse: one failure label per finished run.
 -- A newer row for the same run (a rule change or a later pass) replaces the older one on merge,
 -- so reads use FINAL or argMax(..., updatedAt).
+-- `steps` is how many stored steps the label was made from; a run with more than that is labelled again.
 CREATE TABLE IF NOT EXISTS run_labels
 (
     `projectId` String,
@@ -21,6 +22,7 @@ CREATE TABLE IF NOT EXISTS run_labels
     `wastedAfterFailureUsd` Float64 DEFAULT 0,
     `timeToFailMs` UInt32 DEFAULT 0,
     `classifierVersion` UInt16 DEFAULT 1,
+    `steps` UInt32 DEFAULT 0,
     `updatedAt` DateTime DEFAULT now()
 )
 ENGINE = ReplacingMergeTree(updatedAt)

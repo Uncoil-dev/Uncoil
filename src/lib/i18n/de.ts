@@ -18,7 +18,7 @@ export const de: Copy = {
     badge: "TypeScript SDK v0.4.0 · OpenAI, Anthropic und LangGraph",
     heroA: "Sieh deinem Agenten beim",
     heroB: "Denken zu.",
-    lede: "Uncoil macht jeden Agentenlauf zu einer Karte, die du lesen kannst. Jeder Modellaufruf, Tool-Aufruf, Wiederholungsversuch und jeder Cent, verknüpft, damit du genau siehst, wo es schiefging.",
+    lede: "Uncoil macht jeden Agentenlauf zu einer Karte, die du lesen kannst. Jeder Modellaufruf, Tool-Aufruf, Wiederholungsversuch und jeder Cent, verknüpft, damit du genau siehst, welcher Schritt fehlgeschlagen ist.",
     ctaPrimary: "Kostenlos starten",
     ctaSecondary: "Demo ansehen",
     works: "Funktioniert mit",
@@ -27,7 +27,7 @@ export const de: Copy = {
     steps: [
       ["Einbinden", "Binde den Einstiegspunkt deines Agenten einmal ein. Alles andere funktioniert wie bisher."],
       ["Ausführen", "Führe ihn wie gewohnt aus. Jeder Modellaufruf, Tool-Aufruf und Wiederholungsversuch wird als Span erfasst."],
-      ["Lesen", "Öffne den Lauf als Karte. Sieh, an welchem Schritt es schiefging, was er gekostet hat und warum."],
+      ["Lesen", "Öffne den Lauf als Karte. Sieh, welcher Schritt fehlgeschlagen ist, seinen Fehler und was der Lauf gekostet hat."],
     ],
     seeEyebrow: "Was du siehst",
     seeTitle: "Jeder Schritt, mit Beleg.",
@@ -121,7 +121,7 @@ export const de: Copy = {
         ["Spans pro Tag", "10.000", "Kein Tageslimit", "Kein Tageslimit", "Bei Free kann eine Endlosschleife nicht den ganzen Monat an einem Tag verbrauchen."],
         ["Am Monatslimit", "Neue Daten stoppen bis zum nächsten Monat", "10 % Puffer, dann Stopp", "10 % Puffer, dann Stopp", "Es wird nie extra berechnet. Gespeicherte Daten bleiben."],
         ["Anfragen pro Minute", "300", "6.000", "6.000", "Pro Projekt."],
-        ["KI-Prüfungen pro Tag", "50", "Kein Tageslimit", "Kein Tageslimit", "KI-Bewertungen und Testset-Antworten über unseren Modellschlüssel, pro Projekt. Code-Prüfungen und Prüfungen über Ihren eigenen Modellschlüssel zählen nicht. Der Tag beginnt um Mitternacht UTC."],
+        ["KI-Prüfungen", "50 pro Tag", "2.000 pro Monat", "5.000 pro Monat", "Über unseren Modellschlüssel, pro Projekt gezählt. Alle können Guthaben nachkaufen. Pro und Team können zusätzlich eine monatliche Stufe buchen. Code-Prüfungen und Prüfungen über Ihren eigenen Modellschlüssel zählen nicht."],
         ["Span-Größe", "256 KB, längerer Text wird gekürzt", "1 MB pro Anfrage", "1 MB pro Anfrage", "Gekürzte Spans erscheinen trotzdem, nur kürzer."]
       ] },
       { title: "Menschen und Daten", rows: [
@@ -137,7 +137,7 @@ export const de: Copy = {
         ["Fern-Notschalter", "—", "Enthalten", "Enthalten", "Stoppe einen Lauf, einen Agenten oder ein ganzes Projekt von außerhalb deines Codes. Kostengrenzen und Schleifenstopps im SDK gibt es in jedem Plan. Damit sie OpenAI Agents und Mastra stoppen, braucht es ein paar zusätzliche Zeilen Code. Bei LlamaIndex gibt es nur eine Warnung."],
         ["Prompt-Versionen", "Enthalten", "Enthalten", "Enthalten", ""],
         ["Warnungen (E-Mail + Slack)", "—", "Enthalten", "Enthalten", ""],
-        ["Ask AI", "Fertige Fragen", "Jede Frage", "Jede Frage", ""],
+        ["Ask AI", "Jede Frage", "Jede Frage", "Jede Frage", "Zu einem Run in der Trace-Ansicht. Der Assistent im Dashboard ist etwas anderes: Eine Frage an ihn zu einem Run verbraucht eine KI-Prüfung oder läuft über deinen eigenen Modell-Schlüssel."],
         ["Release-Gates", "Enthalten", "Enthalten", "Enthalten", ""],
         ["Zusammenarbeit + Reviews", "Enthalten", "Enthalten", "Enthalten", "Kommentare und Reviews für so viele Personen, wie der Plan Mitglieder hat."],
         ["Support", "Community", "Standard", "Priorität", ""]
@@ -153,7 +153,8 @@ export const de: Copy = {
       ["Was passiert, wenn ich mein Limit erreiche?", "Free speichert ab 50.000 Spans im Monat oder 10.000 an einem Tag keine neuen Daten mehr. Pro und Team haben zuerst 10 % Puffer. Es wird nie extra berechnet, und bereits gespeicherte Daten bleiben. Die Zähler starten jeden Monat (UTC) neu, oder du upgradest jederzeit."],
       ["Zahle ich pro Platz oder pro Projekt?", "Weder noch. Du zahlst pro Konto: ein Plan gilt für alle deine Projekte (Free 2, Pro 3, Team 10), und sie teilen sich seine monatlichen Spans. Jeder Plan hat ein Mitgliederlimit, aber keinen Preis pro Platz."],
       ["Wie funktioniert die jährliche Abrechnung?", "Wähle jährlich, und Pro und Team sind pro Monat etwa 20 % günstiger. Du wirst einmal im Jahr statt monatlich abgerechnet. Der Schalter oben zeigt den genauen Preis."],
-      ["Wie starte ich einen bezahlten Plan?", "Wähle Pro oder Team, dann gelangst du auf eine kurze Bezahlseite. Wähle das Projekt und gehe weiter zu Stripe. Kartendaten verarbeitet Stripe."],
+      ["Wie starte ich einen bezahlten Plan?", "Wähle Pro oder Team, dann gelangst du auf eine kurze Bezahlseite. Der Plan gilt für alle deine Projekte, und Stripe öffnet sich für die Zahlung. Kartendaten verarbeitet Stripe."],
+      ["Ist die MwSt. enthalten, und bekomme ich eine Rechnung?", "Die Preise sind ohne MwSt. Stripe rechnet gegebenenfalls die Steuer für dein Land dazu und zeigt den vollen Betrag, bevor du bestätigst. Nach jeder Zahlung schickt dir Link (der Bezahldienst von Stripe) Rechnung und Beleg als PDF per E-Mail. Die Abbuchung auf dem Kontoauszug beginnt mit LINK.COM."],
       ["Kann ich später wechseln oder kündigen?", "Ja. Öffne im Dashboard den Bereich Abrechnung, um den Plan zu wechseln, die Karte zu ändern oder zu kündigen. Das öffnet das Stripe-Portal, du musst uns nicht schreiben."],
       ["Woher kann ich Traces senden?", "Mit den SDKs für TypeScript und Python, über OpenTelemetry oder per einfachem HTTP. Alle Pläne bekommen alle."],
       ["Wie viele Spans brauche ich?", "Nutze den Preisrechner oben. Stelle Läufe pro Monat und Schritte pro Lauf ein, und er zeigt den passenden Plan."],

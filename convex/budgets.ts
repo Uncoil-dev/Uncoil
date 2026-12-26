@@ -1,15 +1,18 @@
 import { v } from "convex/values";
-import { mutation, query, internalAction, internalMutation, internalQuery } from "./_generated/server";
+import { mutation, query, internalAction, internalMutation, internalQuery } from "./functions";
 import type { QueryCtx } from "./_generated/server";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { canAccessProject } from "./alerts";
+import { ACTIVITY_STEP_MS } from "./projectActivity";
 import { roleCanChange } from "./memberRoles";
+import { recordAudit } from "./settingsAccess";
 import { EMAIL_PATTERN, cleanSlackUrl, cleanWebhookUrl } from "./alertRules";
 import { budgetSlackPayload, siteBase } from "./alertMessages";
 import { escapeHtml, postJson, sendEmail } from "./notify";
 import { budgetLevel, describeBudget, periodBounds, projectSpend, spendBetween } from "./spendMetrics";
 import { isInternalProject } from "../src/lib/internal-test";
+import { maskEmail } from "../src/lib/mask-address";
 
 const MAX_BUDGETS_PER_PROJECT = 10;
 /** A month of very busy traffic is cut off here; the screen says "at least" when this happens. */
@@ -39,6 +42,9 @@ async function requireChanger(ctx: QueryCtx, projectId: Id<"projects">) {
   return found;
 }
 
+/** A budget for the audit log: its size and period, never the name, environment or addresses someone typed. */
+const auditBudget = (budget: Pick<Doc<"costBudgets">, "limitUsd" | "period">) => `cost budget: $${budget.limitUsd} a ${budget.period}`;
+
 export const overview = query({
   args: { projectId: v.id("projects") },
   handler: async (ctx, { projectId }) => {
@@ -60,6 +66,7 @@ export const overview = query({
         const spent = spendBetween(scoped, bounds.start, bounds.end);
         return {
           ...budget,
+          emailTo: roleCanChange(project, identity) ? budget.emailTo : budget.emailTo.map(maskEmail),
           hasSlack: Boolean(slackUrl),
           hasWebhook: Boolean(webhookUrl),
           spent,
@@ -99,11 +106,12 @@ export const create = mutation({
     const existing = await ctx.db.query("costBudgets").withIndex("by_projectId", (q) => q.eq("projectId", args.projectId)).take(MAX_BUDGETS_PER_PROJECT + 1);
     if (existing.length >= MAX_BUDGETS_PER_PROJECT) throw new Error(`A project can have up to ${MAX_BUDGETS_PER_PROJECT} budgets`);
     const now = Date.now();
-    return await ctx.db.insert("costBudgets", {
+    const limitUsd = Math.round(args.limitUsd * 100) / 100;
+    const budgetId = await ctx.db.insert("costBudgets", {
       projectId: args.projectId,
       name,
       period: args.period,
-      limitUsd: Math.round(args.limitUsd * 100) / 100,
+      limitUsd,
       warnAtPercent,
       environment: args.environment?.trim().slice(0, 80) || undefined,
       emailTo,
@@ -114,6 +122,8 @@ export const create = mutation({
       createdAt: now,
       updatedAt: now,
     });
+    await recordAudit(ctx, args.projectId, identity, "cost_budget.created", "cost_budget", `Added ${auditBudget({ limitUsd, period: args.period })}`, { budgetId });
+    return budgetId;
   },
 });
 
@@ -122,8 +132,9 @@ export const setEnabled = mutation({
   handler: async (ctx, { budgetId, enabled }) => {
     const budget = await ctx.db.get(budgetId);
     if (!budget) throw new Error("Budget not found");
-    await requireChanger(ctx, budget.projectId);
+    const { identity } = await requireChanger(ctx, budget.projectId);
     await ctx.db.patch(budgetId, { enabled, updatedAt: Date.now() });
+    if (budget.enabled !== enabled) await recordAudit(ctx, budget.projectId, identity, enabled ? "cost_budget.resumed" : "cost_budget.paused", "cost_budget", `${enabled ? "Turned on" : "Paused"} ${auditBudget(budget)}`, { budgetId });
   },
 });
 
@@ -132,8 +143,9 @@ export const remove = mutation({
   handler: async (ctx, { budgetId }) => {
     const budget = await ctx.db.get(budgetId);
     if (!budget) return;
-    await requireChanger(ctx, budget.projectId);
+    const { identity } = await requireChanger(ctx, budget.projectId);
     await ctx.db.delete(budgetId);
+    await recordAudit(ctx, budget.projectId, identity, "cost_budget.deleted", "cost_budget", `Deleted ${auditBudget(budget)}`, { budgetId });
   },
 });
 
@@ -204,6 +216,14 @@ export const evaluate = internalMutation({
     if (!budget || !budget.enabled) return null;
     const now = Date.now();
     const bounds = periodBounds(budget.period, now);
+    // The spend cannot have changed since the last check of this period if no step arrived after it. The activity
+    // mark moves at most once a minute, so it counts as quiet only when the check came a full minute later.
+    const mark = await ctx.db.query("projectActivity").withIndex("by_projectId", (q) => q.eq("projectId", budget.projectId)).unique();
+    const checkedAt = budget.lastCheckedAt ?? 0;
+    if (mark && checkedAt >= bounds.start && checkedAt > mark.at + ACTIVITY_STEP_MS) {
+      await ctx.db.patch(budgetId, { lastCheckedAt: now });
+      return null;
+    }
     const { runs } = await runsSince(ctx, budget.projectId, bounds.start);
     const scoped = budget.environment ? runs.filter((run) => run.environment === budget.environment) : runs;
     const spent = spendBetween(scoped, bounds.start, bounds.end);

@@ -35,6 +35,11 @@ export function bannerSide(pathname: string): "left" | "right" {
   return FORM_PAGES.some((page) => pathname === page || pathname.startsWith(`${page}/`)) ? "right" : "left";
 }
 
+/**
+ * On a phone the closed banner is a slim strip on the bottom edge, so the homepage's Start free
+ * button stays clear above it on a first visit. The heading is then for screen readers only and
+ * shows once the choices are open.
+ */
 export function ConsentBanner() {
   const pathname = usePathname();
   const t = getCopy(localeFromPath(pathname)).consent;
@@ -56,12 +61,12 @@ export function ConsentBanner() {
   if (!visible) return null;
   function save(analytics: boolean, marketing = false) { const next = writeConsent({ analytics, marketing }); setConsent(next); setVisible(false); setOpen(false); }
   return (
-    <div role="dialog" aria-modal="false" aria-labelledby="consent-title" className={`consent-in fixed inset-x-3 bottom-3 z-50 max-h-[calc(100dvh-1.5rem)] overflow-auto border border-white/20 bg-[#090909]/95 p-5 text-[#eceae3] backdrop-blur-md md:inset-x-auto md:bottom-5 md:w-[400px] ${bannerSide(pathname) === "right" ? "md:right-5" : "md:left-5"}`}>
-      <div className="flex items-center gap-2">
+    <div role="dialog" aria-modal="false" aria-labelledby="consent-title" className={`consent-in fixed inset-x-0 bottom-0 z-50 max-h-dvh overflow-auto border-t border-white/20 bg-[#090909]/95 p-4 pt-3 text-[#eceae3] backdrop-blur-md md:inset-x-auto md:bottom-5 md:max-h-[calc(100dvh-1.5rem)] md:w-[400px] md:border md:p-5 ${bannerSide(pathname) === "right" ? "md:right-5" : "md:left-5"}`}>
+      <div className={`${open ? "" : "max-md:sr-only "}flex items-center gap-2`}>
         <span className="size-2 bg-[#f4d44d]" aria-hidden="true" />
         <p id="consent-title" className="font-mono text-[10px] uppercase tracking-[0.16em] text-white/70">{t.title}</p>
       </div>
-      <p className="mt-3 text-[13px] leading-5 text-white/75">{t.body}</p>
+      <p className={`text-[13px] leading-[18px] text-white/75 md:mt-3 md:leading-5 ${open ? "mt-3" : ""}`}>{t.body}</p>
       {open && (
         <div className="mt-4 divide-y divide-white/10 border-y border-white/10">
           <Toggle label={t.necessary} hint={t.necessaryHint} checked disabled />
@@ -69,12 +74,12 @@ export function ConsentBanner() {
           <Toggle label={t.marketing} hint={t.marketingHint} checked={consent.marketing} onChange={(v) => setConsent({ ...consent, marketing: v })} />
         </div>
       )}
-      <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-white/55">
+      <div className="mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-white/55 md:mt-4">
         <Link href={siteHref("/privacy")} className="underline underline-offset-2 hover:text-white">{t.privacy}</Link>
         <Link href={siteHref("/cookie-policy")} className="underline underline-offset-2 hover:text-white">{t.cookies}</Link>
         <button type="button" onClick={() => (open ? save(consent.analytics, consent.marketing) : setOpen(true))} className="ml-auto min-h-8 underline underline-offset-2 hover:text-white">{open ? t.save : t.preferences}</button>
       </div>
-      <div className="mt-4 grid grid-cols-2 gap-2">
+      <div className="mt-1.5 grid grid-cols-2 gap-2 md:mt-4">
         <button type="button" onClick={() => save(false, false)} className="min-h-11 border border-white/30 px-3 font-mono text-[10px] uppercase tracking-[0.1em] hover:bg-white hover:text-black">{t.reject}</button>
         <button type="button" onClick={() => save(true, true)} className="min-h-11 bg-[#f4d44d] px-3 font-mono text-[10px] uppercase tracking-[0.1em] text-black hover:bg-white">{t.accept}</button>
       </div>

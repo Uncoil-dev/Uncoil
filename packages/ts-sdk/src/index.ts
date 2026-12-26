@@ -1,11 +1,15 @@
+import { wasAborted } from './aborted';
 import { AsyncLocalStorage } from "node:async_hooks";
-import { extractImages } from "./images";
-import { resolveCaptureContent, resolveCaptureImages, resolveEnabled, stripFeedbackContent, withErrorCode, stripSpanContent } from "./privacy";
+import { extractImages, hideImageData, IMAGE_NOTE, withoutImage, withoutImageData } from "./images";
+import { mapToolArguments, maskFeedbackContent, resolveCaptureAllText, resolveCaptureContent, resolveCaptureImages, resolveEnabled, stripFeedbackContent, withErrorCode, stripSpanContent } from "./privacy";
+import { regionOfHost } from "./region";
 import { resolveRelease } from "./release";
-import { loadUncoilEnv } from "./env-file";
+import { MASKED_KEY_FIX, isMaskedKey, loadUncoilEnv, whereEnvWasLookedFor } from "./env-file";
 import { readEnv, workingDirectory } from "./env";
 import { countStep, createStepLimit, StepLimitError, type StepLimit } from "./step-limit";
 import { Spool } from "./spool";
+import { currentChainId, openChainSteps } from "./integrations/langchain-context";
+import { isFinalStatus, sendUnsentSpans, unsentSpans, type UnsentSpan } from "./exit-send";
 import * as signals from "./signals";
 import { redactNumericParts } from "./diagnostic-tokens";
 import { GuardStopError, SpendGuard, describeStop, resolveGuard, type GuardPolicy, type GuardReceipt } from "./guard";
@@ -47,18 +51,21 @@ export interface UncoilConfig {
   failureLinks?: boolean;
   /** Send prompts, outputs, tool data, error messages and feedback text. Defaults to true unless UNCOIL_CAPTURE_CONTENT is false, 0, no or off. */
   captureContent?: boolean;
-  /** Send inline images from prompts so the trace viewer can show them (up to 4 per step, 150 KB each). Defaults to true unless UNCOIL_CAPTURE_IMAGES is false, 0, no or off; always off when content capture is off. */
+  /** Send inline images from prompts so the trace viewer can show them (up to 4 per step, 150 KB each). Off unless this is true or UNCOIL_CAPTURE_IMAGES is true, 1, yes or on; always off when content capture is off. */
   captureImages?: boolean;
+  /** Send all text. That adds what SDKs before 0.9.0 did not send: the arguments of a function wrapped with `traceAgent` and the text it streams back, prompts, error causes, session and user of the OpenAI Agents SDK, and the text of model calls that were not recorded before. Off unless this is true or UNCOIL_CAPTURE_ALL_TEXT is true, 1, yes or on; always off when content capture is off. */
+  captureAllText?: boolean;
   /** Print one line for each span sent, dropped or rejected, with HTTP status codes. Defaults to true when UNCOIL_DEBUG is 1, true, yes or on. */
   debug?: boolean;
-  /** Send pending spans when a Node.js process runs out of work to do. On by default; set to false to manage it with flush() yourself. */
+  /** Send pending spans when a Node.js process ends: when it runs out of work, calls process.exit() or stops on an uncaught error. On by default; set to false to manage it with flush() yourself. */
   flushOnExit?: boolean;
   /** Turn the client into a no-op: nothing is sent, no warnings are printed, your code runs as usual. Defaults to true unless UNCOIL_DISABLED is true, 1, yes or on. */
   enabled?: boolean;
   /**
    * Keep each span in a file on disk until Uncoil has it, so spans from a crash or a network outage are sent
-   * the next time your app starts. On by default in Node.js 20.16 and later, in ~/.uncoil/spool (or UNCOIL_SPOOL_DIR).
-   * Pass a folder path to choose where, or false (or UNCOIL_SPOOL=off) to turn it off.
+   * the next time your app starts. Off by default, because the file holds prompts and answers as plain text.
+   * Pass true (or set UNCOIL_SPOOL=on) to keep them in ~/.uncoil/spool (or UNCOIL_SPOOL_DIR), or pass a folder path.
+   * Needs Node.js 20.16 or later.
    */
   spool?: boolean | string;
 }
@@ -227,43 +234,103 @@ export interface OrchestrateOptions<T> {
   endUserId?: string;
 }
 
+/** Shared by all steps of a run: the error of its last streamed model call, until a later model call works. */
+type BrokenStream = { error?: Error };
+
+/** True when the agent gave no answer of its own: nothing at all, or a chat response that only carries the stream's error. */
+function hasNoAnswer(output: unknown): boolean {
+  if (output === undefined || output === null) return true;
+  if (Array.isArray(output)) return output.every(hasNoAnswer); // the items of an agent that streams its answer
+  if (typeof output !== 'string') return false;
+  return !output.trim() || (/^data: ?\{"type":"error"/m.test(output) && !/^data: ?\{"type":"text-delta"/m.test(output));
+}
+
 /**
  * The current run and step for this async call chain. AsyncLocalStorage keeps concurrent runs apart, so steps
  * from two agents running at once never land in each other's trace.
  */
-const stepContext = new AsyncLocalStorage<{ runId: string; spanId?: string; traceName?: string; client?: UncoilClient; stepLimit?: StepLimit; guard?: SpendGuard }>();
+const stepContext = new AsyncLocalStorage<{ runId: string; spanId?: string; traceName?: string; client?: UncoilClient; stepLimit?: StepLimit; guard?: SpendGuard; brokenStream?: BrokenStream; chainId?: string }>();
 
-export function currentRunId() {
-  return stepContext.getStore()?.runId || (readEnv('UNCOIL_CURRENT_RUN_ID') ?? readEnv('TRACIFY_CURRENT_RUN_ID')) || 'unknown';
+/** The innermost step in progress: one of ours, or the LangChain or LangGraph step that was started inside it. */
+function activeStep() {
+  const context = stepContext.getStore();
+  const chainId = currentChainId();
+  const chain = chainId && chainId !== context?.chainId ? openChainSteps.get(chainId) : undefined;
+  return chain ? { ...context, ...chain, chainId } : context;
 }
 
-export function currentTraceContext() { return stepContext.getStore(); }
+export function currentRunId() {
+  return activeStep()?.runId || (readEnv('UNCOIL_CURRENT_RUN_ID') ?? readEnv('TRACIFY_CURRENT_RUN_ID')) || 'unknown';
+}
+
+export function currentTraceContext() { return activeStep(); }
 /** The Spend Guard of the run in progress, if it has one: use it to `checkpoint(state)` or pass `signal` to your own calls. */
 export function currentGuard() { return stepContext.getStore()?.guard; }
 export function integrationPayload(value: unknown) { return payload(value); }
 
 export function currentSpanId() {
-  return stepContext.getStore()?.spanId;
+  return activeStep()?.spanId;
 }
 
 export const MAX_PAYLOAD_CHARS = 10_000;
 export const MAX_STACK_TRACE_CHARS = 4_000;
+const LONG_WORD = String.raw`(?<![A-Za-z0-9_-])(?=[A-Za-z0-9_-]{11,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8})([A-Za-z0-9_-]*?)`;
 const SECRET_PATTERNS: RegExp[] = [
+  // The user name and password in an address, such as postgres://user:password@host.
+  /(?<=:\/\/)[^\s/@:"'\\]{0,200}:[^\s/@"'\\]{1,300}(?=@)/g,
   /\bbearer\s+[a-z0-9._~+/=-]{12,}/gi,
   /\b(?:sk|pk|rk)[-_](?:live|test|proj|ant)?[-_]?[A-Za-z0-9_-]{16,}/g,
-  /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g,
+  // It looks once per word whether the word has the three parts. Trying every "eyJ" in a long word takes a time that grows with the square of its length.
+  new RegExp(LONG_WORD + String.raw`\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}`, "g"),
   // Provider token formats with a fixed prefix: GitHub, AWS access key ids, Slack, Google API keys and npm.
   /\b(?:gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{22,}|AKIA[0-9A-Z]{16}|xox[abposr]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{35}|npm_[A-Za-z0-9]{36})(?![A-Za-z0-9_])/g,
 ];
+/**
+ * The patterns with MORE in their name look again for values that stand right after something else. Text is mostly masked as JSON, where a
+ * line break is written as a backslash and an "n", and a letter can be "\u" and four digits: those are not part of the value after them.
+ */
+const START = String.raw`(?:(?<=\\[bfnrt])|(?<=\\u[0-9a-fA-F]{4})|(?<![A-Za-z0-9_]))`;
+const END = String.raw`(?![A-Za-z0-9_])`;
+const MORE_SECRET_PATTERNS: RegExp[] = [
+  new RegExp(START + String.raw`bearer\s+[a-z0-9._~+/=-]{12,}`, "gi"),
+  new RegExp(START + String.raw`(?:sk|pk|rk)[-_](?:live|test|proj|ant)?[-_]?[A-Za-z0-9_-]{16,}`, "g"),
+  new RegExp(LONG_WORD + START + String.raw`eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}`, "g"),
+  new RegExp(START + String.raw`(?:gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{22,}|AKIA[0-9A-Z]{16}|xox[abposr]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{35}|npm_[A-Za-z0-9]{36})` + END, "g"),
+];
 // The optional backslashes let it match JSON that was serialised into a string first, such as model tool call arguments.
-const SECRET_FIELD = /((?:api[_-]?key|password|secret|token)\\?["']?\s*[:=]\s*(?:\\?["'])?)(?:\\(?!["'])|[^\s"',}\\]){6,}/gi;
+const SECRET_FIELD = /((?:api[_-]?key|password|secret|token)\\*["']?\s*[:=]\s*(?:\\*["'])?)(?:\\+(?!["'\\])|[^\s"',}\\]){6,}/gi;
 // A backslash belongs to the value unless it is the escape of a closing quote, so passwords with backslashes are masked whole.
 
-/** JSON replacer that writes BigInt as text, Map as entry pairs, Set as arrays, Error as name and message, and cycles as "[Circular]"; repeated non-cyclic references stay intact. */
-function safeReplacer(): (this: unknown, key: string, value: unknown) => unknown {
+const MESSAGE_ROLES: Record<string, string> = { AIMessage: 'assistant', HumanMessage: 'user', SystemMessage: 'system', ToolMessage: 'tool', FunctionMessage: 'tool' };
+
+/** A LangChain message serialises as its class and constructor arguments. This gives the chat message inside it, or undefined for any other value. */
+function langChainMessage(val: any): Record<string, unknown> | undefined {
+  if (val.lc !== 1 || val.type !== 'constructor' || !val.kwargs || !Array.isArray(val.id) || !val.id.includes('messages')) return undefined;
+  const { content, name, tool_calls: calls, tool_call_id, invalid_tool_calls: invalid, status, artifact } = val.kwargs;
+  const role = MESSAGE_ROLES[String(val.id.at(-1)).replace(/Chunk$/, '')] ?? val.kwargs.role;
+  if (!role) return undefined;
+  return {
+    role,
+    content,
+    // What the provider sent beside the text, such as a refusal, the reasoning or tool calls in its own format.
+    ...val.kwargs.additional_kwargs,
+    ...(name ? { name } : {}),
+    ...(Array.isArray(calls) && calls.length ? {
+      tool_calls: calls.map((call) => ({ id: call?.id, type: 'function', function: { name: call?.name, arguments: JSON.stringify(call?.args ?? {}, safeReplacer()) } })),
+    } : {}),
+    ...(Array.isArray(invalid) && invalid.length ? { invalid_tool_calls: invalid } : {}),
+    ...(tool_call_id ? { tool_call_id } : {}),
+    ...(status === 'error' ? { status } : {}),
+    ...(artifact !== undefined ? { artifact } : {}),
+  };
+}
+
+/** JSON replacer that leaves out image data unless told to keep it, and writes BigInt as text, Map as entry pairs, Set as arrays, Error as name and message, LangChain messages as chat messages, and cycles as "[Circular]"; repeated non-cyclic references stay intact. */
+function safeReplacer(keepImages = false): (this: unknown, key: string, value: unknown) => unknown {
   const originals: unknown[] = [];
   const emitted: unknown[] = [];
-  return function (this: unknown, _key, val) {
+  return function (this: unknown, key, original) {
+    const val = keepImages ? original : withoutImage(this, key, original);
     if (typeof val === 'bigint') return val.toString();
     if (typeof val !== 'object' || val === null) return val;
     while (emitted.length > 0 && emitted[emitted.length - 1] !== this) { emitted.pop(); originals.pop(); }
@@ -271,46 +338,54 @@ function safeReplacer(): (this: unknown, key: string, value: unknown) => unknown
     const out = val instanceof Map ? [...val.entries()]
       : val instanceof Set ? [...val.values()]
       : val instanceof Error ? { name: val.name, message: val.message }
-      : val;
+      : langChainMessage(val) ?? val;
     originals.push(val);
     emitted.push(out);
     return out;
   };
 }
 
-/** Serialise an input or output, remove obvious secrets and cap its size. */
+/** Serialise an input or output, remove obvious secrets and image data and cap its size. Images that may be sent travel as attachments. */
 function payload(value: unknown): string {
   if (value === undefined || value === null) return '';
   let text: string;
-  if (typeof value === 'string') text = value;
+  if (typeof value === 'string') text = hideImageData(value);
   else {
-    try { text = JSON.stringify(value, safeReplacer()) ?? String(value); } catch { text = String(value); }
+    try { text = JSON.stringify(value, safeReplacer()) ?? String(value); } catch { text = hideImageData(String(value)); }
   }
-  for (const pattern of SECRET_PATTERNS) text = text.replace(pattern, '[redacted]');
+  // Without a group the second argument is the position of the match, a number.
+  const hide = (_match: string, kept: unknown) => (typeof kept === "string" ? kept : "") + "[redacted]";
+  for (const pattern of SECRET_PATTERNS) text = text.replace(pattern, hide);
   text = text.replace(SECRET_FIELD, '$1[redacted]');
+  for (const pattern of MORE_SECRET_PATTERNS) text = text.replace(pattern, hide);
   return text.length > MAX_PAYLOAD_CHARS ? `${text.slice(0, MAX_PAYLOAD_CHARS)}… [truncated ${text.length - MAX_PAYLOAD_CHARS} chars]` : text;
 }
 
-/** Cut metadata values longer than the payload cap so one oversized value cannot push the span past the server's body limit. */
+/** Leave image data out of metadata and cut values longer than the payload cap so one oversized value cannot push the span past the server's body limit. */
 function capMetadata(metadata: Record<string, unknown>): Record<string, unknown> {
   const capped: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(metadata)) {
     let text: string | undefined;
-    if (typeof value === 'string') text = value;
+    if (typeof value === 'string') text = hideImageData(value);
     else if (value !== null && typeof value === 'object') {
       try { text = JSON.stringify(value, safeReplacer()); } catch { text = undefined; }
     }
     capped[key] = text !== undefined && text.length > MAX_PAYLOAD_CHARS
       ? `${text.slice(0, MAX_PAYLOAD_CHARS)}… [truncated ${text.length - MAX_PAYLOAD_CHARS} chars]`
-      : value;
+      : text?.includes(IMAGE_NOTE) || text?.includes(' bytes not sent]') ? (typeof value === 'string' ? text : JSON.parse(text)) : value;
   }
   return capped;
 }
 
+/** Costs and counts ingest accepts: finite and not negative. */
+const isUsableNumber = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value) && value >= 0;
+
 /** Email lengths are capped at the address limits (64 local, 255 domain) so a long run of address characters cannot make the match quadratic. */
 const PII_PATTERNS: RegExp[] = [
   /[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,255}\.[A-Za-z]{2,}/g,
-  /(?<![\w.])\+?\d{1,3}[\s.-]?\(?\d{2,4}\)?[\s.-]\d{3,4}[\s.-]\d{3,4}\b/g,
+  // A plus sign and 9 to 15 digits is a phone number in any grouping. Without the plus sign it can be an order number, so
+  // then only the usual groups count.
+  /(?<![\w.+])\+(?!\d+\.\d+(?![\d.]))[1-9](?:[ .()-]{0,2}\d){8,14}(?!\w)|(?<![\w.])\+?\d{1,3}[\s.-]?\(?\d{2,4}\)?[\s.-]\d{3,4}[\s.-]\d{3,4}\b/g,
 ];
 
 /** Index where a run of trailing characters from `chars` begins; a single backwards scan, so it stays linear on any input. */
@@ -321,6 +396,12 @@ function trailingEnd(text: string, chars: string): number {
 }
 
 const CARD_NUMBER = /\b(?:\d[ -]?){13,19}\b/g;
+// These run beside the ones above and hide more. See START.
+const MORE_EMAILS = /[A-Za-z0-9\u00c0-\u024f._%+-]{1,64}@[A-Za-z0-9\u00c0-\u024f.-]{1,255}\.[A-Za-z]{2,}/g;
+const MORE_PHONES = new RegExp(START + String.raw`(?<!\.)(?:\+(?!\d+\.\d+(?![\d.]))[1-9](?:[ .()-]{0,2}\d){8,14}|\+?\d{1,3}[\s.-]?\(?\d{2,4}\)?[\s.-]\d{3,4}[\s.-]\d{3,4})` + END, "g");
+const MORE_CARDS = new RegExp(START + String.raw`(?:\d[ -]?){13,19}` + END, "g");
+/** The usual groups of a card number, so it is also found beside another number, such as its expiry date. */
+const CARD_GROUPS = new RegExp(START + String.raw`(?:(?:4\d|5[1-5]|2[2-7]|6\d|3[0-9])\d\d([ -]?)\d{4}\1\d{4}\1\d{4}|3[47]\d\d([ -]?)\d{6}\2\d{5})` + END, "g");
 
 /** Card-number check, so long ids and timestamps are left alone. */
 function passesLuhn(digits: string): boolean {
@@ -338,7 +419,6 @@ export function buildRedactor(options?: RedactionOptions): ((text: string) => st
   const replacement = options?.replacement ?? "[redacted]";
   const patterns: RegExp[] = [];
   const maskPii = options?.pii !== false;
-  if (maskPii) patterns.push(...PII_PATTERNS);
   if (!options) options = {};
   for (const pattern of options.patterns ?? []) {
     if (typeof pattern === "string") {
@@ -346,14 +426,18 @@ export function buildRedactor(options?: RedactionOptions): ((text: string) => st
     } else patterns.push(new RegExp(pattern.source, pattern.flags.includes("g") ? pattern.flags : `${pattern.flags}g`));
   }
   if (!patterns.length && !maskPii && !options.fn) return undefined;
+  const maskCard = (m: string) => { const d = m.replace(/\D/g, ""); return d.length >= 13 && passesLuhn(d) ? replacement + m.slice(trailingEnd(m, " -")) : m; };
   return (text: string) => {
     if (maskPii) {
-      text = redactNumericParts(text, (part) => part
-        .replace(CARD_NUMBER, (m) => { const d = m.replace(/\D/g, ""); return d.length >= 13 && passesLuhn(d) ? replacement + m.slice(trailingEnd(m, " -")) : m; }));
-      text = text.replace(PII_PATTERNS[0], replacement);
+      text = redactNumericParts(text, (part) => part.replace(CARD_NUMBER, maskCard).replace(CARD_GROUPS, maskCard));
+      // The email rules are slow on a long word, such as an encoded file.
+      if (text.includes("@")) text = text.replace(PII_PATTERNS[0], replacement);
       text = redactNumericParts(text, (part) => part.replace(PII_PATTERNS[1], replacement));
+      if (text.includes("@")) text = text.replace(MORE_EMAILS, replacement);
+      text = redactNumericParts(text, (part) => part.replace(MORE_PHONES, replacement));
+      text = redactNumericParts(text, (part) => part.replace(MORE_CARDS, maskCard));
     }
-    for (const pattern of patterns.slice(maskPii ? PII_PATTERNS.length : 0)) text = text.replace(pattern, replacement);
+    for (const pattern of patterns) text = text.replace(pattern, replacement);
     return options!.fn ? options.fn(text) : text;
   };
 }
@@ -384,8 +468,22 @@ const COST_CHECK_TIMEOUT_MS = 5_000;
 const ROUNDING_USD = 1e-9;
 /** Runs, days and users whose spend one client remembers; the least recently used is dropped past this. */
 const MAX_OWN_SPEND_PERIODS = 1_000;
-/** Most spans one client keeps in flight; further spans are dropped so a slow or unreachable host cannot grow memory without bound. */
+/** Most spans one client keeps waiting or in flight; further spans are dropped so a slow or unreachable host cannot grow memory without bound. */
 export const MAX_IN_FLIGHT_SPANS = 1_000;
+/** Requests one client has open at once, and how many of them for the same run. Uncoil adds up a run one span at a time, so more of them only get in each other's way. */
+const MAX_OPEN_REQUESTS = 100;
+const MAX_OPEN_REQUESTS_PER_RUN = 16;
+/**
+ * Open requests per client after a "too many requests" answer, and how many spans Uncoil takes before one more is opened.
+ * Everything open when the limit is reached is refused, and many refusals pause a Free key, so a small limit starts at one.
+ */
+const MAX_OPEN_REQUESTS_NEAR_LIMIT = 16;
+const SPANS_TAKEN_PER_EXTRA_REQUEST = 100;
+const SMALL_LIMIT_PER_MINUTE = 1_000;
+/** How often one span is offered again after "too many requests". After that it is dropped, or stays on disk for the next start with `spool` on. */
+const MAX_RATE_LIMIT_RETRIES = 10;
+/** The rate limit is counted per minute, so no pause for it needs to be longer. */
+const MAX_RATE_LIMIT_PAUSE_MS = 60_000;
 /** Most tags, and longest tag, the ingest route accepts on one span. */
 const MAX_TAGS = 20;
 const MAX_TAG_LENGTH = 64;
@@ -431,10 +529,23 @@ function isRetryableError(error: unknown, retryableErrors: string[]): boolean {
   return false;
 }
 
+/** A span that waits for its turn to be sent. `done` is called once, when Uncoil took it or it was given up on. */
+type WaitingSpan = { body: string; spanId: string; runId: string; name: string; refusals: number; accepted?: boolean; done: (accepted: boolean) => void };
+
 const pendingSends = new Set<Promise<unknown>>();
+/** Counts flush() calls, so a streamed answer can tell that its route sends its spans before it returns. */
+let flushCalls = 0;
+/** How long the end of such an answer may wait for the run's last spans. */
+const STREAM_END_WAIT_MS = 2_000;
+/** For each span send, the time before which its client sends nothing because Uncoil asked for a pause (0 when it is sending). */
+const heldUntil = new WeakMap<Promise<unknown>, () => number>();
+/** Waiting flushes, called when a client starts such a pause. */
+const pauseListeners = new Set<() => void>();
 
 async function waitFor(sends: Set<Promise<unknown>>, timeoutMs: number): Promise<boolean> {
   if (sends.size === 0) return true;
+  const deadline = Date.now() + timeoutMs;
+  let onPause = () => {};
   let timer: ReturnType<typeof setTimeout> | undefined;
   // setTimeout fires immediately for Infinity or anything above 2^31-1 ms, so cap the wait at the largest delay it accepts.
   const delay = Number.isNaN(timeoutMs) ? 0 : Math.min(timeoutMs, 2_147_483_647);
@@ -445,8 +556,15 @@ async function waitFor(sends: Set<Promise<unknown>>, timeoutMs: number): Promise
       while (sends.size > 0) await Promise.allSettled([...sends]);
       return true as const;
     })();
-    return await Promise.race([drained, timedOut]);
+    // When nothing more can be sent before the deadline, waiting for it would only hold up the app.
+    const held = new Promise<false>((resolve) => {
+      onPause = () => { if (sends.size > 0 && [...sends].every((send) => (heldUntil.get(send)?.() ?? 0) > deadline)) resolve(false); };
+    });
+    pauseListeners.add(onPause);
+    onPause();
+    return await Promise.race([drained, held, timedOut]);
   } finally {
+    pauseListeners.delete(onPause);
     clearTimeout(timer);
   }
 }
@@ -454,21 +572,24 @@ async function waitFor(sends: Set<Promise<unknown>>, timeoutMs: number): Promise
 /**
  * Wait until every span sent by any Uncoil client so far has finished sending.
  * Call it before a short script or serverless request handler returns.
- * Resolves to false if sends are still in flight after `timeoutMs`.
+ * Resolves to false if sends are still in flight after `timeoutMs`, or at once when Uncoil asked for a longer pause than that.
  */
 export function flush(timeoutMs = 10_000): Promise<boolean> {
+  flushCalls++;
   return waitFor(pendingSends, timeoutMs);
 }
 
 let exitFlushInstalled = false;
 
 // Node.js emits beforeExit when the event loop empties, so a short script finishes its sends before it ends.
+// process.exit() and uncaught errors skip beforeExit and only emit exit, where nothing asynchronous runs any more.
 function installExitFlush() {
   if (exitFlushInstalled) return;
   const proc = (globalThis as { process?: { on?: (event: string, listener: () => void) => unknown } }).process;
   if (typeof proc?.on !== "function") return;
   exitFlushInstalled = true;
   proc.on("beforeExit", () => flush());
+  proc.on("exit", () => sendUnsentSpans());
 }
 
 function isLatencyAbort(error: unknown): boolean {
@@ -477,6 +598,7 @@ function isLatencyAbort(error: unknown): boolean {
 
 export class UncoilClient {
   protected apiKey: string;
+  private setupError?: UncoilError;
   protected host: string;
   protected ingestUrl: string;
   protected projectId?: string;
@@ -500,22 +622,30 @@ export class UncoilClient {
   private failureLinks: boolean;
   private captureContent: boolean;
   private captureImages: boolean;
+  /** @internal */
+  readonly captureAllText: boolean;
   private debug: boolean;
   private pending = new Set<Promise<unknown>>();
   private pendingAll = new Set<Promise<unknown>>();
   private spool: Spool | null = null;
+  private flushOnExit: boolean;
 
   constructor(config: UncoilConfig = {}) {
     const cwd = workingDirectory();
-    if (!config.apiKey && !(readEnv('UNCOIL_API_KEY') || readEnv('TRACIFY_API_KEY')) && cwd) loadUncoilEnv(cwd);
+    // With a key from elsewhere, the project and address in the file may belong to another key, so only
+    // UNCOIL_CAPTURE_CONTENT=false is taken from it.
+    const hasKey = Boolean(config.apiKey || readEnv('UNCOIL_API_KEY') || readEnv('TRACIFY_API_KEY'));
+    if (cwd) loadUncoilEnv(cwd, undefined, hasKey);
     const enabled = resolveEnabled(config.enabled);
     this.disabled = !enabled;
     // A disabled client behaves like one without a key: every send path already returns early.
     this.apiKey = enabled ? (config.apiKey || (readEnv('UNCOIL_API_KEY') || readEnv('TRACIFY_API_KEY')) || '').trim() : '';
     this.onError = config.onError;
-    if (config.flushOnExit !== false) installExitFlush();
+    this.flushOnExit = config.flushOnExit !== false;
+    if (this.flushOnExit) installExitFlush();
     this.captureContent = resolveCaptureContent(config.captureContent);
     this.captureImages = resolveCaptureImages(config.captureImages);
+    this.captureAllText = this.captureContent && resolveCaptureAllText(config.captureAllText);
     this.debug = config.debug ?? /^(1|true|yes|on)$/i.test((readEnv('UNCOIL_DEBUG') ?? '').trim());
     if (config.sampleRate !== undefined && !(typeof config.sampleRate === "number" && Number.isFinite(config.sampleRate) && config.sampleRate >= 0 && config.sampleRate <= 1)) {
       throw new UncoilError("bad_sample_rate", `sampleRate must be a number from 0 to 1, but got ${String(config.sampleRate)}.`, "Use 1 to record every run, 0.1 to record about one in ten.");
@@ -524,23 +654,28 @@ export class UncoilClient {
     this.keepErrors = config.keepErrors ?? true;
     this.redactor = buildRedactor(config.redact);
     if (enabled && !this.apiKey) {
-      this.report(new UncoilError("missing_key", "No Uncoil API key was found, so nothing will be recorded.", "Pass { apiKey } to the client, set the UNCOIL_API_KEY environment variable, or add it to .env or .env.local. You can create a key on the API keys page of your dashboard."));
+      this.report(new UncoilError("missing_key", "No Uncoil API key was found, so nothing will be recorded.", `Pass { apiKey } to the client, set the UNCOIL_API_KEY environment variable, or add it to .env or .env.local. You can create a key on the API keys page of your dashboard.${whereEnvWasLookedFor(cwd)}`));
     } else if (enabled && !/^(uncoil|tracify)_sk_live_/.test(this.apiKey)) {
       const stray = /^(["'`]|Bearer\s)/i.test(this.apiKey) ? " The value starts with a quote or \"Bearer \"; paste only the key itself." : "";
       this.report(new UncoilError("odd_key", "That API key does not look like an Uncoil key (they start with uncoil_sk_live_).", `Copy the key again from the API keys page of your dashboard; make sure no other service's key was pasted by mistake.${stray}`));
     }
     // With no region set, the key's own region picks the host, so a US key works without extra config.
     const keyRegion = apiKeyRegion(this.apiKey);
+    // A wrong address, region or key region is reported like a wrong key: the client records nothing and the app runs on.
+    let problem: UncoilError | undefined;
+    if (keyRegion && isMaskedKey(this.apiKey)) {
+      problem = new UncoilError("masked_key", "That is a shortened copy of an Uncoil API key, so nothing will be recorded.", MASKED_KEY_FIX);
+    }
     const requestedRegion = config.region ?? (readEnv('UNCOIL_REGION') ?? readEnv('TRACIFY_REGION'));
     if (requestedRegion !== undefined && requestedRegion !== "" && parseRegion(requestedRegion) === undefined) {
-      throw new UncoilError("bad_region", `The region ${JSON.stringify(requestedRegion)} is not one Uncoil offers.`, 'Use region: "eu" or "us" (or set UNCOIL_REGION to one of them)');
+      problem ??= new UncoilError("bad_region", `The region ${JSON.stringify(requestedRegion)} is not one Uncoil offers, so nothing will be recorded.`, 'Use region: "eu" or "us" (or set UNCOIL_REGION to one of them).');
     }
     const configuredRegion = parseRegion(requestedRegion) ?? keyRegion ?? "eu";
     const rawHost = (config.host?.trim() || (readEnv('UNCOIL_HOST') ?? readEnv('TRACIFY_HOST'))?.trim() || UNCOIL_REGION_HOSTS[configuredRegion]);
     this.host = rawHost.slice(0, trailingEnd(rawHost, '/'));
-    const selectedHostRegion = Object.entries(UNCOIL_REGION_HOSTS).find(([, host]) => host === this.host)?.[0] as UncoilRegion | undefined;
+    const selectedHostRegion = regionOfHost(this.host, UNCOIL_REGION_HOSTS);
     if (keyRegion && selectedHostRegion && keyRegion !== selectedHostRegion) {
-      throw new UncoilError("region_mismatch", `Uncoil API key region mismatch: this key belongs to ${keyRegion.toUpperCase()}, but the client is configured for ${selectedHostRegion.toUpperCase()}.`, `Set region: "${keyRegion}" (or UNCOIL_REGION=${keyRegion}), or create a key in the ${selectedHostRegion.toUpperCase()} region.`);
+      problem ??= new UncoilError("region_mismatch", `Uncoil API key region mismatch: this key belongs to ${keyRegion.toUpperCase()}, but the client is configured for ${selectedHostRegion.toUpperCase()}, so nothing will be recorded.`, `Set region: "${keyRegion}" (or UNCOIL_REGION=${keyRegion}), or create a key in the ${selectedHostRegion.toUpperCase()} region.`);
     }
     this.projectId = config.projectId?.trim() || (readEnv('UNCOIL_PROJECT_ID') ?? '').trim() || undefined;
     this.release = resolveRelease(config.release);
@@ -554,7 +689,13 @@ export class UncoilClient {
     let validHost = false;
     try { validHost = ['http:', 'https:'].includes(new URL(this.host).protocol); } catch { /* handled below */ }
     if (!validHost) {
-      throw new UncoilError("bad_host", `The host "${this.host}" is not a valid web address.`, 'Use a full address such as "https://eu.cloud.uncoil.dev", or drop the host option and use region: "eu" or "us".');
+      problem ??= new UncoilError("bad_host", `The host "${this.host}" is not a valid web address, so nothing will be recorded.`, 'Use a full address such as "https://eu.cloud.uncoil.dev", or drop the host option and use region: "eu" or "us".');
+      this.host = UNCOIL_REGION_HOSTS[configuredRegion];
+    }
+    if (problem && enabled) {
+      this.setupError = problem;
+      this.apiKey = '';
+      this.report(problem);
     }
     const { protocol, hostname } = new URL(this.host);
     if (enabled && protocol === 'http:' && !['localhost', '127.0.0.1', '[::1]', '::1'].includes(hostname)) {
@@ -570,7 +711,7 @@ export class UncoilClient {
           const { spans, release } = spool.takeAbandoned();
           if (spans.length) this.log(`sending ${spans.length} spans left on disk by an earlier run`);
           // send() writes each span to this client's spool first, so the old files can go once the loop ends.
-          for (const saved of spans) this.send(saved as unknown as SpanData & { spanId: string });
+          for (const saved of spans) this.send(this.allowed(saved as unknown as SpanData & { spanId: string }, true));
           release();
         } catch {
           // Replay is best effort and must never throw into the app.
@@ -579,9 +720,49 @@ export class UncoilClient {
     }
   }
 
-  private clean(value: unknown) {
-    const text = payload(value);
-    return this.redactor && text ? this.redactor(text) : text;
+  /** Text cleaned of secrets, cut to size and passed through the caller's own redaction. `cleaned` text skips the first two. */
+  private mask(value: unknown, cleaned = false): string {
+    const text = cleaned && typeof value === 'string' ? value : payload(value);
+    const masked = this.redactor && text ? this.redactor(text) : text;
+    if (typeof masked !== 'string') {
+      // An async function: its promise is not used, and nobody else would handle its rejection, which ends the process.
+      Promise.resolve(masked).catch(() => {});
+      throw new TypeError("redact did not return a string");
+    }
+    return masked;
+  }
+
+  private reportRedactFailed(error: unknown, what: "span" | "feedback") {
+    this.report(new UncoilError("redact_failed", `The redact function threw ${error instanceof Error ? error.name : 'an error'}, so this ${what} was sent without its content.`, "Fix the function passed as redact: { fn }; it must accept a string and return a string."));
+  }
+
+  /**
+   * The step as the settings in force allow it to be sent. New steps go through here, and so do `saved` ones, which an earlier
+   * run left on disk: that run may have had other settings. Their text was cleaned and cut to size then.
+   */
+  private allowed<T extends SpanData>(span: T, saved = false): T {
+    if (!this.captureContent) return stripSpanContent(span);
+    const mask = (value: unknown) => this.mask(value, saved);
+    try {
+      const scan = extractImages(span.input, { keep: this.captureImages });
+      const given = Array.isArray(span.attachments) ? span.attachments : [];
+      const attachments = [...(this.captureImages ? given : given.map(withoutImageData)), ...scan.images];
+      const toolCalls = span.metadata?.toolCalls;
+      return {
+        ...span,
+        ...(attachments.length ? { attachments } : {}),
+        // Written by the model, like the output, so they are cleaned like it. A long list was saved as one text.
+        ...(toolCalls ? { metadata: { ...span.metadata, toolCalls: Array.isArray(toolCalls) ? mapToolArguments(toolCalls, mask) : mask(toolCalls) } } : {}),
+        input: mask(scan.value),
+        output: mask(span.output),
+        errorMessage: span.errorMessage === undefined ? undefined : mask(span.errorMessage),
+        stackTrace: span.stackTrace === undefined ? undefined : mask(span.stackTrace),
+      };
+    } catch (error) {
+      // A failing redaction hook must not break the caller's agent or let unredacted text through.
+      this.reportRedactFailed(error, "span");
+      return stripSpanContent(span);
+    }
   }
 
   /** One line to the console when `debug` is on; never prints span content. */
@@ -623,7 +804,9 @@ export class UncoilClient {
   /** True when this span should be dropped by sampling. */
   private sampledOut(runId: string, data: SpanData) {
     if (this.sampleRate >= 1) return false;
-    if (this.keepErrors && (data.errorType || data.errorMessage)) return false;
+    // A failed try of orchestrate() is not kept on its own: the call may still succeed, and nothing would say so.
+    const recoverable = data.spanType === "llm_call" && Boolean(data.metadata?.orchestrationError);
+    if (this.keepErrors && (data.errorType || data.errorMessage) && !recoverable) return false;
     return sampleBucket(runId) >= this.sampleRate;
   }
 
@@ -639,18 +822,42 @@ export class UncoilClient {
     return true;
   }
 
-  /** Spans are dropped without a request until this time, after a 429 that said when to retry. */
-  private ingestPausedUntil = 0;
+  /** Spans are dropped without a request until this time, after a 429 that said the plan is used up. */
+  private planUsedUpUntil = 0;
+  /** Spans wait until this time, after a 429 that said too many arrived this minute. */
+  private pausedUntil = 0;
+  /** Requests that may be open at once: fewer after such a pause, growing again while spans are taken. */
+  private maxOpen = MAX_OPEN_REQUESTS;
+  private takenSinceGrowth = 0;
+  private wakeTimer: ReturnType<typeof setTimeout> | undefined;
+  private waiting: WaitingSpan[] = [];
+  private openRequests = 0;
+  private openRequestsByRun = new Map<string, number>();
 
-  private async checkIngestResponse(response: Response) {
-    if (response.ok) return;
+  /** Reports what went wrong. Resolves to true when the span was refused only because too many arrived this minute, so it should be sent again. */
+  private async checkIngestResponse(response: Response): Promise<boolean> {
+    if (response.ok) {
+      if (this.maxOpen < MAX_OPEN_REQUESTS && ++this.takenSinceGrowth >= SPANS_TAKEN_PER_EXTRA_REQUEST) {
+        this.maxOpen++;
+        this.takenSinceGrowth = 0;
+      }
+      return false;
+    }
     const status = response.status;
     if (status === 429) {
-      // Every rejected request counts toward pausing the key, so wait out Retry-After (at most an hour) instead of sending more.
+      // Every rejected request counts toward pausing the key, so wait out Retry-After instead of sending more.
       const header = response.headers.get("Retry-After")?.trim();
       let retryAfter = header ? Number(header) : NaN;
       if (header && Number.isNaN(retryAfter)) retryAfter = (Date.parse(header) - Date.now()) / 1000;
-      if (Number.isFinite(retryAfter) && retryAfter > 0) this.ingestPausedUntil = Date.now() + Math.min(retryAfter, 3600) * 1000;
+      const pauseMs = Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter * 1000 : 0;
+      if (await this.reportPlanLimit(response.clone())) {
+        this.planUsedUpUntil = Date.now() + Math.min(pauseMs, 3_600_000);
+        return false;
+      }
+      this.pausedUntil = Date.now() + Math.min(pauseMs || 1000, MAX_RATE_LIMIT_PAUSE_MS);
+      const limit = Number(response.headers.get("X-RateLimit-Limit") || NaN);
+      this.maxOpen = limit < SMALL_LIMIT_PER_MINUTE ? 1 : MAX_OPEN_REQUESTS_NEAR_LIMIT;
+      this.takenSinceGrowth = 0;
     }
     // 4xx bodies carry `{ error }` saying what was wrong with the span; show it so the fix is obvious.
     // Read a clone so later handlers can still read the body.
@@ -659,54 +866,78 @@ export class UncoilClient {
       : undefined;
     const reason = typeof body?.error === "string" && body.error ? `: ${body.error}` : "";
     // The ingest route pauses a key after repeated rate-limit errors and says so with code "key_paused".
-    if (status === 403 && body?.code === "key_paused") this.report(new UncoilError("key_paused", "This API key was paused after repeated rate-limit errors (403).", "Create a new key on the API keys page of your dashboard and update UNCOIL_API_KEY.", status));
+    if (status === 403 && body?.code === "key_paused") this.report(new UncoilError("key_paused", "This API key was paused after repeated rate-limit errors (403).", "Turn it back on, or make a new key, on the API keys page of your dashboard.", status));
     else if (status === 401) this.report(new UncoilError("bad_key", "Uncoil rejected the API key (401).", "The key is wrong, was revoked, or belongs to another region. Check UNCOIL_API_KEY and UNCOIL_REGION.", status));
     else if (status === 402) this.report(new UncoilError("plan_limit", "Your Uncoil plan's limit has been reached, so new spans are not being recorded (402).", "Check usage on the billing page and upgrade your plan, or wait for the limit to reset.", status));
     else if (status === 403) this.report(new UncoilError("forbidden", `This API key is not allowed to send data (403${reason}).`, "Check that the key belongs to the project you expect and has not been disabled.", status));
     else if (status === 413) this.report(new UncoilError("payload_too_large", "Uncoil did not accept a span because it was too large (413).", "Shorten very large inputs or outputs, or set captureContent: false to send only metadata.", status));
-    else if (status === 429 && (await this.reportPlanLimit(response))) return;
-    else if (status === 429) this.report(new UncoilError("rate_limited", "Uncoil is receiving too much data from this app (429).", "Lower the volume with sampleRate (for example 0.2), or upgrade your plan.", status));
+    else if (status === 429) this.report(new UncoilError("rate_limited", "This project reached its spans per minute limit (429), so Uncoil is getting the rest more slowly.", "Waiting spans are sent again when the minute is over. To stay under the limit, lower the volume with sampleRate (for example 0.2) or upgrade your plan.", status));
     else if (status >= 500) this.report(new UncoilError("server_error", `Uncoil had a problem on its side (${status}).`, "Your app is not affected; data from this moment may be missing. Check the status page if it keeps happening.", status));
     else this.report(new UncoilError("rejected", `Uncoil did not accept a span (${status}${reason}).`, "Update the SDK to the latest version; if it still happens, contact support.", status));
+    return status === 429;
   }
 
-  async ingest(data: SpanData) {
+  /**
+   * Sends one step. Outside any run, and without a `runId`, it becomes a run of its own that is closed right away, like a wrapped
+   * provider call. Otherwise all such steps would pile up in one run that never ends.
+   */
+  async ingest(data: SpanData): Promise<void> {
     if (!this.apiKey) return;
-    if (Date.now() < this.ingestPausedUntil) { this.log(`dropped span "${data.toolName ?? data.spanType}": sends are paused after a 429`); return; }
+    if (!data.runId && currentRunId() === 'unknown') return this.ingestAlone(data);
+    if (Date.now() < this.planUsedUpUntil) { this.log(`dropped span "${data.toolName ?? data.spanType}": the plan's spans are used up`); return; }
 
-    const context = stepContext.getStore();
+    const context = activeStep();
     const spanId = data.spanId || createId();
     if (this.sampledOut(data.runId || currentRunId(), data)) { this.log(`dropped span "${data.toolName ?? data.spanType}": run not kept by sampling (sampleRate ${this.sampleRate})`); return; }
     // A span recorded under another run id never hangs from the active step, so the tree does not link across runs.
     const sameRun = !data.runId || data.runId === context?.runId;
     const parentSpanId = data.parentSpanId || (sameRun && context?.spanId && context.spanId !== spanId ? context.spanId : undefined);
-    const imageScan = this.captureContent ? extractImages(data.input, { keep: this.captureImages }) : undefined;
-    const built = {
+    // JSON turns NaN and Infinity into null, which ingest refuses together with the whole step. Send the step without a cost instead.
+    const badCost = data.costUsd !== undefined && !isUsableNumber(data.costUsd);
+    if (badCost) this.report(new UncoilError("bad_number", `A step had costUsd=${String(data.costUsd)}, so it was sent with its cost marked unknown.`, "Check the cost function: it must return a finite number of at least 0. A missing price or token count often turns into NaN."));
+    const metadata: Record<string, unknown> = { ...this.defaultMetadata, ...(data.metadata && typeof data.metadata === 'object' ? data.metadata : {}), ...(badCost ? { costUnknown: true } : {}) };
+    const span = this.allowed({
       ...data,
-      ...(imageScan?.images.length ? { attachments: [...(data.attachments ?? []), ...imageScan.images] } : {}),
       spanId,
       runId: data.runId || currentRunId(),
       traceName: data.traceName ?? context?.traceName,
       parentSpanId,
       createdAt: data.createdAt || new Date().toISOString(),
-      metadata: capMetadata({ ...this.defaultMetadata, ...(data.metadata && typeof data.metadata === 'object' ? data.metadata : {}) }),
-      input: this.captureContent ? this.clean(imageScan ? imageScan.value : data.input) : '',
-      output: this.captureContent ? this.clean(data.output) : '',
-      errorMessage: data.errorMessage === undefined ? undefined : this.clean(data.errorMessage),
+      ...(badCost ? { costUsd: undefined } : {}),
+      metadata,
       release: data.release ?? this.release,
       environment: data.environment ?? this.environment,
       deploymentId: data.deploymentId ?? data.metadata?.deploymentId ?? this.deploymentId,
       sessionId: data.sessionId ?? this.sessionId,
       endUserId: data.endUserId ?? this.endUserId,
       tags: this.limitTags(data.tags ?? this.tags),
-    };
-    const span = this.captureContent ? built : stripSpanContent(built);
-    this.send(span);
+    });
+    // Cut to size last: a long list of tool calls becomes one text here, and its arguments could not be left out any more.
+    this.send({ ...span, metadata: capMetadata(span.metadata ?? {}) });
+  }
+
+  private async ingestAlone(data: SpanData) {
+    // The pieces of one stream share their step id, so that id keeps them in one run. The final piece closes it.
+    const streamId = data.isStreamChunk ? data.spanId : undefined;
+    const own = { ...data, runId: streamId || createId() };
+    // This step ends its run itself.
+    if (!streamId && !data.parentSpanId && (data.spanType === 'run_end' || data.spanType === 'error')) return this.ingest(own);
+    const rootId = data.parentSpanId || (streamId ? `root-${streamId}`.slice(0, 200) : createId());
+    const name = data.traceName ?? data.toolName ?? data.modelId ?? data.spanType;
+    if (streamId && !data.streamFinal) return this.ingest({ ...own, parentSpanId: rootId, traceName: name });
+    // Started together, so a flush() right after an unawaited call waits for both.
+    await Promise.all([
+      this.ingest({ ...own, parentSpanId: rootId, traceName: name }),
+      this.ingest({
+        ...own, spanId: rootId, parentSpanId: undefined, spanType: data.errorType || data.errorMessage ? 'error' : 'run_end', toolName: name, traceName: name,
+        costUsd: 0, inputTokens: 0, outputTokens: 0, promptVersionId: undefined, isStreamChunk: undefined, streamSequence: undefined, streamFinal: undefined, metadata: { implicitRoot: true },
+      }),
+    ]);
   }
 
   private send(span: SpanData & { spanId: string }) {
     let body: string;
-    try { body = JSON.stringify(span, safeReplacer()); } catch { return; } // telemetry must never throw into the app
+    try { body = JSON.stringify(span, safeReplacer(true)); } catch { return; } // telemetry must never throw into the app
     this.spool?.write(span.spanId, body);
     if (this.pending.size >= MAX_IN_FLIGHT_SPANS) {
       this.log(`dropped span "${span.toolName ?? span.spanType}": ${this.pending.size} sends already in flight`);
@@ -714,61 +945,118 @@ export class UncoilClient {
       return;
     }
 
-    this.log(`sending span "${span.toolName ?? span.spanType}" to ${this.ingestUrl} (${this.pending.size} in flight)`);
     const settle = signals.register(signals.scope(this.host, this.projectId, this.apiKey, span.runId ?? ""), span.spanId, !span.parentSpanId && (span.spanType === "run_end" || span.spanType === "error"));
-    try {
-      const doFetch = () => fetch(this.ingestUrl, {
-        method: 'POST',
-        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-        headers: {
-          'Authorization': `Bearer ${this.apiKey}`,
-          'Content-Type': 'application/json',
-        },
-        body,
-      });
-      // A dropped connection (reset, DNS blip) is retried once; a timeout is not, so a hung host cannot hold a span for two full timeouts.
-      const fetchOnce = () => doFetch().catch(async (err) => {
-        if (err?.name === "TimeoutError" || err?.name === "AbortError") throw err;
-        await sleep(1000);
-        return doFetch();
-      });
-      const send = fetchOnce().then(async (response) => {
-        // A 503 means storage is briefly unavailable and the route asks for a retry; a 502 or 504 is a gateway hiccup in front of it. Try once more after Retry-After (at most 5s).
-        if (response.status === 502 || response.status === 503 || response.status === 504) {
-          await sleep(retryAfterMs(response.headers.get("Retry-After")));
-          response = await doFetch();
-        }
-        this.log(`ingest responded with status ${response.status}`);
-        // An answer other than a 5xx, 408 or 429 is final, so the span leaves the disk copy; those are tried again on the next start.
-        if (response.status < 500 && response.status !== 408 && response.status !== 429) this.spool?.done(span.spanId);
-        settle(response.ok);
-        return this.checkIngestResponse(response);
-      }).catch((err) => { settle(false); this.report(new UncoilError("network", `Could not reach Uncoil (${err?.message ?? err}).`, "Check your internet connection and the host setting. Your app keeps running; these spans are dropped.")); });
-      this.pending.add(send);
-      this.pendingAll.add(send);
-      pendingSends.add(send);
-      send.finally(() => {
+    const unsent: UnsentSpan = { url: this.ingestUrl, apiKey: this.apiKey, body, spanId: span.spanId, spool: this.spool, heldUntil: () => this.pausedUntil };
+    if (this.flushOnExit) unsentSpans.add(unsent);
+    let finish = () => {};
+    const send = new Promise<void>((resolve) => { finish = resolve; });
+    this.pending.add(send);
+    this.pendingAll.add(send);
+    pendingSends.add(send);
+    heldUntil.set(send, () => this.sendsHeldUntil());
+    this.waiting.push({
+      body, spanId: span.spanId, runId: span.runId ?? "", name: String(span.toolName ?? span.spanType), refusals: 0,
+      done: (accepted) => {
+        settle(accepted);
+        unsentSpans.delete(unsent);
         this.pending.delete(send);
         this.pendingAll.delete(send);
         pendingSends.delete(send);
         if (this.pending.size === 0) this.spool?.compact();
+        finish();
+      },
+    });
+    this.sendWaiting();
+  }
+
+  private sendsHeldUntil() {
+    return this.waiting.length > 0 && this.openRequests === 0 ? this.pausedUntil : 0;
+  }
+
+  /** Starts as many waiting spans as may be open at once, oldest first. During a pause it only sets a timer for the end of it. */
+  private sendWaiting() {
+    const now = Date.now();
+    if (now < this.planUsedUpUntil) {
+      // Uncoil refuses all of them until the plan resets; with `spool` on they stay on disk for a later start.
+      for (const span of this.waiting.splice(0)) span.done(false);
+      return;
+    }
+    if (now < this.pausedUntil) {
+      if (this.openRequests === 0) for (const listener of [...pauseListeners]) listener();
+      clearTimeout(this.wakeTimer);
+      this.wakeTimer = setTimeout(() => this.sendWaiting(), this.pausedUntil - now);
+      // The timer alone does not keep a finished script running for up to a minute.
+      (this.wakeTimer as { unref?: () => void }).unref?.();
+      return;
+    }
+    for (let i = 0; i < this.waiting.length && this.openRequests < this.maxOpen;) {
+      const open = this.openRequestsByRun.get(this.waiting[i].runId) ?? 0;
+      if (open >= MAX_OPEN_REQUESTS_PER_RUN) { i++; continue; }
+      const [span] = this.waiting.splice(i, 1);
+      this.openRequests++;
+      this.openRequestsByRun.set(span.runId, open + 1);
+      void this.post(span).catch(() => false).then((again) => {
+        this.openRequests--;
+        const left = (this.openRequestsByRun.get(span.runId) ?? 1) - 1;
+        if (left > 0) this.openRequestsByRun.set(span.runId, left);
+        else this.openRequestsByRun.delete(span.runId);
+        if (again && ++span.refusals <= MAX_RATE_LIMIT_RETRIES) this.waiting.unshift(span);
+        else span.done(span.accepted === true);
+        this.sendWaiting();
       });
-    } catch {
-      settle(false);
-      // Ignore errors in telemetry
+    }
+  }
+
+  /** Sends one span. Resolves to true when it should be sent again after a pause. */
+  private async post(span: WaitingSpan): Promise<boolean> {
+    this.log(`sending span "${span.name}" to ${this.ingestUrl} (${this.openRequests} in flight)`);
+    const doFetch = async () => fetch(this.ingestUrl, {
+      method: 'POST',
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      headers: {
+        'Authorization': `Bearer ${this.apiKey}`,
+        'Content-Type': 'application/json',
+      },
+      body: span.body,
+    });
+    try {
+      // A dropped connection (reset, DNS blip) is retried once; a timeout is not, so a hung host cannot hold a span for two full timeouts.
+      let response = await doFetch().catch(async (err) => {
+        if (err?.name === "TimeoutError" || err?.name === "AbortError") throw err;
+        await sleep(1000);
+        return doFetch();
+      });
+      // A 503 means storage is briefly unavailable and the route asks for a retry; a 502 or 504 is a gateway hiccup in front of it. Try once more after Retry-After (at most 5s).
+      if (response.status === 502 || response.status === 503 || response.status === 504) {
+        await sleep(retryAfterMs(response.headers.get("Retry-After")));
+        response = await doFetch();
+      }
+      this.log(`ingest responded with status ${response.status}`);
+      // After a final answer the span leaves the disk copy; the others are tried again on the next start.
+      if (isFinalStatus(response.status)) this.spool?.done(span.spanId);
+      span.accepted = response.ok;
+      return await this.checkIngestResponse(response);
+    } catch (err) {
+      this.report(new UncoilError("network", `Could not reach Uncoil (${(err as Error)?.message ?? err}).`, `Check your internet connection and the host setting. Your app keeps running; ${this.spool?.keepsSpans ? "these spans are sent the next time it starts" : "these spans are dropped"}.`));
+      return false;
     }
   }
 
   /**
    * Wait until the spans this client has sent have finished sending.
-   * Resolves to false if sends are still in flight after `timeoutMs`.
+   * Resolves to false if sends are still in flight after `timeoutMs`, or at once when Uncoil asked for a longer pause than that.
    */
   flush(timeoutMs = 10_000): Promise<boolean> {
+    flushCalls++;
     return waitFor(this.pendingAll, timeoutMs);
   }
 
   /** Resolve a prompt version labeled for an environment without redeploying application code. */
   async getPrompt(name: string, environment = "production", options: PromptResolutionOptions = {}): Promise<PromptResolution> {
+    if (this.setupError) {
+      if (options.fallback) return options.fallback;
+      throw this.setupError;
+    }
     if (!this.apiKey) throw new UncoilError("missing_key", "An Uncoil API key is required to resolve prompts.", "Set UNCOIL_API_KEY or pass apiKey to UncoilClient.");
     const key = `${name}:${environment}`;
     const cached = this.promptCache.get(key);
@@ -794,8 +1082,15 @@ export class UncoilClient {
     return false;
   }
 
-  private feedbackBody<T extends object>(body: T): T {
-    return this.captureContent ? body : stripFeedbackContent(body);
+  /** The feedback or score as the settings in force allow it to be sent. */
+  private feedbackBody(body: Record<string, unknown>): Record<string, unknown> {
+    if (!this.captureContent) return stripFeedbackContent(body);
+    try {
+      return maskFeedbackContent(body, (text) => this.mask(text));
+    } catch (error) {
+      this.reportRedactFailed(error, "feedback");
+      return stripFeedbackContent(body);
+    }
   }
 
   /** Feedback needs a project id; say so once instead of silently dropping it. */
@@ -815,7 +1110,9 @@ export class UncoilClient {
     const deps = signals.dependencies(key, body.spanId as string | undefined);
     const payload = JSON.stringify(this.feedbackBody(body));
     const scoreKey = kind === "score" ? JSON.stringify([body.spanId, body.name]) : undefined;
+    let sending = false;
     const work = signals.signal(key, scoreKey, deps, async (accepted) => {
+      sending = true;
       if (!accepted) {
         this.report(new UncoilError(code, `Could not record ${kind} because its trace or span was not accepted.`, "Check the ingest errors for this run."), true);
         return;
@@ -832,7 +1129,13 @@ export class UncoilClient {
     });
     this.pendingAll.add(work);
     pendingSends.add(work);
-    const cleanup = () => { this.pendingAll.delete(work); pendingSends.delete(work); };
+    // A score waits for its spans, so a pause that holds them back holds it back too.
+    heldUntil.set(work, () => (sending ? 0 : this.sendsHeldUntil()));
+    const cleanup = () => {
+      this.pendingAll.delete(work);
+      pendingSends.delete(work);
+      for (const listener of [...pauseListeners]) listener(); // only held spans may be left now
+    };
     void work.then(cleanup, cleanup);
   }
 
@@ -854,6 +1157,7 @@ export class UncoilClient {
    */
   async guardHalt(runId: string, agent?: string): Promise<{ halted: boolean; scope?: "run" | "agent" | "project"; reason?: string; maxCostUsd?: number | null }> {
     if (this.disabled) return { halted: false };
+    if (this.setupError) throw this.setupError;
     if (!this.apiKey) throw new UncoilError("missing_key", "The kill switch needs an Uncoil API key.", "Set UNCOIL_API_KEY, or turn remoteKillSwitch off.");
     const query = new URLSearchParams({ runId, ...(agent ? { agent } : {}) });
     const response = await fetch(`${this.host}/api/guard/halts?${query}`, { signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS), headers: { Authorization: `Bearer ${this.apiKey}` } });
@@ -886,7 +1190,9 @@ export class UncoilClient {
       const currentCost = this.ownSpend.get(period) ?? 0;
       if (currentCost >= ceiling - ROUNDING_USD) return { allowed: false, reason, currentCost, ceiling };
     }
-    return this.postCost({ phase: "check", runId, incrementUsd: 0, endUserId, ...Object.fromEntries(caps.map(({ reason, ceiling }) => [reason, ceiling])) });
+    // Current servers read the counters and ignore the amount. Older ones add it and only refuse what goes past the cap,
+    // so a zero would still pass there once the cap is reached.
+    return this.postCost({ phase: "check", runId, incrementUsd: ROUNDING_USD, endUserId, ...Object.fromEntries(caps.map(({ reason, ceiling }) => [reason, ceiling])) });
   }
 
   /** Adds what a finished call cost to this client's own totals and to the counters every server shares. */
@@ -897,7 +1203,17 @@ export class UncoilClient {
       this.ownSpend.set(period, total);
       if (this.ownSpend.size > MAX_OWN_SPEND_PERIODS) this.ownSpend.delete(this.ownSpend.keys().next().value as string);
     }
-    await this.postCost({ phase: "record", runId, incrementUsd: costUsd, endUserId });
+    const decision = await this.postCost({ phase: "record", runId, incrementUsd: costUsd, endUserId });
+    if (decision.allowed !== false) return;
+    // Only older servers refuse a record: they leave out the call that goes past the project's cap. Filling the
+    // counter up to that cap makes the next check stop, on every server that shares it.
+    // They add to the user, run and day counters in that order and stop at the first refusal, so the ones before it
+    // already have the full cost and are left out here.
+    const left = Number(decision.ceiling ?? 0) - Number(decision.currentCost ?? 0) - ROUNDING_USD / 2;
+    if (left > 0) await this.postCost({
+      phase: "record", runId: decision.reason === "maxCostPerDay" ? createId() : runId, incrementUsd: left,
+      endUserId: decision.reason === "maxCostPerUserPerDay" ? endUserId : undefined,
+    });
   }
 
   private async postCost(body: Record<string, unknown>): Promise<CostDecision> {
@@ -929,12 +1245,22 @@ export class UncoilClient {
   }
 
   async orchestrate<T>(options: OrchestrateOptions<T>): Promise<T> {
-    const { policy, call, model, input, calculateCost, runId: explicitRunId } = options;
+    const runId = options.runId || activeStep()?.runId || (readEnv('UNCOIL_CURRENT_RUN_ID') ?? readEnv('TRACIFY_CURRENT_RUN_ID'));
+    if (runId) return this.callModels(options, runId);
+    // Outside a run this call is the whole run, so it gets a root step that ends it as completed or failed.
+    return span("orchestrate", () => this.callModels(options, currentRunId()), { client: this, runId: createId(), root: true, input: options.input });
+  }
+
+  private async callModels<T>(options: OrchestrateOptions<T>, runId: string): Promise<T> {
+    const { policy, call, model, input, calculateCost } = options;
     const endUserId = options.endUserId ?? this.endUserId;
-    const runId = explicitRunId || stepContext.getStore()?.runId || (readEnv('UNCOIL_CURRENT_RUN_ID') ?? readEnv('TRACIFY_CURRENT_RUN_ID')) || createId();
     const allModels = [model, ...policy.fallbackChain.filter((m) => m !== model)];
+    // Only a root step has a trace name. Its end says how the run went, so a failed try inside it is an ordinary failed step.
+    const context = activeStep();
+    const rootEndsRun = context?.runId === runId && context.traceName !== undefined;
 
     let lastError: unknown = null;
+    let aTryFailed = false;
 
     for (let modelIndex = 0; modelIndex < allModels.length; modelIndex++) {
       const currentModel = allModels[modelIndex];
@@ -950,6 +1276,8 @@ export class UncoilClient {
       for (let attempt = 1; attempt <= maxAttempts; attempt++) {
         const spanId = createId();
         const startTime = Date.now();
+        // The server adds the latency to find when a step ended, so it needs the start, not the moment of recording.
+        const createdAt = new Date(startTime).toISOString();
 
         // Server-side cost ceiling enforcement (shared across all instances)
         if (policy.enforcementMode === "enforce") {
@@ -964,10 +1292,14 @@ export class UncoilClient {
               : check.reason === "maxCostPerUserPerDay" ? "user_cap"
               : undefined;
             if (blockedReason) {
+              const error = new CostCeilingError(blockedReason !== "cost_ceiling", check.currentCost, check.ceiling, blockedReason === "user_cap");
+              // The cap ends a run whose earlier tries failed and that nothing else will end.
+              const endsRun = aTryFailed && !rootEndsRun && modelIndex === allModels.length - 1;
               this.ingest({
                 spanId,
                 runId,
-                spanType: "llm_call",
+                spanType: endsRun ? "error" : "llm_call",
+                ...(endsRun ? { errorType: error.name, errorMessage: error.message } : {}),
                 input,
                 output: JSON.stringify({ blocked: true, reason: blockedReason }),
                 modelId: currentModel,
@@ -985,7 +1317,6 @@ export class UncoilClient {
                   orchestrationPolicy: JSON.stringify(policy),
                 },
               });
-              const error = new CostCeilingError(blockedReason !== "cost_ceiling", check.currentCost, check.ceiling, blockedReason === "user_cap");
               if (modelIndex < allModels.length - 1) {
                 lastError = error;
                 break;
@@ -1006,12 +1337,19 @@ export class UncoilClient {
         try {
           const result = await call(currentModel, controller.signal);
           const latencyMs = Date.now() - startTime;
-          const costUsd = calculateCost ? calculateCost(result, currentModel) : 0;
+          let costUsd = 0;
+          if (calculateCost) {
+            // The model already answered, so a cost function that throws must not look like a failed call and run it again.
+            try { costUsd = calculateCost(result, currentModel); } catch (error) {
+              costUsd = Number.NaN;
+              this.report(new UncoilError("bad_number", `calculateCost threw (${error instanceof Error ? error.message : String(error)}) for ${currentModel}, so the step was sent with its cost marked unknown and does not count toward a cost cap.`, "Fix the cost function. A model with no price in your table is a common cause."));
+            }
+          }
 
           if (latencyTimer) clearTimeout(latencyTimer);
 
           // Report actual cost to server
-          if (policy.enforcementMode === "enforce" && costUsd > 0) {
+          if (policy.enforcementMode === "enforce" && isUsableNumber(costUsd) && costUsd > 0) {
             await this.recordCost(runId, costUsd, endUserId);
           }
 
@@ -1024,6 +1362,7 @@ export class UncoilClient {
             modelId: currentModel,
             costUsd,
             latencyMs,
+            createdAt,
             metadata: {
               orchestrationAttempt: attempt,
               orchestrationModel: currentModel,
@@ -1041,21 +1380,28 @@ export class UncoilClient {
           const latencyMs = Date.now() - startTime;
           if (latencyTimer) clearTimeout(latencyTimer);
           lastError = error;
+          aTryFailed = true;
 
           const retryable = isRetryableError(error, policy.retryPolicy.retryableErrors);
           const isLastAttempt = attempt === maxAttempts;
           const wasLatencyAbort = isLatencyAbort(error);
+          const willRetry = retryable && !isLastAttempt;
+          const isLastTry = !willRetry && modelIndex === allModels.length - 1;
 
           this.ingest({
             spanId,
             runId,
-            spanType: retryable && !isLastAttempt ? "llm_call" : "error",
+            // An `error` step ends the run as failed, so it is only right when no model is left to try.
+            spanType: isLastTry && !rootEndsRun ? "error" : "llm_call",
+            errorType: error instanceof Error ? error.name : "Error",
+            errorMessage: payload(errorText(error)),
             input,
-            output: error instanceof Error ? error.message : String(error),
+            output: errorText(error),
             modelId: currentModel,
             costUsd: 0,
             latencyMs,
-            metadata: {
+            createdAt,
+            metadata: withErrorCode({
               orchestrationAttempt: attempt,
               orchestrationModel: currentModel,
               orchestrationOriginalModel: model,
@@ -1064,13 +1410,13 @@ export class UncoilClient {
               orchestrationError: true,
               orchestrationLatencyAbort: wasLatencyAbort,
               orchestrationRetryable: retryable,
-              orchestrationWillRetry: retryable && !isLastAttempt,
+              orchestrationWillRetry: willRetry,
               orchestrationFailOpen: this._lastFailOpen,
               orchestrationPolicy: JSON.stringify(policy),
-            },
+            }, error),
           });
 
-          if (retryable && !isLastAttempt) {
+          if (willRetry) {
             const delay = policy.retryPolicy.backoffMs * Math.pow(policy.retryPolicy.backoffMultiplier, attempt - 1);
             await sleep(delay);
             continue;
@@ -1097,6 +1443,10 @@ export type StepType = 'agent' | 'llm' | 'tool' | 'retrieval' | 'span' | (string
 export class Step {
   readonly id = createId();
   output: unknown;
+  /** @internal What to send in place of an output that waits for `captureAllText`. */
+  heldOutput?: string;
+  /** @internal Set for streams, whose errors versions before 0.9.0 missed: only the error's type is sent without `captureAllText`. */
+  heldError?: boolean;
   metadata: Record<string, any>;
   fields: Partial<Pick<SpanData, 'modelId' | 'inputTokens' | 'outputTokens' | 'costUsd' | 'ttftMs'>> = {};
 
@@ -1115,12 +1465,23 @@ export class Step {
     const measured = { inputTokens, outputTokens, costUsd, ttftMs };
     for (const [key, value] of Object.entries(measured) as [keyof typeof measured, number | undefined][]) {
       if (value === undefined) continue;
-      if (typeof value === 'number' && Number.isFinite(value) && value >= 0) this.fields[key] = value;
-      else this.report?.(new UncoilError("bad_number", `step.set ignored ${key}=${String(value)} on "${this.name}"; the server only accepts finite numbers of at least 0.`, "Pass a finite, non-negative number, or leave the field out."));
+      if (isUsableNumber(value)) {
+        this.fields[key] = value;
+        if (key === 'costUsd') delete this.metadata.costUnknown;
+        continue;
+      }
+      // Ingest shows such a step as "cost unknown" instead of $0.
+      if (key === 'costUsd' && this.fields.costUsd === undefined) this.metadata.costUnknown = true;
+      this.report?.(new UncoilError("bad_number", `step.set ignored ${key}=${String(value)} on "${this.name}"; the server only accepts finite numbers of at least 0.`, "Pass a finite, non-negative number, or leave the field out."));
     }
     Object.assign(this.metadata, metadata);
     return this;
   }
+}
+
+/** What went wrong, in words. An error without a message still gives its name, so a failed step is never blank. */
+function errorText(error: unknown): string {
+  return (error instanceof Error && error.message) || String(error);
 }
 
 export interface StepOptions {
@@ -1141,14 +1502,7 @@ export interface StepOptions {
 let defaultClientInstance: UncoilClient | undefined;
 /** The shared client used when no client is passed and no trace is active, so setup warnings print once. */
 export function defaultClient() {
-  if (defaultClientInstance) return defaultClientInstance;
-  try {
-    return (defaultClientInstance = new UncoilClient());
-  } catch (error) {
-    // Bad environment settings (host, region, key region) must not crash the app that only called span(): print the problem once and record nothing.
-    console.warn(`Uncoil Warning: ${error instanceof Error ? error.message : String(error)} Nothing will be recorded.`);
-    return (defaultClientInstance = new UncoilClient({ enabled: false, region: "eu", host: UNCOIL_REGION_HOSTS.eu }));
-  }
+  return (defaultClientInstance ??= new UncoilClient());
 }
 
 /**
@@ -1158,44 +1512,59 @@ export function defaultClient() {
  *     const docs = await span("search-docs", (step) => search(query), { type: "tool", input: query });
  */
 export async function span<T>(name: string, fn: (step: Step) => T | Promise<T>, options: StepOptions = {}): Promise<T> {
-  const parent = stepContext.getStore();
+  const parent = activeStep();
   const client = options.client ?? parent?.client ?? defaultClient();
   const step = new Step(name, options.type ?? 'span', options.input, options.metadata, (error) => client.report(error));
   const inheritedRun = options.runId || parent?.runId || currentRunId();
   const runId = inheritedRun === "unknown" ? createId() : inheritedRun;
+  // A step outside any run gets a run of its own, which has to end with it.
+  const ownRunRoot = !options.root && inheritedRun === "unknown" ? createId() : undefined;
   const started = Date.now();
   const stepLimit = options.root ? createStepLimit(options.maxSteps) : parent?.runId === runId ? parent.stepLimit : undefined;
   const guardPolicy = options.root ? resolveGuard(options.guard) : undefined;
   const guard = options.root ? (guardPolicy ? startGuard(guardPolicy, runId, name, step.id, client) : undefined) : parent?.runId === runId ? parent.guard : undefined;
   const guardStep = { name, type: step.type, input: options.input };
+  const brokenStream: BrokenStream | undefined = options.root ? {} : parent?.runId === runId ? parent.brokenStream : undefined;
   let reserved = 0;
-  const finish = (error?: unknown) => {
+  const finish = (error?: unknown, alreadySent = false) => {
     const failed = error !== undefined;
+    const hidesError = failed && step.heldError && !alreadySent && !client.captureAllText && !(error instanceof GuardStopError || error instanceof StepLimitError);
+    const message = !failed ? '' : hidesError ? (error instanceof Error ? error.name : 'Error') : errorText(error);
+    // Without a model, tokens or cost of its own such a step can end its run itself. That saves a second step.
+    const endsOwnRun = ownRunRoot !== undefined && (step.type === 'span' || step.type === 'agent') && Object.keys(step.fields).length === 0;
+    const endsRun = options.root || endsOwnRun;
     if (failed && options.root) client.announceFailedRun(runId, failedStepName(error) ?? name);
     else if (failed) markFailedStep(error, name);
     else if (options.root) client.announceFinishedRun(runId);
-    client.ingest({
+    const sent: SpanData = {
       spanId: step.id,
       runId,
       // A step started under another run id has no parent there, so the trace tree never links across runs.
-      parentSpanId: options.root || parent?.runId !== runId ? undefined : parent?.spanId,
-      spanType: options.root ? (failed ? 'error' : 'run_end') : step.type,
+      parentSpanId: endsRun ? undefined : ownRunRoot ?? (parent?.runId !== runId ? undefined : parent?.spanId),
+      spanType: endsRun ? (failed ? 'error' : 'run_end') : step.type,
       toolName: step.name,
       input: step.input,
-      output: failed ? (error instanceof Error ? error.message : String(error)) : step.output,
+      output: failed ? message : client.captureAllText ? step.output : step.heldOutput ?? step.output,
       latencyMs: Date.now() - started,
       costUsd: 0,
       createdAt: new Date(started).toISOString(),
-      metadata: withErrorCode(options.root ? { ...step.metadata, stepType: step.type } : step.metadata, failed ? error : undefined),
+      metadata: withErrorCode(endsRun ? { ...step.metadata, stepType: step.type } : step.metadata, failed ? error : undefined),
       ...step.fields,
       ...(failed ? {
         errorType: error instanceof Error ? error.name : 'Error',
-        errorMessage: payload(error instanceof Error ? error.message : String(error)),
-        ...(error instanceof Error && error.stack ? { stackTrace: payload(error.stack).slice(0, MAX_STACK_TRACE_CHARS) } : {}),
+        errorMessage: payload(message),
+        ...(error instanceof Error && error.stack && !hidesError ? { stackTrace: payload(error.stack).slice(0, MAX_STACK_TRACE_CHARS) } : {}),
       } : {}),
-    });
+    };
+    client.ingest(sent);
+    // Sent as the current step, or it would hang from the step it holds.
+    if (ownRunRoot && !endsOwnRun) stepContext.run({ runId, spanId: ownRunRoot, chainId: currentChainId() }, () => client.ingest({
+      runId, spanId: ownRunRoot, spanType: failed ? 'error' : 'run_end', toolName: name, traceName: name,
+      input: sent.input, output: sent.output, latencyMs: sent.latencyMs, costUsd: 0, createdAt: sent.createdAt,
+      errorType: sent.errorType, errorMessage: sent.errorMessage, metadata: { implicitRoot: true },
+    }));
   };
-  return stepContext.run({ runId, spanId: step.id, traceName: options.root ? name : parent?.runId === runId ? parent.traceName : undefined, client: options.client ?? parent?.client, stepLimit, guard }, async () => {
+  return stepContext.run({ runId, spanId: step.id, traceName: options.root || ownRunRoot ? name : parent?.runId === runId ? parent.traceName : undefined, client: options.client ?? parent?.client, stepLimit, guard, brokenStream, chainId: currentChainId() }, async () => {
     if (!options.root) {
       try { countStep(stepLimit); } catch (limitError) {
         // Record why the run stopped before the error unwinds, so the trace shows the cause.
@@ -1222,13 +1591,17 @@ export async function span<T>(name: string, fn: (step: Step) => T | Promise<T>, 
       const result = await fn(step);
       if (step.output === undefined) step.setOutput(result);
       if (guard && !options.root) guard.afterStep(guardStep, { ...step.fields, output: step.output }, reserved);
-      // A run stopped during its last step, or in a step that ignored the abort signal, still ends as stopped.
-      if (guard?.stopped && options.root) throw new GuardStopError(guard.stopped);
-      finish();
+      // A run stopped during its last step, or in a step that ignored the abort signal, still ends as stopped. The
+      // exception is a framework that never saw the stop and finished the run: its answer is not thrown away.
+      if (guard?.stopped && options.root && !guard.ranPastStop(result)) throw new GuardStopError(guard.stopped);
+      // `streamText` reports a model error through onError and ends its text normally, so the run would look fine.
+      const broken = options.root && !step.metadata.cancelled && hasNoAnswer(step.output) ? brokenStream?.error : undefined;
+      if (broken) finish(broken, true); // the model call's own step has this text
+      else finish();
       return result;
     } catch (caught) {
       // An abort caused by the guard surfaces as GuardStopError, so callers always get the receipt.
-      const error = guard?.stopped && !(caught instanceof GuardStopError) ? new GuardStopError(guard.stopped) : caught;
+      const error = guard?.stopped && !guard.ranPastStop() && !(caught instanceof GuardStopError) ? new GuardStopError(guard.stopped) : caught;
       if (guard && !options.root) guard.afterStep(guardStep, { ...step.fields, error: caught ?? 'Unknown error' }, reserved);
       finish(error ?? new Error('Unknown error'));
       throw error;
@@ -1275,34 +1648,236 @@ function failedStepName(error: unknown): string | undefined {
   return error && typeof error === 'object' ? (error as Record<symbol, string | undefined>)[FAILED_STEP] : undefined;
 }
 
-/** Wrap a function so each call is recorded as a step, with its arguments and result. */
+/** Wrap a function so each call is recorded as a step, with its arguments and result. A wrapped method keeps its `this`. */
 export function observe<A extends any[], R>(fn: (...args: A) => R | Promise<R>, options: StepOptions & { name?: string; captureInput?: boolean } = {}) {
   const name = options.name || fn.name || 'step';
-  return (...args: A): Promise<R> =>
-    span(name, () => fn(...args), { ...options, input: options.captureInput === false ? undefined : args });
+  return function (this: unknown, ...args: A): Promise<R> {
+    return span(name, () => fn.apply(this, args), { ...options, input: options.captureInput === false ? undefined : args });
+  };
+}
+
+/**
+ * Keep one run open while an async generator agent is read. Its code runs inside the run only between a call to `next`
+ * and the next `yield`, so what the reader does in between, or another stream, never lands in it. The items are kept
+ * when they will be sent, and until there is one that counts as an answer.
+ */
+function traceStream(stream: AsyncGenerator<any, any, any>, keepItems: boolean, open: (body: (step: Step) => Promise<void>) => Promise<void>): AsyncGenerator<any, any, any> {
+  const items: unknown[] = [];
+  let count = 0;
+  let answered = false;
+  let run: { ready: Promise<void>; end: (error?: { cause: unknown }) => Promise<void> } | undefined;
+  let context: ReturnType<typeof currentTraceContext>;
+  let root: Step;
+
+  const start = () => {
+    let settle!: (error?: { cause: unknown }) => void;
+    const ended = new Promise<void>((resolve, reject) => { settle = (error) => error ? reject(error.cause) : resolve(); });
+    let finished!: Promise<void>;
+    const ready = new Promise<void>((resolve, reject) => {
+      finished = open((step) => {
+        // Set now and filled as items pass, so a stream that is stopped early still shows what it sent.
+        step.setOutput(items);
+        step.heldError = true;
+        context = currentTraceContext();
+        root = step;
+        resolve();
+        return ended;
+      });
+      finished.catch(reject);
+    });
+    const end = (error?: { cause: unknown }) => {
+      if (count) root.heldOutput = `[stream, ${count} parts]`;
+      settle(error);
+      return finished;
+    };
+    run = { ready, end };
+  };
+
+  const forward = async (call: () => Promise<IteratorResult<any, any>>, readerLeft = false) => {
+    // A stream closed before its first item never ran the agent, so there is no run to record.
+    if (!run) return call();
+    await run.ready;
+    let result: IteratorResult<any, any>;
+    try {
+      result = await stepContext.run(context!, call);
+    } catch (error) {
+      await run.end({ cause: error });
+      throw error;
+    }
+    if (!result.done) {
+      // Items past this count could never fit in the recorded output, so a long stream is not kept in memory.
+      count += 1;
+      if ((keepItems || !answered) && items.length < MAX_PAYLOAD_CHARS) items.push(result.value);
+      answered ||= !hasNoAnswer(result.value);
+    } else if (readerLeft) {
+      root!.metadata.cancelled = true;
+      await run.end().catch(() => {}); // recorded on the run; a reader that already left gets no error
+    } else {
+      await run.end();
+    }
+    return result;
+  };
+
+  return Object.assign(Object.create(Object.getPrototypeOf(stream)), {
+    next: (...value: [] | [unknown]) => { if (!run) start(); return forward(() => stream.next(...value)); },
+    return: (value: unknown) => forward(() => stream.return(value), true),
+    throw: (error: unknown) => forward(() => stream.throw(error)),
+  });
+}
+
+/**
+ * Whether a response still streams. Event streams and JSON lines do, and `application/json` counts as one piece. For the
+ * other types the body decides: text, bytes, a Blob or a form makes a byte stream, which can hand out a "byob" reader,
+ * and a plain ReadableStream cannot. Bun refuses that reader for every body, so there they all count as streams.
+ */
+function isStreamedResponse(value: unknown): value is Response {
+  if (typeof Response !== 'function' || !(value instanceof Response) || !value.body || value.bodyUsed || value.body.locked) return false;
+  const type = value.headers.get('content-type') ?? '';
+  if (/event-stream|ndjson|jsonl|json-seq/i.test(type)) return true;
+  if (/^application\/json\s*(;|$)/i.test(type)) return false;
+  try {
+    value.body.getReader({ mode: 'byob' }).releaseLock();
+    return false;
+  } catch {
+    return true;
+  }
+}
+
+/** The same response around another body. A framework's own class (NextResponse) is kept if its constructor takes a body. */
+function withBody(response: Response, body: ReadableStream): Response {
+  const init = { status: response.status, statusText: response.statusText, headers: response.headers };
+  const Same = response.constructor as typeof Response;
+  if (Same !== Response) {
+    try {
+      const copy = new Same(body, init);
+      if (copy.body === body && copy.status === init.status) return copy;
+    } catch { /* a constructor of another shape */ }
+  }
+  return new Response(body, init);
+}
+
+/**
+ * Keep the run open while the body of a returned `Response` is read. The agent's stream is read inside the run, one
+ * chunk for each chunk the reader asks for, and passed on untouched. `finished` settles once the run is recorded.
+ */
+function traceResponse(response: Response, step: Step, args: unknown[], finished: () => Promise<unknown>) {
+  const context = stepContext.getStore()!;
+  const type = response.headers.get('content-type') ?? '';
+  const isText = !type || /^text\/|json|xml/i.test(type);
+  const decoder = new TextDecoder();
+  let text = '';
+  let bytes = 0;
+  let left = false;
+  let over = false;
+  let flushedBefore: boolean | undefined;
+  const flushesAtReturn = flushCalls;
+  let reader: ReadableStreamDefaultReader<Uint8Array>;
+  let settle!: (error?: { cause: unknown }) => void;
+  const ended = new Promise<void>((resolve, reject) => { settle = (error) => error ? reject(error.cause) : resolve(); });
+
+  // Waits until the run is recorded. How the run ended never changes what the reader gets.
+  const end = async (error?: { cause: unknown }) => {
+    if (!over) {
+      over = true;
+      const size = `[${type || 'stream'}, ${bytes} bytes]`;
+      step.setOutput(isText ? text : size);
+      if (bytes) step.heldOutput = size;
+      step.heldError = true;
+      if (left) step.metadata.cancelled = true;
+      settle(left ? undefined : error);
+    }
+    await finished().catch(() => {});
+    // A route that called flush() before it returned may be frozen once the body ends, so its last spans go first.
+    // Only what is waiting now: on a busy server new spans keep coming.
+    if (flushedBefore) {
+      const sends = new Set<Promise<unknown>>();
+      sends.add(Promise.allSettled([...pendingSends]).then(() => sends.clear()));
+      await waitFor(sends, STREAM_END_WAIT_MS);
+    }
+  };
+  const keep = (chunk: unknown) => {
+    if (!(chunk instanceof Uint8Array)) return;
+    bytes += chunk.byteLength;
+    // Twice the recorded size, so a secret at the cut is still seen whole and a long answer is not kept in memory.
+    if (isText && text.length < 2 * MAX_PAYLOAD_CHARS) text += decoder.decode(chunk, { stream: true });
+  };
+
+  const body = new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      flushedBefore ??= flushCalls !== flushesAtReturn;
+      let result: ReadableStreamReadResult<Uint8Array>;
+      try {
+        result = await stepContext.run(context, () => reader.read());
+      } catch (error) {
+        // A closed tab aborts the request, which can break the agent's stream just before the body itself is cancelled.
+        await sleep(0);
+        left ||= args.some((arg) => wasAborted(arg) || wasAborted((arg as { signal?: unknown } | undefined)?.signal));
+        await end({ cause: error });
+        throw error;
+      }
+      if (left) return;
+      if (result.done) {
+        await end();
+        if (!left) controller.close();
+        return;
+      }
+      keep(result.value);
+      controller.enqueue(result.value);
+    },
+    async cancel(reason) {
+      left = true;
+      flushedBefore ??= flushCalls !== flushesAtReturn;
+      const stopped = stepContext.run(context, () => reader.cancel(reason));
+      const recorded = end();
+      try { await stopped; } finally { await recorded; }
+    },
+  }, { highWaterMark: 0 });
+
+  const traced = withBody(response, body);
+  reader = response.body!.getReader();
+  return { response: traced, ended };
 }
 
 /**
  * Wrap an agent's entry point. Each call is one trace: a new run id, and a root step that every step recorded
- * inside it hangs from. The root is sent as run_end (or error) when the call settles.
+ * inside it hangs from. The root is sent as run_end (or error) when the call settles, or when the stream ends for an
+ * agent written as an `async function*` or one that returns a streamed `Response`. A wrapped method keeps its `this`.
  */
-export function traceAgent<T extends (...args: any[]) => Promise<any>>(
+export function traceAgent<T extends (...args: any[]) => Promise<any> | AsyncGenerator<any, any, any>>(
   func: T,
   config: UncoilConfig & { name?: string; maxSteps?: number; guard?: GuardPolicy | 'safe' } = {}
 ): T {
   const client = new UncoilClient(config);
   const name = config.name || func.name || 'agent';
-  return ((...args: any[]) => span(name, () => func(...args), { type: 'agent', client, runId: createId(), root: true, input: args, maxSteps: config.maxSteps, guard: config.guard })) as T;
+  const record = <R>(args: any[], fn: (step: Step) => R | Promise<R>) =>
+    span<R>(name, fn, { type: 'agent', client, runId: createId(), root: true, input: client.captureAllText ? args : undefined, maxSteps: config.maxSteps, guard: config.guard });
+  if (Object.prototype.toString.call(func) === '[object AsyncGeneratorFunction]') {
+    return function (this: unknown, ...args: any[]) {
+      return traceStream(func.apply(this, args) as AsyncGenerator, client.captureAllText, (body) => record(args, body));
+    } as T;
+  }
+  return function (this: unknown, ...args: any[]) {
+    return new Promise((resolve, reject) => {
+      const run: Promise<unknown> = record<unknown>(args, async (step) => {
+        const result = await func.apply(this, args);
+        if (!isStreamedResponse(result)) return result;
+        const traced = traceResponse(result, step, args, () => run);
+        resolve(traced.response); // the caller gets the response now; the run goes on until its body ends
+        return traced.ended;
+      });
+      run.then(resolve, reject);
+    });
+  } as T;
 }
 
 /** The client of the active trace (for example the one traceAgent was given), or the shared default. */
 const currentClient = () => currentTraceContext()?.client ?? defaultClient();
 
-/** Record a finished model call. It is attached to the step it was made in. */
+/** Record a finished model call. It is attached to the step it was made in, or is a run of its own outside a run. */
 export const llmCall = (data: Omit<SpanData, 'spanType'>) =>
   currentClient().ingest({ ...data, spanType: 'llm_call' });
 
-/** Record a finished tool call. It is attached to the step it was made in. */
+/** Record a finished tool call. It is attached to the step it was made in, or is a run of its own outside a run. */
 export const toolCall = (data: Omit<SpanData, 'spanType'>) =>
   currentClient().ingest({ ...data, spanType: 'tool_call' });
 
@@ -1312,7 +1887,7 @@ export const decision = (data: Omit<SpanData, 'spanType'>) =>
 export { wrapOpenAI, wrapAnthropic, type IntegrationOptions } from "./integrations/providers";
 export { wrapGoogleGenAI } from "./integrations/google-genai";
 export { UncoilLangGraphHandler } from "./integrations/langgraph";
-export { UncoilMastraExporter } from "./integrations/mastra";
+export { UncoilMastraExporter, mastraGuard } from "./integrations/mastra";
 export { uncoilMiddleware } from "./integrations/vercel-ai";
 export { traceTools } from "./integrations/tools";
 export { UncoilTracingProcessor } from "./integrations/openai-agents";

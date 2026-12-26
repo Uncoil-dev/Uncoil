@@ -1,3 +1,5 @@
+import json
+
 import pytest
 
 import uncoil
@@ -8,6 +10,12 @@ models = pytest.importorskip("smolagents.models")
 ChatMessage, ChatMessageToolCall, ChatMessageToolCallFunction = models.ChatMessage, models.ChatMessageToolCall, models.ChatMessageToolCallFunction
 Model, Tool, ToolCallingAgent = smolagents.Model, smolagents.Tool, smolagents.ToolCallingAgent
 TokenUsage = pytest.importorskip("smolagents.monitoring").TokenUsage
+
+
+@pytest.fixture(autouse=True)
+def all_text(monkeypatch):
+    """These tests look at text that is only sent with this setting on. test_all_text.py covers the default."""
+    monkeypatch.setenv("UNCOIL_CAPTURE_ALL_TEXT", "true")
 
 
 class Adder(Tool):
@@ -68,3 +76,78 @@ def test_reaching_max_steps_ends_the_run_with_an_error():
     roots = [s for s in recorder.sent if s["spanType"] in ("run_end", "error")]
     assert len(roots) == 1 and callback.runs == {}
     assert any("max steps" in (s.get("errorMessage") or "").lower() for s in recorder.sent)
+
+
+class Failing(Adder):
+    def forward(self, a, b):
+        if a == 2: raise TimeoutError("503 upstream")
+        return a + b
+
+
+def test_a_failing_tool_is_recorded_on_the_tool_and_the_run_recovers():
+    recorder = Recorder()
+
+    class Retrying(Scripted):
+        def generate(self, messages, **kwargs):
+            self.calls += 1
+            wanted = {1: [("add", {"a": 1, "b": 1}), ("add", {"a": 2, "b": 3})], 2: [("add", {"a": 3, "b": 2})]}.get(self.calls, [("final_answer", {"answer": "5"})])
+            calls = [ChatMessageToolCall(id="c%d%d" % (self.calls, i), type="function", function=ChatMessageToolCallFunction(name=name, arguments=args)) for i, (name, args) in enumerate(wanted)]
+            return ChatMessage(role="assistant", content=None, tool_calls=calls)
+
+    agent = ToolCallingAgent(tools=[Failing()], model=Retrying(), step_callbacks=uncoil.smolagents_callback(client=recorder).step_callbacks, max_steps=4)
+    assert agent.run("what is 2 + 3?") == "5"
+    first, fine, failed = recorder.sent[:3]
+    assert (first["spanType"], "errorType" in first) == ("llm_call", False)
+    assert json.loads(first["output"])[1] == {"type": "function", "id": "c11", "function": {"name": "add", "arguments": {"a": 2, "b": 3}}}
+    assert (fine["toolName"], json.loads(fine["input"]), "errorType" in fine) == ("add", {"a": 1, "b": 1}, False)
+    assert (failed["toolName"], json.loads(failed["input"]), failed["errorType"], failed["errorMessage"]) == ("add", {"a": 2, "b": 3}, "TimeoutError", "503 upstream")
+    assert [s["spanType"] for s in recorder.sent].count("run_end") == 1 and recorder.sent[-1]["spanType"] == "run_end"
+
+
+@pytest.mark.parametrize("stream", [False, True])
+def test_a_model_that_fails_ends_the_run_with_its_error(stream):
+    recorder = Recorder()
+    callback = uncoil.smolagents_callback(client=recorder)
+
+    class Down(Scripted):
+        def generate(self, messages, **kwargs):
+            raise ConnectionError("model is down")
+
+    def ask(model):
+        agent = ToolCallingAgent(tools=[Adder()], model=model, step_callbacks=callback.step_callbacks, max_steps=3)
+        return list(agent.run("what is 2 + 3?", stream=True)) if stream else agent.run("what is 2 + 3?")
+
+    try:
+        ask(Down())
+    except smolagents.AgentError:
+        # The error being handled here belongs to the first run, not to this one.
+        ask(Scripted())
+    model, root, *second = recorder.sent
+    assert (model["spanType"], model["errorType"], model["errorMessage"]) == ("llm_call", "ConnectionError", "model is down")
+    assert (root["spanType"], root["errorType"], root["runId"]) == ("error", "ConnectionError", model["runId"])
+    assert not any("errorType" in step for step in second) and second[-1]["spanType"] == "run_end"
+    assert callback.runs == {}
+
+
+@pytest.mark.parametrize("on", [False, True])
+def test_a_step_with_a_failed_tool_keeps_its_text_and_error_and_holds_back_the_arguments(on):
+    recorder = Recorder(capture_all_text=on)
+
+    class Thinking(Scripted):
+        def generate(self, messages, **kwargs):
+            message = super().generate(messages, **kwargs)
+            message.content = "I will add them"
+            return message
+
+    agent = ToolCallingAgent(tools=[Failing()], model=Thinking(), step_callbacks=uncoil.smolagents_callback(client=recorder).step_callbacks, max_steps=3)
+    agent.run("what is 2 + 3?")
+    model, tool = recorder.sent[:2]
+    assert (model["output"], tool["errorMessage"]) == ("I will add them", "503 upstream")
+    assert ("3" in str(tool["input"])) is on
+
+
+def test_input_capture_off_leaves_the_arguments_out_of_the_models_step():
+    recorder = Recorder()
+    callback = uncoil.smolagents_callback(client=recorder, capture_input=False)
+    ToolCallingAgent(tools=[Adder()], model=Scripted(), step_callbacks=callback.step_callbacks, max_steps=3).run("hi")
+    assert json.loads(recorder.sent[0]["output"]) == [{"type": "function", "id": "c1", "function": {"name": "add"}}]

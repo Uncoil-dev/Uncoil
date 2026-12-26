@@ -6,7 +6,7 @@ import { loadErrorMessage } from "@/lib/safe-json";
 import { CachedFetchError, dashboardCache, isAbortError } from "@/lib/client-cache";
 import { useAuthIdentity } from "@/components/auth/auth-identity-context";
 import { KEPT_PANEL_MAX_AGE_MS, panelOpenFromStorage } from "./paths-panel";
-import { compactNumber, formatCost, formatDuration, fullTimestamp, relativeTime } from "./format";
+import { compactNumber, costText, formatDuration, fullTimestamp, relativeTime } from "./format";
 
 type VersionsResponse = { agents: AgentVersions[] };
 
@@ -53,7 +53,7 @@ export function versionChange(before: PromptVersion, after: PromptVersion, metri
   }
   const old = metric === "duration" ? before.p50DurationMs : before.avgCostUsd;
   const now = metric === "duration" ? after.p50DurationMs : after.avgCostUsd;
-  if (!old) return null;
+  if (!old || (metric === "cost" && (before.unknownCostSteps || after.unknownCostSteps))) return null;
   const share = (now - old) / old;
   if (Math.abs(share) < 0.05) return { text: "same", tone: "same" };
   return { text: `${share > 0 ? "+" : "−"}${Math.round(Math.abs(share) * 100)}%`, tone: share < 0 ? "better" : "worse" };
@@ -159,7 +159,7 @@ export function VersionsPanel({ projectId, params, open, defer = false, active, 
                 <div className="mt-2 flex flex-wrap items-end gap-x-6 gap-y-2">
                   <Metric label="Success" before={before.runs ? pct(before.successRate) : "–"} after={after.runs ? pct(after.successRate) : "–"} change={versionChange(before, after, "success")} />
                   <Metric label="p50 time" before={before.runs ? formatDuration(before.p50DurationMs) : "–"} after={after.runs ? formatDuration(after.p50DurationMs) : "–"} change={versionChange(before, after, "duration")} />
-                  <Metric label="Avg cost" before={before.runs ? formatCost(before.avgCostUsd) : "–"} after={after.runs ? formatCost(after.avgCostUsd) : "–"} change={versionChange(before, after, "cost")} />
+                  <Metric label="Avg cost" before={before.runs ? costText(before.avgCostUsd, before.unknownCostSteps) : "–"} after={after.runs ? costText(after.avgCostUsd, after.unknownCostSteps) : "–"} change={versionChange(before, after, "cost")} />
                   <span className="flex gap-1.5 sm:ml-auto"><span className="sr-only">Show runs:</span>{side(agent, before, "runs before")}{side(agent, after, "runs after")}</span>
                 </div>
               </div>

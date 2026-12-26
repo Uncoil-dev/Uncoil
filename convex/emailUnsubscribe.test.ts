@@ -76,24 +76,35 @@ test("the email carries the link and the one-click headers reach the provider", 
   vi.unstubAllGlobals();
 });
 
-test("failure emails: one per project an hour, a daily cap across projects, and none after opting out", async () => {
+test("failure emails: one per project an hour, and none after opting out", async () => {
   const { internal } = await import("./_generated/api");
   const t = convexTest(schema, modules);
-  const [a, b] = await t.run(async (ctx) => Promise.all([
-    ctx.db.insert("projects", { name: "A", clerkUserId: "owner" }),
-    ctx.db.insert("projects", { name: "B", clerkUserId: "owner" }),
-  ]));
+  const a = await t.run((ctx) => ctx.db.insert("projects", { name: "A", clerkUserId: "owner" }));
   const now = 10 * 24 * 60 * 60_000;
   expect(await t.mutation(internal.failureEmail.claim, { projectId: a, now })).toBe(true);
   expect(await t.mutation(internal.failureEmail.claim, { projectId: a, now: now + 59 * 60_000 })).toBe(false);
   expect(await t.mutation(internal.failureEmail.claim, { projectId: a, now: now + 60 * 60_000 })).toBe(true);
 
-  await t.run(async (ctx) => { for (let i = 0; i < 40; i += 1) await ctx.db.insert("failureEmails", { projectId: a, sentAt: now + 61 * 60_000 }); });
-  expect(await t.mutation(internal.failureEmail.claim, { projectId: b, now: now + 62 * 60_000 })).toBe(false);
-
-  expect(await t.query(internal.failureEmail.target, { projectId: b })).toEqual({ ownerId: "owner", name: "B" });
+  expect(await t.query(internal.failureEmail.target, { projectId: a })).toEqual({ ownerId: "owner", name: "A" });
   await t.mutation(internal.failureEmail.optOut, { ownerId: "owner" });
-  expect(await t.query(internal.failureEmail.target, { projectId: b })).toBeNull();
+  expect(await t.query(internal.failureEmail.target, { projectId: a })).toBeNull();
+});
+
+test("a noisy owner stops at their own daily limit and never uses up anyone else's failure emails", async () => {
+  const { internal } = await import("./_generated/api");
+  const t = convexTest(schema, modules);
+  const add = (name: string, ownerId: string) => t.run((ctx) => ctx.db.insert("projects", { name, ownerId }));
+  const claim = (projectId: Awaited<ReturnType<typeof add>>, now: number) => t.mutation(internal.failureEmail.claim, { projectId, now });
+  const hour = 60 * 60_000;
+  const midnight = 10 * 24 * hour;
+  const noisy = [await add("n1", "noisy"), await add("n2", "noisy")];
+  let sent = 0;
+  for (let h = 0; h < 24; h += 1) for (const projectId of noisy) if (await claim(projectId, midnight + h * hour)) sent += 1;
+  expect(sent).toBe(10);
+
+  // More accounts than the old shared limit of 40 a day: every one still gets its email.
+  for (let i = 0; i < 45; i += 1) expect(await claim(await add(`p${i}`, `owner-${i}`), midnight + 23 * hour)).toBe(true);
+  expect(await claim(noisy[0], midnight + 24 * hour)).toBe(true);
 });
 
 test("an alerts unsubscribe token verifies", async () => {

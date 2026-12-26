@@ -1,6 +1,7 @@
 import { errorRateShare } from "./error-rate.ts";
 import { FAILURE_TYPES, type FailureTypeId } from "./failure-types.ts";
-import type { FailureImpactRow } from "./tinybird.ts";
+import { fillBuckets } from "./time-series.ts";
+import type { FailureImpactRow, PendingLabels } from "./tinybird.ts";
 
 export type FailureTypeView = FailureImpactRow & {
   id: FailureTypeId; name: string; definition: string;
@@ -53,7 +54,7 @@ export function failureImpactView(rows: FailureImpactRow[], sort: FailureSort = 
  * Chart bands: the `top` busiest types keep their own band and the rest share one "Other" band,
  * because a three-colour palette can't tell eleven bands apart. Band order is the same in every bucket.
  */
-export function failureChart(series: { bucket: string; failureType: string; runs: number }[], types: FailureTypeView[], top = 5): ChartBucket[] {
+export function failureChart(series: { bucket: string; failureType: string; runs: number }[], types: FailureTypeView[], range?: { from: number; to: number }, top = 5): ChartBucket[] {
   const kept = [...types].sort((a, b) => b.runs - a.runs).slice(0, top);
   const bands = [...kept.map((type) => ({ id: type.id as string, name: type.name })), ...(types.length > top ? [{ id: "other", name: "Other" }] : [])];
   const keptIds = new Set(kept.map((type) => type.id as string));
@@ -65,6 +66,28 @@ export function failureChart(series: { bucket: string; failureType: string; runs
     counts.set(id, (counts.get(id) ?? 0) + point.runs);
     buckets.set(point.bucket, counts);
   }
-  return [...buckets.entries()].sort(([a], [b]) => a.localeCompare(b))
-    .map(([bucket, counts]) => ({ bucket, bands: bands.map((band) => ({ ...band, runs: counts.get(band.id) ?? 0 })) }));
+  // The same bucket size the server groups by. `to` is not part of the range, so it starts no period of its own.
+  const bucketSeconds = range && range.to - range.from <= 2 * 86_400_000 ? 3_600 : 86_400;
+  const filled = fillBuckets({ bucketSeconds, buckets: [...buckets].map(([bucket, counts]) => ({ bucket, counts })) }, range && { from: range.from, to: range.to - 1 });
+  return filled.map(({ start, data }) => ({
+    bucket: data?.bucket ?? new Date(start).toISOString().slice(0, 19).replace("T", " "),
+    bands: bands.map((band) => ({ ...band, runs: data?.counts.get(band.id) ?? 0 })),
+  }));
+}
+
+const count = (n: number, noun: string) => `${n.toLocaleString("en-US")} ${noun}${n === 1 ? "" : "s"}`;
+
+/** What the page says while some runs in the window have no up-to-date label, or null when every run is counted. */
+export function pendingNotice(pending: PendingLabels | undefined) {
+  if (!pending?.runs) return null;
+  if (pending.failed) {
+    return {
+      title: `${count(pending.failed, "failed run")} still being sorted`,
+      text: "Not counted as failed on this page yet. A run gets its failure type soon after it ends, or after 5 quiet minutes if it never sent a closing step.",
+    };
+  }
+  return {
+    title: `Still checking ${count(pending.runs, "run")}`,
+    text: "None of them ended in an error. Problems such as a loop or an empty answer only show once a run is checked.",
+  };
 }

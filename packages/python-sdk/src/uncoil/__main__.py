@@ -1,6 +1,7 @@
 import sys
 from typing import Callable, List, Optional, Tuple
 
+from ._cli import print_any_text
 from . import check, cost, doctor, fix, guard_simulate, import_cmd, init_cmd, login, open_command, report, runs, status, tail, test_trace, topics
 from .version import __version__
 
@@ -48,6 +49,7 @@ def _help() -> str:
 
 def main(argv: Optional[List[str]] = None) -> int:
     """Dispatch `uncoil <command>`; `--help` lists the commands, and no command (or only options) runs the setup checker."""
+    print_any_text()
     args = sys.argv[1:] if argv is None else list(argv)
     if args[:1] in (["--version"], ["-V"]):
         print(__version__)

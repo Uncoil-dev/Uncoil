@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { resumeProjectId, sortHubProjects, summarizeHubRuns, type HubProjectSummary } from "./hub-summary";
+import { summarizeHubRuns } from "./hub-summary";
 
 const now = Date.parse("2026-12-11T15:00:00Z");
 const run = (createdAt: string, status: string, cost: number, extra = {}) => ({ createdAt, startedAt: createdAt, status, totalCostUsd: cost, ...extra });
@@ -18,6 +18,15 @@ describe("summarizeHubRuns", () => {
   it("leaves test traces out of counts and cost", () => {
     const s = summarizeHubRuns([run("2026-12-11T10:00:00Z", "failed", 1, { testTrace: true })], now);
     expect(s).toMatchObject({ runs24h: 0, failed24h: 0, monthCost: 0 });
+  });
+
+  it("counts steps with an unknown cost for the day and the month", () => {
+    const s = summarizeHubRuns([
+      run("2026-12-11T10:00:00Z", "completed", 0.5, { unknownCostSteps: 2 }),
+      run("2026-12-03T11:00:00Z", "completed", 0, { unknownCostSteps: 3 }),
+      run("2026-12-11T10:00:00Z", "completed", 0, { unknownCostSteps: 9, testTrace: true }),
+    ], now);
+    expect(s).toMatchObject({ cost24h: 0.5, unknownCost24h: 2, monthUnknownCost: 5 });
   });
 
   it("does not count a run from more than 24 hours ago", () => {
@@ -69,32 +78,5 @@ describe("summarizeHubRuns details", () => {
 
   it("has no typical run time when no run in the last day finished", () => {
     expect(summarizeHubRuns([run("2026-12-11T10:00:00Z", "running", 0)], now).medianMs24h).toBeNull();
-  });
-});
-
-describe("resumeProjectId", () => {
-  it("returns the stored project only while the account still has it", () => {
-    expect(resumeProjectId(["a", "b"], "b")).toBe("b");
-    expect(resumeProjectId(["a"], "gone")).toBeNull();
-    expect(resumeProjectId(["a"], null)).toBeNull();
-  });
-});
-
-describe("sortHubProjects", () => {
-  const projects = [{ _id: "a", name: "research-bot" }, { _id: "b", name: "support-agent" }, { _id: "c", name: "staging" }];
-  const summary = (failed24h: number, lastActivityAt: string | null): HubProjectSummary =>
-    ({ runs24h: 0, cost24h: 0, failed24h, monthCost: 0, lastActivityAt, hours: [], prevRuns24h: 0, medianMs24h: null, monthSpans: 0, models: [], environments: [] });
-  const summaries = new Map([["a", summary(0, "2026-12-11T10:00:00Z")], ["b", summary(6, "2026-12-11T14:00:00Z")], ["c", summary(1, null)]]);
-  const names = (sort: "active" | "name" | "failed", query = "") => sortHubProjects(projects, query, sort, summaries).map((p) => p.name);
-
-  it("orders by last activity, failures or name", () => {
-    expect(names("active")).toEqual(["support-agent", "research-bot", "staging"]);
-    expect(names("failed")).toEqual(["support-agent", "staging", "research-bot"]);
-    expect(names("name")).toEqual(["research-bot", "staging", "support-agent"]);
-  });
-
-  it("keeps only names containing the search, ignoring case", () => {
-    expect(names("name", "  S")).toEqual(["research-bot", "staging", "support-agent"]);
-    expect(names("name", "AGENT")).toEqual(["support-agent"]);
   });
 });

@@ -9,8 +9,8 @@ describe("page load budget", () => {
   });
 
   it("loads the tag manager after the page is idle", () => {
-    const source = readFileSync(new URL("../analytics/google-tag-manager.tsx", import.meta.url), "utf8");
-    expect(source).toContain('strategy="lazyOnload"');
+    const source = readFileSync(new URL("../../lib/tag-manager.ts", import.meta.url), "utf8");
+    expect(source).toContain("requestIdleCallback");
   });
 
   it("defaults to the Uncoil tag manager container, never the retired one", () => {

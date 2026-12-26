@@ -31,6 +31,12 @@ test("a halt applies by run, then agent, then project, and clearing it lets runs
   expect((await check("r2", "planner"))?.halt).toBeNull();
 });
 
+test("a stop reason hides keys and email addresses", async () => {
+  const t = await setup();
+  await t.mutation(api.guardHalts.set, { apiKeyHash: "mine", scope: "project", reason: `ann@corp.example leaked sk-proj-${"Ab1".repeat(12)}, spent 1,204.50 on 24.12.2026` });
+  expect((await t.query(api.guardHalts.check, { apiKeyHash: "mine" }))?.halt).toMatchObject({ reason: "[REDACTED_EMAIL] leaked [REDACTED_API_KEY], spent 1,204.50 on 24.12.2026" });
+});
+
 test("setting the same halt twice keeps one flag, and another project's key cannot see or clear it", async () => {
   const t = await setup();
   await t.mutation(api.guardHalts.set, { apiKeyHash: "mine", scope: "project", reason: "first" });

@@ -1,8 +1,10 @@
 import { v } from "convex/values";
 import { apiKeyExpired, scopeAllows } from "./apiKeyAccess";
-import { mutation, query } from "./_generated/server";
+import { mutation, query } from "./functions";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
+import { roleCanChange } from "./memberRoles";
+import { canAccessProject } from "./projects";
 
 const STATS_TTL_MS = 10 * 60 * 1000;
 const STATS_STALE_MS = 24 * 60 * 60 * 1000;
@@ -15,6 +17,7 @@ const HARD_DAILY_READ_LIMIT = 980;
 const modelCostValidator = v.object({
   modelId: v.string(),
   totalCostUsd: v.number(),
+  unknownCostSteps: v.optional(v.number()),
   spanCount: v.number(),
   avgLatencyMs: v.optional(v.number()),
   p50LatencyMs: v.optional(v.number()),
@@ -27,6 +30,7 @@ const modelCostValidator = v.object({
 const toolCostValidator = v.object({
   toolName: v.string(),
   totalCostUsd: v.number(),
+  unknownCostSteps: v.optional(v.number()),
   spanCount: v.number(),
   avgLatencyMs: v.optional(v.number()),
 });
@@ -84,20 +88,6 @@ const spanValidator = v.object({
 
 function dayKey(now = Date.now()) {
   return new Date(now).toISOString().slice(0, 10);
-}
-
-function getOrgId(identity: unknown) {
-  const orgId = (identity as { orgId?: unknown }).orgId;
-  return typeof orgId === "string" && orgId.length > 0 ? orgId : undefined;
-}
-
-function canAccessProject(
-  project: Doc<"projects">,
-  identity: { subject: string; tokenIdentifier: string },
-) {
-  const clerkOrgId = getOrgId(identity);
-  if (clerkOrgId && project.clerkOrgId === clerkOrgId) return true;
-  return project.clerkUserId === identity.subject;
 }
 
 async function requireProjectAccess(
@@ -233,7 +223,8 @@ export const upsertStatsCache = mutation({
     refresh: v.union(v.literal("normal"), v.literal("manual")),
   },
   handler: async (ctx, args) => {
-    await requireProjectAccess(ctx, args.projectId);
+    const { identity, project } = await requireProjectAccess(ctx, args.projectId);
+    const mayStore = roleCanChange(project, identity);
 
     const now = Date.now();
     const existing = await ctx.db
@@ -254,9 +245,10 @@ export const upsertStatsCache = mutation({
         args.refresh === "manual" ? now : existing?.lastManualRefreshAt,
     };
 
-    if (existing) {
+    // The caller sends these numbers, so a read-only role gets them back without storing them for the team.
+    if (mayStore && existing) {
       await ctx.db.patch(existing._id, patch);
-    } else {
+    } else if (mayStore) {
       await ctx.db.insert("analyticsStatsCache", {
         projectId: args.projectId,
         rangeDays: args.rangeDays,
@@ -399,6 +391,7 @@ export const upsertRunSpanCache = mutation({
     apiKeyHash: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
+    let mayStore = true;
     if (args.apiKeyHash) {
       const project = await ctx.db
         .query("projects")
@@ -406,7 +399,8 @@ export const upsertRunSpanCache = mutation({
         .unique();
       if (!project || project._id !== args.projectId || apiKeyExpired(project, Date.now()) || !scopeAllows(project.apiKeyScope, "send")) throw new Error("Invalid API key");
     } else {
-      await requireProjectAccess(ctx, args.projectId);
+      const { identity, project } = await requireProjectAccess(ctx, args.projectId);
+      mayStore = roleCanChange(project, identity);
     }
 
     const now = Date.now();
@@ -426,9 +420,10 @@ export const upsertRunSpanCache = mutation({
         args.refresh === "manual" ? now : existing?.lastManualRefreshAt,
     };
 
-    if (existing) {
+    // As above: a read-only role gets the steps back without storing them for the team.
+    if (mayStore && existing) {
       await ctx.db.patch(existing._id, patch);
-    } else {
+    } else if (mayStore) {
       await ctx.db.insert("runSpanCache", {
         projectId: args.projectId,
         runId: args.runId,

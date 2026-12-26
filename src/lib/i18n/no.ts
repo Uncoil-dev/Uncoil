@@ -18,7 +18,7 @@ export const no: Copy = {
     badge: "TypeScript SDK v0.4.0 · OpenAI, Anthropic og LangGraph",
     heroA: "Se agenten din",
     heroB: "tenke.",
-    lede: "Uncoil gjør hver agentkjøring om til et kart du kan lese. Hvert modellkall, verktøykall, nytt forsøk og hver krone, koblet sammen, så du ser nøyaktig hvor det gikk galt.",
+    lede: "Uncoil gjør hver agentkjøring om til et kart du kan lese. Hvert modellkall, verktøykall, nytt forsøk og hver krone, koblet sammen, så du ser nøyaktig hvilket steg som feilet.",
     ctaPrimary: "Start gratis",
     ctaSecondary: "Se demoen",
     works: "Fungerer med",
@@ -27,7 +27,7 @@ export const no: Copy = {
     steps: [
       ["Pakk inn", "Pakk inn agentens startpunkt én gang. Alt annet fungerer som før."],
       ["Kjør", "Kjør som vanlig. Hvert modellkall, verktøykall og nytt forsøk registreres som en span."],
-      ["Les", "Åpne kjøringen som et kart. Se hvilket steg som gikk galt, hva det kostet og hvorfor."],
+      ["Les", "Åpne kjøringen som et kart. Se hvilket steg som feilet, feilmeldingen og hva kjøringen kostet."],
     ],
     seeEyebrow: "Det du ser",
     seeTitle: "Hvert steg, med kvittering.",
@@ -121,7 +121,7 @@ export const no: Copy = {
         ["Spans per dag", "10 000", "Ingen dagsgrense", "Ingen dagsgrense", "På Gratis kan én løkke som går løpsk ikke bruke opp hele måneden på én dag."],
         ["Ved månedsgrensen", "Nye data stopper til neste måned", "10 % buffer, så stopp", "10 % buffer, så stopp", "Du får aldri ekstra regning. Data som allerede er lagret blir liggende."],
         ["Forespørsler per minutt", "300", "6 000", "6 000", "Per prosjekt."],
-        ["AI-sjekker per dag", "50", "Ingen dagsgrense", "Ingen dagsgrense", "AI-vurderinger og svar i testsett på vår modellnøkkel, per prosjekt. Kodesjekker, og sjekker på din egen modellnøkkel, telles ikke. Dagen starter ved midnatt UTC."],
+        ["AI-sjekker", "50 per dag", "2 000 per måned", "5 000 per måned", "På vår modellnøkkel, telt per prosjekt. Alle kan kjøpe påfyll. Pro og Team kan også legge til et månedsnivå. Kodesjekker, og sjekker på din egen modellnøkkel, telles ikke."],
         ["Span-størrelse", "256 KB, lengre tekst kortes ned", "1 MB per forespørsel", "1 MB per forespørsel", "Forkortede spans vises fortsatt, bare kortere."]
       ] },
       { title: "Folk og data", rows: [
@@ -137,7 +137,7 @@ export const no: Copy = {
         ["Ekstern nødbryter", "—", "Inkludert", "Inkludert", "Stopp en kjøring, en agent eller et helt prosjekt utenfra koden din. Kostnadstak og løkkestopp finnes i SDK-en på alle planer. For å stoppe OpenAI Agents og Mastra trengs noen ekstra linjer kode. LlamaIndex får bare en advarsel."],
         ["Prompt-versjoner", "Inkludert", "Inkludert", "Inkludert", ""],
         ["Varsler (e-post + Slack)", "—", "Inkludert", "Inkludert", ""],
-        ["Ask AI", "Ferdige spørsmål", "Alle spørsmål", "Alle spørsmål", ""],
+        ["Ask AI", "Alle spørsmål", "Alle spørsmål", "Alle spørsmål", "På en kjøring i sporvisningen. Assistenten i dashbordet er noe annet: et spørsmål til den om en kjøring bruker én AI-sjekk, eller din egen modellnøkkel."],
         ["Lanseringsporter", "Inkludert", "Inkludert", "Inkludert", ""],
         ["Samarbeid + gjennomgang", "Inkludert", "Inkludert", "Inkludert", "Kommentarer og gjennomganger for så mange som planen har medlemmer."],
         ["Støtte", "Fellesskap", "Standard", "Prioritert", ""]
@@ -153,7 +153,8 @@ export const no: Copy = {
       ["Hva skjer når jeg når grensen?", "Gratis slutter å lagre nye data ved 50 000 spans i måneden, eller 10 000 på én dag. Pro og Team får først 10 % buffer. Du får aldri ekstra regning, og det som er lagret blir liggende. Tellerne nullstilles hver måned (UTC), eller du oppgraderer når som helst."],
       ["Betaler jeg per plass eller per prosjekt?", "Ingen av delene. Du betaler per konto: én plan dekker alle prosjektene dine (Free 2, Pro 3, Team 10), og de deler planens månedlige spenn. Hver plan har en medlemsgrense, men ingen pris per plass."],
       ["Hvordan fungerer årlig fakturering?", "Velg årlig, så er Pro og Team omtrent 20 % billigere per måned. Du faktureres én gang i året i stedet for hver måned. Bryteren øverst viser den nøyaktige prisen."],
-      ["Hvordan starter jeg en betalt plan?", "Velg Pro eller Team, så kommer du til en kort betalingsside. Velg prosjektet planen skal gjelde for og gå videre til Stripe. Kortopplysninger håndteres av Stripe."],
+      ["Hvordan starter jeg en betalt plan?", "Velg Pro eller Team, så kommer du til en kort betalingsside. Planen dekker alle prosjektene dine, og Stripe åpnes for betalingen. Kortopplysninger håndteres av Stripe."],
+      ["Er mva. inkludert, og får jeg faktura?", "Prisene er uten mva. Stripe legger til eventuell mva. der du bor og viser hele beløpet før du bekrefter. Etter hver betaling sender Link (betalingstjenesten til Stripe) faktura og kvittering på e-post som PDF. Trekket på kontoutskriften starter med LINK.COM."],
       ["Kan jeg bytte eller si opp senere?", "Ja. Åpne Fakturering i dashbordet for å bytte plan, endre kort eller si opp. Det åpner Stripe-portalen, så du slipper å sende e-post."],
       ["Hva kan jeg sende spor fra?", "TypeScript- og Python-SDK-ene, OpenTelemetry eller vanlig HTTP. Alle planer får alle."],
       ["Hvor mange spans trenger jeg?", "Bruk priskalkulatoren over. Still inn kjøringer per måned og steg per kjøring, så viser den planen som passer."],

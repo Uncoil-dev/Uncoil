@@ -24,6 +24,7 @@ export default defineConfig({
       // Mirrors the tsconfig `convex/*` path so route handlers can import generated bindings.
       { find: /^convex\/_generated\//, replacement: fileURLToPath(new URL("./convex/_generated/", import.meta.url)) },
       { find: /^convex\/modelPricing$/, replacement: fileURLToPath(new URL("./convex/modelPricing.ts", import.meta.url)) },
+      { find: /^convex\/betterAuth\/roles$/, replacement: fileURLToPath(new URL("./convex/betterAuth/roles.ts", import.meta.url)) },
     ],
   },
   test: {

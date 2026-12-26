@@ -7,6 +7,16 @@ export function pricingCheckoutHref(plan: PaidPlan, interval: BillingInterval, p
   return projectId ? `${base}&project=${encodeURIComponent(projectId)}` : base;
 }
 
+/** The plan someone picked before they were sent to sign up, read from the page they return to. Null for any other page. */
+export function checkoutChoice(returnPath: string | null | undefined): { plan: PaidPlan; interval: BillingInterval } | null {
+  if (!returnPath?.startsWith("/pricing/checkout?")) return null;
+  const query = new URLSearchParams(returnPath.slice(returnPath.indexOf("?")));
+  const plan = query.get("plan");
+  const interval = query.get("interval");
+  if ((plan !== "pro" && plan !== "team") || (interval !== "monthly" && interval !== "annual")) return null;
+  return { plan, interval };
+}
+
 // Picks the project checkout starts on: the requested one if the user owns it, else their first project.
 export function initialCheckoutProjectId(requested: string | null, projects: ReadonlyArray<{ _id: string }> | undefined) {
   if (!projects?.length) return "";

@@ -3,6 +3,7 @@ import { api } from "convex/_generated/api";
 import type { Id } from "convex/_generated/dataModel";
 import { getAuthedConvexClient } from "@/lib/convex-server";
 import { getStripe } from "@/lib/stripe";
+import { createAccountCustomer } from "@/lib/stripe-checkout";
 import { getDeploymentRegion } from "@/lib/regions";
 import { getPublicOrigin } from "@/lib/public-origin";
 import { AI_CHECK_LEVEL_PRICES, aiCheckLevelForCents, aiCheckPack } from "@/lib/ai-check-packs";
@@ -55,9 +56,9 @@ export async function POST(request: Request) {
     const region = getDeploymentRegion();
     // Payments go to the buyer's own Stripe customer, the same one their plan uses.
     const account = await client.query(api.billing.getMyBillingAccount, {});
-    let customer = account?.stripeCustomerId ?? project.stripeCustomerId ?? undefined;
+    let customer = account?.stripeCustomerId ?? undefined;
     if (!customer && account) {
-      customer = (await stripe.customers.create({ metadata: { ownerId: account.ownerId, uncoilRegion: region } })).id;
+      customer = await createAccountCustomer(stripe, account.ownerId, region);
       await client.mutation(api.billing.attachCustomer, { syncSecret: process.env.STRIPE_SYNC_SECRET ?? "", ownerId: account.ownerId, stripeCustomerId: customer });
     }
     const origin = getPublicOrigin(request);

@@ -27,7 +27,7 @@ On Windows PowerShell:
 $env:UNCOIL_API_KEY="uncoil_sk_live_..."
 ```
 
-The SDK sends to the region your key belongs to, so a US key needs no extra setting. Set `region` (or `UNCOIL_REGION`) only to pin a region; a key from the other region then fails with `region_mismatch` when you create a `UncoilClient` yourself. The shared client used by `@observe` and `span` never raises into your code: it prints one warning and records nothing. To send to a custom endpoint, such as a proxy or self-hosted gateway, set `host` (or `UNCOIL_HOST`); it overrides the region.
+The SDK sends to the region your key belongs to, so you need no extra setting. Set `region` (or `UNCOIL_REGION`) only to pin a region; a key from the other region then fails with `region_mismatch` when you create a `UncoilClient` yourself. The shared client used by `@observe` and `span` never raises into your code: it prints one warning and records nothing. To send to a custom endpoint, such as a proxy or self-hosted gateway, set `host` (or `UNCOIL_HOST`); it overrides the region.
 
 3. Install the provider library you call (the SDK does not install it; this example uses OpenAI, so run `pip install openai`, or `pip install 'uncoil-sdk[openai]'` to add it with the SDK). Then call `uncoil.init()` once at startup and make a model call as usual. Every OpenAI, Anthropic and LangChain / LangGraph call is traced, sync and async, with no client wrapping:
 
@@ -137,9 +137,8 @@ If you just want sensible limits, pass `guard="safe"`: it stops a run at $5 of s
 To try limits on production traffic first, set `dry_run=True` on the policy. The guard never raises: the first time a limit would have stopped a run, it adds one `guard_stop` step with `dry_run: true`, calls `on_stop` and prints one line to stderr, and the run carries on.
 
 - **Cost cap:** `max_cost_usd`, `max_tokens`, `max_steps` and `max_duration_ms`. Before each step the guard
-  reserves the cost of the most expensive model call so far (or your `estimate_cost_usd`) and counts calls still in flight.
-  A call that costs more than any before it can still take the run past the cap, and so can the first calls of a
-  run when they start together, because there is nothing to reserve from yet. Set `estimate_cost_usd` to close that gap. Dollar costs come from `calculate_cost` on the wrappers or `step.set(cost_usd=...)`.
+  reserves the cost of the most expensive model call so far (or your `estimate_cost_usd`), so one more turn
+  cannot carry the run past the cap. Dollar costs come from `calculate_cost` on the wrappers or `step.set(cost_usd=...)`.
 - **Per-user and per-session caps:** `max_cost_per_user_usd` (rolling `user_window_ms`, 24 hours by default) and
   `max_cost_per_session_usd` stop new steps once the client's `end_user_id` or `session_id` has spent that much across
   runs in this process (reason `user_cap` or `session_cap`). Runs without that id are not limited.
@@ -186,21 +185,7 @@ before each model call, so caps hold across every server that uses the same key.
 `max_cost_per_day` cap a run and the whole project for the UTC day. `max_cost_per_user_per_day` caps each end
 user for the UTC day; it applies when the call has an end user (`end_user_id=` on `orchestrate`, on
 `trace_agent` or on the client). A stopped call raises `CostCeilingExceeded` and is recorded with reason
-`cost_ceiling`, `daily_cost_ceiling` or `user_cap`. If the project has its own cap too, the lower one applies.
-
-Caps count what `calculate_cost` returns, so pass it: a call without it counts as $0, and so does a call that
-fails or times out. Once spend reaches a cap, the next call is refused. A call already running can go past it, and
-calls started at the same moment can all pass the check, so set the cap below the most you can afford to lose. If
-Uncoil cannot be reached, calls go ahead until this client alone has spent the cap in your policy. A server that hangs
-adds up to 5 seconds before each call and 5 after it.
-
-Two warnings tell you when the shared count is off, each once per client: `cost_check_failed` when a check got no
-answer, and `cost_record_failed` when the cost of a finished call may not have been counted. In our load test every cost was
-counted with 100 calls finishing at the same moment in one project; with 200, about 4 in 10 were lost.
-
-Only calls made through `orchestrate` use these caps. Calls through `wrap_openai`, `wrap_anthropic` and `init()` do not;
-the Spend Guard checks those. A cap set only on the project is checked only when the policy in your code also lists a
-cap that applies to the call, so put the caps in the policy.
+`cost_ceiling`, `daily_cost_ceiling` or `user_cap`.
 
 ## Features
 
@@ -364,6 +349,7 @@ traced too, and you still get the raw response back. Other convenience methods a
 Calls inside `trace_agent`/`span` inherit their run/parent and custom client. Standalone calls receive
 an independent completed root. LangGraph callbacks preserve graph/node/tool/retriever/model parent IDs and
 concurrent runs, and record retriever calls as retrieval steps with the query and returned documents. A LangGraph `interrupt()` ends the run as paused (`metadata.interrupted`), not failed. `llamaindex_instrument()` registers span and event handlers on LlamaIndex's instrumentation dispatcher once per process: each query, retrieval, LLM call and tool call becomes a step linked to its parent, with the model name and token usage when the provider returns them. The smolagents callback records one run per agent run, a model step for each action or planning step, and a tool step for each tool call; reaching the step limit ends the run as failed. Pass `step_callbacks` as the dict the callback provides, so planning steps and the final answer are seen too. The OpenAI Agents processor (`pip install 'uncoil-sdk[openai-agents]'`) records agent, function-tool, handoff and model-call spans with token usage; model errors on a span are recorded as that step's error. Avoid using both framework model callbacks and a provider wrapper (or `uncoil.init()`) for the same call.
+The next version adds `in_current_run`, which keeps steps from a thread pool in the run that started them. It is not in 0.8.1.
 Provider packages remain optional; newer framework extras may require a newer Python than the core SDK.
 
 Options: `client=custom_client`, `name="my-agent"`, `capture_input=False`, `capture_output=False`.
@@ -422,7 +408,7 @@ client = uncoil.UncoilClient(
 
 If no API key is set, the client prints one warning and records nothing; decorated functions still run and return as usual.
 
-Spans that report an error are kept even when their run was not sampled (`keep_errors=False` turns that off). Secrets such as bearer tokens and API keys are always removed, and emails, phone numbers and card numbers are masked before anything leaves your app. To send them as they are, pass `redact={"pii": False}`.
+Spans that report an error are kept even when their run was not sampled (`keep_errors=False` turns that off). Common secrets such as bearer tokens, API keys of the big providers and `password=` values are removed, and emails, phone numbers and card numbers are masked before steps, feedback and scores leave your app. To send them as they are, pass `redact={"pii": False}`. Metadata you attach yourself and files you send with `import` are not masked.
 
 ## Runtime policy, helpers and errors
 
@@ -449,6 +435,8 @@ An explicit option wins over the environment variable, so `enabled=True` turns t
 ## Keep message content out
 
 Set `UNCOIL_CAPTURE_CONTENT=false` (also `0`, `no` or `off`, any case) to record runs without any message text. Names, timings, token counts, cost, status, the error type and a safe error code (`metadata.errorCode`: an HTTP status such as `429`, or a short code such as `ECONNRESET`, never message text) are still sent; prompts, answers, tool inputs and outputs, error messages and feedback or score comments, stack traces and text score values are not. Metadata you attach yourself is still sent. Any other value, or no value, captures as before.
+
+The `import` command follows the switch too: rows are sent without their text, and an OTLP file is refused, because it is sent as it is.
 
 Inline images in prompts (OpenAI `image_url`, Anthropic `image` and Gemini `inlineData` parts) are sent as attachments so the trace viewer can show them: up to 4 per step, 150 KB each. Larger ones are left out and only their size is recorded. Set `UNCOIL_CAPTURE_IMAGES=false` (or `capture_images=False`) to send no pictures; text redaction cannot clean pixels. With content capture off no images are sent either.
 

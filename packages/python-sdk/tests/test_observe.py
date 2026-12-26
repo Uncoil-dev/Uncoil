@@ -9,6 +9,12 @@ import uncoil
 from uncoil import UncoilClient
 
 
+@pytest.fixture(autouse=True)
+def all_text(monkeypatch):
+    """These tests look at text that is only sent with this setting on. test_all_text.py covers the default."""
+    monkeypatch.setenv("UNCOIL_CAPTURE_ALL_TEXT", "true")
+
+
 class Recorder(UncoilClient):
     def __init__(self):
         super().__init__(api_key="uncoil_sk_live_eu_test")
@@ -34,7 +40,7 @@ def test_positional_call_records_a_list_of_arguments(client):
         return a + b
 
     assert add(2, 3) == 5
-    step = only_step(client)
+    step = client.sent[0]
     assert step["toolName"] == "add" and step["spanType"] == "tool"
     assert json.loads(step["input"]) == [2, 3]
     assert json.loads(step["output"]) == 5
@@ -289,7 +295,7 @@ def test_dead_network_never_blocks_the_caller():
         while not client._queue.empty():
             try:
                 client._queue.get_nowait()
-                client._queue.task_done()
+                client._span_done()
             except Exception:
                 break
         client.flush(timeout=5)

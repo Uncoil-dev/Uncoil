@@ -22,7 +22,7 @@ Requires Node 20 or newer. CI runs the full test suite on Node 24 and checks tha
 npx @uncoil.dev/sdk login
 ```
 
-   When `UNCOIL_API_KEY` is not set in the environment, the client reads `UNCOIL_*` lines from `.env.local` and then `.env` in the current folder. Values already in the environment always win.
+   When `UNCOIL_API_KEY` is not set in the environment, the client reads `UNCOIL_*` lines from `.env.local` and then `.env` in the current folder. Values already in the environment always win. `UNCOIL_CAPTURE_CONTENT` in those files is followed wherever the key comes from. Reading the files needs Node.js 20.16 or 22.3 and newer; on older versions, set the variables in the shell.
 
 2. Or copy a key from the [API keys page](https://www.uncoil.dev/dashboard/api-keys) and set it as an environment variable:
 
@@ -36,7 +36,7 @@ export UNCOIL_API_KEY=uncoil_sk_live_...
 $env:UNCOIL_API_KEY="uncoil_sk_live_..."
 ```
 
-The SDK sends to the region your key belongs to, so a US key needs no extra setting. Set `region` (or `UNCOIL_REGION`) only to pin a region; a key from the other region then fails with `region_mismatch`.
+The SDK sends to the region your key belongs to, so you need no extra setting. Set `region` (or `UNCOIL_REGION`) only to pin a region; a key from the other region then fails with `region_mismatch`.
 
 3. Call `init()` once at startup, then make a normal model call. Every OpenAI and Anthropic call is traced, with no client wrapping:
 
@@ -143,9 +143,8 @@ in your code *before* it runs. The model never decides whether to stop. Model an
 If you just want sensible limits, pass `guard: "safe"`: it stops a run at $5 of spend, 100 steps or 3 identical repeats, with no remote kill switch. Pass a policy object to set your own values.
 
 - **Cost cap:** `maxCostUsd`, `maxTokens`, `maxSteps` and `maxDurationMs`. Before each step the guard
-  reserves the cost of the most expensive model call so far (or your `estimateCostUsd`) and counts calls still in flight.
-  A call that costs more than any before it can still take the run past the cap, and so can the first calls of a
-  run when they start together, because there is nothing to reserve from yet. Set `estimateCostUsd` to close that gap. Dollar costs come from `calculateCost` on the wrappers or `step.set({ costUsd })`.
+  reserves the cost of the most expensive model call so far (or your `estimateCostUsd`), so one more turn cannot
+  carry the run past the cap. Dollar costs come from `calculateCost` on the wrappers or `step.set({ costUsd })`.
 - **Per-user and per-session caps:** `maxCostPerUserUsd` (rolling `userWindowMs`, 24 hours by default) and
   `maxCostPerSessionUsd` stop new steps once the client's `endUserId` or `sessionId` has spent that much across
   runs in this process (reason `user_cap` or `session_cap`). Runs without that id are not limited. Call
@@ -201,21 +200,7 @@ each call it asks Uncoil once, and the shared counters on the server check `maxC
 and `maxCostPerUserPerDay`. The per-user cap applies to the `endUserId` passed to `orchestrate`, or the
 client's `endUserId`; calls without one are not limited per user. A refused call throws `CostCeilingError`
 with `reason` set to `cost_ceiling`, `daily_cost_ceiling` or `user_cap`, and a blocked step is added to the
-trace. If the project has its own cap too, the lower one applies.
-
-Caps count what `calculateCost` returns, so pass it: a call without it counts as $0, and so does a call that
-fails or times out. Once spend reaches a cap, the next call is refused. A call already running can go past it, and
-calls started at the same moment can all pass the check, so set the cap below the most you can afford to lose. If
-Uncoil cannot be reached, calls go ahead until this client alone has spent the cap in your policy. A server that hangs
-adds up to 5 seconds before each call and 5 after it.
-
-Two warnings tell you when the shared count is off, each once per client: `cost_check_failed` when a check got no
-answer, and `cost_record_failed` when the cost of a finished call may not have been counted. In our load test every cost was
-counted with 100 calls finishing at the same moment in one project; with 200, about 4 in 10 were lost.
-
-Only calls made through `orchestrate` use these caps. Calls through `wrapOpenAI`, `wrapAnthropic` and `init()` do not;
-the Spend Guard checks those. A cap set only on the project is checked only when the policy in your code also lists a
-cap that applies to the call, so put the caps in the policy.
+trace. If Uncoil cannot be reached, the call goes ahead (fail open).
 
 ## Features
 
@@ -367,6 +352,8 @@ export const mastra = new Mastra({
 });
 ```
 
+The next version adds `mastraGuard`, which applies the guard limits to a Mastra agent. It is not in 0.8.1.
+
 Use `UNCOIL_API_KEY` and the existing region/host configuration. Pass `{ client }` for a custom
 `UncoilClient`. Calls inside `traceAgent`/`span` inherit the current run and parent; standalone provider
 calls get a completed root, so unrelated requests never share an `unknown` run. LangGraph callbacks
@@ -460,6 +447,8 @@ An explicit option wins over the environment variable, so `enabled: true` turns 
 
 Set `UNCOIL_CAPTURE_CONTENT=false` (also `0`, `no` or `off`, any case) to record runs without any message text. Names, timings, token counts, cost, status, the error type and a safe error code are still sent; prompts, answers, tool inputs and outputs, error messages and feedback or score comments, stack traces and text score values are not. Metadata you attach yourself is still sent. Any other value, or no value, captures as before.
 
+The `import` command follows the switch too: rows are sent without their text, and an OTLP file is refused, because it is sent as it is.
+
 Inline images in prompts (OpenAI `image_url`, Anthropic `image` and Gemini `inlineData` parts) are sent as attachments so the trace viewer can show them: up to 4 per step, 150 KB each. Larger ones are left out and only their size is recorded. Set `UNCOIL_CAPTURE_IMAGES=false` (or `captureImages: false`) to send no pictures; the SDK's text redaction cannot clean pixels. With content capture off no images are sent either.
 
 ```ts
@@ -488,7 +477,7 @@ export async function POST(request: Request) {
 
 Spans survive crashes and outages. In Node.js 20.16 and later each span is kept in a small file under `~/.uncoil/spool` until Uncoil has it; if the process crashes or the network is down, the next start of your app sends what was left (files older than 7 days are dropped, and each file stops growing at 10 MB). Set `UNCOIL_SPOOL_DIR` or `spool: "/path"` to choose the folder, and `spool: false` or `UNCOIL_SPOOL=off` to turn it off. Where the disk is read-only, such as most serverless hosts, the SDK simply skips it.
 
-Spans that report an error are kept even when their run was not sampled (`keepErrors: false` turns that off). Secrets such as bearer tokens and API keys are always removed, and emails, phone numbers and card numbers are masked before anything leaves your app. To send them as they are, set `redact: { pii: false }`.
+Spans that report an error are kept even when their run was not sampled (`keepErrors: false` turns that off). Common secrets such as bearer tokens, API keys of the big providers and `password=` values are removed, and emails, phone numbers and card numbers are masked before steps, feedback and scores leave your app. To send them as they are, set `redact: { pii: false }`. Metadata you attach yourself and files you send with `import` are not masked.
 
 When a project reaches its monthly or daily plan limit, `onError` gets a `plan_limit_reached` or `daily_limit_reached` error that says when data is saved again and links to the plans page. A lower `sampleRate` does not lift a plan limit.
 
@@ -504,7 +493,7 @@ When a run wrapped in `traceAgent` fails, the SDK prints one line with the step 
 npx @uncoil.dev/sdk login
 ```
 
-Opens your browser so you can sign in (or create a free account), pick or create a project, and confirm the code shown in your terminal. The key is then saved to `.env.local` as `UNCOIL_API_KEY`, with `UNCOIL_PROJECT_ID` next to it (and `UNCOIL_REGION` for the US region). In a git repo the file is added to `.gitignore` if it is not already ignored. The key travels encrypted to your machine and is never printed. Options: `--region eu|us`, `--new <name>` (create a project with this name), `--no-browser` (only print the address and code), `--env-file <path>` and `--json`. With `--json`, progress lines go to stderr and stdout holds only the final result: `{"ok": true, "message", "projectId", "projectName", "envFile"}`, or the shared error object on failure. Picking a project that already sends data replaces its key, and the browser asks you to confirm that first. If connecting fails, the browser page says what went wrong with a short code to quote to support, and nothing is changed; the terminal keeps waiting through brief server errors and reports a lasting one instead of timing out. The client reads `.env.local` (then `.env`) from the current folder when `UNCOIL_API_KEY` is not set in the environment.
+Opens your browser so you can sign in (or create a free account), pick or create a project, and confirm the code shown in your terminal. The key is then saved to `.env.local` as `UNCOIL_API_KEY`, with `UNCOIL_PROJECT_ID` next to it. In a git repo the file is added to `.gitignore` if it is not already ignored. The key travels encrypted to your machine and is never printed. Options: `--region eu|us`, `--new <name>` (create a project with this name), `--no-browser` (only print the address and code), `--env-file <path>` and `--json`. With `--json`, progress lines go to stderr and stdout holds only the final result: `{"ok": true, "message", "projectId", "projectName", "envFile"}`, or the shared error object on failure. Picking a project that already sends data replaces its key, and the browser asks you to confirm that first. If connecting fails, the browser page says what went wrong with a short code to quote to support, and nothing is changed; the terminal keeps waiting through brief server errors and reports a lasting one instead of timing out. The client reads `.env.local` (then `.env`) from the current folder when `UNCOIL_API_KEY` is not set in the environment.
 
 `npx @uncoil.dev/sdk <command>` runs the package's CLI directly. Once the package is installed, the same CLI is also available as `uncoil` and `uncoil-doctor`.
 

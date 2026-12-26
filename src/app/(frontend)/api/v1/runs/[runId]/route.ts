@@ -16,7 +16,7 @@ async function knownFix(request: Request, fingerprint: string) {
   } catch { return null; }
 }
 
-/** Read-only summary of one run in the key's own project; a failed run also names its first failing step when the spans can be read, and any fix note saved for the same failure. */
+/** Read-only summary of one run in the key's own project; a failed run also names the step whose error ended it when the spans can be read, and any fix note saved for the same failure. */
 export async function GET(request: Request, context: { params: Promise<{ runId: string }> }) {
   const auth = await projectForApiKeyRequest(request);
   if ("error" in auth) return auth.error;

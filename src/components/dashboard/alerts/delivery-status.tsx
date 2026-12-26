@@ -25,7 +25,7 @@ export function DeliveryLine({ label, delivery, now }: { label: string; delivery
 }
 
 /** Sends a test to a saved rule's Slack and webhook and shows the answer right away. */
-export function SendTest({ ruleId, name }: { ruleId: Id<"alertRules">; name: string }) {
+export function SendTest({ ruleId, name, onSent }: { ruleId: Id<"alertRules">; name: string; onSent: () => void }) {
   const send = useAction(api.alertRules.sendTest);
   const [busy, setBusy] = useState(false);
   const [outcome, setOutcome] = useState<{ slack?: Result; webhook?: Result; error?: string } | null>(null);
@@ -34,6 +34,7 @@ export function SendTest({ ruleId, name }: { ruleId: Id<"alertRules">; name: str
     setOutcome(null);
     try { setOutcome(await send({ ruleId })); } catch (caught) { setOutcome({ error: cleanError(caught, "The test could not be sent.") }); }
     setBusy(false);
+    onSent();
   }
   const lines = outcome ? ([["Slack", outcome.slack], ["Webhook", outcome.webhook]] as const).filter(([, r]) => r) : [];
   return (

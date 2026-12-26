@@ -45,7 +45,8 @@ export function eventToSpan(event, options) {
     return {
         spanId,
         runId: options.runId,
-        spanType: event.eventType === "run" ? "run_end" : event.eventType,
+        // Uncoil reads a `run_end` after a failed step as a run that recovered, so a failed run ends with `error`.
+        spanType: event.eventType === "run" ? (event.error ? "error" : "run_end") : event.eventType,
         createdAt: event.startedAt,
         latencyMs: Math.max(0, event.durationMs),
         input: json(event.input ?? { name: event.name }),
@@ -71,7 +72,7 @@ export class PlaywrightReporter {
     runMetadata = {};
     constructor(options = {}) {
         this.options = options;
-        this.runId = options.runId ?? process.env.UNCOIL_CURRENT_RUN_ID ?? createId("run");
+        this.runId = options.runId ?? (process.env.UNCOIL_CURRENT_RUN_ID ?? process.env.TRACIFY_CURRENT_RUN_ID) ?? createId("run");
     }
     onBegin(config, suite) {
         this.runMetadata = {
@@ -163,14 +164,15 @@ export class PlaywrightReporter {
             eventId: `${this.runId}:run_end`,
             input: this.runMetadata,
             output: { status: result.status },
+            error: result.status === "passed" ? undefined : { message: `Playwright run ended as ${result.status}` },
         });
         return Promise.all([...this.pending]).then(() => undefined);
     }
     record(event) {
         const span = eventToSpan(event, {
             runId: this.runId,
-            environment: this.options.environment ?? process.env.UNCOIL_ENVIRONMENT,
-            release: this.options.release ?? process.env.UNCOIL_RELEASE,
+            environment: this.options.environment ?? (process.env.UNCOIL_ENVIRONMENT ?? process.env.TRACIFY_ENVIRONMENT),
+            release: this.options.release ?? (process.env.UNCOIL_RELEASE ?? process.env.TRACIFY_RELEASE),
             tags: this.options.tags,
         });
         const delivery = this.send(span);
@@ -210,10 +212,10 @@ export class PlaywrightReporter {
                 await this.options.transport(span);
                 return;
             }
-            if (!this.options.apiKey && !process.env.UNCOIL_API_KEY)
+            if (!this.options.apiKey && !(process.env.UNCOIL_API_KEY ?? process.env.TRACIFY_API_KEY))
                 return;
-            const apiKey = this.options.apiKey ?? process.env.UNCOIL_API_KEY;
-            const host = (this.options.host ?? process.env.UNCOIL_HOST ?? REGION_HOSTS[this.options.region ?? "eu"]).replace(/\/$/, "");
+            const apiKey = this.options.apiKey ?? (process.env.UNCOIL_API_KEY ?? process.env.TRACIFY_API_KEY);
+            const host = (this.options.host ?? (process.env.UNCOIL_HOST ?? process.env.TRACIFY_HOST) ?? REGION_HOSTS[this.options.region ?? "eu"]).replace(/\/$/, "");
             const fetchImpl = this.options.fetch ?? globalThis.fetch;
             if (!fetchImpl)
                 return;

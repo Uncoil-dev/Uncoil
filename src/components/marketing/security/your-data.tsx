@@ -194,7 +194,7 @@ export function YourData() {
             <Card icon="download" title="Download everything" text="Settings, then Data. One JSON file with every trace, step, score, alert, comment, prompt and dataset." className="md:col-span-4">
               {({ play }) => <ExportFile play={play} />}
             </Card>
-            <Card icon="erase" title="Delete a project" text="Type the name and DELETE. Trace storage is cleared first; if that fails, the project is not deleted. Then its records go and the key stops working. Payment records stay." className="md:col-span-2">
+            <Card icon="erase" title="Delete a project" text="Type the name and DELETE. Trace storage is cleared first; if that fails, the project is not deleted. Then its records go and the key stops working. Payment records stay. A count of that day's AI use goes at midnight UTC." className="md:col-span-2">
               {(p) => <DeleteProject {...p} />}
             </Card>
             <Card icon="person" title="Erase one person" text="Find their runs by end user id or session id, check the count, confirm. Kept runs go too; the audit log notes it without the id." className="md:col-span-2">

@@ -1,8 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 
 import { isAuthenticated } from "@/lib/auth-server";
-import { ASSISTANT_SYSTEM_PROMPT, buildAssistantPrompt, failureReply, parseAssistantReply, sanitizeContext, sanitizeTurns } from "@/lib/assistant";
-import { completeWithFallback, streamWithFallback } from "@/lib/llm-chain";
+import { ASSISTANT_SYSTEM_PROMPT, buildAssistantPrompt, failureReply, parseAssistantReply, sanitizeContext, sanitizeTurns, type AssistantContext } from "@/lib/assistant";
+import { startAi } from "@/lib/free-ai";
+import { chainCalls, completeWithFallback, streamWithFallback } from "@/lib/llm-chain";
 import { consumeRateLimit } from "@/lib/redis-cache";
 import { getClientIp } from "@/lib/client-ip";
 import { api } from "convex/_generated/api";
@@ -11,9 +12,10 @@ import { getAuthedConvexClient } from "@/lib/convex-server";
 import { getSpansForRun } from "@/lib/tinybird";
 import type { AskSpan } from "@/lib/ask-ai";
 import { buildRunChatPrompt, RUN_CHAT_SYSTEM_PROMPT } from "@/lib/assistant-run";
+import { hostedAltKey, hostedKey } from "@/lib/hosted-keys";
 import { askOwnModel } from "@/lib/own-chat";
 import { openOwnConnection } from "@/lib/own-connection";
-import { AI_CHECK_LIMIT_MESSAGE } from "@/lib/plan-limits";
+import { AI_USED_UP_TODAY_MESSAGE } from "@/lib/plan-limits";
 
 /** The steps of the run a chat is about, for a person who may open that run. */
 async function readRun(convex: Awaited<ReturnType<typeof getAuthedConvexClient>>, projectId: string, runId: string): Promise<AskSpan[] | null> {
@@ -57,8 +59,9 @@ export async function POST(req: NextRequest) {
     // Redis is optional; the in-memory guard stays active.
   }
 
-  const alt = process.env.ASK_AI_ALT_API_KEY || "";
-  const openai = alt ? undefined : (process.env.UNCOIL_ASK_AI_API_KEY ?? process.env.TRACIFY_ASK_AI_API_KEY) || process.env.OPENAI_API_KEY || undefined;
+  // With a usable alternate provider set, OpenAI is not used at all.
+  const alt = hostedAltKey();
+  const openai = alt ? undefined : hostedKey("UNCOIL_ASK_AI_API_KEY", "TRACIFY_ASK_AI_API_KEY", "OPENAI_API_KEY");
   // Both kinds of chat run on the project's own model connection when there is one.
   // A chat about a run reads its steps. Without an own connection it uses one of the project's AI checks on Uncoil's key, like every other AI feature.
   // It never falls back to a general chat: that one can propose actions and is not counted against the checks.
@@ -81,48 +84,58 @@ export async function POST(req: NextRequest) {
   }
   const { own, stop } = context.projectId ? await openOwnConnection(convex ?? await getAuthedConvexClient(), context.projectId) : { own: null };
   if (stop) return stop;
-  const prompt = {
+  const promptFor = (shared: AssistantContext) => ({
     system: aboutRun ? RUN_CHAT_SYSTEM_PROMPT : ASSISTANT_SYSTEM_PROMPT,
-    user: aboutRun ? buildRunChatPrompt(spans, turns) : buildAssistantPrompt(context, turns),
+    user: aboutRun ? buildRunChatPrompt(spans, turns) : buildAssistantPrompt(shared, turns),
     temperature: 0.2,
-    maxOutputTokens: 700,
+    maxOutputTokens: 1200, // Hidden thinking counts too, so a short answer needs this much room.
     timeoutMs: 25_000,
-  };
-  const keys = { alt: alt || undefined, openai };
+  });
+  const keys = { alt, openai };
   const models = { alt: process.env.ASK_AI_ALT_MODEL, openai: (process.env.UNCOIL_ASK_AI_MODEL ?? process.env.TRACIFY_ASK_AI_MODEL) };
   const configured = Boolean(alt || openai);
-  const busyFrom = (failures: string[]) => failures.some((failure) => failure === "rate" || failure === "quota");
+  const failedReply = (failures: string[]) => failures.at(-1) === "daily" ? AI_USED_UP_TODAY_MESSAGE : failureReply(false);
 
   if (own) {
-    const answer = await askOwnModel("Assistant", own, prompt);
-    return finish(answer.text ? parseAssistantReply(answer.text, !aboutRun) : { reply: answer.error ?? failureReply(false, true), action: null });
+    const answer = await askOwnModel("Assistant", own, promptFor(context));
+    return finish(answer.text ? parseAssistantReply(answer.text, !aboutRun) : { reply: answer.error ?? failureReply(true), action: null });
   }
   // With no model switched on there is nothing to pay for, so no check is used up.
-  if (aboutRun && !configured) return finish({ reply: failureReply(false, false), action: null });
-  if (convex && context.projectId && (await convex.mutation(api.evaluators.useAiCheck, { projectId: context.projectId as Id<"projects"> }).catch(() => false)) !== true) {
-    return NextResponse.json({ error: AI_CHECK_LIMIT_MESSAGE }, { status: 429 });
-  }
+  if (!configured) return finish({ reply: failureReply(false), action: null });
+  const client = convex ?? await getAuthedConvexClient();
+  // Uncoil's AI only gets the names of projects that turned it on. With no project open, nothing else about one is sent.
+  const allowed = new Set<string>(await client.query(api.aiChecks.hostedAiProjects, {}).catch(() => []));
+  const shared = { ...context, projects: context.projects.filter((project) => allowed.has(project.id)) };
+  const prompt = promptFor(context.projectId ? shared : { ...shared, projectName: null, alerts: [], views: [] });
+  const ai = await startAi({ convex: client, projectId: context.projectId, check: aboutRun, calls: chainCalls(keys, models, prompt) });
+  if (!ai.ok) return NextResponse.json({ error: ai.error }, { status: ai.status });
 
   // The chat page asks for a stream: pieces of the answer arrive as they are written, then one final message with the parsed reply.
   if (body?.stream === true) {
     const encoder = new TextEncoder();
     const stream = new ReadableStream<Uint8Array>({
       async start(controller) {
-        const send = (line: unknown) => controller.enqueue(encoder.encode(`${JSON.stringify(line)}
-`));
+        // Someone who closes the chat must not break off the call: a chat that was read and closed would look like a failed one and get its check back.
+        let open = true;
+        // An answer that breaks off counts, because its first part was read.
+        let shown = false;
+        const send = (line: unknown) => {
+          if (!open) return;
+          try { controller.enqueue(encoder.encode(`${JSON.stringify(line)}\n`)); } catch { open = false; }
+        };
         try {
-          const result = await streamWithFallback("Assistant", keys, models, prompt, (piece) => send({ delta: piece }));
-          send({ done: result.text ? parseAssistantReply(result.text, !aboutRun) : { reply: failureReply(busyFrom(result.failures), configured), action: null } });
+          const result = await ai.run(() => streamWithFallback("Assistant", keys, models, prompt, (piece) => { shown = true; send({ delta: piece }); }), (answer) => shown || answer.text.length > 0);
+          send({ done: result.text ? parseAssistantReply(result.text, !aboutRun) : { reply: failedReply(result.failures), action: null } });
         } catch {
-          send({ done: { reply: failureReply(false, configured), action: null } });
+          send({ done: { reply: failureReply(false), action: null } });
         }
-        controller.close();
+        try { controller.close(); } catch { /* already closed by the reader */ }
       },
     });
     return new Response(stream, { headers: { "content-type": "application/x-ndjson; charset=utf-8", "cache-control": "no-store, no-transform", "x-accel-buffering": "no" } });
   }
 
-  const result = await completeWithFallback("Assistant", keys, models, prompt);
-  if (!result.text) return NextResponse.json({ reply: failureReply(busyFrom(result.failures), configured), action: null });
+  const result = await ai.run(() => completeWithFallback("Assistant", keys, models, prompt), (answer) => answer.text.length > 0);
+  if (!result.text) return NextResponse.json({ reply: failedReply(result.failures), action: null });
   return NextResponse.json(parseAssistantReply(result.text, !aboutRun));
 }

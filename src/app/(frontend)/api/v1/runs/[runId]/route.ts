@@ -25,7 +25,7 @@ export async function GET(request: Request, context: { params: Promise<{ runId: 
   if (!runId || runId.length > 200) return Response.json({ error: "Run not found." }, { status: 404 });
 
   try {
-    const row = await getRunSummary(auth.projectId, runId, { extras: ["firstErrorMessage"] });
+    const row = await getRunSummary(auth.projectId, runId, { extras: ["firstErrorMessage", "running"] });
     if (!row) return Response.json({ error: "Run not found." }, { status: 404 });
     const run = toRunSummary(row, auth.redactionRules);
     if (run.status !== "failed") return Response.json({ run, failure: null, known_fix: null });

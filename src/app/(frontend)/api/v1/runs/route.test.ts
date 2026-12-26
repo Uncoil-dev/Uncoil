@@ -45,7 +45,7 @@ describe("GET /api/v1/runs", () => {
     expect(listTraces).not.toHaveBeenCalled();
   });
 
-  it.each(["status=bogus", "limit=0", "limit=21", "limit=abc", "sinceMinutes=0", "sinceMinutes=10081", "minCostUsd=-1", "minCostUsd=abc", "minDurationMs=1e3", "minDurationMs=-5", "cursor=garbage", "cursor=e30"])("returns 400 for %s", async (search) => {
+  it.each(["status=bogus", "outcome=bogus", "outcome=recovered", "limit=0", "limit=21", "limit=abc", "sinceMinutes=0", "sinceMinutes=10081", "minCostUsd=-1", "minCostUsd=abc", "minDurationMs=1e3", "minDurationMs=-5", "cursor=garbage", "cursor=e30"])("returns 400 for %s", async (search) => {
     expect((await get(`?${search}`)).status).toBe(400);
   });
 
@@ -54,7 +54,7 @@ describe("GET /api/v1/runs", () => {
     expect(response.status).toBe(200);
     const { runs } = await response.json();
     expect(runs).toEqual([
-      { runId: "run_1", name: "support-agent", status: "failed", startedAt: row.startedAt, durationMs: 1200, spanCount: 4, totalCostUsd: 0.02, totalTokens: 150, firstError: expect.any(String) },
+      { runId: "run_1", name: "support-agent", status: "failed", outcome: "failed", startedAt: row.startedAt, durationMs: 1200, spanCount: 4, totalCostUsd: 0.02, totalTokens: 150, firstError: expect.any(String) },
     ]);
     expect(runs[0].firstError).not.toContain("sk-abcdefghijklmnopqrstuvwxyz123456");
     const [, filters] = listTraces.mock.calls[0];
@@ -89,6 +89,15 @@ describe("GET /api/v1/runs", () => {
     expect(response.status).toBe(200);
     const [, filters] = listTraces.mock.calls[0];
     expect(filters).toMatchObject({ minCostUsd: 0.5, minLatencyMs: 2000, facets: { traceName: ["support-agent"], modelId: ["gpt-4o"] } });
+  });
+
+  it("keeps status=failed as any run with a failed step, and outcome=failed as runs that ended failed", async () => {
+    await get("?status=failed");
+    await get("?outcome=failed");
+    const [byStatus, byOutcome] = listTraces.mock.calls.map(([, filters]) => filters);
+    expect(byStatus.status).toBe("error");
+    expect(byStatus.failedOnly).toBeUndefined();
+    expect(byOutcome).toMatchObject({ status: "all", failedOnly: true, endedOnly: true });
   });
 
   it("filters by release tag", async () => {

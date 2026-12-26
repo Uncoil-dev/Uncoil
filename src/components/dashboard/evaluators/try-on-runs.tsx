@@ -15,13 +15,13 @@ export function judgeCodeRun(criteria: string, run: Run): Run {
 
 const money = (usd: number) => (usd === 0 ? "$0" : usd < 0.01 ? `$${usd.toFixed(4)}` : `$${usd.toFixed(2)}`);
 
-export function TryOnRuns({ projectId, type, criteria, model, trigger, sampleRate }: { projectId: string; type: "code" | "llm_judge"; criteria: string; model?: string; trigger?: RuleTrigger; sampleRate: number }) {
+export function TryOnRuns({ projectId, type, criteria, model, trigger, sampleRate, template }: { projectId: string; type: "code" | "llm_judge"; criteria: string; model?: string; trigger?: RuleTrigger; sampleRate: number; template?: string }) {
   const [state, setState] = useState<{ busy: boolean; error: string | null; reply: Reply | null }>({ busy: false, error: null, reply: null });
   const problem = type === "code" && criteria.trim() ? checkCodeRule(criteria) : null;
   async function run() {
     setState({ busy: true, error: null, reply: null });
     try {
-      const response = await fetch(`/api/projects/${projectId}/evaluators/preview`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ type, criteria, model, trigger, sampleRate }) });
+      const response = await fetch(`/api/projects/${projectId}/evaluators/preview`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ type, criteria, model, trigger, sampleRate, template }) });
       const data = await response.json() as Reply & { error?: string };
       if (!response.ok) return setState({ busy: false, error: data.error ?? "The test could not run.", reply: null });
       setState({ busy: false, error: null, reply: type === "code" ? { ...data, results: data.results.map((item) => judgeCodeRun(criteria, item)) } : data });

@@ -1,5 +1,6 @@
 import { plans } from "./pricing-plans.ts";
-import { ABUSE_BAD_MINUTES, ABUSE_REFUSALS_PER_MINUTE, ABUSE_WINDOW_SECONDS, FREE_AI_CHECKS_PER_DAY, FREE_DAILY_SPAN_LIMIT, INCLUDED_AI_CHECKS_PER_MONTH, MAX_SPANS_PER_REQUEST, PAID_GRACE, ingestLimitPerMinute } from "./plan-limits.ts";
+import { MEANING_SEARCH_ON } from "./hosted-ai.ts";
+import { ABUSE_BAD_MINUTES, ABUSE_REFUSALS_PER_MINUTE, ABUSE_WINDOW_SECONDS, AI_ACCOUNT_USD_PER_MONTH, FREE_AI_CHECKS_PER_DAY, FREE_DAILY_SPAN_LIMIT, INCLUDED_AI_CHECKS_PER_MONTH, MAX_SPANS_PER_REQUEST, PAID_GRACE, ingestLimitPerMinute } from "./plan-limits.ts";
 
 // Every number on the public rate limits page. Plan numbers come from the plan constants; numbers
 // that live in a route are repeated here and checked against that route's source by a test.
@@ -52,8 +53,8 @@ export const RATE_LIMIT_GROUPS: readonly RateLimitGroup[] = [
     limits: [
       { what: "Ask AI on a run", per: "project, UTC day", ...all(`${ASK_AI_PER_MINUTE} a minute, ${n(ASK_AI_PER_DAY)} a day`) },
       { what: "Assistant messages", per: "network address, UTC day", ...all(`${ASSISTANT_PER_MINUTE} a minute, ${n(ASK_AI_PER_DAY)} a day`) },
-      { what: "Searches by meaning", per: "project, UTC day", free: n(MEANING_SEARCHES_PER_DAY.free), pro: n(MEANING_SEARCHES_PER_DAY.paid), team: n(MEANING_SEARCHES_PER_DAY.paid) },
-      { what: "AI checks on our model", per: "project; your own key is unlimited", free: `${n(FREE_AI_CHECKS_PER_DAY)} a day`, pro: `${n(INCLUDED_AI_CHECKS_PER_MONTH.pro)} a month`, team: `${n(INCLUDED_AI_CHECKS_PER_MONTH.team)} a month` },
+      ...(MEANING_SEARCH_ON ? [{ what: "Searches by meaning", per: "project, UTC day", free: n(MEANING_SEARCHES_PER_DAY.free), pro: n(MEANING_SEARCHES_PER_DAY.paid), team: n(MEANING_SEARCHES_PER_DAY.paid) }] : []),
+      { what: "AI checks on our model", per: `project; your own key is unlimited. One account can use up to $${AI_ACCOUNT_USD_PER_MONTH} of our model a month, and on Free costly test sets can stop sooner`, free: `Up to ${n(FREE_AI_CHECKS_PER_DAY)} a day`, pro: `Up to ${n(INCLUDED_AI_CHECKS_PER_MONTH.pro)} a month`, team: `Up to ${n(INCLUDED_AI_CHECKS_PER_MONTH.team)} a month` },
     ],
   },
 ];

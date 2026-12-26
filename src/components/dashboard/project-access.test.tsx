@@ -123,7 +123,7 @@ describe("pages leave out what the person may not do", () => {
     ["Model connections", <UncoilLlmConnections key="p" projectId="p" />, ["Remove Main", "Make default", "Save connection"], developer, admin, ADMIN],
     ["Integrations", <UncoilIntegrations key="p" projectId="p" />, ["Save integrations", "Send test alert"], developer, admin, ADMIN],
     ["Data", <ProjectDataControls key="p" projectId="p" projectName="Bot" />, ["Download all data", "Delete this project"], developer, admin, ADMIN],
-    ["AI checks", <AiChecksBilling key="p" projectId="p" />, ["Monthly AI check level", "Top up, one-time", "Email the project owner"], developer, admin, ADMIN],
+    ["AI checks", <AiChecksBilling key="p" projectId="p" />, ["Email the project owner"], developer, admin, ADMIN],
     ["Billing", <BillingPlan key="p" projectId="p" />, ["Change plan<", "Choose Pro", "Choose Team"], admin, creator, PAY],
   ] as const)("%s", (_name, page, controls, refused, allowed, note) => {
     const without = show(page, refused);

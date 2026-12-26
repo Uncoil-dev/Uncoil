@@ -83,9 +83,8 @@ describe("change plan popup", () => {
       { label: "History", from: "30 days", to: "90 days" },
       { label: "Projects", from: "2", to: "3" },
       { label: "People", from: "2", to: "3" },
-      { label: "AI checks", from: "50 a day", to: "2,000 a month" },
+      { label: "AI checks", from: "up to 50 a day", to: "up to 2,000 a month" },
       { label: "Trace API calls a minute", from: "300", to: "6,000" },
-      { label: "Meaning searches a day", from: "20", to: "200" },
     ]);
   });
 

@@ -35,7 +35,7 @@ describe("GET /api/v1", () => {
   it("lists every query parameter the runs list accepts", () => {
     const runs = V1_ENDPOINTS.find((e) => e.path === "/api/v1/runs");
     expect(runs?.query.map((q) => q.name)).toEqual(
-      ["status", "limit", "sinceMinutes", "agentName", "minCostUsd", "minDurationMs", "model", "cursor"],
+      ["status", "outcome", "limit", "sinceMinutes", "agentName", "minCostUsd", "minDurationMs", "model", "cursor"],
     );
   });
 });

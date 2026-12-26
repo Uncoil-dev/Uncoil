@@ -6,9 +6,11 @@ import test, { beforeEach } from "node:test";
 // (session, Convex, ClickHouse, Redis, the embeddings API) are stubbed.
 const stubs: Record<string, string> = {
   "next/server": `export const NextResponse = { json: (body, init) => ({ body, status: init?.status ?? 200 }) };`,
-  "convex/_generated/api": `export const api = { projects: { getProjectById: "getProjectById" } };`,
+  "convex/_generated/api": `export const api = { projects: { getProjectById: "getProjectById" }, evaluators: { startAi: "startAi" }, freeAiBudget: { settle: "settle" } };`,
   "@/lib/auth-server": `export const isAuthenticated = async () => true;`,
-  "@/lib/convex-server": `export const getAuthedConvexClient = async () => ({ query: async () => globalThis.__meaning.project });`,
+  "@/lib/convex-server": `export const getAuthedConvexClient = async () => ({ query: async () => globalThis.__meaning.project, mutation: async () => globalThis.__meaning.grant });`,
+  "./convex.ts": `export const getConvexClient = () => ({ mutation: async (_name, args) => { globalThis.__meaning.settled.push(args); } });`,
+  "@/lib/hosted-ai": `export let MEANING_SEARCH_ON = true; export const setMeaningSearch = (on) => { MEANING_SEARCH_ON = on; };`,
   "@/lib/crash-report": `export const reportHandledError = async () => undefined;`,
   "@/lib/tinybird": `
     export const FACET_KEYS = ["traceName"];
@@ -17,6 +19,7 @@ const stubs: Record<string, string> = {
   "@/lib/redis-cache": `
     const s = () => globalThis.__meaning;
     export const consumeRateLimit = async (key, amount, limit) => { if (s().redisDown) throw new Error("down"); const used = (s().counters.get(key) ?? 0) + amount; s().counters.set(key, used); return { allowed: used <= limit }; };
+    export const returnRateLimit = async (key, amount) => { s().counters.set(key, s().counters.get(key) - amount); };
     export const getStrings = async (keys) => keys.map((key) => s().cache.get(key) ?? null);
     export const setStrings = async (entries) => { for (const [key, value] of entries) s().cache.set(key, value); };`,
 };
@@ -31,7 +34,7 @@ const hooks = `
   }`;
 register("data:text/javascript," + encodeURIComponent(hooks));
 
-type State = { project: unknown; traces: Array<{ runId: string; input: string; hasError: boolean }>; counters: Map<string, number>; cache: Map<string, string>; embedded: string[][]; redisDown?: boolean };
+type State = { project: unknown; traces: Array<{ runId: string; input: string; hasError: boolean }>; counters: Map<string, number>; cache: Map<string, string>; embedded: string[][]; redisDown?: boolean; refuses?: boolean; grant: unknown; settled: Array<{ holdId: string; microUsd: number }> };
 const g = globalThis as unknown as { __meaning: State };
 const { GET } = await import("./route.ts");
 
@@ -46,6 +49,7 @@ function fakeVector(text: string) {
 globalThis.fetch = (async (_url: string, init: RequestInit) => {
   const input = JSON.parse(String(init.body)).input as string[];
   g.__meaning.embedded.push(input);
+  if (g.__meaning.refuses) return new Response("{}", { status: 429 });
   return new Response(JSON.stringify({ data: input.map((text, index) => ({ index, embedding: fakeVector(text) })).reverse() }));
 }) as typeof fetch;
 
@@ -65,6 +69,8 @@ beforeEach(() => {
     counters: new Map(),
     cache: new Map(),
     embedded: [],
+    grant: { ok: true, free: false, holdId: null },
+    settled: [],
   };
 });
 
@@ -102,6 +108,32 @@ test("the shared token budget stops new embedding calls", async () => {
   }
 });
 
+test("makes no embedding call when the shared budget for free AI is used up, and says word search still works", async () => {
+  g.__meaning.grant = { ok: false, reason: "budget" };
+  const { status, body } = await call("refund request");
+  assert.equal(status, 429);
+  assert.match(String(body.error), /paused until the 1st.*Word search still works/);
+  assert.equal(g.__meaning.embedded.length, 0);
+});
+
+test("books what the embedding call cost in the shared budget for free AI", async () => {
+  g.__meaning.grant = { ok: true, free: true, holdId: "h1" };
+  await call("refund request");
+  assert.equal(g.__meaning.settled.length, 1);
+  assert.equal(g.__meaning.settled[0].holdId, "h1");
+  assert.ok(g.__meaning.settled[0].microUsd > 0);
+});
+
+test("a search the AI service refuses uses up none of the day's searches or the budget, and says whose problem it is", async () => {
+  g.__meaning.refuses = true;
+  g.__meaning.grant = { ok: true, free: true, holdId: "h1" };
+  const { status, body } = await call("refund request");
+  assert.equal(status, 503);
+  assert.match(String(body.error), /problem on our side, not your limit.*Word search still works/);
+  assert.equal([...g.__meaning.counters].find(([key]) => key.includes(":day:p1:"))![1], 0);
+  assert.equal(g.__meaning.settled[0].microUsd, 0);
+});
+
 test("without an OpenAI key the search says it is off instead of calling out", async () => {
   process.env.OPENAI_API_KEY = "sk-ant-only-anthropic";
   const { status } = await call("refund request");
@@ -114,4 +146,16 @@ test("when the shared counter cannot be reached the search is refused, not run u
   const { status } = await call("refund request");
   assert.equal(status, 503);
   assert.equal(g.__meaning.embedded.length, 0);
+});
+
+test("while it is switched off nothing is counted or sent", async () => {
+  const stub: string = "@/lib/hosted-ai";
+  const { setMeaningSearch } = await import(stub) as unknown as { setMeaningSearch: (on: boolean) => void };
+  setMeaningSearch(false);
+  try {
+    const { status, body } = await call("angry customer asking for a human");
+    assert.equal(status, 404);
+    assert.match(String(body.error), /Word search still works/);
+    assert.deepEqual([g.__meaning.embedded.length, g.__meaning.counters.size], [0, 0]);
+  } finally { setMeaningSearch(true); }
 });

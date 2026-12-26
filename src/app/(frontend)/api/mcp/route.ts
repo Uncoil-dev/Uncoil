@@ -8,6 +8,7 @@ import { frameUntrusted } from "@/lib/mcp-untrusted";
 import { redactString } from "@/lib/redaction";
 import { toRunSummary } from "@/lib/run-summary";
 import { fixCheckFor } from "@/lib/fix-check";
+import { MAX_RUN_TO_GRADE_BYTES, runToGrade, tryReportWrongAnswer } from "@/lib/judge-run";
 import { listSteps, oneRowPerStep } from "@/lib/run-steps";
 import { isFailed } from "@/lib/trace-diff";
 import { getRunSummary, getSpansForRun, getStepsForRun, listTraces } from "@/lib/tinybird";
@@ -37,7 +38,7 @@ const NO_PROJECT = "projectId is missing. Ask the person for the grading prompt 
 const TOOLS = [
   {
     name: "list_runs",
-    description: "List recent agent runs for this project, newest first. One line per run. Looks back 1 day unless you give days.",
+    description: "List recent agent runs for this project, newest first. One line per run with its outcome: running, failed, recovered (a step failed and the run got past it) or succeeded. status failed lists runs that ended failed, succeeded lists runs where no step failed, and any also shows recovered and running ones. Looks back 1 day unless you give days.",
     inputSchema: { type: "object", properties: { status: { type: "string", enum: ["any", "failed", "succeeded"] }, limit: { type: "number", minimum: 1, maximum: MAX_LIMIT }, days: { type: "number", minimum: 1, maximum: MAX_DAYS } } },
   },
   {
@@ -47,7 +48,7 @@ const TOOLS = [
   },
   {
     name: "find_failed_runs",
-    description: "Find runs that failed in the last 24 hours.",
+    description: "Find runs that ended failed in the last 24 hours. Runs that hit an error and recovered, or are still running, are not listed; list_runs shows them.",
     inputSchema: { type: "object", properties: { limit: { type: "number", minimum: 1, maximum: MAX_LIMIT } } },
   },
   {
@@ -62,8 +63,13 @@ const TOOLS = [
   },
   {
     name: "list_ai_checks",
-    description: "List this project's AI checks with the rubric for each. Grade runs yourself with these rubrics (read them with get_run and get_span), then save each grade with save_ai_check_grade. Grades you save run on your own model plan and never use the project's AI check limit.",
+    description: "List this project's AI checks with the rubric for each. Grade runs yourself with these rubrics (read each run with read_run_to_grade, or with get_run and get_span for a check that is about single steps), then save each grade with save_ai_check_grade. Grades you save run on your own model plan and never use the project's AI check limit.",
     inputSchema: { type: "object", properties: { projectId: PROJECT_ID }, required: ["projectId"] },
+  },
+  {
+    name: "read_run_to_grade",
+    description: "Read one finished run in a single call, for a check that grades the whole run: input (what the person asked, sometimes empty), output (the final answer), conversation (what the model was given, with the question) and steps (each tool with what went in and came back, long texts shortened). error is there when the final step recorded one, and earlierStepsLeftOut says how many older steps are missing. Emails, phone numbers, keys and birth dates such as 1990-02-03 are masked. get_run and get_span show timings and fuller step texts.",
+    inputSchema: { type: "object", properties: { runId: { type: "string" } }, required: ["runId"] },
   },
   {
     name: "save_ai_check_grade",
@@ -83,9 +89,9 @@ function payload(value: unknown, rules: Rules) {
 }
 
 /** Keeps a tool result under the output cap and says so when it cut something. */
-function capOutput(value: string) {
-  if (Buffer.byteLength(value) <= MAX_OUTPUT_BYTES) return value;
-  return `${Buffer.from(value).subarray(0, MAX_OUTPUT_BYTES).toString("utf8").replace(/\uFFFD$/, "")}\n[truncated: output limited to ${MAX_OUTPUT_BYTES / 1024} KB]`;
+function capOutput(value: string, max = MAX_OUTPUT_BYTES) {
+  if (Buffer.byteLength(value) <= max) return value;
+  return `${Buffer.from(value).subarray(0, max).toString("utf8").replace(/\uFFFD$/, "")}\n[truncated: output limited to ${max / 1024} KB]`;
 }
 
 function limitArg(value: unknown) {
@@ -95,14 +101,16 @@ function limitArg(value: unknown) {
 
 function runLine(run: ReturnType<typeof toRunSummary>) {
   const error = run.firstError ? ` | error: ${run.firstError.replace(/\s+/g, " ").slice(0, MAX_TEXT)}` : "";
-  return `${run.runId} | ${run.name.replace(/\s+/g, " ").slice(0, MAX_TEXT)} | ${run.status} | ${run.startedAt} | ${run.durationMs}ms | $${run.totalCostUsd.toFixed(4)}${error}`;
+  return `${run.runId} | ${run.name.replace(/\s+/g, " ").slice(0, MAX_TEXT)} | ${run.outcome} | ${run.startedAt} | ${run.durationMs}ms | $${run.totalCostUsd.toFixed(4)}${error}`;
 }
 
-async function recentRuns(projectId: string, rules: Rules, status: "all" | "error" | "healthy", limit: number, days = 1) {
+async function recentRuns(projectId: string, rules: Rules, status: "all" | "failed" | "healthy", limit: number, days = 1) {
   const toMs = Date.now();
-  const { rows } = await listTraces(projectId, { fromMs: toMs - days * 86_400_000, toMs, status, sort: "startedAt", direction: "desc", pageSize: 20, page: 0 }, { extras: ["firstErrorMessage"] });
+  const { rows } = await listTraces(projectId, { fromMs: toMs - days * 86_400_000, toMs, ...(status === "failed" ? { status: "all", failedOnly: true, endedOnly: true } : { status }), sort: "startedAt", direction: "desc", pageSize: 20, page: 0 }, { extras: ["firstErrorMessage", "running"] });
   const lines = rows.slice(0, limit).map((row) => runLine(toRunSummary(row, rules)));
-  return lines.length ? lines.join("\n") : `No runs found in the last ${days === 1 ? "24 hours" : `${days} days`}.`;
+  if (lines.length) return lines.join("\n");
+  const window = days === 1 ? "24 hours" : `${days} days`;
+  return status === "failed" ? `No run ended failed in the last ${window}. list_runs also shows runs that recovered or are still running.` : `No runs found in the last ${window}.`;
 }
 
 /** The newest fix note saved for this failure, as one line. A lookup problem never fails the run request. */
@@ -130,10 +138,16 @@ async function callTool(request: Request, projectId: string, rules: Rules, name:
     if (!checks?.length) return "This project has no AI checks yet. Add one under Evaluation in the Uncoil dashboard.";
     return JSON.stringify(checks, null, 2);
   }
+  if (name === "read_run_to_grade") {
+    const runId = String(args.runId ?? "").trim();
+    if (!runId || runId.length > 200) return null;
+    return (await runToGrade(projectId, runId)) ?? { error: "This run was not found, or it has not sent a final answer. If get_run shows it, read it with get_run and get_span instead." };
+  }
   if (name === "save_ai_check_grade") {
     try {
       const saved = await getConvexClient().mutation(api.agentGrades.saveGrade, { apiKeyHash: keyHash(request), checkId: String(args.checkId), runId: String(args.runId), spanId: typeof args.spanId === "string" ? args.spanId : undefined, score: Number(args.score), explanation: String(args.explanation) });
       if (!saved) return { error: "This API key can only read. Use a full-access key to save grades." };
+      if (saved.saved && saved.looksWrong) await tryReportWrongAnswer(projectId, String(args.runId).trim(), String(args.explanation));
       return saved.saved ? `Saved: ${saved.passed ? "passed" : "failed"}.` : "Already graded at this check version; kept the first grade.";
     } catch (error) {
       const message = error instanceof Error ? error.message : "";
@@ -143,10 +157,10 @@ async function callTool(request: Request, projectId: string, rules: Rules, name:
     }
   }
   if (name === "list_runs") {
-    const status = args.status === "failed" ? "error" : args.status === "succeeded" ? "healthy" : "all";
+    const status = args.status === "failed" ? "failed" : args.status === "succeeded" ? "healthy" : "all";
     return recentRuns(projectId, rules, status, limitArg(args.limit), Math.min(MAX_DAYS, Math.max(1, Number(args.days) || 1)));
   }
-  if (name === "find_failed_runs") return recentRuns(projectId, rules, "error", limitArg(args.limit));
+  if (name === "find_failed_runs") return recentRuns(projectId, rules, "failed", limitArg(args.limit));
   if (name === "check_fix") {
     const runId = typeof args.runId === "string" ? args.runId.trim() : undefined;
     const group = typeof args.group === "string" ? args.group.trim() : undefined;
@@ -158,7 +172,7 @@ async function callTool(request: Request, projectId: string, rules: Rules, name:
   if (name === "get_run") {
     const runId = String(args.runId ?? "");
     if (!runId || runId.length > 200) return null;
-    const row = await getRunSummary(projectId, runId, { extras: ["firstErrorMessage"] });
+    const row = await getRunSummary(projectId, runId, { extras: ["firstErrorMessage", "running"] });
     if (!row) return null;
     const lines = [runLine(toRunSummary(row, rules)), `steps: ${Number(row.spanCount)}, errors: ${Number(row.errorCount)}`];
     const spans = oneRowPerStep(await getStepsForRun(runId, projectId));
@@ -236,7 +250,7 @@ export async function POST(request: Request) {
         const args = (message.params?.arguments ?? {}) as Record<string, unknown>;
         if (args.limit !== undefined && !Number.isFinite(Number(args.limit))) return rpcError(id, -32602, `limit must be a number between 1 and ${MAX_LIMIT}`);
         if (args.days !== undefined && !Number.isFinite(Number(args.days))) return rpcError(id, -32602, `days must be a number between 1 and ${MAX_DAYS}`);
-        if ((name === "get_run" || name === "get_span") && typeof args.runId !== "string") return rpcError(id, -32602, "runId must be a string");
+        if ((name === "get_run" || name === "get_span" || name === "read_run_to_grade") && typeof args.runId !== "string") return rpcError(id, -32602, "runId must be a string");
         if (name === "get_run" && args.fromStep !== undefined && !(Number.isInteger(args.fromStep) && Number(args.fromStep) >= 1)) return rpcError(id, -32602, "fromStep must be a step number, 1 or higher");
         if (name === "get_span" && typeof args.spanId !== "string") return rpcError(id, -32602, "spanId must be a string");
         for (const key of ["runId", "group", "since"]) if (name === "check_fix" && args[key] !== undefined && typeof args[key] !== "string") return rpcError(id, -32602, `${key} must be a string`);
@@ -250,7 +264,7 @@ export async function POST(request: Request) {
         }
         const output = await callTool(request, auth.projectId, auth.redactionRules, name, args);
         if (output && typeof output === "object") return text(id, output.error, true);
-        return output === null ? text(id, name === "get_span" ? "Step not found." : "Run not found.", true) : text(id, frameUntrusted(capOutput(String(output))));
+        return output === null ? text(id, name === "get_span" ? "Step not found." : "Run not found.", true) : text(id, frameUntrusted(capOutput(String(output), name === "read_run_to_grade" ? MAX_RUN_TO_GRADE_BYTES : undefined)));
       } catch (error) {
         await reportHandledError("POST /api/mcp", error);
         return text(id, "Run data is temporarily unavailable. Try again in a moment.", true);

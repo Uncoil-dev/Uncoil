@@ -134,7 +134,7 @@ export function CliLoginConfirm() {
         <p className="mt-2 bg-[#090909] px-4 py-3 font-mono text-3xl tracking-[0.16em] text-[#f4d44d] sm:text-4xl">{request.userCode}</p>
         <p className="mt-3 border border-black bg-[#fff4b5] p-3 text-sm leading-6 text-black">Only continue if you, or a coding agent you are working with, just started this sign-in and the same code is on your screen. If someone sent you this link, close it.</p>
         <fieldset className="mt-6">
-          <legend className="font-mono text-[10px] uppercase tracking-[0.14em] text-black/65">Send traces to</legend>
+          <legend className="font-mono text-[10px] uppercase tracking-[0.14em] text-black/65">Choose a project</legend>
           <div className="mt-3 grid gap-2">
             {list.map((project) => (
               <Choice key={String(project._id)} checked={selected === String(project._id)} onSelect={() => setChoice(String(project._id))} label={project.name} hint={project === waiting ? "Your setup page is waiting" : project.apiKeyLastUsedAt ? "Already sending data" : "No data yet"} />
@@ -178,7 +178,7 @@ export function CliLoginConfirm() {
       next="sign-in"
       marks="terminal"
       title="Connect your terminal"
-      line="Check the code matches your terminal, pick where its traces go, and the key goes straight to your machine."
+      line="Check the code matches your terminal, choose a project, and the key goes straight to your machine."
       form={<div>{body}</div>}
       aside={<SafetyPanel />}
       asideLabel="Why connecting your terminal is safe"

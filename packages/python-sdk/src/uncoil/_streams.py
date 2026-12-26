@@ -169,14 +169,18 @@ class OpenStep:
 
     def __enter__(self) -> "OpenStep":
         # Left in place after the step, because a route can also call flush() between the agent's return and its own.
-        _flushes.set((*(known for known in _flushes.get() if known() is not None), weakref.ref(self._flushes)))
+        _flushes.keep((*(known for known in _flushes.get() if known() is not None), weakref.ref(self._flushes)))
         self._before = [(var, var.set(var.get())) for var in self._variables]
         self._opened = self._step.__enter__()
         return self
 
     def __exit__(self, *error: Any) -> Optional[bool]:
         if not self._handed_over:
-            return self._step.__exit__(*error)
+            try:
+                return self._step.__exit__(*error)
+            finally:
+                for var, undo in reversed(self._before):
+                    var.drop(undo)
         for var, token in self._before:
             var.reset(token)
         return None

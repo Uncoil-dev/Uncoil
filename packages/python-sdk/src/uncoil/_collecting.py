@@ -149,6 +149,10 @@ class Var(Generic[_T]):
         entry.before = None if token.old_value is Token.MISSING else token.old_value
         return _Undo(entry, entry.before, token)
 
+    def keep(self, value: _T) -> None:
+        """Set a value that is never taken back. The value it replaces is let go of, so doing this for every run uses no memory."""
+        self.set(value).entry.before = None
+
     def reset(self, undo: Any) -> None:
         """Raises ValueError in another context than the one the value was set in. That one lets go of it at its next use."""
         undo.entry.before = None
@@ -166,6 +170,16 @@ class Var(Generic[_T]):
             except ValueError:
                 undo.entry.token = undo.token
                 raise
+
+    def drop(self, undo: Any) -> None:
+        """Take back `set()` unless `keep()` replaced its value since. Never raises."""
+        if undo.token is not None and not _untouchable() and self._var.get() is not undo.entry:
+            undo.entry.token = undo.token  # goes at the next use, if a step above it is still open
+            return
+        try:
+            self.reset(undo)
+        except (ValueError, RuntimeError):
+            pass
 
     def put_back(self, undo: Any) -> None:
         """Bring back what `undo` replaced, without `reset()`."""

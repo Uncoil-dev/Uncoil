@@ -1030,6 +1030,8 @@ class UncoilClient:
         """Wait for send attempts and spool cleanup. Returns False on timeout, or at once when Uncoil asked for a pause that is
         longer than ``timeout``; ``None`` waits until every span was sent or given up on."""
         note_flush(self)
+        if in_collection():
+            return False  # the interrupted code may hold a lock that sending needs, so the spans go out right after
         deadline = time.monotonic() + (math.inf if timeout is None else timeout)
         self._send_set_aside()
         with self._all_sent:
@@ -2035,20 +2037,20 @@ def trace_agent(client: Optional[UncoilClient] = None, environment: Optional[str
             @contextlib.contextmanager
             def open_run(args, kwargs):
                 run_id = str(uuid.uuid4())
-                _last_run.set(run_id)
+                _last_run.keep(run_id)
                 root = span(step_name, type="agent", input=describe(args, kwargs), client=make_client(), run_id=run_id, root=True, max_steps=max_steps, guard=guard)
                 try:
                     with StreamStep(root, _STREAM_VARIABLES, {_trace_fields: trace_fields}, MAX_PAYLOAD_CHARS, sent_before=inspect.isasyncgenfunction(func)) as stream:
                         yield stream
                 finally:
-                    _last_run.set(run_id)
+                    _last_run.keep(run_id)
             return cast(_F, wrap_generator(func, open_run))
 
         if asyncio.iscoroutinefunction(func):
             @functools.wraps(func)
             async def async_wrapper(*args, **kwargs):
                 run_id = str(uuid.uuid4())
-                _last_run.set(run_id)
+                _last_run.keep(run_id)
                 fields_token = _trace_fields.set(trace_fields)
                 try:
                     root = span(step_name, type="agent", input=describe(args, kwargs), client=make_client(), run_id=run_id, root=True, max_steps=max_steps, guard=guard)
@@ -2057,13 +2059,13 @@ def trace_agent(client: Optional[UncoilClient] = None, environment: Optional[str
                 finally:
                     _trace_fields.reset(fields_token)
                     # An agent called from inside this one set its own id; the outermost call has the last word.
-                    _last_run.set(run_id)
+                    _last_run.keep(run_id)
             return cast(_F, async_wrapper)
 
         @functools.wraps(func)
         def sync_wrapper(*args, **kwargs):
             run_id = str(uuid.uuid4())
-            _last_run.set(run_id)
+            _last_run.keep(run_id)
             fields_token = _trace_fields.set(trace_fields)
             try:
                 root = span(step_name, type="agent", input=describe(args, kwargs), client=make_client(), run_id=run_id, root=True, max_steps=max_steps, guard=guard)
@@ -2072,7 +2074,7 @@ def trace_agent(client: Optional[UncoilClient] = None, environment: Optional[str
             finally:
                 _trace_fields.reset(fields_token)
                 # An agent called from inside this one set its own id; the outermost call has the last word.
-                _last_run.set(run_id)
+                _last_run.keep(run_id)
         return cast(_F, sync_wrapper)
     return decorator
 

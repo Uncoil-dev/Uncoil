@@ -997,6 +997,44 @@ print(client.flush(5))
 """) in (["queue_full", "False", "True"], ["True", "queue_full", "False"])
 
 
+def test_many_agent_calls_in_one_thread_keep_nothing_from_earlier_calls():
+    # A worker or notebook calls agents for days without leaving the context they started in.
+    assert run_script("""
+from uncoil._collecting import _Entry
+
+@uncoil.trace_agent(client=client, session_id="s")
+def agent():
+    with uncoil.span("inner"):
+        return other()
+
+@uncoil.trace_agent(client=client)
+def other():
+    return "x"
+
+@uncoil.trace_agent(client=client)
+async def waits():
+    return agent()
+
+@uncoil.trace_agent(client=client)
+async def streams():
+    yield agent()
+
+async def main():
+    await waits()
+    async for _ in streams():
+        pass
+
+def kept(times):
+    for _ in range(times):
+        agent()
+        asyncio.run(main())
+    gc.collect()
+    return sum(type(thing) is _Entry for thing in gc.get_objects())
+
+print(kept(5) == kept(50))
+""", first="import asyncio, gc") == ["True"]
+
+
 def test_flush_works_when_gevent_has_replaced_the_queue():
     assert run_script("""
 @uncoil.trace_agent(client=client)

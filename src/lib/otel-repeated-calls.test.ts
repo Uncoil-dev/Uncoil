@@ -77,7 +77,7 @@ test("a step that was looked at before gets the same answer after others were pa
 test("a call without a model name keeps its usage", () => {
   const step = { parentSpanId: "", models: [], startMs: 0, endMs: 9, tokens: "12:0", priced: 1, hasText: true };
   const { state, verdicts } = countCallsOnce(null, [{ ...step, spanId: "client", scope: "openai", responseId: "r1" }]);
-  expect(verdicts.get("client")).toEqual({ tokens: true, cost: true });
+  expect(verdicts.get("client")).toMatchObject({ tokens: true, cost: true });
   const second = countCallsOnce(state, [{ ...step, spanId: "framework", scope: "pydantic", responseId: "r1" }]);
-  expect(second.verdicts.get("framework")).toEqual({ tokens: false, cost: false });
+  expect(second.verdicts.get("framework")).toMatchObject({ tokens: false, cost: false });
 });

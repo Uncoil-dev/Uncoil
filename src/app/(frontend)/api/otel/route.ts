@@ -5,7 +5,7 @@ import { keyAccessError, pausedKeyResponse } from "@/lib/api-key-auth";
 import { withRequestId } from "@/lib/request-id";
 import { after, type NextRequest } from "next/server";
 import { reportHandledError } from "@/lib/crash-report";
-import { MAX_SPANS_PER_WRITE, persistSpans, type SpanEvent } from "@/lib/span-pipeline";
+import { MAX_SPANS_PER_WRITE, persistSpans, progressKeyOf, type SpanEvent } from "@/lib/span-pipeline";
 import { followUpEventData } from "@/lib/span-follow-up";
 import { api } from "convex/_generated/api";
 import type { FunctionReturnType } from "convex/server";
@@ -840,6 +840,7 @@ async function handlePost(request: NextRequest) {
   // A call that two instrumentations report is counted on one of their steps.
   const callsKeyOf = (traceId: string) => `otel-calls:${projectDocId}:${traceId}`;
   const secondReports = new Set<SpanEvent>();
+  const parentIds = new Set(pending.map((span) => span.parentSpanId));
   await Promise.all([...callsByTrace].map(async ([traceId, calls]) => {
     const reports = [...calls.values()].map(({ report }) => report);
     // Without Redis, reports are still matched inside this export.
@@ -850,12 +851,13 @@ async function handlePost(request: NextRequest) {
       return next.state;
     }).catch((error) => console.error("Model calls were only matched inside this export:", error));
     for (const [spanId, { step, report }] of calls) {
-      const { tokens, cost } = verdicts.get(spanId)!;
+      const { tokens, cost, hasStepInside } = verdicts.get(spanId)!;
       if (!tokens) Object.assign(step, { inputTokens: 0, outputTokens: 0 });
       if (!cost) step.costUsd = 0;
       if (tokens || cost) continue;
-      // A second report without text says nothing new, so it is no step of its own. A root still closes its run, and a failure is kept.
-      if (!report.hasText && step.parentSpanId) secondReports.add(step);
+      // A second report without text says nothing new, so it is no step of its own. A root still closes its run, a failure is
+      // kept, and so is a step with others inside it, which would lose their place.
+      if (!report.hasText && step.parentSpanId && !hasStepInside && !parentIds.has(spanId)) secondReports.add(step);
       // The counted step says where the cost came from, or that its price is unknown.
       const metadata = { ...(step.metadata as Record<string, unknown>) };
       delete metadata.costSource;
@@ -908,8 +910,8 @@ async function handlePost(request: NextRequest) {
     try {
       const refused = await persistSpans(ours, (span) => usageSaved.add(span));
       if (refused.size > 0) storageError ??= refused.values().next().value;
-      // When nothing of a group gets in, the cause is more likely the storage than the spans.
-      storageDown = refused.size === ours.length;
+      // When nothing of a group gets in and no value was the reason (400), the storage is down.
+      storageDown = refused.size === ours.length && ![...refused.values()].some((reason) => (reason as Error).cause === 400);
       stored.push(...ours.filter((span) => !refused.has(span)));
       await Promise.all([...claimed].map((span) => (refused.has(span) ? releaseClaim(seenKeyOf(span)) : extendClaim(seenKeyOf(span), SEEN_SPAN_TTL_SECONDS))));
     } catch (error) {
@@ -951,7 +953,10 @@ async function handlePost(request: NextRequest) {
     // Lets the retry in, which a big export would otherwise be refused because of its own first attempt.
     if (everyStepHasTime) await claimOnce(paidKey, PAID_RETRY_TTL_SECONDS)
       .catch((error) => console.error("The retry of a failed export counts toward the limit again:", error));
-    const missing = new Set(pending.filter((span) => !usageSaved.has(span)));
+    // A step this request did not get to can be saved by an earlier one.
+    const unsure = pending.filter((span) => !usageSaved.has(span));
+    const marks = await getStrings(unsure.flatMap((span) => [seenKeyOf(span), progressKeyOf(span)]));
+    const missing = new Set(unsure.filter((_, index) => !marks[index * 2] && !marks[index * 2 + 1]));
     await Promise.all([...callsByTrace].map(async ([traceId, calls]) => {
       const spanIds = new Set([...calls].filter(([, { step }]) => missing.has(step)).map(([spanId]) => spanId));
       if (spanIds.size === 0) return;

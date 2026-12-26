@@ -9,6 +9,7 @@ const stubs: Record<string, string> = {
   "next/server": `export const after = () => undefined;`,
   "@/lib/span-pipeline": `
     export const MAX_SPANS_PER_WRITE = 50;
+    export const progressKeyOf = (span) => "span-progress:" + span.spanId;
     export const persistSpans = async (spans) => { for (const span of spans) globalThis.__sent.push({ data: span }); return new Map(); };`,
   "@/lib/crash-report": `export const reportHandledError = async () => undefined;`,
   "convex/_generated/api": `

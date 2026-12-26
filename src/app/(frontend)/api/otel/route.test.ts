@@ -25,6 +25,7 @@ const stubs: Record<string, string> = {
     };`,
   "@/lib/span-pipeline": `
     export const MAX_SPANS_PER_WRITE = 3;
+    export const progressKeyOf = (span) => "span-progress:" + span.spanId;
     export const persistSpans = async (spans) => {
       globalThis.__inFlight++;
       globalThis.__maxInFlight = Math.max(globalThis.__maxInFlight, globalThis.__inFlight);

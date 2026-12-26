@@ -270,8 +270,10 @@ test.each([
   for (const send of ways) {
     await freshProject();
     await send();
-    // A second report without text is no step of its own.
-    expect(services.stored).toHaveLength(1);
+    // A second report without text is no step of its own, unless another step sits inside it.
+    const ids = services.stored.map((row) => row.spanId);
+    expect(services.stored.filter((row) => row.inputTokens === 0 && !services.stored.some((step) => step.parentSpanId === row.spanId))).toEqual([]);
+    expect(spans.filter((step) => ids.includes(step.spanId) && ids.length > 1 && step.parentSpanId !== "root" && !ids.includes(step.parentSpanId ?? ""))).toEqual([]);
     expect(services.stored.reduce((sum, row) => sum + row.inputTokens, 0)).toBe(1000);
     expect(storedCost()).toBeCloseTo(0.0075, 6);
     // A resend changes nothing.
@@ -327,14 +329,15 @@ test.each([["client", "framework"], ["framework", "client"]])("when storing the 
   await sendScoped(failing);
   await sendScoped(working);
   expect(services.problems.splice(0)).toEqual(["POST /api/otel span storage"]);
-  expect(services.stored.map((row) => [row.spanId, row.inputTokens])).toEqual([[other, 1000]]);
+  expect(services.stored.map((row) => [row.spanId, row.inputTokens])).toEqual(other === "client" ? [["client", 1000], ["framework", 0]] : [["framework", 1000]]);
   expect(storedCost()).toBeCloseTo(0.0075, 6);
 });
 
 test("a step that failed after its call was left to it counts the call on the retry", async () => {
+  const beside = reported("client", "root", "openai", "r1");
   let failStoring = () => {};
   services.storing = new Promise<void>((_resolve, reject) => { failStoring = () => reject(new Error("storage down")); });
-  const first = postScoped(client);
+  const first = postScoped(beside);
   await vi.waitFor(() => expect(services.claims.size).toBe(1));
   await sendScoped(framework);
   failStoring();
@@ -342,7 +345,7 @@ test("a step that failed after its call was left to it counts the call on the re
   services.storing = Promise.resolve();
   services.problems.splice(0);
   await sendScoped(framework);
-  await sendScoped(client);
+  await sendScoped(beside);
   expect(storedCost()).toBeCloseTo(0.0075, 6);
 });
 
@@ -357,7 +360,7 @@ test("a step that was saved without its run summary keeps the usage it was saved
   await sendScoped(framework);
   await sendScoped(client);
   expect(services.problems.splice(0)).toEqual(["POST /api/otel span storage"]);
-  expect(services.stored.map((row) => [row.spanId, row.inputTokens])).toEqual([["client", 1000]]);
+  expect(services.stored.map((row) => [row.spanId, row.inputTokens])).toEqual([["client", 1000], ["framework", 0]]);
   const [row] = await t.run((ctx) => ctx.db.query("agentRuns").collect());
   expect(row.totalCostUsd).toBeCloseTo(0.0075, 6);
 });
@@ -484,4 +487,31 @@ test("a step the export holds twice is counted once when another tracer's report
   await sendScoped(withText, withText);
   expect(services.stored.map((row) => [row.spanId, row.inputTokens])).toEqual([["framework", 1000], ["client", 0]]);
   expect(storedCost()).toBeCloseTo(0.0075, 6);
+});
+
+test("a resend that stops at a refused step does not forget the calls saved after it", async () => {
+  const early = Array.from({ length: 50 }, (_, index) => reported(`early${index}`, "root", "app", `e${index}`, { "gen_ai.prompt": "hi" }));
+  const late = reported("late", "root", "openai", "late");
+  services.refusedStep = "early10";
+  expect(await postScoped(...early, late)).toBe(503);
+  // The second time storage is down when it gets to the refused step.
+  services.refusedStep = "";
+  services.storageDownFor = "early10";
+  expect(await postScoped(...early, late)).toBe(503);
+  services.storageDownFor = "";
+  expect(services.problems.splice(0)).toHaveLength(2);
+  await sendScoped(reported("late2", "root", "langchain", "late"));
+  expect(services.stored.filter((row) => row.spanId.startsWith("late")).map((row) => row.inputTokens)).toEqual([1000]);
+});
+
+test("a group of only refused steps does not hold back the steps after it", async () => {
+  services.refusedStep = "early";
+  expect(await post(...Array.from({ length: 50 }, (_, index) => ({ ...lookup, spanId: "early", startTimeUnixNano: `${START + index}000000` })), root())).toBe(503);
+  expect(services.problems.splice(0)).toHaveLength(1);
+  expect(services.stored.map((row) => row.spanId)).toEqual(["root"]);
+});
+
+test("a step with an impossible end time does not hold back its run", async () => {
+  await send({ ...lookup, endTimeUnixNano: "9999999999999999999999" }, root());
+  expect(await run()).toMatchObject({ status: "completed", spans: 2 });
 });

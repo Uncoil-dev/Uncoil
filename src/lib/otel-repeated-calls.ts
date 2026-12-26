@@ -80,7 +80,7 @@ function parse(state: string | null): Call[] {
  */
 export function countCallsOnce(state: string | null, reports: CallReport[]) {
   const calls = parse(state);
-  const verdicts = new Map<string, { tokens: boolean; cost: boolean }>();
+  const verdicts = new Map<string, { tokens: boolean; cost: boolean; hasStepInside: boolean }>();
   const rank = (report: CallReport) => report.priced * 2 + Number(report.hasText);
   for (const report of [...reports].sort((a, b) => rank(b) - rank(a))) {
     const { tokens, priced, spanId, parentSpanId, scope, responseId, models, startMs, endMs } = report;
@@ -103,7 +103,11 @@ export function countCallsOnce(state: string | null, reports: CallReport[]) {
       // The first report may not know the price, so the cost can come from a later one.
       step.countsCost = step.priced && members.filter((other) => other.countsCost).length < group.filter((known) => known.members.some((other) => other.priced)).length;
     }
-    verdicts.set(spanId, { tokens: member.countsTokens, cost: member.countsCost });
+    verdicts.set(spanId, { tokens: member.countsTokens, cost: member.countsCost, hasStepInside: false });
+  }
+  for (const { parentSpanId } of calls.flatMap((call) => call.members)) {
+    const outer = verdicts.get(parentSpanId);
+    if (outer) outer.hasStepInside = true;
   }
   return { state: JSON.stringify(calls.slice(-MAX_CALLS)), verdicts };
 }

@@ -82,7 +82,7 @@ function runStepOf(span: SpanEvent) {
     runId: span.runId, projectId: span.projectDocId as Id<"projects">, costUsd: span.costUsd, spanType: span.spanType, createdAt: span.createdAt,
     modelId: span.modelId || undefined, sessionId: span.sessionId || undefined,
     environment: span.environment || undefined, release: span.release || undefined,
-    spanId: span.spanId || undefined, latencyMs: span.latencyMs || undefined, guardStop: guardStopOf(span),
+    spanId: span.spanId || undefined, latencyMs: wholeNumber(span.latencyMs, 2 ** 31 - 1) || undefined, guardStop: guardStopOf(span),
     testTrace: span.tags?.includes(TEST_TRACE_TAG) || undefined,
   };
 }
@@ -115,7 +115,7 @@ const SPAN_PROGRESS_TTL_SECONDS = 24 * 60 * 60;
 const CUT_OFF_TTL_SECONDS = 10 * 60;
 /** "row": the row is saved. "run" and "new-run": the run summary too, and whether this span opened the run. */
 type Progress = "row" | "run" | "new-run";
-const progressKeyOf = (span: SpanEvent) => `span-progress:${span.projectDocId}:${span.spanId}:${span.streamSequence ?? 0}:${span.createdAt}`;
+export const progressKeyOf = (span: SpanEvent) => `span-progress:${span.projectDocId}:${span.spanId}:${span.streamSequence ?? 0}:${span.createdAt}`;
 
 /**
  * Stores a span and adds it to its run and session. The row goes to an append-only table and the run adds up costs, so when a later

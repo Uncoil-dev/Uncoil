@@ -11,7 +11,8 @@ const ESC = String.fromCharCode(27);
 // Terminal colours that Node prints around values.
 const COLOUR = `${ESC}\\[[\\d;]{0,12}m`;
 // Name affixes are capped at 40 characters so a long run of word characters cannot cause quadratic backtracking.
-const LABEL = new RegExp(`(\\\\{0,8}["'\`]?)\\b([\\w-]{0,40}(?:${NAMES})|[\\w-]{0,40}${KEY_KINDS} keys?)\\\\{0,8}["'\`]?(?:${COLOUR})?\\s*(?:=>|={1,3}|:|%3D)\\s*(?:${COLOUR})*`, "gi");
+// The name ends its run of word characters, so a longer run than the longest name with its affix is skipped at once.
+const LABEL = new RegExp(`(\\\\{0,8}["'\`]?)\\b(?![\\w-]{60})([\\w-]{0,40}(?:${NAMES})|[\\w-]{0,40}${KEY_KINDS} keys?)\\\\{0,8}["'\`]?(?:${COLOUR})?\\s*(?:=>|={1,3}|:|%3D)\\s*(?:${COLOUR})*`, "gi");
 const ALREADY_MASKED = /(?:\\{0,8}["'`])?(?:[A-Za-z]+\s+)?\[REDACTED_[A-Z_]+\](?=["'`\\\s,;})\]&#.]|$)/y;
 
 // Words that say what is wrong with a secret: "password: required", "token: must not be empty".

@@ -1,10 +1,11 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
+import { getFunctionName, type FunctionReference } from "convex/server";
 
 vi.mock("convex/react", () => ({
-  useQuery: (ref: unknown, args: unknown) =>
-    args === "skip" ? undefined : [{ _id: "p1", name: "support", description: "", versions: [] }],
+  useQuery: (ref: FunctionReference<"query">, args: unknown) =>
+    args === "skip" ? undefined : getFunctionName(ref) === "projects:myAccess" ? { canChange: true, canAdmin: false, canPay: false } : [{ _id: "p1", name: "support", description: "", versions: [] }],
   useMutation: () => async () => undefined,
 }));
 

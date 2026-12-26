@@ -1,16 +1,19 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { createContext, useContext, useEffect, useState } from "react";
 import { readJson } from "@/lib/safe-json";
+import { beforeHistory, fillBuckets } from "@/lib/time-series";
+import { bucketLabel } from "@/lib/widget-utils";
 
 export type Bucket = { bucket: string; traces: number; errors: number; costUsd: number; tokens: number; p50DurationMs: number | null; p95DurationMs: number | null };
-export type TracesData = { histogram: { bucketSeconds: number; buckets: Bucket[] }; stats: { traces: number; errors: number; p50DurationMs: number; p95DurationMs: number; totalCostUsd: number; inputTokens: number; outputTokens: number } };
+export type TracesData = { range: { from: number; to: number }; histogram: { bucketSeconds: number; buckets: Bucket[] }; stats: { traces: number; errors: number; p50DurationMs: number; p95DurationMs: number; totalCostUsd: number; unknownCostSteps?: number; inputTokens: number; outputTokens: number } };
 export type StatsData = {
   dailyCosts: Array<{ day: string; totalCostUsd: number; spanCount: number }>;
   modelCosts: Array<{ modelId: string; totalCostUsd: number; spanCount: number }>;
   toolCosts: Array<{ toolName: string; totalCostUsd: number; spanCount: number }>;
   userCosts: Array<{ endUserId: string; totalCostUsd: number; totalTokens: number; spanCount: number }>;
   unavailable?: boolean;
+  meta?: { updatedAt: number | null };
 };
 export type Remote<T> = { state: "loading" } | { state: "ready"; data: T } | { state: "error"; message: string };
 
@@ -34,7 +37,28 @@ export function useRemote<T extends object>(url: string | null, extract: (body: 
   return url && result?.url === url ? result.value : { state: "loading" };
 }
 
-export const pickTraces = (body: Record<string, unknown>) => ({ histogram: body.histogram, stats: body.stats }) as TracesData;
+export const pickTraces = (body: Record<string, unknown>) => ({ range: body.range, histogram: body.histogram, stats: body.stats }) as TracesData;
+/** How many days of runs the project keeps; null when there is no limit to apply. */
+export const HistoryDays = createContext<number | null>(null);
+
+const EMPTY: Omit<Bucket, "bucket"> = { traces: 0, errors: 0, costUsd: 0, tokens: 0, p50DurationMs: null, p95DurationMs: null };
+
+/**
+ * The board's time axis: every period in the range, with zero counts and no run times where nothing ran.
+ * `unknown` periods are older than the kept history, and charts leave them blank.
+ */
+export function usePeriods({ histogram, range }: TracesData) {
+  const keptDays = useContext(HistoryDays);
+  const seconds = histogram.bucketSeconds;
+  return fillBuckets(histogram, range).map(({ start, data }) => {
+    const iso = new Date(start).toISOString().slice(0, 19);
+    const full = bucketLabel(iso, seconds, false);
+    const soFar = range && start + seconds * 1000 > range.to;
+    const unknown = !data && Boolean(range) && beforeHistory(start, range.to, keptDays);
+    return { ...(data ?? EMPTY), unknown, label: bucketLabel(iso, seconds), title: soFar ? `${full} (so far)` : full };
+  });
+}
+
 const pickStats = (body: Record<string, unknown>) => body as unknown as StatsData;
 
 /** One request per source, shared by every widget on a dashboard. `needs` skips sources no widget uses. */

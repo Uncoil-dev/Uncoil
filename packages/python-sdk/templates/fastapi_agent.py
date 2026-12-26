@@ -29,7 +29,7 @@ app = FastAPI(lifespan=lifespan)
 def run_agent(city: str) -> str:
     weather = tools["get_weather"](city)
     reply = client.chat.completions.create(
-        model="gpt-4o-mini",
+        model="gpt-6-luna",
         messages=[{"role": "user", "content": f"Say this nicely: {weather}"}],
     )
     return reply.choices[0].message.content

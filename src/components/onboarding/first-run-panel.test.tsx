@@ -5,23 +5,39 @@ import { FirstRunPanel, hintFor } from "./first-run-panel";
 
 type Run = Parameters<typeof FirstRunPanel>[0]["run"];
 
-const render = (run: Run) =>
-  renderToStaticMarkup(createElement(FirstRunPanel, { projectName: "demo", projectId: "p1", keyDisplay: "uncoil_sk_live_...abcd", elapsed: 42, run, probeState: "idle" }));
+const render = (run: Run, failure?: Parameters<typeof FirstRunPanel>[0]["failure"]) =>
+  renderToStaticMarkup(createElement(FirstRunPanel, { projectName: "demo", projectId: "p1", keyDisplay: "uncoil_sk_live_...abcd", elapsed: 42, run, failure, probeState: "idle" }));
 
 const baseRun = { runId: "run_1", spanCount: 4, totalCostUsd: 0.01, primaryModel: "gpt-4o" };
 
 describe("FirstRunPanel", () => {
-  it("points to the failure when the first run failed, with the trace button first", () => {
-    const html = render({ ...baseRun, status: "failed" });
-    expect(html).toContain("Your agent failed. See where.");
-    expect(html).not.toContain("First run received.");
-    expect(html.indexOf("Open your trace")).toBeLessThan(html.indexOf("Go to dashboard"));
+  it("says what broke in which step, links to that step, and offers no alert", () => {
+    const html = render({ ...baseRun, runId: "run/1", status: "failed" }, { stepId: "s 5", step: "issue_refund", errorType: "ApiError", message: "order_id is required" });
+    expect(html).toContain("Your agent broke in issue_refund");
+    expect(html).toContain("order_id is required");
+    expect(html).toContain('href="/dashboard/p1/tracing?trace=run%2F1&amp;step=s%205"');
+    expect(html).not.toContain("/alerts");
+    expect(html).not.toContain("Pro");
+  });
+
+  it("still opens the failed run while the error loads or when it cannot be found", () => {
+    for (const [failure, text] of [[undefined, "Finding the step that broke"], [null, "could not be loaded"]] as const) {
+      const html = render({ ...baseRun, status: "failed" }, failure);
+      expect(html).toContain(text);
+      expect(html).toContain('href="/dashboard/p1/tracing?trace=run_1"');
+    }
   });
 
   it("keeps the received copy for a run that did not fail", () => {
     const html = render({ ...baseRun, status: "completed" });
     expect(html).toContain("First run received.");
-    expect(html).not.toContain("Your agent failed.");
+    expect(html).not.toContain("Your agent failed");
+  });
+
+  it("shows no waiting time when the run was already there", () => {
+    const panel = (elapsed: number) => renderToStaticMarkup(createElement(FirstRunPanel, { projectName: "demo", projectId: "p1", keyDisplay: "k", elapsed, run: { ...baseRun, status: "completed" }, probeState: "idle" }));
+    expect(panel(4)).toContain("found in 00:04");
+    expect(panel(0)).not.toContain("00:00");
   });
 
   it("suggests a cost alert for the same project, marked as Pro with a 7-day trial", () => {

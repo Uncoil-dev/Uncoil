@@ -4,6 +4,7 @@ import { internal } from "./_generated/api";
 import { buildDiscordAlertPayload } from "./discordAlert";
 import { siteBase } from "./alertMessages";
 import { isInternalProject } from "../src/lib/internal-test";
+import { alertPath } from "../src/lib/alert-link";
 
 const SITE = siteBase(process.env.SITE_URL);
 
@@ -38,7 +39,7 @@ export const deliver = internalAction({
           ruleLabel: args.type.replace(/_/g, " "),
           message: args.message,
           failingStep: args.failingStep,
-          runUrl: `${SITE}/dashboard/${args.projectId}/runs/${args.runId}`,
+          runUrl: SITE + alertPath(args.projectId, args.runId, Date.now()),
         })),
         redirect: "manual",
         signal: AbortSignal.timeout(10_000),

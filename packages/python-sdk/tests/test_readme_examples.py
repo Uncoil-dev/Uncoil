@@ -79,3 +79,16 @@ def test_from_uncoil_imports_exist_in_every_source():
             if _is_uncoil_import(node):
                 missing += [f"{name}: {a.name}" for a in node.names if not hasattr(uncoil, a.name)]
     assert not missing
+
+
+def test_type_checkers_see_every_documented_name_as_exported():
+    """Pyright reports `from .auto import init` as private to the package; `init as init` marks it as public."""
+    source = ast.parse(Path(uncoil.__file__).read_text(encoding="utf-8"))
+    private = {a.name for node in source.body if isinstance(node, ast.ImportFrom) for a in node.names if a.asname is None}
+    documented = set()
+    for block in BLOCKS + [block for _, block in EXTRA_BLOCKS]:
+        documented |= set(re.findall(r"\buncoil\.(\w+)", block))
+        for names in re.findall(r"from uncoil import \(?([^)\n#]+)", block):
+            documented |= {name.split()[0] for name in names.split(",") if name.strip()}
+    assert "init" in documented
+    assert not documented & private

@@ -72,7 +72,7 @@ export function PricingTop({ interval, onInterval, t, founding }: { interval: Bi
   const calm = useCalm();
   const ref = useRef<HTMLUListElement>(null);
   const seen = useInView(ref, { once: true, margin: "-80px" });
-  const fade = (d: number) => (calm ? {} : { initial: { opacity: 0, y: 18 }, animate: { opacity: 1, y: 0 }, transition: { duration: 0.9, delay: d, ease: EASE } });
+  const fade = (d: number) => ({ initial: { opacity: 0, y: 18 }, animate: { opacity: 1, y: 0 }, transition: calm ? { duration: 0 } : { duration: 0.9, delay: d, ease: EASE } });
   return (
     <section id="plans" className="relative isolate overflow-hidden text-[#090909]" style={PAPER} aria-labelledby="pricing-title">
       <span aria-hidden="true" className="pointer-events-none absolute inset-0 -z-20" style={GRAIN} />
@@ -96,7 +96,7 @@ export function PricingTop({ interval, onInterval, t, founding }: { interval: Bi
           <PriceGrid on={calm || seen} interval={interval} className="mt-10 md:mt-12" listRef={ref} />
         </motion.div>
         <div className="mt-8 flex flex-wrap items-center gap-x-8 gap-y-3 text-[14px] text-black/70">
-          <span>Free covers {free.spans} spans a month. No card.</span>
+          <span>Free covers {free.spans} spans a month. No card. Prices are without VAT or sales tax.</span>
           {founding && (
             <span className="flex items-center gap-2">
               <span className="size-2 bg-[#090909]" aria-hidden="true" />

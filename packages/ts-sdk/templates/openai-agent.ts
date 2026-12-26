@@ -10,7 +10,7 @@ const tools = traceTools({ getWeather: async (city: string) => `Sunny in ${city}
 const run = traceAgent(async () => {
   const weather = await tools.getWeather("Oslo");
   const reply = await openai.chat.completions.create({
-    model: "gpt-4o-mini",
+    model: "gpt-6-luna",
     messages: [{ role: "user", content: `Say this nicely: ${weather}` }],
   });
   console.log(reply.choices[0].message.content);

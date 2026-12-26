@@ -84,10 +84,43 @@ test("lists the three most common error groups per topic, most frequent first", 
   const refund = topics.find((x) => x.runIds.includes("a1"));
   const seat = topics.find((x) => x.runIds.includes("s1"));
   assert.ok(refund && seat);
-  assert.deepEqual(refund.issues.map((i) => [i.message, i.count]), [["Card <n> declined", 3], ["Order <n> not found", 2], ["Gateway timeout", 1]]);
+  assert.deepEqual(refund.issues.map((i) => [i.message, i.count]), [["Card 4111 declined", 3], ["Order 17 not found", 2], ["Gateway timeout", 1]]);
   assert.equal(refund.issues.length, 3);
   assert.deepEqual(seat.issues.map((i) => i.count), [3]);
   assert.notEqual(refund.issues[0].id, refund.issues[1].id);
+});
+
+// Joined so the repository's secret scan does not read the made-up keys below as real ones.
+const KEY = ["sk", "live", ""].join("_");
+
+test("issues read as sentences, hide secrets, and stay apart when only the text inside a body differs", () => {
+  const body = (message: string) => `422 Unprocessable Entity: {"error":{"message":"${message}"}}`;
+  const fail = (runId: string, errorMessage?: string): TopicTrace => ({ runId, input: "refund order 1", hasError: true, errorMessage });
+  const [topic] = groupTraceTopics([
+    fail("a", body("Order is already refunded")), fail("b", body("Order is already refunded")),
+    fail("c", body(`No refund for jane@example.com, key ${KEY}abcdef1234567890`)), fail("d"),
+    { runId: "e", input: "refund order 2", hasError: false, errorMessage: "a retried step failed" },
+  ], { minSize: 2 }).topics;
+  assert.deepEqual(topic.issues.map((i) => [i.message, i.count]), [
+    ["Order is already refunded", 2], ["", 1], ["No refund for [REDACTED_EMAIL], key [REDACTED_API_KEY]", 1],
+  ]);
+});
+
+test("messages that differ only in masked values are one issue, and many date-heavy errors stay quick", () => {
+  const fail = (runId: string, errorMessage: string): TopicTrace => ({ runId, input: "refund order 1", hasError: true, errorMessage });
+  const [same] = groupTraceTopics([fail("a", `Bad key ${KEY}aaaaaaaaaaaa1111`), fail("b", `Bad key ${KEY}bbbbbbbbbbbb2222`)], { minSize: 2 }).topics;
+  assert.deepEqual(same.issues.map((i) => [i.message, i.count]), [["Bad key [REDACTED_API_KEY]", 2]]);
+
+  const dates = "2024-01-01 ".repeat(360);
+  const start = performance.now();
+  groupTraceTopics(Array.from({ length: 2000 }, (_, i) => fail(`r${i}`, `No rooms free on ${dates}`)));
+  assert.ok(performance.now() - start < 2000);
+
+  // Errors that differ only in a masked value each have their own unmasked key; only a few are ever masked.
+  const distinct = performance.now();
+  const [topic] = groupTraceTopics(Array.from({ length: 2000 }, (_, i) => fail(`r${i}`, `Bad key ${KEY}${String(i).replace(/\d/g, (d) => "abcdefghij"[+d])}aaaaaaaaaaaa on ${dates}`))).topics;
+  assert.ok(performance.now() - distinct < 2000);
+  assert.equal(topic.issues.length, 1);
 });
 
 test("a trace with no error and an empty final output is a silent failure", () => {

@@ -1,4 +1,7 @@
 import { createHash } from "node:crypto";
+import { CALL_ENDING } from "./voice-calls/call-ending.ts";
+
+const callEnding = new RegExp(CALL_ENDING);
 
 export type FailureInput = {
   message: string;
@@ -17,13 +20,15 @@ export type FailureInput = {
  * usually a stack trace that differs between runs.
  *
  * What is removed from the message, because it changes between runs without
- * changing the cause: quoted values (single quotes only when they wrap a
+ * changing the cause: whether a phone agent claimed it had worked, quoted values (single quotes only when they wrap a
  * value, so apostrophes in words like "can't" stay), uuids, ISO timestamps, file paths, long
  * hex/token-like ids, and every remaining number. Whitespace is collapsed.
  */
 export function normalizeFailure({ message, type, tool }: FailureInput): string {
   const firstLine = (message ?? "").split(/\r?\n/).find((l) => l.trim()) ?? "";
   const cleaned = firstLine
+    .trim()
+    .replace(callEnding, "")
     .replace(/(["`])(?:(?!\1).)*\1/g, "<q>")
     .replace(/(?<![\p{L}\p{N}])'[^']*'(?![\p{L}\p{N}])/gu, "<q>")
     .replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, "<id>")

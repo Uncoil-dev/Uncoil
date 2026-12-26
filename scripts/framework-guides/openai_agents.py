@@ -17,11 +17,11 @@ set_default_openai_client(AsyncOpenAI(api_key="t", http_client=httpx.AsyncClient
 
 # ---- snippet ----
 uncoil.init(client=rec)
+@function_tool
+@uncoil.observe(type="tool", client=rec)
 def lookup_order(order_id: str) -> str:
     """Look up an order by id."""
     return "shipped"
-
-lookup_order = function_tool(uncoil.trace_tools({"lookup_order": lookup_order}, client=rec)["lookup_order"])
 
 agent = Agent(name="Support", instructions="Be brief.", model="gpt-4o-mini", tools=[lookup_order])
 

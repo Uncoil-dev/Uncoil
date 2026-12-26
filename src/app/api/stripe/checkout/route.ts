@@ -1,11 +1,18 @@
 import { NextResponse } from "next/server";
+import { ConvexHttpClient } from "convex/browser";
 import { api } from "convex/_generated/api";
 import type { Id } from "convex/_generated/dataModel";
 import { getAuthedConvexClient } from "@/lib/convex-server";
 import { getStripe, stripePriceIds } from "@/lib/stripe";
+import { createAccountCustomer, keepOnlyCheckout, runningPlan } from "@/lib/stripe-checkout";
+import { syncPlan } from "@/lib/stripe-sync";
 import { getDeploymentRegion } from "@/lib/regions";
 import { getPublicOrigin } from "@/lib/public-origin";
+import { planHeld } from "@/lib/plan-status";
 import { trialDaysFor } from "@/lib/checkout-trial";
+
+const ALREADY_PAID = "You already have a plan at Stripe. It can take a minute to show here.";
+const UNFINISHED = "Your last payment did not finish, so nothing was bought. Finish it in the Stripe tab you had open, or try again tomorrow, when Stripe has closed it.";
 
 export async function POST(request: Request) {
   try {
@@ -26,7 +33,7 @@ export async function POST(request: Request) {
     if (!project) return NextResponse.json({ error: "Project not found or admin access required" }, { status: 403 });
     if (project.ownerId && project.ownerId !== account.ownerId) return NextResponse.json({ error: "Only the person who created this project can pay for its plan. A plan covers that person's projects." }, { status: 403 });
   }
-  if (account?.stripeSubscriptionId && account.stripeSubscriptionStatus !== "canceled") {
+  if (account?.stripeSubscriptionId && planHeld(account.stripeSubscriptionStatus)) {
     return NextResponse.json({ error: "Manage the existing subscription in the billing portal" }, { status: 409 });
   }
   const price = stripePriceIds[body.plan][body.interval];
@@ -34,9 +41,16 @@ export async function POST(request: Request) {
 
   let customer = account?.stripeCustomerId ?? undefined;
   if (client && account && !customer) {
-    const created = await stripe.customers.create({ metadata: { ownerId: account.ownerId, uncoilRegion: region } });
-    customer = created.id;
+    customer = await createAccountCustomer(stripe, account.ownerId, region);
     await client.mutation(api.billing.attachCustomer, { syncSecret: process.env.STRIPE_SYNC_SECRET ?? "", ownerId: account.ownerId, stripeCustomerId: customer });
+  }
+  const running = customer ? await runningPlan(stripe, customer) : null;
+  if (running) {
+    if (!planHeld(running.status)) return NextResponse.json({ error: UNFINISHED }, { status: 409 });
+    // Stripe has a plan we don't show, so save it now instead of waiting for Stripe's next message about it.
+    const convexUrl = process.env.NEXT_PUBLIC_CONVEX_URL;
+    if (convexUrl) await syncPlan({ stripe, client: new ConvexHttpClient(convexUrl), syncSecret: process.env.STRIPE_SYNC_SECRET ?? "" }, running.id).catch((error) => console.error("Could not save a running plan", error));
+    return NextResponse.json({ error: ALREADY_PAID }, { status: 409 });
   }
   const origin = getPublicOrigin(request);
   const plan = body.plan;
@@ -63,6 +77,7 @@ export async function POST(request: Request) {
     },
     { apiVersion: "2026-02-25.preview" },
   );
+    if (customer && !(await keepOnlyCheckout(stripe, customer, session))) return NextResponse.json({ error: ALREADY_PAID }, { status: 409 });
     return NextResponse.json({ url: session.url });
   } catch (error) {
     console.error("Stripe checkout session creation failed", error);

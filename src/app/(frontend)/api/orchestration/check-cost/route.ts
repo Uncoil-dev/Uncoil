@@ -100,7 +100,7 @@ export async function POST(request: NextRequest) {
     maxCostPerDay: `day:${today}`,
   };
 
-  // Current SDKs say which half of a call this is: "check" before it (reads only) and "record" after it. A record is
+  // SDKs from 0.9.0 on say which half of a call this is: "check" before it (reads only) and "record" after it. A record is
   // counted for the run, the day and the user even when no cap covers them, because another caller may have one.
   // Without a phase, the older check-and-add below applies.
   if (phase === "record") {

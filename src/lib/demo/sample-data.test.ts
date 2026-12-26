@@ -22,6 +22,10 @@ describe("sample data", () => {
     for (const span of spans) if (span.parentSpanId) expect(ids.has(span.parentSpanId)).toBe(true);
   });
 
+  it("leaves out the demo's two linked runs, which are not part of the support agent example", () => {
+    expect(spans.some((span) => /retry_that_worked|booking_call/.test(span.runId))).toBe(false);
+  });
+
   it("is deterministic for the same moment", () => {
     expect(buildSampleSpans("proj_1", now).map((s) => s.spanId)).toEqual(spans.map((s) => s.spanId));
   });

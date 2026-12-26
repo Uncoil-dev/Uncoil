@@ -56,7 +56,7 @@ function Upload() {
       </ol>
       <h2 className="mt-10 font-pixel text-5xl leading-[0.92] tracking-[-0.07em] md:text-6xl">{valid ? "Add your runs." : "No payment found."}</h2>
       {!valid ? (
-        <p className="mt-6 text-sm leading-6 text-black/70">This link is missing its payment. Open the link from your Stripe receipt, or <Link href="/health-report" className="underline underline-offset-4">go back</Link>.</p>
+        <p className="mt-6 text-sm leading-6 text-black/70">This link is missing its payment. If you have paid, <Link href="/contact" className="underline underline-offset-4">write to us</Link> with your receipt and we will send you the link.</p>
       ) : (
         <form className="mt-8 border-t border-black/20 pt-6" onSubmit={(event) => { event.preventDefault(); void submit(); }}>
           <p className="text-sm leading-6 text-black/70">One row per step: JSON, JSON lines or CSV. At least a run id and a time per step. <Link href="/health-report#what-to-upload" className="underline underline-offset-4">See the format</Link>. You can leave out prompts and answers.</p>

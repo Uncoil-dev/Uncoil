@@ -1,6 +1,6 @@
 import { ConvexError, v } from "convex/values";
 import { internal } from "./_generated/api";
-import { action, internalMutation, internalQuery, mutation, query } from "./_generated/server";
+import { action, internalMutation, internalQuery, mutation, query } from "./functions";
 import { canAccessProject, canAdminProject, insertProjectWithKey, newPlaintextApiKey, rotateProjectKey } from "./projects";
 
 /** How long a terminal sign-in request stays valid. */

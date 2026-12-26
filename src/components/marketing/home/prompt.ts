@@ -21,7 +21,7 @@ export const BY_HAND = [
     id: "ts",
     label: "TypeScript",
     shell: "npm install @uncoil.dev/sdk\nnpx @uncoil.dev/sdk login",
-    code: 'import { init } from "@uncoil.dev/sdk";\n\n// Once, at startup. Every OpenAI and Anthropic call is traced.\ninit();',
+    code: 'import { init } from "@uncoil.dev/sdk";\n\n// Once, at startup. Every OpenAI and Anthropic call is traced.\ninit();\n\n// Next.js? uncoil.dev/integrations/nextjs',
     note: "login saves the key to .env.local",
   },
   {
@@ -31,4 +31,31 @@ export const BY_HAND = [
     code: "import uncoil\n\n# Once, at startup. OpenAI, Anthropic and LangChain calls are traced.\nuncoil.init()",
     note: "copy a key from the API keys page",
   },
+] as const;
+
+/** The homepage's by-hand code. It also marks the agent and its tools, so one question shows up as one run. */
+export const HOME_BY_HAND = {
+  ts: `import { init, observe, traceAgent } from "@uncoil.dev/sdk";
+
+await init().ready; // once, at startup
+const search = observe(searchOrders, { type: "tool" });
+const run = traceAgent(runAgent, { name: "my-agent" });
+
+// Next.js? uncoil.dev/integrations/nextjs`,
+  py: `import uncoil
+uncoil.init()  # once, at startup
+
+@uncoil.observe(type="tool")
+def search_orders(email): ...
+
+@uncoil.trace_agent(name="my-agent")
+def run_agent(question): ...`,
+};
+
+/** What the setup prompt has the coding agent do, for people. The prompt itself is written for the agent. */
+export const PROMPT_SUMMARY = [
+  "Installs the Uncoil SDK",
+  "Signs you in in the browser",
+  "Adds tracing to your agent and its tools",
+  "Runs your agent and checks it arrived",
 ] as const;

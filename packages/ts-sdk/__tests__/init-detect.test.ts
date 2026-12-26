@@ -4,7 +4,7 @@ import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { detectProject, formatProject, type ProjectInfo } from "../src/init/detect";
-import { writeStarter } from "../src/init/write";
+import { formatWrite, writeStarter } from "../src/init/write";
 
 const dirs: string[] = [];
 function project(files: Record<string, string | object>) {
@@ -87,6 +87,15 @@ describe("init --write", () => {
     const second = writeStarter(dir, info);
     expect(second.written).toEqual([]);
     expect(readFileSync(join(dir, ".env.local"), "utf8")).toBe("OTHER=1\nUNCOIL_API_KEY=\n");
+  });
+
+  it.each([
+    [{ next: "16.0.0", openai: "7" }, true],
+    [{ next: "16.0.0" }, false],
+    [{ openai: "7" }, false],
+  ])("tells a Next.js app that calls a model to leave the packages unbundled (%o)", (dependencies, told) => {
+    const { dir, info } = detected({ "package.json": { dependencies } });
+    expect(formatWrite(writeStarter(dir, info), info).includes('serverExternalPackages: ["@uncoil.dev/sdk", "openai", "@anthropic-ai/sdk"]')).toBe(told);
   });
 
   it("never overwrites an existing key or starter file", () => {

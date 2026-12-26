@@ -13,7 +13,7 @@ describe("PromptDetail release pipeline", () => {
   it("names each empty environment and says how to fill it", () => {
     const noop = async () => {};
     const html = renderToStaticMarkup(createElement(PromptDetail, {
-      projectId: "proj", prompt, tab: "text", onTab: () => {}, usage: [], links: [],
+      projectId: "proj", prompt, tab: "text", onTab: () => {}, canChange: true, usage: [], links: [],
       onNewVersion: () => {}, onClose: () => {}, onSetLabels: noop, onSaveDetails: noop,
     }));
     expect(html).toContain("No version in staging yet. Point a version here to use it.");

@@ -3,8 +3,6 @@ import { v } from "convex/values";
 import { widgetConfigValidator, widgetLayoutValidator } from "./dashboardWidgetConfig";
 import { apiKeyScopeValidator } from "./apiKeyAccess";
 
-const topRunsValidator = v.array(v.object({ runId: v.string(), n: v.number() }));
-
 export default defineSchema({
   projects: defineTable({
     name: v.string(),
@@ -76,7 +74,7 @@ export default defineSchema({
     // When true, only an organization admin can change either retention window.
     retentionLocked: v.optional(v.boolean()),
     // The project's own model prices (dollars per million tokens). Ingest uses them only when a step reports no cost.
-    modelPrices: v.optional(v.array(v.object({ pattern: v.string(), inputPerM: v.number(), outputPerM: v.number(), note: v.optional(v.string()) }))),
+    modelPrices: v.optional(v.array(v.object({ pattern: v.string(), inputPerM: v.number(), outputPerM: v.number(), cacheReadPerM: v.optional(v.number()), cacheWritePerM: v.optional(v.number()), cacheWriteLongPerM: v.optional(v.number()), note: v.optional(v.string()) }))),
     runtimePolicy: v.optional(v.object({
       enforcementMode: v.union(v.literal("observe"), v.literal("enforce")),
       maxCostPerRun: v.optional(v.number()),
@@ -114,9 +112,12 @@ export default defineSchema({
     cancelAtPeriodEnd: v.optional(v.boolean()),
     lastStripeEventAt: v.optional(v.number()),
     lastStripeEventBySubscription: v.optional(v.record(v.string(), v.number())),
+    // The pastDueSince of the failed payment the person was last emailed about, so each failure sends one email.
+    latePaymentEmailFor: v.optional(v.number()),
     updatedAt: v.number(),
   })
     .index("by_ownerId", ["ownerId"])
+    .index("by_stripeSubscriptionStatus", ["stripeSubscriptionStatus"])
     .index("by_stripeCustomerId", ["stripeCustomerId"])
     .index("by_stripeSubscriptionId", ["stripeSubscriptionId"]),
 
@@ -137,6 +138,17 @@ export default defineSchema({
     .index("by_deviceCodeHash", ["deviceCodeHash"])
     .index("by_userCode", ["userCode"])
     .index("by_expiresAt", ["expiresAt"]),
+
+  // People whose membership of a workspace ended at some point. They need a new invitation to come back, and their
+  // sign-in token's workspace is checked against their current membership.
+  endedMemberships: defineTable({
+    organizationId: v.string(), userId: v.string(), endedAt: v.number(),
+  }).index("by_organizationId_and_userId", ["organizationId", "userId"]),
+
+  // The workspace someone was last in, so signing in again opens it. No organizationId means their personal space.
+  lastWorkspaces: defineTable({
+    userId: v.string(), organizationId: v.optional(v.string()),
+  }).index("by_userId", ["userId"]),
 
   savedViews: defineTable({
     projectId: v.id("projects"), ownerId: v.string(), name: v.string(),
@@ -193,26 +205,11 @@ export default defineSchema({
     guardStop: v.optional(v.string()),
     // Error spans counted into this run. A completed run with errors recovered through a retry.
     errorCount: v.optional(v.number()),
-    // Steps that failed, whatever their type, for alerts. A failed step that closes the run is counted in failedRoots.
-    failedSteps: v.optional(v.number()),
-    failedRoots: v.optional(v.number()),
+    // Start of a failed model call that another try must follow, until a later step arrives. A failed run that still
+    // has it was marked failed because that try never came.
+    waitingForTry: v.optional(v.string()),
     // Number of the latest scheduled "a run fails" check; only that check may announce the failure.
     failureCheck: v.optional(v.number()),
-    // Epoch ms at which the run became failed; cleared when it recovers. Failed-run alerts count by this time.
-    failedAt: v.optional(v.number()),
-    // When the step that ended last ended. Tells whether a failed step was followed by a good one.
-    lastStepEndedAt: v.optional(v.string()),
-    // When that same step started and its exact end in nanoseconds, to order steps that end in the same millisecond.
-    lastStepStartedAt: v.optional(v.string()),
-    lastStepEndedAtNano: v.optional(v.string()),
-    // Epoch ms the run was last heard from, set only while the step that ended last is a failed one.
-    failedStepHeardAt: v.optional(v.number()),
-    // True once a step without any error arrived. Runs an SDK sampled out send only their failed steps.
-    hadGoodStep: v.optional(v.boolean()),
-    // True while a scheduled check is waiting to see whether the run went quiet after a failed step.
-    quietCheckPending: v.optional(v.boolean()),
-    // True when the run counts as failed because it went quiet after a failed step, not because it sent an error end.
-    wentQuiet: v.optional(v.boolean()),
     // Epoch ms until which this run is kept past the plan's history window; set when someone keeps the run.
     keepUntil: v.optional(v.number()),
   })
@@ -235,59 +232,6 @@ export default defineSchema({
     cursorCreatedAt: v.optional(v.string()),
     cursorCreationTime: v.optional(v.number()),
   }).index("by_projectId_and_monthStart", ["projectId", "monthStart"]),
-
-  // Counters that alert rules read instead of run documents. One row per project, environment ("" when a run has
-  // none) and five minutes, with numbers per minute (`m` is 0 to 4). Only projects that have had an alert rule. Kept 9 days.
-  alertStats: defineTable({
-    projectId: v.id("projects"),
-    environment: v.string(),
-    start: v.number(),
-    minutes: v.array(v.object({ m: v.number(), runs: v.number(), failedRuns: v.number(), failedSteps: v.number(), costUsd: v.number(), maxSteps: v.number() })),
-    // Up to three runs behind each kind of alert, highest first.
-    top: v.object({ failedRuns: topRunsValidator, failedSteps: topRunsValidator, cost: topRunsValidator, steps: topRunsValidator }),
-  })
-    .index("by_projectId_and_start_and_environment", ["projectId", "start", "environment"])
-    .index("by_start", ["start"]),
-
-  // Changes to runs that are not in alertStats yet. Each arriving step inserts one row and the next alert check
-  // adds it to the counters and deletes it, so steps never wait for a shared row.
-  alertEvents: defineTable({
-    projectId: v.id("projects"),
-    changes: v.array(v.object({
-      runId: v.string(),
-      environment: v.string(),
-      at: v.number(),
-      runs: v.optional(v.number()),
-      failedRuns: v.optional(v.number()),
-      failedSteps: v.optional(v.number()),
-      costUsd: v.optional(v.number()),
-      maxSteps: v.optional(v.number()),
-      durationMs: v.optional(v.number()),
-      durations: v.optional(v.number()),
-      // The run's place in the lists of worst runs, and whether to take it out of the failed ones.
-      top: v.optional(v.object({ failedRuns: v.optional(v.number()), failedSteps: v.optional(v.number()), cost: v.optional(v.number()), steps: v.optional(v.number()) })),
-      dropFailed: v.optional(v.boolean()),
-    })),
-  }).index("by_projectId", ["projectId"]),
-
-  // How long finished runs took: per minute, how many runs per duration in milliseconds. Only slow-run rules read it.
-  alertDurations: defineTable({
-    projectId: v.id("projects"),
-    environment: v.string(),
-    start: v.number(),
-    minutes: v.array(v.object({ m: v.number(), counts: v.record(v.string(), v.number()) })),
-  })
-    .index("by_projectId_and_start_and_environment", ["projectId", "start", "environment"])
-    .index("by_start", ["start"]),
-
-  // Projects whose alert counters are kept, and whether their stored runs are in alertStats yet. The cursor is the last run counted so far.
-  alertStatsState: defineTable({
-    projectId: v.id("projects"),
-    since: v.string(),
-    complete: v.boolean(),
-    cursorCreatedAt: v.optional(v.string()),
-    cursorCreationTime: v.optional(v.number()),
-  }).index("by_projectId", ["projectId"]),
 
   // One small row per kept run, so counting and listing kept runs never reads the large run documents.
   // Mirrors agentRuns.keepUntil; keptRuns.keepRun writes both and the daily purge clears lapsed ones.
@@ -475,6 +419,10 @@ export default defineSchema({
     revokedAt: v.optional(v.number()),
     expiresAt: v.optional(v.number()),
     hideContent: v.optional(v.boolean()),
+    /** Leaves cost and token counts off the public page. */
+    hideCost: v.optional(v.boolean()),
+    /** Shows the names of steps. Links made before the page had them lack it, so they never show more than they did. */
+    showNames: v.optional(v.boolean()),
   })
     .index("by_token", ["token"])
     .index("by_projectId_and_runId", ["projectId", "runId"])
@@ -491,6 +439,7 @@ export default defineSchema({
     modelCosts: v.array(v.object({
       modelId: v.string(),
       totalCostUsd: v.number(),
+      unknownCostSteps: v.optional(v.number()),
       spanCount: v.number(),
       avgLatencyMs: v.optional(v.number()),
       p50LatencyMs: v.optional(v.number()),
@@ -502,6 +451,7 @@ export default defineSchema({
     toolCosts: v.optional(v.array(v.object({
       toolName: v.string(),
       totalCostUsd: v.number(),
+      unknownCostSteps: v.optional(v.number()),
       spanCount: v.number(),
       avgLatencyMs: v.optional(v.number()),
     }))),
@@ -592,11 +542,13 @@ export default defineSchema({
     .index("by_projectId", ["projectId"])
     .index("by_enabled", ["enabled"]),
 
-  // Last failed-run email per project, so the owner gets at most one an hour.
+  // Last failed-run email per project, so the owner gets at most one an hour, and how many went out on `day` (UTC) for the owner's daily limit.
   failureEmails: defineTable({
     projectId: v.id("projects"),
     sentAt: v.number(),
-  }).index("by_projectId", ["projectId"]).index("by_sentAt", ["sentAt"]),
+    day: v.optional(v.string()),
+    sentToday: v.optional(v.number()),
+  }).index("by_projectId", ["projectId"]),
 
   // Owners who unsubscribed from an email kind. A row means "do not send"; the id is the Better Auth user id.
   emailOptOuts: defineTable({
@@ -604,6 +556,12 @@ export default defineSchema({
     scope: v.union(v.literal("setup"), v.literal("alerts")),
     createdAt: v.number(),
   }).index("by_ownerId_scope", ["ownerId", "scope"]),
+
+  // Month (UTC, "2026-11") in which a Free account was last emailed that it hit the daily span limit. One row per account, so deleting a project never brings a second email.
+  dayLimitEmails: defineTable({
+    ownerId: v.string(),
+    month: v.string(),
+  }).index("by_ownerId", ["ownerId"]),
 
   // One weekly email (and optional Slack post) per project, sent Monday morning UTC.
   weeklySummaries: defineTable({
@@ -750,10 +708,13 @@ export default defineSchema({
     adjudicatedBy: v.optional(v.string()),
     createdBy: v.string(),
     createdAt: v.number(),
+    // When the item last joined the waiting line. Rows from before this field have none and sort first.
+    queuedAt: v.optional(v.number()),
     completedAt: v.optional(v.number()),
   })
     .index("by_projectId", ["projectId"])
     .index("by_projectId_and_status", ["projectId", "status"])
+    .index("by_projectId_and_status_and_queuedAt", ["projectId", "status", "queuedAt"])
     .index("by_projectId_and_traceId", ["projectId", "traceId"]),
 
   annotationReviews: defineTable({
@@ -790,8 +751,8 @@ export default defineSchema({
   // "Your setup broke" notices: one row per problem. Closed automatically when the problem goes away.
   setupNotices: defineTable({
     projectId: v.id("projects"),
-    kind: v.union(v.literal("export_failed"), v.literal("evaluator_off"), v.literal("no_data")),
-    // Which thing is broken (automation or evaluator id); empty for the project-wide "no data" notice.
+    kind: v.union(v.literal("export_failed"), v.literal("evaluator_off"), v.literal("no_data"), v.literal("feedback_dropped")),
+    // Which thing is broken (automation or evaluator id); empty for the project-wide notices.
     subject: v.string(),
     message: v.string(),
     createdAt: v.number(),
@@ -915,12 +876,16 @@ export default defineSchema({
     costUsd: v.optional(v.number()),
     error: v.optional(v.string()),
     dedupeKey: v.optional(v.string()),
+    // Where the graded step belongs, saved while a monitor measures by it. Tags can be several.
+    groups: v.optional(v.object({ environment: v.optional(v.string()), model: v.optional(v.string()), prompt_version: v.optional(v.string()), tag: v.optional(v.array(v.string())) })),
+    runAt: v.optional(v.number()), // last step of the graded run; monitors leave out grades given to runs from before their window
     createdAt: v.number(),
   })
     .index("by_projectId", ["projectId"])
     .index("by_jobId", ["jobId"])
     .index("by_projectId_and_traceId", ["projectId", "traceId"])
     .index("by_evaluatorId", ["evaluatorId"])
+    .index("by_evaluatorId_and_status", ["evaluatorId", "status"])
     .index("by_dedupeKey", ["dedupeKey"]),
 
   // AI checks a project has used per UTC day; only kept for plans with a daily limit.
@@ -1037,12 +1002,16 @@ export default defineSchema({
   evaluationMonitorState: defineTable({
     projectId: v.id("projects"),
     monitorId: v.id("evaluationMonitors"),
+    group: v.optional(v.string()), // the environment, model, prompt version or tag this row is about; unset for scores without one
     breached: v.boolean(),
     measured: v.number(),
     sampleCount: v.number(),
+    told: v.optional(v.boolean()), // a message went out for the crossing that is open now
+    alertedAt: v.optional(v.number()), // last crossing message, for the cooldown
     updatedAt: v.number(),
   })
-    .index("by_monitorId", ["monitorId"])
+    .index("by_monitorId_and_group", ["monitorId", "group"])
+    .index("by_monitorId_and_told", ["monitorId", "told"])
     .index("by_projectId", ["projectId"]),
 
   evaluationFeedback: defineTable({
@@ -1060,6 +1029,13 @@ export default defineSchema({
     .index("by_projectId", ["projectId"])
     .index("by_projectId_and_traceId", ["projectId", "traceId"])
     .index("by_dedupeKey", ["dedupeKey"]),
+
+  // How much feedback of a project waits for its run. Split over many rows so parallel agents rarely write the same one.
+  waitingFeedback: defineTable({
+    projectId: v.id("projects"),
+    shard: v.number(),
+    count: v.number(),
+  }).index("by_projectId_and_shard", ["projectId", "shard"]),
 
   leadSubmissions: defineTable({
     name: v.string(),

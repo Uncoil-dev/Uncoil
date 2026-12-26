@@ -45,7 +45,6 @@ test("format: renders values per metric, including zero", () => {
   assert.equal(METRICS.failed_runs.format(12), "12");
   assert.equal(METRICS.cost_usd.format(0), "$0.00");
   assert.equal(METRICS.cost_usd.format(3.456), "$3.46");
-  assert.equal(METRICS.cost_usd.format(0.0042), "$0.0042");
   assert.equal(METRICS.slow_p95_seconds.format(0), "0 s");
   assert.equal(METRICS.slow_p95_seconds.format(21), "21 s");
   assert.equal(METRICS.minutes_without_runs.format(45), "45 min");

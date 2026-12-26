@@ -52,6 +52,13 @@ describe("POST /api/stripe/ai-checks", () => {
     expect(args.success_url).toBe("https://uncoil.dev/dashboard/p1/billing?topup=success#ai-checks");
   });
 
+  it("charges the person buying, not whoever bought an older plan for the project", async () => {
+    query.mockResolvedValueOnce({ name: "A", stripeCustomerId: "cus_buyer" }).mockResolvedValueOnce({ ownerId: "user_1", stripeCustomerId: null });
+    expect((await POST(post({ projectId: "p1", pack: "30k" }))).status).toBe(200);
+    expect(customersCreate.mock.calls[0][1]).toEqual({ idempotencyKey: expect.stringMatching(/user_1$/) });
+    expect(sessionsCreate.mock.calls[0][0].customer).toBe("cus_new");
+  });
+
   it("sells a monthly level only on a paid plan, as its own subscription", async () => {
     query.mockResolvedValue({ name: "A", stripeCustomerId: "cus_1", planTier: "free", aiCheckLevelSubscriptionId: "sub_left" });
     expect((await POST(post({ projectId: "p1", level: 20_000 }))).status).toBe(403);

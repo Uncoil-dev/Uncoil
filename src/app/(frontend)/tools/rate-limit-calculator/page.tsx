@@ -16,9 +16,9 @@ const steps: Step[] = [
 const faqs: Faq[] = [
   { q: "Where do I find my rate limits?", a: "On your provider's dashboard, usually under limits, usage tiers or rate limits. They depend on your account tier and the model." },
   { q: "Which limit matters, requests or tokens?", a: "Whichever is hit first. Agents with long prompts usually hit the token limit; apps with many tiny calls hit the request limit. The calculator tells you which." },
-  { q: "Why include retries?", a: "A call that fails with a 429 still counts against your limit when you try again. A 5% retry rate means 5% more traffic than users alone create." },
+  { q: "Why include retries?", a: "A call that fails with a 429 can still count against your limit, and the retry is one more call. A 5% retry rate means 5% more traffic than users alone create." },
   { q: "What is the busiest-minute factor?", a: "Real traffic is bursty. If your busiest minute is twice the average, you need limits for twice the average load." },
-  { q: "How do I see my real usage against limits?", a: "Uncoil records every call and every 429, so you see how close you run to your limits and when you were throttled." },
+  { q: "How do I see my real usage against limits?", a: "Uncoil records the calls you trace and their errors, so you see how many calls you make and when a 429 stopped one. Your provider's console shows the limit itself." },
 ];
 
 export default function Page() {

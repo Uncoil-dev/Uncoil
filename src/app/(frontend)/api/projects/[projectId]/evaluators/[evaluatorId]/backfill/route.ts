@@ -4,7 +4,7 @@ import type { Id } from "convex/_generated/dataModel";
 import { getAuthedConvexClient } from "@/lib/convex-server";
 import { reportHandledError } from "@/lib/crash-report";
 import { aiChecksLeft, BACKFILL_MAX_DAYS, BACKFILL_SCAN_RUNS, backfillKey, planBackfill } from "@/lib/evaluator-backfill";
-import { getProjectLlm } from "@/lib/project-llm";
+import { openOwnConnection } from "@/lib/own-connection";
 import { backfillRuns } from "@/lib/tinybird";
 import { convexSiteUrl } from "@/lib/convex-site-url";
 
@@ -15,6 +15,7 @@ type Body = { days?: number; confirm?: boolean };
  * Run one evaluator on runs that already happened. Without `confirm` it only counts: how many runs match, how many
  * the evaluator has not graded yet, and what the AI grades will use. With `confirm` it grades the newest ungraded runs
  * through the same path as live grading, so the plan's AI check limits and a project's own key apply unchanged.
+ * Counting is open to everyone in the project; grading needs a role that may change it.
  */
 export async function POST(request: NextRequest, { params }: { params: Promise<{ projectId: string; evaluatorId: string }> }) {
   const { projectId, evaluatorId } = await params;
@@ -24,6 +25,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
   let convex;
   try { convex = await getAuthedConvexClient(); } catch { return NextResponse.json({ error: "Sign in again to continue." }, { status: 401 }); }
   try {
+    if (body.confirm === true && !(await convex.query(api.projects.myAccess, { projectId: projectId as Id<"projects"> }))?.canChange) return NextResponse.json({ error: "Your role can count past runs but not grade them. Ask a developer or an admin in your workspace." }, { status: 403 });
     const evaluator = await convex.query(api.evaluators.get, { projectId: projectId as Id<"projects">, evaluatorId: evaluatorId as Id<"evaluators"> });
     if (!evaluator) return NextResponse.json({ error: "Evaluator not found or switched off." }, { status: 404 });
     const version = await convex.query(api.evaluators.latestVersion, { projectId: projectId as Id<"projects">, evaluatorId: evaluator._id });
@@ -34,7 +36,8 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     const pending = scan.rows.filter((row) => !graded.has(backfillKey(row.runId, row.spanId, evaluator._id, version)));
     // Runs past the scan are counted as ungraded; the batch only ever takes the newest ones anyway.
     const alreadyGraded = scan.rows.length - pending.length;
-    const own = isJudge ? await getProjectLlm(convex, projectId) : null;
+    const { own, stop } = isJudge ? await openOwnConnection(convex, projectId) : { own: null };
+    if (stop) return stop;
     const summary = isJudge && !own ? await convex.query(api.aiChecks.summary, { projectId: projectId as Id<"projects"> }) : null;
     const plan = planBackfill({ matching: scan.total, alreadyGraded, isJudge, ownKey: Boolean(own), checksLeft: summary ? aiChecksLeft(summary) : null });
     if (body.confirm !== true) return NextResponse.json({ days, plan });

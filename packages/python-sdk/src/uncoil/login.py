@@ -12,6 +12,7 @@ import time
 import webbrowser
 from typing import Any, Callable, Dict, List, Optional
 
+from ._env_file import read_env_text
 from ._cli import Parser, fail, with_error
 from .doctor import REGION_HOSTS
 
@@ -20,8 +21,8 @@ MAX_SERVER_ERRORS = 5
 
 def upsert_env(content: str, values: Dict[str, Optional[str]]) -> str:
     """Sets or removes variables in env file text; every other line and the line endings stay as they were."""
-    eol = "\r\n" if "\r\n" in content else "\n"
-    lines = content.replace("\r\n", "\n").split("\n") if content else []
+    eol = "\r\n" if "\r\n" in content else "\n" if "\n" in content or "\r" not in content else "\r"
+    lines = content.replace("\r\n", "\n").split("\n" if eol == "\r\n" else eol) if content else []
     if lines and lines[-1] == "":
         lines.pop()
     for name, value in values.items():
@@ -119,7 +120,8 @@ def run_login(
 
     if out is None:
         # With --json, progress goes to stderr so stdout holds only the final result.
-        out = (lambda line: print(line, file=sys.stderr)) if as_json else print
+        # Flushed line by line: output sent to a file or another program would otherwise show the address only after the wait.
+        out = lambda line: print(line, file=sys.stderr if as_json else sys.stdout, flush=True)
 
     def say(event: str, text: str, **extra: Any) -> None:
         out(json.dumps({"event": event, **extra, "message": text}) if as_json else text)
@@ -182,7 +184,7 @@ def run_login(
             except Exception:
                 return {"ok": False, "message": "Could not read the key Uncoil sent. Run the command again."}
             target = os.path.abspath(os.path.join(cwd or os.getcwd(), env_file))
-            before = open(target, encoding="utf-8").read() if os.path.exists(target) else ""
+            before, encoding = read_env_text(target) if os.path.exists(target) else ("", "utf-8")
             os.makedirs(os.path.dirname(target), exist_ok=True)
             text = upsert_env(before, {"UNCOIL_API_KEY": api_key, "UNCOIL_PROJECT_ID": str(data.get("projectId")), "UNCOIL_REGION": "us" if chosen == "us" else None})
             fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
@@ -190,7 +192,7 @@ def run_login(
                 os.chmod(target, 0o600)
             except OSError:
                 pass
-            with os.fdopen(fd, "w", encoding="utf-8", newline="") as handle:
+            with os.fdopen(fd, "w", encoding=encoding, newline="") as handle:
                 handle.write(text)
             ignored = ensure_gitignored(os.path.dirname(target), env_file)
             name = str(data.get("projectName") or "")

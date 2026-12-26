@@ -10,7 +10,7 @@ export const metadata = pageMetadata({ title: tool.title, description: tool.desc
 const steps: Step[] = [
   { title: "Paste your schema", body: "A plain JSON schema, or the whole request with response_format, output_config.format or responseJsonSchema." },
   { title: "See who refuses it", body: "OpenAI strict mode, Anthropic structured outputs and Gemini side by side, with the reason and line for each problem." },
-  { title: "Copy the fixed version", body: "One schema all three accept. Limits that had to go are written into the description so the model still sees them." },
+  { title: "Copy the fixed version", body: "One schema built to follow all three providers' rules. Limits that had to go are written into the description so the model still sees them." },
 ];
 
 const faqs: Faq[] = [

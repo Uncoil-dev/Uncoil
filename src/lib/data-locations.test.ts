@@ -103,14 +103,53 @@ describe("security page promises", () => {
   const policy = readFileSync(new URL("../../SECURITY.md", import.meta.url), "utf8");
 
   it("states the report acknowledgement time and breach notice window written in SECURITY.md", () => {
-    expect(policy).toContain("within 5 working days");
-    expect(page).toContain("acknowledged within 5 working days");
-    expect(policy).toContain("within 72 hours");
-    expect(page).toContain("within 72 hours");
+    for (const text of [page, policy.replace(/\s+/g, " ")]) {
+      expect(text).toMatch(/we aim to answer (every report )?within 5 working days/i);
+      expect(text).toContain("without undue delay, and we aim to do it within 72 hours");
+    }
   });
 
   it("does not say redaction is unconditional or name cipher versions it cannot show", () => {
     expect(page).not.toMatch(/TLS 1\.3|AES-256/);
     expect(page).toContain("on by default");
+  });
+
+  it("uses the same encryption wording on every page", () => {
+    const files = [
+      "../app/(frontend)/security/page.tsx",
+      "../app/(frontend)/privacy/page.tsx",
+      "../components/marketing/home/rounds/security.tsx",
+      "../components/marketing/company/span-path.tsx",
+    ];
+    const sentences = files.flatMap((file) => readFileSync(new URL(file, import.meta.url), "utf8").split(/[.\n"]\s/));
+    const atRest = sentences.filter((sentence) => /at rest/i.test(sentence));
+    expect(atRest.length).toBeGreaterThan(0);
+    for (const sentence of atRest) expect(sentence).toMatch(/^Account data .*backups .*encrypted at rest/);
+    expect(sentences.join(" ")).not.toMatch(/TLS 1\.3|AES-256/);
+  });
+});
+
+describe("email storage wording", () => {
+  const read = (file: string) => readFileSync(new URL(file, import.meta.url), "utf8");
+
+  it("says on the privacy and security pages that Resend stores emails outside the EU, as the table does", () => {
+    const row = dataLocations.find((entry) => entry.where === "Resend");
+    expect(row).toMatchObject({ place: "United States", eu: "no" });
+    for (const file of ["../app/(frontend)/privacy/page.tsx", "../app/(frontend)/security/page.tsx"]) {
+      const sentences = read(file).split(/[.\n"]\s/).filter((sentence) => sentence.includes("Resend"));
+      expect(sentences.length, file).toBeGreaterThan(0);
+      expect(sentences.join(" "), file).toMatch(/outside the EU|in the United States/);
+      expect(sentences.join(" "), file).not.toMatch(/Ireland/);
+    }
+  });
+});
+
+describe("AI provider wording", () => {
+  it("names OpenCode in the table and on the privacy and security pages", () => {
+    const row = dataLocations.find((entry) => entry.what === "AI checks and AI answers");
+    expect(row?.note).toContain("OpenCode");
+    for (const file of ["../app/(frontend)/privacy/page.tsx", "../app/(frontend)/security/page.tsx"]) {
+      expect(readFileSync(new URL(file, import.meta.url), "utf8"), file).toContain("OpenCode");
+    }
   });
 });

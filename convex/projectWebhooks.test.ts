@@ -9,6 +9,19 @@ const TEAMS_ERROR = "Teams webhook must be a valid Microsoft Teams webhook URL";
 // Fake path built at runtime so no webhook-shaped secret sits in the source.
 const fakePath = ["fake", "path", "value"].join("/");
 
+const modules = import.meta.glob("./**/*.ts");
+
+async function setup() {
+  const t = convexTest(schema, modules);
+  const projectId = await t.run((ctx) => ctx.db.insert("projects", { name: "Acme", clerkOrgId: "org", clerkUserId: "owner" }));
+  return {
+    t,
+    projectId,
+    owner: t.withIdentity({ subject: "owner", orgId: "org", orgRole: "org:admin" }),
+    member: t.withIdentity({ subject: "member", orgId: "org", orgRole: "org:member" }),
+  };
+}
+
 describe("validateSlackWebhookUrl", () => {
   test("accepts an https hooks.slack.com /services/ address unchanged", () => {
     const url = `https://hooks.slack.com/services/${fakePath}`;
@@ -84,19 +97,8 @@ describe("validateDiscordWebhookUrl", () => {
 });
 
 describe("discord webhook storage", () => {
-  const modules = import.meta.glob("./**/*.ts");
   const url = "https://discord.com/api/webhooks/123/abc";
 
-  async function setup() {
-    const t = convexTest(schema, modules);
-    const projectId = await t.run((ctx) => ctx.db.insert("projects", { name: "Acme", clerkOrgId: "org", clerkUserId: "owner" }));
-    return {
-      t,
-      projectId,
-      owner: t.withIdentity({ subject: "owner", orgId: "org", orgRole: "org:admin" }),
-      member: t.withIdentity({ subject: "member", orgId: "org", orgRole: "org:member" }),
-    };
-  }
   const stored = (t: Awaited<ReturnType<typeof setup>>["t"], projectId: Awaited<ReturnType<typeof setup>>["projectId"]) =>
     t.run(async (ctx) => (await ctx.db.get(projectId))?.discordWebhookUrl);
 
@@ -136,9 +138,98 @@ describe("discord webhook storage", () => {
   });
 });
 
+describe("saved Slack and Teams addresses", () => {
+  const slack = `https://hooks.slack.com/services/${fakePath}`;
+  const teams = `https://contoso.webhook.office.com/webhookb2/${fakePath}`;
+  async function withAddresses() {
+    const s = await setup();
+    await s.t.run((ctx) => ctx.db.patch(s.projectId, { slackWebhookUrl: slack, teamsWebhookUrl: teams }));
+    const stored = () => s.t.run(async (ctx) => { const p = await ctx.db.get(s.projectId); return [p?.slackWebhookUrl, p?.teamsWebhookUrl]; });
+    return { ...s, stored };
+  }
+
+  test.each(["org:admin", "member", "annotator", "viewer"])("someone who is %s sees where alerts go but never the address", async (orgRole) => {
+    const { t, projectId } = await withAddresses();
+    const person = t.withIdentity({ subject: "someone", orgId: "org", orgRole });
+    const seen = [
+      await person.query(api.projects.getProjectById, { projectId }), await person.query(api.projects.getProject, { projectId }),
+      await person.query(api.projects.getById, { id: projectId }), await person.query(api.projects.getProjectForAdmin, { projectId }),
+      await person.query(api.projects.getProjectsByOrg, {}), await person.query(api.projects.getProjectsByUserOrOrg, {}),
+      await person.query(api.projects.getProjectManagementSummary, { projectId }),
+    ];
+    expect(JSON.stringify(seen)).not.toContain(fakePath);
+    expect(seen[0]).toMatchObject({ slackWebhookUrl: "https://hooks.slack.com/services/••••", teamsWebhookUrl: "https://contoso.webhook.office.com/••••" });
+  });
+
+  test("a form that sends the masked addresses back with other changes keeps the real ones", async () => {
+    const { owner, projectId, stored } = await withAddresses();
+    const shown = await owner.query(api.projects.getProjectById, { projectId });
+    await owner.mutation(api.projects.updateProject, { projectId, name: "Renamed", slackWebhookUrl: shown!.slackWebhookUrl!, teamsWebhookUrl: shown!.teamsWebhookUrl! });
+    expect(await stored()).toEqual([slack, teams]);
+    // Also when the address was replaced after the form was opened.
+    const newer = `https://prod-12.westus.logic.azure.com/workflows/${fakePath}`;
+    await owner.mutation(api.projects.updateProject, { projectId, teamsWebhookUrl: newer });
+    await owner.mutation(api.projects.updateProject, { projectId, teamsWebhookUrl: shown!.teamsWebhookUrl! });
+    expect(await stored()).toEqual([slack, newer]);
+  });
+
+  test("a masked address with something typed onto it is refused", async () => {
+    const { owner, projectId, stored } = await withAddresses();
+    await expect(owner.mutation(api.projects.updateProject, { projectId, slackWebhookUrl: "https://hooks.slack.com/services/••••/T1" })).rejects.toThrow(/Paste the full address/);
+    expect(await stored()).toEqual([slack, teams]);
+  });
+
+  test("a masked address pasted where none is saved is refused, not quietly dropped", async () => {
+    const { owner, projectId } = await setup();
+    await expect(owner.mutation(api.projects.updateProject, { projectId, slackWebhookUrl: "https://hooks.slack.com/services/••••" })).rejects.toThrow(/Paste the full address/);
+  });
+
+  test("a test alert goes to the saved address, and a failed one does not repeat it", async () => {
+    const { owner, projectId } = await withAddresses();
+    const fetchMock = vi.fn(async (url: string) => { throw new TypeError(`error sending request for url (${url})`); });
+    vi.stubGlobal("fetch", fetchMock);
+    const failure = await owner.action(api.projects.sendTestAlert, { projectId, channel: "slack" }).then(() => "", (error: Error) => error.message);
+    vi.unstubAllGlobals();
+    expect(fetchMock.mock.calls[0][0]).toBe(slack);
+    expect(failure).toContain("Slack test alert failed");
+    expect(failure).not.toContain(fakePath);
+  });
+});
+
 describe("test alerts", () => {
-  const modules = import.meta.glob("./**/*.ts");
   afterEach(() => vi.unstubAllGlobals());
+
+  test.each([
+    ["slack", `https://hooks.slack.com/services/${fakePath}`],
+    ["teams", `https://contoso.webhook.office.com/webhookb2/${fakePath}`],
+    ["discord", `https://discord.com/api/webhooks/${fakePath}`],
+  ] as const)("an internal test project never posts to %s", async (channel, address) => {
+    const { t, owner, projectId } = await setup();
+    await t.run((ctx) => ctx.db.patch(projectId, { isInternalTest: true, [`${channel}WebhookUrl`]: address }));
+    const fetchMock = vi.fn(async () => new Response("ok"));
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(owner.action(api.projects.sendTestAlert, { projectId, channel })).rejects.toThrow(/internal test project/);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    ["slack", `https://hooks.slack.com/services/${fakePath}`, "Slack channel"],
+    ["teams", `https://contoso.webhook.office.com/webhookb2/${fakePath}`, "Teams channel"],
+    ["discord", `https://discord.com/api/webhooks/${fakePath}`, "Discord channel"],
+  ] as const)("a %s test names the project, reports a refusal and is only for admins", async (channel, address, text) => {
+    const { t, owner, member, projectId } = await setup();
+    await expect(owner.action(api.projects.sendTestAlert, { projectId, channel })).rejects.toThrow(/before sending a test alert/);
+    await t.run((ctx) => ctx.db.patch(projectId, { [`${channel}WebhookUrl`]: address }));
+    const fetchMock = vi.fn<(url: string, init: RequestInit) => Promise<Response>>(async () => new Response("ok"));
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(member.action(api.projects.sendTestAlert, { projectId, channel })).rejects.toThrow(/access denied/);
+    expect(fetchMock).not.toHaveBeenCalled();
+    await owner.action(api.projects.sendTestAlert, { projectId, channel });
+    expect(fetchMock.mock.calls[0][0]).toBe(address);
+    expect(String(fetchMock.mock.calls[0][1].body)).toMatch(new RegExp(`roject Acme is connected to this ${text}`));
+    fetchMock.mockResolvedValueOnce(new Response("no", { status: 404 }));
+    await expect(owner.action(api.projects.sendTestAlert, { projectId, channel })).rejects.toThrow(/test alert failed/);
+  });
 
   test.each(["slack", "teams"] as const)("the %s test post is cut off after a timeout and does not follow redirects", async (channel) => {
     const fetchMock = vi.fn(async () => new Response("ok"));
@@ -161,7 +252,6 @@ describe("test alerts", () => {
 });
 
 describe("project text settings", () => {
-  const modules = import.meta.glob("./**/*.ts");
 
   async function setup() {
     const t = convexTest(schema, modules);
@@ -194,7 +284,6 @@ describe("project text settings", () => {
 });
 
 describe("redaction rule storage", () => {
-  const modules = import.meta.glob("./**/*.ts");
 
   async function setup() {
     const t = convexTest(schema, modules);

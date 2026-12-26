@@ -227,7 +227,7 @@ async function slackProjectWithFailedRun() {
     });
   await send("error", 1);
   const { alertId } = await t.mutation(api.alerts.createFromServer, { serverSecret, projectId, runId: "run-1", type: "run_failed", message: "boom", triggeredAt: "2026-01-01T00:00:01.000Z" });
-  const stateOf = () => t.run(async (ctx) => (await ctx.db.get(alertId!))?.state);
+  const stateOf = () => t.run(async (ctx) => (await ctx.db.get(alertId))?.state);
   // Runs whatever is due after `ms`, without jumping later timers forward.
   const waitOut = async (ms = FAILURE_ANNOUNCE_DELAY_MS) => {
     vi.advanceTimersByTime(ms);
@@ -238,9 +238,9 @@ async function slackProjectWithFailedRun() {
       await t.finishInProgressScheduledFunctions();
     }
   };
-  const refail = async (second: number) => {
+  const refail = async (second: number, message = "boom") => {
     await send("error", second);
-    await t.mutation(api.alerts.createFromServer, { serverSecret, projectId, runId: "run-1", type: "run_failed", message: "boom", triggeredAt: "2026-01-01T00:00:01.000Z" });
+    await t.mutation(api.alerts.createFromServer, { serverSecret, projectId, runId: "run-1", type: "run_failed", message, triggeredAt: "2026-01-01T00:00:01.000Z" });
   };
   return { t, send, refail, stateOf, waitOut, fetchMock };
 }
@@ -313,10 +313,11 @@ test("a resolved alert whose run fails again later goes back to active and posts
   await send("run_end", 2);
   await waitOut();
   expect(await stateOf()).toBe("resolved");
-  await refail(3);
+  await refail(3, "a new problem");
   await refail(4); // a second error span in the same failure
   await waitOut();
   expect(slackPosts(fetchMock)).toBe(1);
+  expect(JSON.stringify(fetchMock.mock.calls)).toContain("a new problem");
   expect(await stateOf()).toBe("active");
 });
 
@@ -366,7 +367,7 @@ test("an internal test project sends no Slack, Discord, email or automation mess
       await ctx.db.insert("automations", { projectId, name: "A", eventSource: "run.failed", actionType: "webhook", destination: "https://example.test/h", active: true, createdBy: "owner", createdAt: Date.now(), updatedAt: Date.now() } as never);
     }
   });
-  expect(await t.query(internal.chatAlerts.webhooksForProject, { projectId: flagged })).toEqual({ slack: null, teams: null });
+  expect(await t.query(internal.chatAlerts.webhooksForProject, { projectId: flagged })).toMatchObject({ slack: null, teams: null });
   expect((await t.query(internal.chatAlerts.webhooksForProject, { projectId: real })).slack).toBe("https://hooks.slack.test/x");
   expect(await t.query(internal.discordAlerts.webhookForProject, { projectId: flagged })).toBeNull();
   expect(await t.query(internal.discordAlerts.webhookForProject, { projectId: real })).not.toBeNull();

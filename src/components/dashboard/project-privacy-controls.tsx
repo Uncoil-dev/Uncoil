@@ -6,6 +6,7 @@ import { api } from "../../../convex/_generated/api";
 import type { Id } from "../../../convex/_generated/dataModel";
 import { DEFAULT_REDACTION_RULES, type RedactionRule } from "@/lib/redaction";
 import { effectiveRetentionDays, planRetentionDays } from "@/lib/retention";
+import { SharedLinksPanel } from "./shared-links-panel";
 import { validatePrivacySettings } from "@/features/dashboard-workspace/settings-tabs";
 
 const field =
@@ -22,11 +23,22 @@ type PrivacyProject = {
 };
 
 /**
- * Redaction switch, per-rule toggles, trace and experiment retention and the admin lock for one project.
+ * Redaction switch, per-rule toggles, trace and experiment retention and the admin lock for one project,
+ * followed by the project's public share links.
  * Saves through `projects.updateProject`; the lock saves at once through `projects.setRetentionLock`.
  */
 export function ProjectPrivacyControls({ projectId }: { projectId: string }) {
-  const project = useQuery(api.projects.getProjectForAdmin, { projectId: projectId as Id<"projects"> });
+  return (
+    <div className="grid gap-5">
+      <AdminPrivacySettings projectId={projectId} />
+      {/* Outside the admin-only form: members who are not admins can create and turn off links too. */}
+      <div className="uncoil-settings-panel border border-[#262C35] bg-[#0B0D10] p-4 empty:hidden"><SharedLinksPanel projectId={projectId} /></div>
+    </div>
+  );
+}
+
+function AdminPrivacySettings({ projectId }: { projectId: string }) {
+  const project = useQuery(api.projects.getProjectSettings, { projectId: projectId as Id<"projects"> });
   if (project === undefined) return <p className="captured-settings-placeholder">Loading privacy settings…</p>;
   if (project === null) return <p className="captured-settings-placeholder">Only project admins can change privacy settings.</p>;
   return <PrivacyForm projectId={projectId} project={project} />;
@@ -99,7 +111,7 @@ function PrivacyForm({ projectId, project }: { projectId: string; project: Priva
         <div className="min-w-0 max-w-xl">
           <h2 className="!m-0 font-pixel !text-4xl leading-none tracking-[-0.04em] text-[#E6E9EE]">Privacy</h2>
           <p className="mt-3 text-[13px] leading-5 text-[#8B93A1]">
-            Secrets are hidden on our side before anything is saved. Flip a switch to choose what gets hidden.
+            These patterns are hidden in inputs and outputs before we save them. In error texts, only API keys and passwords are. Flip a switch to choose what gets hidden.
           </p>
         </div>
         <div className="flex items-center gap-3">

@@ -42,17 +42,51 @@ function Tooltip({ left, children }: { left: number; children: React.ReactNode }
   return <div className="pointer-events-none absolute top-1 z-10 -translate-x-1/2 rounded border border-[#262C35] bg-[#0E1115] px-2 py-1 font-mono text-[10px] leading-4 text-[#E6E9EE] shadow-lg" style={{ left: `${Math.min(86, Math.max(14, left))}%` }}>{children}</div>;
 }
 
+/** Label every nth point, as many (up to six) as fit the chart's width without touching. */
+function labelEvery(points: Array<{ label: string }>, inner: number) {
+  const widest = Math.max(1, ...points.map((point) => point.label.length)) * 5.4 + 14;
+  return Math.max(1, Math.ceil(points.length / Math.max(1, Math.min(6, Math.floor(inner / widest)))));
+}
+
+/** An axis label centred on its point, kept inside the chart at either edge. */
+function AxisLabel({ x, y, width, text }: { x: number; y: number; width: number; text: string }) {
+  const half = (text.length * 5.4) / 2;
+  const [at, anchor] = x - half < 0 ? [0, "start" as const] : x + half > width ? [width, "end" as const] : [x, "middle" as const];
+  return <text x={at} y={y} textAnchor={anchor} fontSize="9" fill={MUTED} fontFamily={MONO}>{text}</text>;
+}
+
+/** Shades and names each stretch older than the kept history, so it does not read as zero. */
+function NotKept({ points, left, right, top, bottom }: { points: Array<{ unknown?: boolean }>; left: (index: number) => number; right: (index: number) => number; top: number; bottom: number }) {
+  const stretches: Array<[number, number]> = [];
+  points.forEach((point, index) => {
+    if (!point.unknown) return;
+    const last = stretches[stretches.length - 1];
+    if (last && last[1] === index - 1) last[1] = index;
+    else stretches.push([index, index]);
+  });
+  return stretches.map(([from, to]) => {
+    const x = left(from);
+    const width = right(to) - x;
+    return (
+      <g key={from}>
+        <rect x={x} y={top} width={width} height={bottom - top} fill={GRID} opacity="0.7" />
+        {width > 60 ? <text x={x + width / 2} y={(top + bottom) / 2} textAnchor="middle" fontSize="9" fill={MUTED} fontFamily={MONO}>not kept</text> : null}
+      </g>
+    );
+  });
+}
+
 /** Thin columns with a 2px gap; `extra` is drawn over the base in red (failed runs). */
-export function Columns({ points, format, extraLabel, label }: { points: Array<{ label: string; value: number; extra?: number }>; format: Format; extraLabel?: string; label: string }) {
+export function Columns({ points, format, extraLabel, label }: { points: Array<{ label: string; title?: string; unknown?: boolean; value: number | null; extra?: number }>; format: Format; extraLabel?: string; label: string }) {
   const H = useContext(ChartHeight);
   const [wrap, W] = useWidth();
   const [hover, setHover] = useState<number | null>(null);
-  const max = niceMax(Math.max(0, ...points.map((point) => point.value)));
+  const max = niceMax(Math.max(0, ...points.map((point) => point.value ?? 0)));
   const inner = W - PAD.left - PAD.right;
   const slot = inner / Math.max(1, points.length);
   const barW = Math.max(1, slot - 2);
   const y = (value: number) => PAD.top + (1 - value / max) * (H - PAD.top - PAD.bottom);
-  const every = Math.max(1, Math.ceil(points.length / 6));
+  const every = labelEvery(points, inner);
   function move(event: React.MouseEvent<SVGSVGElement>) {
     const box = event.currentTarget.getBoundingClientRect();
     const px = event.clientX - box.left;
@@ -63,24 +97,25 @@ export function Columns({ points, format, extraLabel, label }: { points: Array<{
     <div ref={wrap} className="relative">
       <svg width={W} height={H} viewBox={`0 0 ${W} ${H}`} className="block" role="img" aria-label={label} onMouseMove={move} onMouseLeave={() => setHover(null)}>
         {[0, 0.5, 1].map((fraction) => <g key={fraction}><line x1={PAD.left} x2={W - PAD.right} y1={y(max * fraction)} y2={y(max * fraction)} stroke={GRID} /><text x={PAD.left - 5} y={y(max * fraction) + 3} textAnchor="end" fontSize="9" fill={MUTED} fontFamily={MONO}>{format(max * fraction)}</text></g>)}
+        <NotKept points={points} left={(i) => PAD.left + i * slot} right={(i) => PAD.left + (i + 1) * slot} top={PAD.top} bottom={H - PAD.bottom} />
         {points.map((point, index) => {
           const x = PAD.left + index * slot + 1;
           return (
             <g key={index} opacity={hover === null || hover === index ? 1 : 0.55}>
-              <rect x={x} y={y(point.value)} width={barW} height={Math.max(0, y(0) - y(point.value))} fill={YELLOW} />
-              {point.extra ? <rect x={x} y={y(Math.min(point.extra, point.value))} width={barW} height={Math.max(0, y(0) - y(Math.min(point.extra, point.value)))} fill={RED} /> : null}
-              {index % every === 0 ? <text x={x + barW / 2} y={H - 6} textAnchor="middle" fontSize="9" fill={MUTED} fontFamily={MONO}>{point.label}</text> : null}
+              <rect x={x} y={y(point.value ?? 0)} width={barW} height={Math.max(0, y(0) - y(point.value ?? 0))} fill={YELLOW} />
+              {point.extra ? <rect x={x} y={y(Math.min(point.extra, point.value ?? 0))} width={barW} height={Math.max(0, y(0) - y(Math.min(point.extra, point.value ?? 0)))} fill={RED} /> : null}
+              {index % every === 0 ? <AxisLabel x={x + barW / 2} y={H - 6} width={W} text={point.label} /> : null}
             </g>
           );
         })}
       </svg>
-      {active && hover !== null ? <Tooltip left={((PAD.left + hover * slot + slot / 2) / W) * 100}><div className="text-[#8B93A1]">{active.label}</div><div style={{ color: INK }}>{format(active.value)}</div>{active.extra ? <div className="text-[#FF8A8A]">{active.extra} {extraLabel ?? "failed"}</div> : null}</Tooltip> : null}
+      {active && hover !== null ? <Tooltip left={((PAD.left + hover * slot + slot / 2) / W) * 100}><div className="text-[#8B93A1]">{active.title ?? active.label}</div><div style={{ color: INK }}>{active.unknown ? "Not kept" : active.value === null ? "–" : format(active.value)}</div>{active.extra ? <div className="text-[#FF8A8A]">{active.extra} {extraLabel ?? "failed"}</div> : null}</Tooltip> : null}
     </div>
   );
 }
 
 /** Two thin lines on one axis with a legend and a crosshair tooltip. */
-export function Lines({ points, format, aLabel, bLabel, label }: { points: Array<{ label: string; a: number | null; b: number | null }>; format: Format; aLabel: string; bLabel?: string; label: string }) {
+export function Lines({ points, format, aLabel, bLabel, label }: { points: Array<{ label: string; title?: string; unknown?: boolean; a: number | null; b: number | null }>; format: Format; aLabel: string; bLabel?: string; label: string }) {
   const H = useContext(ChartHeight);
   const [wrap, W] = useWidth();
   const [hover, setHover] = useState<number | null>(null);
@@ -88,8 +123,17 @@ export function Lines({ points, format, aLabel, bLabel, label }: { points: Array
   const inner = W - PAD.left - PAD.right;
   const x = (index: number) => PAD.left + (points.length === 1 ? inner / 2 : (index / (points.length - 1)) * inner);
   const y = (value: number) => PAD.top + (1 - value / max) * (H - PAD.top - PAD.bottom);
-  const path = (key: "a" | "b") => points.map((point, index) => (point[key] === null ? null : `${x(index)},${y(point[key]!)}`)).filter(Boolean).join(" ");
-  const every = Math.max(1, Math.ceil(points.length / 6));
+  // One line per unbroken stretch of values; a value with no neighbours is drawn as a dot.
+  const series = (key: "a" | "b", color: string) => {
+    const stretches: string[][] = [[]];
+    points.forEach((point, index) => (point[key] === null ? stretches.push([]) : stretches[stretches.length - 1]!.push(`${x(index)},${y(point[key]!)}`)));
+    return stretches.filter((stretch) => stretch.length).map((stretch) => {
+      if (stretch.length > 1) return <polyline key={`${key}${stretch[0]}`} points={stretch.join(" ")} fill="none" stroke={color} strokeWidth="2" strokeLinejoin="round" />;
+      const [cx, cy] = stretch[0]!.split(",");
+      return <circle key={`${key}${stretch[0]}`} cx={cx} cy={cy} r="2" fill={color} />;
+    });
+  };
+  const every = labelEvery(points, inner);
   function move(event: React.MouseEvent<SVGSVGElement>) {
     const box = event.currentTarget.getBoundingClientRect();
     const px = event.clientX - box.left;
@@ -101,13 +145,14 @@ export function Lines({ points, format, aLabel, bLabel, label }: { points: Array
       <div className="mb-1 flex gap-4 font-mono text-[10px] text-[#8B93A1]"><span className="flex items-center gap-1.5"><span className="h-0.5 w-3" style={{ background: YELLOW }} />{aLabel}</span>{bLabel ? <span className="flex items-center gap-1.5"><span className="h-0.5 w-3" style={{ background: BLUE }} />{bLabel}</span> : null}</div>
       <svg width={W} height={H} viewBox={`0 0 ${W} ${H}`} className="block" role="img" aria-label={label} onMouseMove={move} onMouseLeave={() => setHover(null)}>
         {[0, 0.5, 1].map((fraction) => <g key={fraction}><line x1={PAD.left} x2={W - PAD.right} y1={y(max * fraction)} y2={y(max * fraction)} stroke={GRID} /><text x={PAD.left - 5} y={y(max * fraction) + 3} textAnchor="end" fontSize="9" fill={MUTED} fontFamily={MONO}>{format(max * fraction)}</text></g>)}
-        {points.map((point, index) => index % every === 0 ? <text key={index} x={x(index)} y={H - 6} textAnchor="middle" fontSize="9" fill={MUTED} fontFamily={MONO}>{point.label}</text> : null)}
-        <polyline points={path("b")} fill="none" stroke={BLUE} strokeWidth="2" strokeLinejoin="round" />
-        <polyline points={path("a")} fill="none" stroke={YELLOW} strokeWidth="2" strokeLinejoin="round" />
+        <NotKept points={points} left={(i) => Math.max(PAD.left, x(i) - inner / Math.max(1, points.length - 1) / 2)} right={(i) => Math.min(W - PAD.right, x(i) + inner / Math.max(1, points.length - 1) / 2)} top={PAD.top} bottom={H - PAD.bottom} />
+        {points.map((point, index) => index % every === 0 ? <AxisLabel key={index} x={x(index)} y={H - 6} width={W} text={point.label} /> : null)}
+        {series("b", BLUE)}
+        {series("a", YELLOW)}
         {hover !== null ? <line x1={x(hover)} x2={x(hover)} y1={PAD.top} y2={H - PAD.bottom} stroke={MUTED} strokeDasharray="3 3" /> : null}
         {active && hover !== null ? <>{active.a !== null ? <circle cx={x(hover)} cy={y(active.a)} r="4" fill={YELLOW} stroke="#0B0D10" strokeWidth="2" /> : null}{active.b !== null ? <circle cx={x(hover)} cy={y(active.b)} r="4" fill={BLUE} stroke="#0B0D10" strokeWidth="2" /> : null}</> : null}
       </svg>
-      {active && hover !== null ? <Tooltip left={(x(hover) / W) * 100}><div className="text-[#8B93A1]">{active.label}</div><div>{aLabel} {active.a === null ? "–" : format(active.a)}</div>{bLabel ? <div>{bLabel} {active.b === null ? "–" : format(active.b)}</div> : null}</Tooltip> : null}
+      {active && hover !== null ? <Tooltip left={(x(hover) / W) * 100}><div className="text-[#8B93A1]">{active.title ?? active.label}</div>{active.unknown ? <div>Not kept</div> : <><div>{aLabel} {active.a === null ? "–" : format(active.a)}</div>{bLabel ? <div>{bLabel} {active.b === null ? "–" : format(active.b)}</div> : null}</>}</Tooltip> : null}
     </div>
   );
 }

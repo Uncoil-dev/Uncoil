@@ -2,7 +2,7 @@
 
 export type AlertEvent = "alert.fired" | "alert.resolved" | "alert.test";
 
-type Info = { event: AlertEvent; ruleId?: string; ruleName: string; metric: string; threshold: number; value?: number; message: string; projectId: string; dashboardUrl: string; at: string; runs?: AlertRun[] };
+type Info = { event: AlertEvent; ruleId?: string; ruleName: string; metric: string; threshold: number; value?: number; message: string; projectId: string; projectName?: string; dashboardUrl: string; at: string; runs?: AlertRun[] };
 
 /** A run behind a fired alert, with a link to its trace. */
 export type AlertRun = { runId: string; costUsd: number; status: string; url: string };
@@ -34,6 +34,9 @@ function slackEscapeTrimmed(value: string, max: number) {
   return `${out}…`;
 }
 
+/** The line that says which project a Slack message is about. */
+export const slackProjectLine = (projectName: string | undefined) => (projectName ? `Project: ${slackEscapeTrimmed(projectName, 100)}\n` : "");
+
 /** Slack lines linking each run's trace. `|` would end a link label early, so it is dropped from the run id; a line with an oversized link is left out so the list stays short. */
 function slackRunList(runs: AlertRun[] = []) {
   if (runs.length === 0) return "";
@@ -47,9 +50,10 @@ export function slackPayload(info: Info) {
   const { emoji, title } = HEADINGS[info.event];
   const heading = `${emoji} ${title}: ${slackEscapeTrimmed(info.ruleName, 200)}`;
   const runList = slackRunList(info.runs);
-  const sectionBody = slackEscapeTrimmed(info.message, SLACK_SECTION_LIMIT - heading.length - 3 - runList.length) + runList;
+  const project = slackProjectLine(info.projectName);
+  const sectionBody = project + slackEscapeTrimmed(info.message, SLACK_SECTION_LIMIT - heading.length - 3 - project.length - runList.length) + runList;
   return {
-    text: `${heading}. ${slackEscape(info.message)}`,
+    text: `${heading}${info.projectName ? ` in ${slackEscapeTrimmed(info.projectName, 100)}` : ""}. ${slackEscape(info.message)}`,
     blocks: [
       { type: "section", text: { type: "mrkdwn", text: `*${heading}*\n${sectionBody}` } },
       { type: "actions", elements: [{ type: "button", text: { type: "plain_text", text: "Open in Uncoil" }, url: info.dashboardUrl }] },
@@ -64,6 +68,7 @@ export function webhookPayload(info: Info) {
     value: info.value ?? null,
     message: info.message,
     projectId: info.projectId,
+    projectName: info.projectName ?? null,
     dashboardUrl: info.dashboardUrl,
     firedAt: info.at,
     runs: info.runs ?? [],
@@ -81,29 +86,31 @@ export function siteBase(configured: string | undefined) {
   return (configured ?? "").trim().replace(/\/+$/, "") || "https://www.uncoil.dev";
 }
 
-type RunAlert = { label: string; message: string; runUrl: string };
+type RunAlert = { label: string; projectName?: string; message: string; runUrl: string; recovered?: boolean; linkLabel?: string };
 
 /** Slack message for a failed-run alert. The message comes from the agent, so it is escaped and kept within one section. */
-export function runAlertSlackPayload({ label, message, runUrl }: RunAlert) {
-  const heading = `:rotating_light: Uncoil alert: ${slackEscapeTrimmed(label.toUpperCase(), 200)}`;
+export function runAlertSlackPayload({ label, projectName, message, runUrl, recovered, linkLabel = "View trace" }: RunAlert) {
+  const project = slackProjectLine(projectName);
+  const heading = `${recovered ? ":white_check_mark:" : ":rotating_light:"} Uncoil alert: ${slackEscapeTrimmed(label.toUpperCase(), 200)}`;
   return {
     text: `${heading}. ${slackEscapeTrimmed(message, SLACK_SECTION_LIMIT)}`,
     blocks: [
-      { type: "section", text: { type: "mrkdwn", text: `*${heading}*\n${slackEscapeTrimmed(message, SLACK_SECTION_LIMIT - heading.length - 3)}` } },
-      { type: "actions", elements: [{ type: "button", text: { type: "plain_text", text: "View trace" }, url: runUrl, style: "primary" }] },
+      { type: "section", text: { type: "mrkdwn", text: `*${heading}*\n${project}${slackEscapeTrimmed(message, SLACK_SECTION_LIMIT - heading.length - 3 - project.length)}` } },
+      { type: "actions", elements: [{ type: "button", text: { type: "plain_text", text: linkLabel }, url: runUrl, style: "primary" }] },
     ],
   };
 }
 
 /** Teams message card for a failed-run alert. */
-export function runAlertTeamsPayload({ label, message, runUrl }: RunAlert) {
+export function runAlertTeamsPayload({ label, projectName, message, runUrl, recovered, linkLabel = "View trace" }: RunAlert) {
   return {
     "@type": "MessageCard",
     "@context": "http://schema.org/extensions",
     summary: `Uncoil alert: ${label}`,
     themeColor: "000000",
-    title: `🚨 Uncoil alert: ${label.toUpperCase()}`,
+    title: `${recovered ? "✅" : "🚨"} Uncoil alert: ${label.toUpperCase()}`,
+    ...(projectName ? { sections: [{ facts: [{ name: "Project", value: projectName }] }] } : {}),
     text: message,
-    potentialAction: [{ "@type": "OpenUri", name: "View trace", targets: [{ os: "default", uri: runUrl }] }],
+    potentialAction: [{ "@type": "OpenUri", name: linkLabel, targets: [{ os: "default", uri: runUrl }] }],
   };
 }

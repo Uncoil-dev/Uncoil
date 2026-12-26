@@ -2,6 +2,7 @@ import { api } from "convex/_generated/api";
 import type { Id } from "convex/_generated/dataModel";
 
 import { getConvexClient } from "@/lib/convex";
+import { getStrings, setStrings } from "@/lib/redis-cache";
 import { ingestSpan } from "@/lib/tinybird";
 
 /** The normalized span event produced by /api/ingest (and the `uncoil/span.received` Inngest event). */
@@ -13,12 +14,10 @@ export type SpanEvent = {
   inputTokens: number; outputTokens: number; ttftMs: number; retryCount: number; errorType: string;
   errorMessage: string; isStreamChunk: boolean; streamSequence: number; streamFinal: boolean;
   payloadFormat: string; stackTrace: string; timedOut: boolean; timeoutMs: number; createdAt: string;
+  /** A failed model call after which the SDK always sends another step. */
+  nextTryExpected?: boolean;
   /** Set once the span is stored, so a background consumer never stores it twice. */
   persisted?: boolean;
-  /** Set on OpenTelemetry steps with a parent: their run ends with its root, so an error here does not end it. */
-  insideRun?: boolean;
-  /** The exact end in nanoseconds, to order OpenTelemetry steps that end in the same millisecond. */
-  endedAtNano?: string;
 };
 
 /**
@@ -76,13 +75,7 @@ export async function recordRunSummary(span: SpanEvent) {
     modelId: span.modelId || undefined, sessionId: span.sessionId || undefined,
     environment: span.environment || undefined, release: span.release || undefined,
     spanId: span.spanId || undefined, latencyMs: span.latencyMs || undefined, guardStop: guardStopOf(span),
-    testTrace: span.tags?.includes(TEST_TRACE_TAG) || undefined,
-    stepFailed: Boolean(span.errorType) || Boolean(span.timedOut) || undefined,
-    endedAtNano: span.endedAtNano,
-    closesRun: span.spanType !== "error" ? undefined : !span.parentSpanId || (span.insideRun ? false : undefined),
-    // Also set for a failed try of orchestrate() that did not end its run: the SDKs never send one alone from a run they
-    // sampled out, so it proves the run is kept as well as a good step does.
-    stepWentWell: (span.spanType === "llm_call" && (span.metadata as Record<string, unknown> | null | undefined)?.orchestrationError === true) || !(span.spanType === "error" || span.errorType || span.errorMessage || span.timedOut) || undefined,
+    testTrace: span.tags?.includes(TEST_TRACE_TAG) || undefined, nextTryExpected: span.nextTryExpected || undefined,
   }));
 }
 
@@ -100,9 +93,30 @@ export async function recordSessionSummary(span: SpanEvent, isNewTrace: boolean)
   }
 }
 
+/** How long a half-stored span is remembered: as long as the ingest routes remember a stored one. */
+const SPAN_PROGRESS_TTL_SECONDS = 24 * 60 * 60;
+
+/**
+ * Stores a span and adds it to its run and session. The row goes to an append-only table and the run adds up costs, so when a later
+ * write fails, the finished ones are remembered and the sender's retry does only the rest.
+ */
 export async function persistSpan(span: SpanEvent) {
-  await storeSpanRow(span);
-  const run = await recordRunSummary(span);
-  await recordSessionSummary(span, run.created);
-  return run;
+  const progressKey = `span-progress:${span.projectDocId}:${span.spanId}:${span.streamSequence ?? 0}:${span.createdAt}`;
+  // "row": the row is saved. "run" and "new-run": the run summary too, and whether this span opened the run.
+  let [done] = await getStrings([progressKey]);
+  if (!done) await storeSpanRow(span);
+  done ??= "row";
+  try {
+    if (done === "row") {
+      const run = await recordRunSummary(span);
+      done = run.created ? "new-run" : "run";
+      await recordSessionSummary(span, run.created);
+      return run;
+    }
+    await recordSessionSummary(span, done === "new-run");
+    return { created: done === "new-run" };
+  } catch (error) {
+    await setStrings([[progressKey, done]], SPAN_PROGRESS_TTL_SECONDS);
+    throw error;
+  }
 }

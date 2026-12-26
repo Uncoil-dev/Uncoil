@@ -1,3 +1,4 @@
+import { retiredModelNote } from "@/lib/retired-models";
 import { callCost, getModel, models, type Model } from "@/lib/tools/models";
 
 /** Calls this small (tokens in / tokens out) rarely need a top-tier model. */
@@ -28,9 +29,9 @@ export type CostFix = { id: string; rule: CostFixRule; model: string; title: str
 
 const count = (value: number) => Math.round(value).toLocaleString("en-US");
 
-/** The most capable model from the same provider that costs at most 35% as much per token, or null. */
+/** The most capable model from the same provider that costs at most 35% as much per token, or null. Retired models are never suggested. */
 export function cheaperModel(current: Model): Model | null {
-  const options = models.filter((m) => m.provider === current.provider && m.id !== current.id && m.input <= current.input * 0.35 && m.output <= current.output * 0.35);
+  const options = models.filter((m) => m.provider === current.provider && m.id !== current.id && !retiredModelNote(m.id) && m.input <= current.input * 0.35 && m.output <= current.output * 0.35);
   options.sort((a, b) => b.input - a.input || a.id.localeCompare(b.id));
   return options[0] ?? null;
 }

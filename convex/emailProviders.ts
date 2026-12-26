@@ -9,8 +9,8 @@
  * rarely mean a second copy; a duplicate is better than a lost sign-in email.
  *
  * Resend's daily count is shared by every sender. "routine" mail (weekly summary, setup
- * nudge, first-trace note, crash note) leaves the last EMAIL_DAILY_RESERVE sends of
- * Resend's day and month to account mail (sign-up links, resets, invites, alerts): near
+ * nudge, first-trace note, crash note, failed-run emails) leaves the last EMAIL_DAILY_RESERVE
+ * sends of Resend's day and month to account mail (sign-up links, resets, invites, alert rules): near
  * the cap it goes straight to Brevo, or is skipped when Brevo is not set up.
  *
  * Plain module with no Convex imports, so the web app can share it.
@@ -28,7 +28,8 @@ export type OutgoingEmail = {
 };
 
 export type EmailProvider = "resend" | "brevo";
-export type EmailOutcome = { ok: boolean; provider?: EmailProvider; status?: number; error?: string; notConfigured?: boolean; held?: boolean };
+/** `maybeSent` is true when a provider gave no answer, so the email may have gone out although `ok` is false. */
+export type EmailOutcome = { ok: boolean; provider?: EmailProvider; status?: number; error?: string; notConfigured?: boolean; held?: boolean; maybeSent?: boolean };
 export type EmailPriority = "account" | "routine";
 export type ResendUsage = { dailyUsed: number; dailyLimit: number | null; monthlyUsed: number; monthlyLimit: number | null };
 
@@ -95,7 +96,7 @@ async function sendWithResend(email: OutgoingEmail, apiKey: string, doFetch: Fet
     if (response.ok) return { ok: true, provider: "resend", status: response.status };
     return { ok: false, provider: "resend", status: response.status, error: `Resend replied ${response.status}.` };
   } catch {
-    return { ok: false, provider: "resend", error: "Could not reach Resend." };
+    return { ok: false, provider: "resend", maybeSent: true, error: "Could not reach Resend." };
   }
 }
 
@@ -111,7 +112,7 @@ async function postToBrevo(email: OutgoingEmail, apiKey: string, doFetch: Fetch,
     if (response.ok) return { ok: true, provider: "brevo", status: response.status };
     return { ok: false, provider: "brevo", status: response.status, error: `Brevo replied ${response.status}.` };
   } catch {
-    return { ok: false, provider: "brevo", error: "Could not reach Brevo." };
+    return { ok: false, provider: "brevo", maybeSent: true, error: "Could not reach Brevo." };
   }
 }
 
@@ -137,15 +138,18 @@ export async function deliverEmail(email: OutgoingEmail, env: Env = process.env,
     if (!outcome.ok) console.error("[email] brevo failed", outcome.status ?? "network");
     return outcome;
   }
+  let maybeSent = false;
   if (resendKey) {
     const first = await sendWithResend(email, resendKey, doFetch);
     if (first.ok || !brevoKey || !shouldFallBack(first)) {
       if (!first.ok) console.error("[email] resend failed", first.status ?? "network");
       return first;
     }
+    maybeSent = first.maybeSent === true;
     console.warn("[email] resend refused, sending through brevo", first.status ?? "network");
   }
   const outcome = await sendWithBrevo(email, brevoKey as string, doFetch);
-  if (!outcome.ok) console.error("[email] brevo failed", outcome.status ?? "network");
-  return outcome;
+  if (outcome.ok) return outcome;
+  console.error("[email] brevo failed", outcome.status ?? "network");
+  return maybeSent ? { ...outcome, maybeSent } : outcome;
 }

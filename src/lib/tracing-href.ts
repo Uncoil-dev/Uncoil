@@ -9,6 +9,14 @@ export function tracingHref(projectId: string, days: number, filters: Record<str
   return `/dashboard/${projectId}/tracing?${params}`;
 }
 
+/**
+ * A Tracing link from Home. Home counts every environment, so the link opens all of them rather than the one
+ * last picked on Tracing, and the list holds the runs the number counted.
+ */
+export function homeTracingHref(projectId: string, days: number, filters: Record<string, string> = {}) {
+  return tracingHref(projectId, days, { ...filters, environment: "all" });
+}
+
 /** Runs-table sort views and the Tracing sort column that answers the same question server-side. */
 const RUNS_SORT_TO_TRACING: Record<string, string> = { cost: "cost", duration: "latency", spans: "steps" };
 

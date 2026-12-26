@@ -60,7 +60,7 @@ export function HelpUsCard({ hasTrace }: { hasTrace: boolean }) {
 
   if (stage === "thanks") {
     return (
-      <div role="status" className="fixed right-4 bottom-20 z-40 border border-[#F4D44D] bg-[#15140E] px-4 py-3 text-[13px] text-[#E8E6DF] shadow-[4px_4px_0_0_#090909]">
+      <div role="status" className="fixed right-4 bottom-20 z-40 max-sm:static max-sm:order-last border border-[#F4D44D] bg-[#15140E] px-4 py-3 text-[13px] text-[#E8E6DF] shadow-[4px_4px_0_0_#090909]">
         Thanks. That tells us where to find more people like you.
       </div>
     );
@@ -70,7 +70,7 @@ export function HelpUsCard({ hasTrace }: { hasTrace: boolean }) {
     <>
       {stage === "ask" && (
         <section aria-labelledby="help-us-title"
-          className="fixed right-4 bottom-20 z-40 w-[min(320px,calc(100vw-2rem))] border border-[#F4D44D] bg-[#15140E] p-3.5 shadow-[4px_4px_0_0_#090909] motion-safe:animate-in motion-safe:fade-in-0 motion-safe:slide-in-from-bottom-4 motion-safe:duration-300">
+          className="fixed right-4 bottom-20 z-40 w-[min(320px,calc(100vw-2rem))] max-sm:static max-sm:order-last max-sm:mb-16 max-sm:w-full border border-[#F4D44D] bg-[#15140E] p-3.5 shadow-[4px_4px_0_0_#090909] motion-safe:animate-in motion-safe:fade-in-0 motion-safe:slide-in-from-bottom-4 motion-safe:duration-300">
           <h2 id="help-us-title" className="font-pixel text-base tracking-[-0.03em] text-[#E8E6DF]">Help us out?</h2>
           <p className="mt-1 text-[12.5px] leading-5 text-[#AEB5C0]">Three quick taps about you and what you build. Takes 10 seconds.</p>
           <div className="mt-3 flex items-center justify-end gap-2">

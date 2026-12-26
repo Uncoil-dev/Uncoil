@@ -11,7 +11,9 @@ from datetime import datetime, timezone
 from urllib.parse import quote
 from typing import Any, Dict, List, Optional
 
-from ._cli import Parser
+from ._env_file import MASKED_KEY_FIX, is_masked_key, where_env_was_looked_for
+from ._cli import Parser, can_print, print_any_text
+from .region import region_of_host
 from .version import __version__
 
 REGION_HOSTS = {
@@ -21,6 +23,8 @@ REGION_HOSTS = {
 # Checklist for runs that do not show up in the dashboard.
 TROUBLESHOOTING_URL = "https://uncoil.dev/docs/troubleshooting"
 MARKS = {"ok": "✓", "warn": "!", "fail": "✗", "skip": "-"}
+# A pipe or log file on Windows often uses a code page without ✓ and ✗.
+PLAIN_MARKS = {**MARKS, "ok": "[ok]", "fail": "[fail]"}
 
 
 def mask_key(api_key: str) -> str:
@@ -102,20 +106,23 @@ def run_doctor(api_key: Optional[str] = None, region: Optional[str] = None, host
     add("sdk", "SDK", "ok", f"uncoil-sdk {_sdk_version()}")
 
     if not key:
-        add("key", "API key", "fail", "No API key was found.", "Set the UNCOIL_API_KEY environment variable, add it to .env or .env.local in this folder, or run with --key. Create a key on the API keys page of your dashboard.")
+        add("key", "API key", "fail", "No API key was found.", "Set the UNCOIL_API_KEY environment variable, add it to .env or .env.local in this folder, or run with --key. Create a key on the API keys page of your dashboard." + where_env_was_looked_for())
         return report()
     if not re.match(r"^(uncoil|tracify)_sk_", key):
         add("key", "API key", "fail", f"{mask_key(key)} does not look like an Uncoil key (they start with uncoil_sk_).", "Copy the key again from the API keys page; make sure no other service's key was pasted by mistake.")
         return report()
+    if is_masked_key(key):
+        add("key", "API key", "fail", "That is a shortened copy of an Uncoil API key.", MASKED_KEY_FIX)
+        return report()
     add("key", "API key", "ok", f"Found {mask_key(key)}")
 
     if wanted and wanted not in REGION_HOSTS:
-        add("region", "Region and host", "fail", f"The region {wanted!r} is not one Uncoil offers.", "Set UNCOIL_REGION to eu or us (or run with --region eu or us); the SDK refuses to start with any other value.")
+        add("region", "Region and host", "fail", f"The region {wanted!r} is not one Uncoil offers.", "Set UNCOIL_REGION to eu or us (or run with --region eu or us); the SDK records nothing with any other value.")
         return report()
     if not target.startswith(("http://", "https://")):
         add("region", "Region and host", "fail", f'The host "{target}" is not a valid web address.', 'Use a full address such as "https://eu.cloud.uncoil.dev", or drop the host option and use --region eu or us.')
         return report()
-    host_region = next((k for k, v in REGION_HOSTS.items() if v == target), None)
+    host_region = region_of_host(target, REGION_HOSTS)
     if found and host_region and found != host_region:
         add("region", "Region and host", "fail", f"This key belongs to {found.upper()}, but you are pointing at {host_region.upper()}.", f"Set UNCOIL_REGION={found} (or run with --region {found}), or create a key in the {host_region.upper()} region.")
         return report()
@@ -169,7 +176,7 @@ def run_doctor(api_key: Optional[str] = None, region: Optional[str] = None, host
     elif code == 401:
         add("trace", "Test trace", "fail", "Uncoil rejected the API key (401).", "The key is wrong, was revoked, or belongs to another region. Create a fresh one on the API keys page.")
     elif code == 403:
-        add("trace", "Test trace", "fail", "This key is not allowed to send data (403).", "Check that the key belongs to the project you expect and has not been disabled.")
+        add("trace", "Test trace", "fail", "This key is not allowed to send data (403).", "The key may be paused, read-only or from another project. The API keys page of your dashboard shows which.")
     elif code in (402, 429):
         add("trace", "Test trace", "fail", f"Uncoil is not taking data right now ({code}).", "You may be over your plan's limit or sending too fast. Check usage on the billing page, then try again.")
     elif code >= 500:
@@ -180,9 +187,10 @@ def run_doctor(api_key: Optional[str] = None, region: Optional[str] = None, host
 
 
 def format_report(result: Dict[str, Any]) -> str:
+    marks = MARKS if can_print("".join(MARKS.values())) else PLAIN_MARKS
     lines = ["Uncoil setup check", ""]
     for check in result["checks"]:
-        lines.append(f"{MARKS[check['status']]} {check['title']}: {check['message']}")
+        lines.append(f"{marks[check['status']]} {check['title']}: {check['message']}")
         if check.get("hint") and check["status"] != "ok":
             lines.append(f"    Fix: {check['hint']}")
     lines.append("")
@@ -203,6 +211,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     result = run_doctor(api_key=args.key, region=args.region, host=args.host, send=not args.no_send)
     if args.json and not result["ok"]:
         result["error"] = {"code": "doctor_failed", "message": next((c["message"] for c in result["checks"] if c["status"] == "fail"), "Check failed.")}
+    print_any_text()
     print(json.dumps(result, indent=2, ensure_ascii=False) if args.json else format_report(result))
     return 0 if result["ok"] else 1
 

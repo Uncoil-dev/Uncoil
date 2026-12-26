@@ -113,6 +113,7 @@ export async function consumeRateLimit(
   const ttl = await client.ttl(key);
   return {
     allowed: current <= normalizedLimit,
+    used: current,
     remaining: Math.max(0, normalizedLimit - current),
     retryAfterSeconds: Math.max(1, ttl),
   };
@@ -155,6 +156,49 @@ export async function returnRateLimit(key: string, amount: number) {
      end`,
     { keys: [key], arguments: [String(Math.max(0, Math.floor(amount)))] },
   );
+}
+
+const SHARE_RUN_COST_SCRIPT = `local function answer(value)
+       redis.call('EXPIRE', KEYS[1], ARGV[4])
+       return value
+     end
+     if ARGV[1] == 'total' then
+       local known = redis.call('HGET', KEYS[1], 'rest')
+       if known then return answer(known) end
+       local rest = tonumber(ARGV[3])
+       local fields = redis.call('HGETALL', KEYS[1])
+       for i = 1, #fields, 2 do
+         if string.sub(fields[i], 1, 5) == 'step:' then rest = rest - tonumber(fields[i + 1]) end
+       end
+       local left = string.format('%.12f', math.max(0, rest))
+       redis.call('HSET', KEYS[1], 'rest', left, 'end', ARGV[6])
+       return answer(left)
+     end
+     local counted = redis.call('HGET', KEYS[1], 'step:' .. ARGV[2])
+     if counted then return answer(redis.call('HGET', KEYS[1], 'at:' .. ARGV[2]) == ARGV[5] and counted or '0') end
+     local ended = redis.call('HGET', KEYS[1], 'end')
+     if ended and tonumber(ARGV[6]) <= tonumber(ended) then return answer('0') end
+     redis.call('HSET', KEYS[1], 'step:' .. ARGV[2], ARGV[3], 'at:' .. ARGV[2], ARGV[5])
+     return answer(ARGV[3])`;
+
+/** Start times and durations arrive cut to whole milliseconds, so a call inside a total can look this much later than its end. */
+const RUN_END_SLACK_MS = 5;
+
+/**
+ * The cost to store for a span of a run whose steps arrive priced before the run reports a total that includes them.
+ * A step keeps its cost, and the total becomes what the steps have not counted yet, never below zero. A step that arrives
+ * after the total costs 0, unless it started after the total was reported (`latencyMs` past its `at`): a chat that goes on
+ * after its first answer is not in that total. One atomic Redis step, and a repeated span gets the same answer.
+ * An id used again with another start time (`at`) is the same model call reported in parts, so only its first part costs. Throws without Redis.
+ */
+export async function shareRunCost(key: string, span: { id: string; costUsd: number; isTotal: boolean; at?: string; latencyMs?: number }, ttlSeconds: number) {
+  const client = await connectRedis();
+  if (!client) throw new Error("REDIS_URL is not set");
+  const startedAt = Date.parse(span.at ?? "") || 0;
+  return Number(await client.eval(SHARE_RUN_COST_SCRIPT, {
+    keys: [key],
+    arguments: [span.isTotal ? "total" : "step", span.id, String(span.costUsd), String(Math.max(1, Math.floor(ttlSeconds))), span.at ?? "", String(span.isTotal ? startedAt + (span.latencyMs ?? 0) + RUN_END_SLACK_MS : startedAt)],
+  }));
 }
 
 export async function peekRateLimit(key: string, limit: number) {
@@ -282,21 +326,61 @@ export async function setStringOnce(key: string, value: string): Promise<string 
 }
 
 /** Sets `key` only if it is not set yet. True when this call claimed it, false when it was already there. Throws without Redis. */
-export async function claimOnce(key: string, ttlSeconds: number): Promise<boolean> {
+export async function claimOnce(key: string, ttlSeconds: number, value = "1"): Promise<boolean> {
   const client = await connectRedis();
   if (!client) throw new Error("REDIS_URL is not set");
-  return (await client.set(key, "1", { NX: true, EX: Math.max(1, Math.floor(ttlSeconds)) })) === "OK";
+  return (await client.set(key, value, { NX: true, EX: Math.max(1, Math.floor(ttlSeconds)) })) === "OK";
 }
 
-/** Gives a key set by `claimOnce` a new expiry. False when the key kept its old one; a failure is only logged. */
-export async function extendClaim(key: string, ttlSeconds: number): Promise<boolean> {
+/** Gives a key set by `claimOnce` a new expiry; a failure is only logged. */
+export async function extendClaim(key: string, ttlSeconds: number) {
   try {
     const client = await connectRedis();
-    return client ? Boolean(await client.expire(key, Math.max(1, Math.floor(ttlSeconds)))) : false;
+    if (client) await client.expire(key, Math.max(1, Math.floor(ttlSeconds)));
   } catch (error) {
     console.error("Failed to extend Redis claim:", error);
-    return false;
   }
+}
+
+const UPDATE_ATTEMPTS = 20;
+/** The last update of each key in this process. */
+const updating = new Map<string, Promise<void>>();
+
+/**
+ * Replaces a string value with what `change` makes of it, in one step: when another request wrote the key in between,
+ * `change` runs again on the new value. Updates of one key from this process wait for each other, so only other
+ * servers can get in between. Throws without Redis, or when the key stays contended.
+ */
+export async function updateString(key: string, ttlSeconds: number, change: (current: string | null) => string) {
+  // Connecting comes before the queue, so requests don't time out one after another when Redis is down.
+  const client = await connectRedis();
+  if (!client) throw new Error("REDIS_URL is not set");
+  const previous = updating.get(key);
+  const update = (async () => {
+    await previous?.catch(() => undefined);
+    await compareAndSet(client, key, ttlSeconds, change);
+  })();
+  updating.set(key, update);
+  try {
+    await update;
+  } finally {
+    if (updating.get(key) === update) updating.delete(key);
+  }
+}
+
+async function compareAndSet(client: NonNullable<Awaited<ReturnType<typeof connectRedis>>>, key: string, ttlSeconds: number, change: (current: string | null) => string) {
+  for (let attempt = 0; attempt < UPDATE_ATTEMPTS; attempt++) {
+    const current = await client.get(key);
+    const replaced = await client.eval(
+      `if (redis.call('GET', KEYS[1]) or '') ~= ARGV[1] then return 0 end
+       redis.call('SET', KEYS[1], ARGV[2], 'EX', ARGV[3])
+       return 1`,
+      { keys: [key], arguments: [current ?? "", change(current), String(Math.max(1, Math.floor(ttlSeconds)))] },
+    );
+    if (Number(replaced) === 1) return;
+    await new Promise((resolve) => setTimeout(resolve, Math.random() * 10));
+  }
+  throw new Error("Redis key stayed contended");
 }
 
 /** Drops a key set by `claimOnce`; a failure is only logged. */

@@ -50,11 +50,11 @@ export function AboutTimeline() {
       <div className="relative mx-auto w-full max-w-[1280px]">
         <div className="grid gap-8 lg:grid-cols-[minmax(0,7fr)_minmax(0,5fr)] lg:items-end">
           <h2 id="about-shipped" className="font-pixel text-[clamp(2.4rem,4.2vw,4.25rem)] leading-[0.9] tracking-[-0.07em] text-balance">
-            29 releases in under nine weeks.
+            Built in the open, release by release.
             <span className="mt-1 block text-[#eceae3]/40">Here are six of them.</span>
           </h2>
           <div className="lg:pb-2">
-            <p className="max-w-[40ch] text-lg leading-8 text-[#eceae3]/80">A new version ships most days. Every one is on GitHub with the changes that went into it.</p>
+            <p className="max-w-[40ch] text-lg leading-8 text-[#eceae3]/80">Every version is on GitHub with the changes that went into it.</p>
             <Link href="/changelog" className="mt-5 inline-flex min-h-11 items-center gap-2 text-[15px] underline underline-offset-4 hover:text-[#f4d44d] focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#eceae3]">
               Read the changelog <ArrowRight aria-hidden="true" className="size-4" />
             </Link>

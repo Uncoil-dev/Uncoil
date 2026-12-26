@@ -19,17 +19,19 @@ export default async function CloudRegionPage({ searchParams }: { searchParams: 
   // "Sign in" on the marketing site must land on sign-in and "Sign up" on sign-up; anything else keeps the Sandbox/Build step.
   const requested = (await searchParams).next;
   const requestedPath = typeof requested === "string" ? requested.split("?")[0] : "";
-  // Someone already signed in skips the region step: straight back to their region, to the page
-  // they asked for, or to the dashboard when they asked to sign in or up.
+  const regions = getAvailableRegions();
+  // Someone already signed in, or anyone while there is nothing to pick, skips the region page:
+  // straight to the region, to the page they asked for.
   const signedInRegion = parseSignedInRegion((await cookies()).get(SIGNED_IN_HINT_COOKIE)?.value);
-  if (signedInRegion) {
+  const directRegion = signedInRegion ?? (regions.length === 1 ? regions[0].id : null);
+  if (directRegion) {
     // No `next` is "build a real project", which continues at the Sandbox/Build step.
-    const wanted = typeof requested !== "string" ? "/cloud/mode" : AUTH_ENTRY_PATHS.includes(requestedPath) ? "/dashboard" : requested;
+    // Signed in and asking to sign in or up means the dashboard.
+    const wanted = typeof requested !== "string" ? "/cloud/mode" : signedInRegion && AUTH_ENTRY_PATHS.includes(requestedPath) ? "/dashboard" : requested;
     // A local site goes to the local cloud, as picking a region does.
-    const origin = process.env.NODE_ENV === "production" ? UNCOIL_REGIONS[signedInRegion].origin : (process.env.UNCOIL_LOCAL_CLOUD_ORIGIN ?? "http://localhost:4000");
-    redirect(`${origin}${safeRelativePath(wanted, "/dashboard")}`);
+    const origin = process.env.NODE_ENV === "production" ? UNCOIL_REGIONS[directRegion].origin : (process.env.UNCOIL_LOCAL_CLOUD_ORIGIN ?? "http://localhost:4000");
+    redirect(`${origin}${safeRelativePath(wanted, signedInRegion ? "/dashboard" : "/cloud/mode")}`);
   }
   const next = AUTH_ENTRY_PATHS.includes(requestedPath) ? requestedPath : "/cloud/mode";
-  const regions = getAvailableRegions();
   return <RegionPage regions={regions} next={next} intent="build" />;
 }

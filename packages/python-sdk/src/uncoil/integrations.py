@@ -14,6 +14,7 @@ from ._collecting import Var
 from ._streams import elapsed_ms
 from .guard import GuardStep, GuardStopError, _current as _current_guard
 from .privacy import ALL_PARTS, hold_back, with_error_code
+from .stack import stack_trace
 
 
 def _dict(value):
@@ -201,6 +202,7 @@ class Observation:
             self.data["errorMessage"] = _payload("Stream cancelled before completion" if cancelled else str(error) or error.__class__.__name__)
             if error is not None:
                 self.data["metadata"] = with_error_code(self.data["metadata"], error)
+                self.data["stackTrace"] = stack_trace(error)
         if self.guard and self.report_only and error is None and not cancelled: self.guard.note_outran(*([self.how_to_stop] if self.how_to_stop else []))
         self.count(result, error if error is not None else RuntimeError("cancelled") if cancelled else None, vague_error)
         if self.reported:

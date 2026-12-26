@@ -53,7 +53,7 @@ const TOOLS = [
   },
   {
     name: "get_span",
-    description: "Get one step of a run, by the id that get_run lists for it: its input and output (each trimmed to 8 KB), tool name, error, timings and the names of its parent steps.",
+    description: "Get one step of a run, by the id that get_run lists for it: its input and output (each trimmed to 8 KB), tool name, error with its stack trace when the SDK sent one, timings and the names of its parent steps.",
     inputSchema: { type: "object", properties: { runId: { type: "string" }, spanId: { type: "string" } }, required: ["runId", "spanId"] },
   },
   {
@@ -214,6 +214,7 @@ async function callTool(request: Request, projectId: string, rules: Rules, name:
       createdAt: span.createdAt,
       parents,
       error: span.errorMessage || span.errorType ? { type: clip(span.errorType, rules), message: clip(span.errorMessage, rules) } : null,
+      ...(span.stackTrace && { stackTrace: payload(span.stackTrace, rules).text }),
       input: input.text,
       output: output.text,
       truncated: input.truncated || output.truncated,

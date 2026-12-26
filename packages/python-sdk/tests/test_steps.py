@@ -1,4 +1,5 @@
 import asyncio
+import os
 import sys
 import threading
 from concurrent.futures import ThreadPoolExecutor
@@ -531,3 +532,64 @@ def test_a_call_with_a_run_id_from_the_environment_joins_that_run(client, monkey
     monkeypatch.setenv("UNCOIL_CURRENT_RUN_ID", "run-1")
     uncoil.tool_call("search", "q", "hits", 3, client=client)
     assert [span["runId"] for span in client.sent] == ["run-1"]
+
+
+def test_a_failed_step_carries_the_frame_that_raised_first_and_no_source_or_values(client):
+    def parse(reply):
+        return int(reply)
+
+    @uncoil.trace_agent(client=client, name="refund")
+    def refund(reply):
+        with uncoil.span("issue_refund", type="tool", client=client):
+            try:
+                parse(reply)
+            except ValueError as error:
+                raise RuntimeError("refund refused") from error
+
+    with pytest.raises(RuntimeError):
+        refund("not a number")
+    step = by_name(client.sent)["issue_refund"]
+    lines = step["stackTrace"].splitlines()
+    assert lines[:2] == ["RuntimeError", "Most recent call first:"]
+    assert __file__ in lines[2] and lines[2].endswith("in refund")
+    cause = lines.index("Caused by ValueError")
+    assert lines[cause + 2].endswith("in parse")
+    # Neither the source line nor the text of the cause, which holds the reply.
+    assert "return int(reply)" not in step["stackTrace"] and "not a number" not in step["stackTrace"]
+    assert "uncoil/__init__.py" not in by_name(client.sent)["refund"]["stackTrace"].replace("\\", "/")
+
+
+def test_a_stack_trace_goes_through_redact_is_capped_and_left_out_with_capture_off():
+    def fail(client):
+        with pytest.raises(RuntimeError):
+            with uncoil.span("call", type="tool", client=client):
+                raise RuntimeError("no")
+        return client.sent[-1]
+
+    sent = fail(Recorder(redact={"fn": lambda text: text.replace("test_steps.py", "[file]") * 40}))
+    assert "[file]" in sent["stackTrace"] and "test_steps.py" not in sent["stackTrace"]
+    assert len(sent["stackTrace"]) == 4000
+    assert "stackTrace" not in fail(Recorder(capture_content=False))
+
+
+def test_only_the_raising_frame_of_an_installed_package_is_kept(client):
+    package = {}
+    source = "def request(send):\n    return retry(send)\ndef retry(send, left=40):\n    if left:\n        return retry(send, left - 1)\n    raise ConnectionError('no route')\n"
+    exec(compile(source, os.path.join(os.sep, "venv", "site-packages", "http_lib", "client.py"), "exec"), package)
+    with pytest.raises(ConnectionError):
+        with uncoil.span("call", type="tool", client=client):
+            package["request"](None)
+    lines = client.sent[-1]["stackTrace"].splitlines()
+    assert len(lines) == 4 and lines[2].endswith("in retry") and __file__ in lines[3]
+
+
+def test_a_traced_tool_carries_the_stack_trace_and_a_good_step_none(client):
+    def lookup(order):
+        raise KeyError(order)
+
+    traced = uncoil.trace_tools({"lookup": lookup}, client=client)
+    with pytest.raises(KeyError):
+        traced["lookup"]("o1")
+    assert "in lookup" in client.sent[0]["stackTrace"]
+    client.ingest(spanType="tool_call", toolName="plain", runId="r", input="", output="")
+    assert "stackTrace" not in client.sent[-1]

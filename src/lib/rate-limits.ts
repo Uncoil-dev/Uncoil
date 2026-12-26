@@ -1,5 +1,5 @@
 import { plans } from "./pricing-plans.ts";
-import { ABUSE_STRIKE_LIMIT, ABUSE_STRIKE_WINDOW_SECONDS, REFUSALS_BEFORE_STRIKES, FREE_AI_CHECKS_PER_DAY, FREE_DAILY_SPAN_LIMIT, INCLUDED_AI_CHECKS_PER_MONTH, MAX_SPANS_PER_REQUEST, PAID_GRACE, ingestLimitPerMinute } from "./plan-limits.ts";
+import { ABUSE_BAD_MINUTES, ABUSE_REFUSALS_PER_MINUTE, ABUSE_WINDOW_SECONDS, FREE_AI_CHECKS_PER_DAY, FREE_DAILY_SPAN_LIMIT, INCLUDED_AI_CHECKS_PER_MONTH, MAX_SPANS_PER_REQUEST, PAID_GRACE, ingestLimitPerMinute } from "./plan-limits.ts";
 
 // Every number on the public rate limits page. Plan numbers come from the plan constants; numbers
 // that live in a route are repeated here and checked against that route's source by a test.
@@ -36,7 +36,7 @@ export const RATE_LIMIT_GROUPS: readonly RateLimitGroup[] = [
       { what: "Ingest calls a minute", per: "project; OpenTelemetry counts each span", free: n(ingestLimitPerMinute("free", PAID_INGEST_PER_MINUTE)), pro: n(PAID_INGEST_PER_MINUTE), team: n(PAID_INGEST_PER_MINUTE) },
       { what: "Size of one span call", per: "request", free: `${INGEST_BODY_MB} MB, long text trimmed past ${FREE_TRIM_KB} KB`, pro: `${INGEST_BODY_MB} MB`, team: `${INGEST_BODY_MB} MB` },
       { what: "One OpenTelemetry batch", per: "request", ...all(`${n(MAX_SPANS_PER_REQUEST)} spans, ${OTLP_BODY_MB} MB`) },
-      { what: "Keys paused after refusals", per: "project", free: `${ABUSE_STRIKE_LIMIT} in ${ABUSE_STRIKE_WINDOW_SECONDS / 60} minutes, not counting the first ${REFUSALS_BEFORE_STRIKES} each minute`, pro: "Never", team: "Never" },
+      { what: "Key paused for nonstop overload", per: "project", free: `${ABUSE_BAD_MINUTES} minutes out of ${ABUSE_WINDOW_SECONDS / 60} with over ${ABUSE_REFUSALS_PER_MINUTE} refused calls each`, pro: "Never", team: "Never" },
     ],
   },
   {

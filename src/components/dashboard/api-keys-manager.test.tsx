@@ -54,6 +54,18 @@ describe("ApiKeysView", () => {
     expect(view({ choosing: true })).toContain("Extra keys keep working");
   });
 
+  it("says a paused key is paused, why, and how to get it back", () => {
+    expect(view()).not.toContain("paused");
+    const html = view({ paused: true, pausedAt: Date.now() });
+    expect(html).toContain("This project&#x27;s keys were paused just now");
+    expect(html).toContain("300 calls a minute");
+    expect(html).toContain("Turn them back on");
+    expect(view({ paused: true, newKey: "uncoil_sk_live_fresh" })).not.toContain("Turn them back on");
+    const member = view({ paused: true, canAdmin: false });
+    expect(member).toContain("This project&#x27;s keys are paused");
+    expect(member).not.toContain("Turn them back on");
+  });
+
   it("opens the new key choices only when asked", () => {
     expect(view()).not.toContain("What can it do");
     const html = view({ choosing: true });

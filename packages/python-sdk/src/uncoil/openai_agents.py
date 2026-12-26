@@ -3,8 +3,10 @@ import asyncio
 import sys
 import re
 import threading
+import weakref
 try:
-    from agents.tracing import TracingProcessor
+    from agents.models.interface import ModelTracing
+    from agents.tracing import TracingProcessor, get_current_span
 except ImportError as error:
     raise ImportError("Install uncoil-sdk[openai-agents] to use OpenAI Agents tracing") from error
 try:
@@ -16,10 +18,40 @@ except ImportError:
     _AGENT_ERRORS_ARE_SAFE = False
 from . import _client, _current_trace
 from .integrations import Observation, _dict
+from .privacy import with_error_code
 
 # What the Agents SDK calls a trace when the app gives no workflow name.
 _UNNAMED_WORKFLOW = "Agent workflow"
 _MODEL_SPANS = ("generation", "response")
+_processors: "weakref.WeakSet[UncoilTracingProcessor]" = weakref.WeakSet()
+
+
+def report_for_this_model_call(client):
+    """While an agent's model makes a call that a processor of ours records as a step for `client`: a function that takes the
+    call as `init()` sees it, with its own error, its tokens and the cost by the options of `init()`. Only the first call of a
+    span: a model of the app's own can make more, and `init()` records those itself, so that each one counts."""
+    span = get_current_span()
+    if span is None or span.span_data.type not in _MODEL_SPANS: return None
+    recording = [each for each in list(_processors) if getattr(each.steps.get(span.span_id), "client", None) is client]
+    recording = [each for each in recording if each.claim_call(span.span_id)]
+    if not recording: return None
+    shown = _content_is_on()
+    def report(call):
+        for each in recording:
+            with each.lock:
+                if span.span_id in each.steps: each.calls[span.span_id] = (call, shown)
+    return report
+
+
+def _content_is_on():
+    """Whether `trace_include_sensitive_data` is on for the model call that is being made. The SDK's models get it as `tracing`."""
+    frame = sys._getframe(1)
+    while frame:
+        if "tracing" in (*frame.f_code.co_varnames, *frame.f_code.co_cellvars):
+            tracing = frame.f_locals.get("tracing")
+            if isinstance(tracing, ModelTracing): return tracing.include_data()
+        frame = frame.f_back
+    return False
 
 
 def _plain(value):
@@ -95,10 +127,12 @@ class UncoilTracingProcessor(TracingProcessor):
         # Span types the processor does not record (newer SDKs add "task" and "turn" levels) map to their parent, so
         # recorded steps never point at a parent that was not sent.
         self.skipped = {}
+        self.calls = {}  # span id -> (the model call as init() sees it, whether its text may be shown)
         self.open = {}  # span id -> _Open
         self.runs = {}  # trace id -> _Run
         self.clock = 0  # counts starts and failures, to tell a retry from an agent that was already going
         self.lock = threading.RLock()
+        _processors.add(self)
 
     def _all_text(self):
         return bool(getattr(_client(self.options.get("client")), "capture_all_text", False))
@@ -252,6 +286,7 @@ class UncoilTracingProcessor(TracingProcessor):
     def on_span_end(self, span):
         with self.lock:
             step = self.steps.pop(span.span_id, None)
+            call, call_shown = self.calls.pop(span.span_id, (None, False))
             self.skipped.pop(span.span_id, None)
             own, run = self.open.get(span.span_id) or _Open(span.span_data.type), self.runs.get(span.trace_id)
             raised = own.raised()
@@ -272,13 +307,45 @@ class UncoilTracingProcessor(TracingProcessor):
         output = _plain(getattr(data, "output", None) if response is None else getattr(response, "output", None))
         if span.span_data.type == "agent":
             step.data["metadata"].update({key: getattr(data, key) for key in ("handoffs", "tools", "output_type") if getattr(data, key, None)})
+        if call: output = self._add_call(step, call, call_shown, output)
         failure = span.error
         step.guard_step.input = _plain(getattr(data, "input", None)) or None
         cause = str((failure.get("data") or {}).get("error") or "") if failure and isinstance(failure.get("data"), dict) else ""
         vague = bool(error) and (_hides_cause(failure) or cause not in str(error) if failure else str(error).startswith("Error in "))
+        call_error = call.error if call else None
+        if error and call_error is not None:
+            # The SDK often keeps only "Error getting response". The call has the error itself.
+            step.data["metadata"] = with_error_code(step.data["metadata"], call_error)
+            shown = call_shown and ("error" not in call.held or self._all_text())
+            error, vague = (call_error, False) if shown else (_failure(type(call_error).__name__, str(error)), vague)
+        elif call_error is not None and not isinstance(call_error, Exception):
+            error = call_error  # cancelled, which the span does not say
+        if call: call.count(output or call.text or None, call_error, also=step.data)
         step.finish(output, error, vague_error=vague)
 
+    def claim_call(self, span_id):
+        """True for the first model call inside a span that is recorded here."""
+        with self.lock:
+            if span_id not in self.steps or span_id in self.calls: return False
+            self.calls[span_id] = (None, False)
+            self.steps[span_id].leave_guard()
+            return True
+
+    def _add_call(self, step, call, shown, output):
+        """Fill in what the span leaves out from the model call that `init()` sees, and return the output to record."""
+        seen, facts = call.data, call.data["metadata"]
+        if facts.get("usage"): step.usage(facts["usage"], seen["modelId"])
+        if "costUsd" not in step.data and "costUsd" in seen:
+            step.data["costUsd"] = seen["costUsd"]
+            step.data["metadata"]["costKnown"] = True
+        if "ttftMs" in seen: step.data["ttftMs"] = seen["ttftMs"]
+        if facts.get("finishReason"): step.data["metadata"]["finishReason"] = facts["finishReason"]
+        if shown and "input" not in call.held and self.options.get("capture_input") is not False:
+            step.data["input"] = seen["input"]
+            step.held.discard("input")  # init() sent the prompt before 0.9.0 as well
+        return output or (seen.get("output") if shown and "output" not in call.held else output)
+
     def shutdown(self):
-        self.steps.clear(); self.skipped.clear(); self.open.clear(); self.runs.clear()
+        self.calls.clear(); self.steps.clear(); self.skipped.clear(); self.open.clear(); self.runs.clear()
 
     def force_flush(self): pass

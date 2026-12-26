@@ -604,6 +604,16 @@ describe("steps before the failure", () => {
     expect(prompt).toContain("Check whether an earlier step gave this one a wrong, empty or missing value");
   });
 
+  it("shows the steps inside an agent whose own code failed, however deep they ran", () => {
+    // Every tool worked. The search ran inside a sub-agent that started in the same millisecond and was stored after it.
+    const crashed = [{ ...refund[2], parentSpanId: "lookup" }, span({ spanId: "lookup", spanType: "agent", toolName: "lookup", createdAt: at(2) }), refund[1], { ...refund[0], errorType: "IndexError", errorMessage: "list index out of range" }];
+    const prompt = buildFixPrompt(crashed)!;
+    expect(prompt).toContain("## First failing step\nrefund-agent (error)");
+    expect(section(prompt)).toContain('- search_orders (tool)\n  input: {"since":"12/01/2026"}\n  output: []\n- openai.gpt-4o-mini (model call');
+    expect(section(prompt)).not.toContain("- refund-agent");
+    expect(prompt).toContain("Check whether an earlier step gave this one a wrong, empty or missing value");
+  });
+
   it("reads the request from a cut message list and never offers a tool's input as the request", () => {
     const cut = refund.map((step) => (step.spanId === "m1" ? { ...step, input: `${JSON.stringify([system, ask])}, {"role":"assis… [truncated 90 chars]` } : step));
     expect(buildFixPrompt(cut)!).toContain("## What the agent was asked\nI want my money back for my last order\n");

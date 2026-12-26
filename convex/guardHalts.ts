@@ -2,6 +2,7 @@ import { v } from "convex/values";
 import { mutation, query, type MutationCtx, type QueryCtx } from "./functions";
 import { keyAllows, type ApiKeyAction } from "./apiKeyAccess";
 import { projectForKeyHash } from "./projectApiKeys";
+import { redactComment } from "../src/lib/comment-redaction";
 import { projectPlanTier } from "../src/lib/past-due-grace";
 import type { Doc, Id } from "./_generated/dataModel";
 import { canAccessProject } from "./alerts";
@@ -79,7 +80,7 @@ export const set = mutation({
     if (!project) return null;
     if (projectPlanTier(project, Date.now()) === "free") return { upgradeRequired: true as const };
     const target = targetFor(args.scope, args.target);
-    const reason = (args.reason ?? "").trim().slice(0, MAX_REASON) || "Stopped by kill switch.";
+    const reason = redactComment((args.reason ?? "").trim(), project).slice(0, MAX_REASON) || "Stopped by kill switch.";
     const existing = await ctx.db.query("guardHalts")
       .withIndex("by_projectId_and_scope_and_target", (q) => q.eq("projectId", project._id).eq("scope", args.scope).eq("target", target))
       .first();

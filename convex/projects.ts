@@ -5,7 +5,9 @@ import { adoptProjectSubscription, billingAccountFor, creatorPlan, ownedProjects
 import { projectSlugBase } from "../src/lib/project-slug";
 import { ConvexError, v } from "convex/values";
 import { api, components, internal } from "./_generated/api";
+import { isInternalProject } from "../src/lib/internal-test";
 import { action, mutation, query } from "./functions";
+import { membership } from "./membership";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { roleCanChange } from "./memberRoles";
@@ -15,7 +17,6 @@ import { INTERNAL_TEST_SENDS_NOTHING } from "../src/lib/internal-test";
 import { isMasked, maskAddress, refuseMasked } from "../src/lib/mask-address";
 import { API_KEY_EXPIRY_DAYS, apiKeyScopeValidator, keyAllows, type ApiKeyScope } from "./apiKeyAccess";
 import { projectContact } from "./ownerEmail";
-import { isInternalProject } from "../src/lib/internal-test";
 import { cleanKeyName, keyLabel, lastKeyUse, MAX_EXTRA_KEYS, projectForKeyHash, recordKeyUse } from "./projectApiKeys";
 
 type DeploymentRegion = "eu" | "us";
@@ -392,6 +393,7 @@ function publicProject(project: Doc<"projects">) {
     apiKeyPrefix: project.apiKeyPrefix,
     apiKeyLast4: project.apiKeyLast4,
     apiKeyStatus: project.apiKeyStatus,
+    apiKeyPausedAt: project.apiKeyStatus === "paused" ? project.apiKeyPausedAt ?? null : null,
     apiKeyCreatedAt: project.apiKeyCreatedAt,
     // Any key of the project, so pages can tell whether it has data. The main key's own time is separate.
     apiKeyLastUsedAt: lastKeyUse(project),
@@ -541,6 +543,8 @@ export async function rotateProjectKey(
     apiKeyLastUsedAt: undefined,
     // The new key starts unused. A project that already received data has finished setup, so it is not asked to set up again.
     ...(project.apiKeyLastUsedAt ? { onboardingDismissedAt: project.onboardingDismissedAt ?? now } : {}),
+    apiKeyPausedAt: undefined,
+    apiKeyPauseReason: undefined,
     // A new key starts with only what was asked for; terminal sign-in passes nothing and gets a full key that never expires.
     apiKeyScope: options.scope && options.scope !== "full" ? options.scope : undefined,
     apiKeyExpiresAt: options.expiresInDays ? now + options.expiresInDays * 86_400_000 : undefined,
@@ -732,9 +736,13 @@ export const isApiKeyPaused = query({
   },
 });
 
-/** Called by ingest when a Free key keeps hitting its rate limit. The hash is the credential, as in markApiKeyUsed. */
+/**
+ * Called by ingest when a Free key keeps hitting its rate limit. The hash is the credential, as in markApiKeyUsed.
+ * Only the call that changes the key from active to paused emails the owner, so each pause sends one email. The caller asks
+ * for the email with notifyOwner, because the email points to the button that turns the key back on, which an older site lacks.
+ */
 export const pauseApiKeyForAbuse = mutation({
-  args: { projectId: v.id("projects"), apiKeyHash: v.string(), reason: v.string() },
+  args: { projectId: v.id("projects"), apiKeyHash: v.string(), reason: v.string(), notifyOwner: v.optional(v.boolean()) },
   handler: async (ctx, args) => {
     const project = await projectForKeyHash(ctx, args.apiKeyHash);
     if (!project || project._id !== args.projectId || project.apiKeyStatus !== "active" || projectPlanTier(project, Date.now()) !== "free") return null;
@@ -747,6 +755,33 @@ export const pauseApiKeyForAbuse = mutation({
       action: "api_key.paused",
       resource: "apiKey",
       summary: `API keys paused automatically, set off by ${pausedKey}: ${args.reason}`,
+      createdAt: now,
+    });
+    const ownerId = args.notifyOwner ? await projectContact(ctx, project) : undefined;
+    if (ownerId && !isInternalProject(project)) await ctx.scheduler.runAfter(0, internal.keyPausedEmail.send, { projectId: project._id, projectName: project.name, ownerId, pausedAt: now, pausedKey });
+    return null;
+  },
+});
+
+/** Turns the keys of a project that was paused for sending too much back on, unchanged, so agents using it need no update. */
+export const resumeApiKey = mutation({
+  args: { projectId: v.id("projects") },
+  handler: async (ctx, { projectId }) => {
+    const identity = await ctx.auth.getUserIdentity();
+    if (!identity) throw new Error("Not authenticated");
+    const project = await ctx.db.get(projectId);
+    if (!project || !canAccessProject(project, identity)) throw new Error("Project not found or access denied");
+    if (!canAdminProject(project, identity)) throw new Error("Admin access required");
+    if (project.apiKeyStatus !== "paused") return null;
+    const now = Date.now();
+    await ctx.db.patch(projectId, { apiKeyStatus: "active", apiKeyPausedAt: undefined, apiKeyPauseReason: undefined, updatedAt: now });
+    await ctx.db.insert("auditLogs", {
+      projectId,
+      actorId: identity.subject,
+      actorEmail: identity.email,
+      action: "api_key.resumed",
+      resource: "apiKey",
+      summary: "API keys turned back on",
       createdAt: now,
     });
     return null;
@@ -936,12 +971,16 @@ export const getProjectRouteState = query({
     }
 
     const project = await ctx.db.get(normalizedProjectId);
+    // The page then switches to the project's workspace. Only a current member is told which one it is.
+    const workspaceId = project?.clerkOrgId && project.clerkOrgId !== getOrgId(identity)
+      && (await membership(ctx, project.clerkOrgId, identity.subject)) ? project.clerkOrgId : undefined;
     if (!project || !canAccessProject(project, identity)) {
       return {
         status: existingProjects.length
           ? ("not_found" as const)
           : ("no_projects" as const),
         projectId: null,
+        workspaceId,
       };
     }
 
@@ -949,6 +988,7 @@ export const getProjectRouteState = query({
       status: "ready" as const,
       projectId: project._id,
       projectName: project.name,
+      workspaceId,
     };
   },
 });

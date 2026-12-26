@@ -28,6 +28,8 @@ class Observation:
         self.client = _client(options.get("client"))
         self.started = time.time()
         self.ended = False
+        self.reported = False  # A tracing processor records this call and reads what it needs from here, so nothing is sent.
+        self.error = None
         self.hide_usage = False
         self.managed = False  # A stream helper's `with` block ends this step when its stream is not read to the end.
         self.reading = False  # The caller is reading the body of a raw response, which ends this step.
@@ -60,8 +62,12 @@ class Observation:
         self.report_only = scope.get("report_only", False)
         self.how_to_stop = scope.get("how_to_stop")
         self.reserved = 0
+        self.checked = False
+        self.counted = None  # the cost and tokens that the guard has for this step
         try:
-            if self.guard: self.reserved = self.guard.before_step(self.guard_step)
+            if self.guard:
+                self.reserved = self.guard.before_step(self.guard_step)
+                self.checked = True
         except GuardStopError:
             if not self.report_only: raise
 
@@ -73,6 +79,28 @@ class Observation:
         """Send these parts ("input", "output", "error"; all of them if none are named) only with `capture_all_text` on. For
         text that older versions did not send, so that an update alone never sends more of what an app handles."""
         self.held.update(parts or ALL_PARTS)
+
+    def leave_guard(self):
+        """Another Observation of the same call tells the guard about it."""
+        if self.guard and self.checked: self.guard.forget(self.reserved)
+        self.guard = None
+
+    def count(self, output=None, error=None, vague_error=False, also=None):
+        """Tell the run's guard what this step cost. `also` is the data of a second record of the same call, which can know
+        more. When this runs again, only what came on top is added."""
+        if not self.guard: return
+        records = [self.data, also or {}]
+        costs = [each["costUsd"] for each in records if each.get("costUsd") is not None]
+        kinds = {key: max(each.get(key) or 0 for each in records) for key in ("inputTokens", "outputTokens")}
+        cost, tokens = max(costs) if costs else None, sum(kinds.values())
+        if self.counted is None:
+            self.guard.after_step(self.guard_step, dict(cost_usd=cost, input_tokens=kinds["inputTokens"], output_tokens=kinds["outputTokens"], output=output, error=error, vague_error=vague_error,
+                                                         shown_error=self.data.get("errorType") if "error" in self.held and not self.all_text else None), self.reserved)
+            self.counted = (cost or 0, tokens)
+        else:
+            before = self.counted
+            self.counted = (max(before[0], cost or 0), max(before[1], tokens))
+            self.guard.add_spend(self.counted[0] - before[0], self.counted[1] - before[1], self.counted[0])
 
     def began(self, at):
         """Move the start of a step whose start only becomes known later."""
@@ -173,11 +201,11 @@ class Observation:
             self.data["errorMessage"] = _payload("Stream cancelled before completion" if cancelled else str(error) or error.__class__.__name__)
             if error is not None:
                 self.data["metadata"] = with_error_code(self.data["metadata"], error)
-        if self.guard:
-            if self.report_only and error is None and not cancelled: self.guard.note_outran(*([self.how_to_stop] if self.how_to_stop else []))
-            self.guard.after_step(self.guard_step, dict(cost_usd=self.data.get("costUsd"), input_tokens=self.data.get("inputTokens"), output_tokens=self.data.get("outputTokens"),
-                                                         output=result, error=error if error is not None else RuntimeError("cancelled") if cancelled else None, vague_error=vague_error,
-                                                         shown_error=self.data.get("errorType") if "error" in self.held and not self.all_text else None), self.reserved)
+        if self.guard and self.report_only and error is None and not cancelled: self.guard.note_outran(*([self.how_to_stop] if self.how_to_stop else []))
+        self.count(result, error if error is not None else RuntimeError("cancelled") if cancelled else None, vague_error)
+        if self.reported:
+            self.error = error
+            return
         if self.root: self.data["spanType"] = "error" if error is not None or cancelled else "run_end"
         sent = self.data if self.all_text or not self.held else hold_back(self.data, self.held)
         try: self.client.ingest(**sent)
@@ -499,11 +527,12 @@ def _refused_usage(error):
     return "stream_options" in reason or "include_usage" in reason
 
 
-def _traced_call(provider, path, value, args, kwargs, options, label=None, observed=None, resource=None, hold=False):
+def _traced_call(provider, path, value, args, kwargs, options, label=None, observed=None, resource=None, hold=False, report=None):
     """Run one provider call (`value`) and record it. Shared by wrapped clients and `auto_instrument`.
 
     `observed`, when given, is a list that receives the call's Observation. `resource` is the object `value` belongs to.
     `hold` is for calls that older versions did not record: their text is only sent with `capture_all_text` on.
+    `report` gets the Observation when the call starts, and nothing is sent here.
     """
     # OpenAI's helpers pass every parameter on, with an Omit or NotGiven marker for the ones the caller left out.
     params = {key: item for key, item in kwargs.items() if type(item).__name__ not in ("Omit", "NotGiven")}
@@ -519,7 +548,10 @@ def _traced_call(provider, path, value, args, kwargs, options, label=None, obser
     input_data = params.get("messages", params.get("input", ""))
     if params.get("system"): input_data = [dict(role="system", content=params["system"])] + list(params.get("messages", []))
     if params.get("instructions"): input_data = dict(instructions=params["instructions"], input=params.get("input"))
-    obs = Observation(label or provider, params.get("model", ""), input_data, options)
+    obs = Observation(label or provider, params.get("model", ""), input_data, options, dict(type="llm_call") if report else None)
+    if report:
+        obs.reported = True
+        report(obs)
     obs.hide_usage = hide_usage
     if hold: obs.hold()
     if observed is not None:

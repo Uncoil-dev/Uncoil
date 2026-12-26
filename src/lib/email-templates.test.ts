@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import test from "node:test";
-import { renderAlertEmail, renderDayLimitEmail, renderFailureEmail, renderFirstTraceEmail, renderInviteEmail, renderKeyAddedEmail, renderLatePaymentEmail, renderSetupEmail, renderWelcomeEmail } from "./email-templates.ts";
+import { renderAlertEmail, renderDayLimitEmail, renderFailureEmail, renderFirstTraceEmail, renderInviteEmail, renderKeyAddedEmail, renderKeyPausedEmail, renderLatePaymentEmail, renderSetupEmail, renderWelcomeEmail } from "./email-templates.ts";
 
 const origin = "https://www.uncoil.dev";
 
@@ -143,4 +143,16 @@ test("alert email escapes names, and with no run to blame it opens the list the 
   assert.match(email.text, /Open the slowest runs: https:\/\/www\.uncoil\.dev\/dashboard\/p1\/tracing\?sort=latency/);
   assert.ok(!email.text.includes("Run behind it"));
   assert.ok(!/<x>/.test(renderAlertEmail({ ...args, runs: [{ runId: "<x>", url: "https://www.uncoil.dev/r", about: "$0.50, failed" }] }).html));
+});
+
+test("key paused email says why, links the API keys page and escapes the project name", () => {
+  const email = renderKeyPausedEmail({ projectName: "<b>Bot</b>", projectId: "p 1", pausedKey: `the extra key "<i>laptop</i>" (ending 1234)`, origin });
+  const keys = `${origin}/dashboard/p%201/settings?tab=API+Keys`;
+  assert.ok(email.html.includes(keys) && email.text.includes(keys));
+  assert.ok(!email.html.includes("<b>Bot</b>"));
+  assert.match(email.text, /300 calls a minute/);
+  assert.match(email.text, /turn the keys back on/);
+  assert.match(email.text, /The extra key "<i>laptop<\/i>" \(ending 1234\) kept sending/);
+  assert.ok(!email.html.includes("<i>laptop"));
+  assert.match(email.text, /gateway are refused/);
 });

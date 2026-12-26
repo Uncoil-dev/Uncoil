@@ -4,6 +4,7 @@ import sys
 import time
 import atexit
 import collections
+import collections.abc
 import queue
 import weakref
 import json
@@ -44,8 +45,8 @@ except ImportError:
 
 import requests as _requests_fallback
 
-from .images import extract_images, hide_image_data, without_images
-from .privacy import resolve_capture_all_text, resolve_capture_content, resolve_capture_images, resolve_enabled, strip_feedback_content, strip_span_content, with_error_code
+from .images import extract_images, hide_image_data, without_images, without_image_data
+from .privacy import resolve_capture_all_text, resolve_capture_content, resolve_capture_images, resolve_enabled, mask_feedback_content, strip_feedback_content, strip_span_content, turns_content_off, with_error_code
 
 # Seconds to wait on each span sent to ingest, with or without httpx installed.
 INGEST_TIMEOUT_SECONDS = 10
@@ -76,21 +77,34 @@ MAX_PAYLOAD_CHARS = 10_000
 # Most tags, and longest tag, the ingest route accepts on one span.
 MAX_TAGS = 20
 MAX_TAG_LENGTH = 64
+_LONG_WORD = r"(?<![A-Za-z0-9_-])(?=[A-Za-z0-9_-]{11,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8})([A-Za-z0-9_-]*?)"
 _SECRET_PATTERNS = [
     # The user name and password in an address, such as postgres://user:password@host.
     re.compile(r"(?<=://)[^\s/@:\"'\\]{0,200}:[^\s/@\"'\\]{1,300}(?=@)"),
     re.compile(r"(?i)\bbearer\s+[a-z0-9._~+/=-]{12,}"),
     re.compile(r"\b(?:sk|pk|rk)[-_](?:live|test|proj|ant)?[-_]?[A-Za-z0-9_-]{16,}"),
-    re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}"),
+    # It looks once per word whether the word has the three parts. Trying every "eyJ" in a long word takes a time that grows with the square of its length.
+    re.compile(_LONG_WORD + r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}"),
     # Provider token formats with a fixed prefix: GitHub, AWS access key ids, Slack, Google API keys and npm.
     re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{22,}|AKIA[0-9A-Z]{16}|xox[abposr]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{35}|npm_[A-Za-z0-9]{36})(?![A-Za-z0-9_])"),
     # Backslashes (at any nesting depth) let it match JSON that was serialised into a string first, such as model tool call arguments.
     re.compile(r"(?i)((?:api[_-]?key|password|secret|token)\\*[\"']?\s*[:=]\s*(?:\\*[\"'])?)(?:[^\s\"',}\\]|\\+(?![\"'\\])){6,}"),
 ]
+# The patterns below look again for values that stand right after something else. Text is mostly masked as JSON, where a line break
+# is written as a backslash and an "n", and a letter can be "\u" and four digits: those are not part of the value after them.
+# Letters outside ASCII can stand straight before and after a value, as in Korean and Japanese.
+_START = r"(?:(?<=\\[bfnrt])|(?<=\\u[0-9a-fA-F]{4})|(?<![A-Za-z0-9_]))"
+_END = r"(?![A-Za-z0-9_])"
+_MORE_SECRET_PATTERNS = [
+    re.compile(r"(?i)" + _START + r"bearer\s+[a-z0-9._~+/=-]{12,}"),
+    re.compile(_START + r"(?:sk|pk|rk)[-_](?:live|test|proj|ant)?[-_]?[A-Za-z0-9_-]{16,}"),
+    re.compile(_LONG_WORD + _START + r"eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}"),
+    re.compile(_START + r"(?:gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{22,}|AKIA[0-9A-Z]{16}|xox[abposr]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{35}|npm_[A-Za-z0-9]{36})" + _END),
+]
 
 
 def _redact(text: str) -> str:
-    for pattern in _SECRET_PATTERNS:
+    for pattern in _SECRET_PATTERNS + _MORE_SECRET_PATTERNS:
         text = pattern.sub(lambda m: (m.group(1) if m.lastindex else "") + "[redacted]", text)
     return text
 
@@ -114,6 +128,24 @@ _PII_PATTERNS = [
 
 
 _CARD_NUMBER = re.compile(r"\b(?:\d[ -]?){13,19}\b")
+# These run beside the ones above and hide more. See _START.
+_MORE_EMAILS = re.compile(r"[A-Za-z0-9\u00c0-\u024f._%+-]{1,64}@[A-Za-z0-9\u00c0-\u024f.-]{1,255}\.[A-Za-z]{2,}")
+_MORE_PHONES = re.compile(_START + r"(?<!\.)(?:\+(?!\d+\.\d+(?![\d.]))[1-9](?:[ .()-]{0,2}\d){8,14}|\+?\d{1,3}[\s.-]?\(?\d{2,4}\)?[\s.-]\d{3,4}[\s.-]\d{3,4})" + _END)
+_MORE_CARDS = re.compile(_START + r"(?:\d[ -]?){13,19}" + _END)
+# The usual groups of a card number, so it is also found beside another number, such as its expiry date.
+_CARD_GROUPS = re.compile(_START + r"(?:(?:4\d|5[1-5]|2[2-7]|6\d|3[0-9])\d\d([ -]?)\d{4}\1\d{4}\1\d{4}|3[47]\d\d([ -]?)\d{6}\2\d{5})" + _END)
+_ESCAPED_LETTER = re.compile(r"\\+u(?:([dD][89abAB][0-9a-fA-F]{2})\\+u([dD][c-fC-F][0-9a-fA-F]{2})|(?![dD][89a-fA-F])([0-9a-fA-F]{4}))")
+
+
+def _with_letters(text: str) -> str:
+    """The text with letters outside ASCII written as themselves, the way they stand in a customer's own rules, and not as JSON escapes."""
+
+    def letter(match: "re.Match[str]") -> str:
+        high, low, single = match.groups()
+        code = int(single, 16) if single else 0x10000 + ((int(high, 16) - 0xD800) << 10) + int(low, 16) - 0xDC00
+        return chr(code) if code > 127 else match.group(0)
+
+    return _ESCAPED_LETTER.sub(letter, text) if "\\u" in text else text
 
 
 def _passes_luhn(digits: str) -> bool:
@@ -131,7 +163,7 @@ def _passes_luhn(digits: str) -> bool:
 
 def build_redactor(pii: bool = True, patterns: Optional[List[Any]] = None, fn: Optional[Callable[[str], str]] = None, replacement: str = "[redacted]") -> Optional[Callable[[str], str]]:
     """Build the clean-up applied to prompts and answers. Emails, phone numbers and card numbers are masked unless pii=False."""
-    compiled = list(_PII_PATTERNS) if pii else []
+    compiled: List[Any] = []
     for pattern in patterns or []:
         if isinstance(pattern, str):
             if pattern:
@@ -149,13 +181,31 @@ def build_redactor(pii: bool = True, patterns: Optional[List[Any]] = None, fn: O
         # The pattern can end on a separator; keep it so the next word stays apart.
         return replacement + text[len(text.rstrip(" -")):]
 
+    def own_rules(text: str) -> str:
+        for pattern in compiled:
+            text = pattern.sub(replacement, text)
+        return text
+
     def redact(text: str) -> str:
         if pii:
-            text = redact_numeric_parts(text, lambda part: _CARD_NUMBER.sub(_card, part))
-            text = _PII_PATTERNS[0].sub(replacement, text)
+            text = redact_numeric_parts(text, lambda part: _CARD_GROUPS.sub(_card, _CARD_NUMBER.sub(_card, part)))
+            if "@" in text:  # the email rules are slow on a long word, such as an encoded file
+                text = _PII_PATTERNS[0].sub(replacement, text)
             text = redact_numeric_parts(text, lambda part: _PII_PATTERNS[1].sub(replacement, part))
-        for pattern in compiled[len(_PII_PATTERNS) if pii else 0:]:
-            text = pattern.sub(replacement, text)
+            if "@" in text:
+                text = _MORE_EMAILS.sub(replacement, text)
+            text = redact_numeric_parts(text, lambda part: _MORE_PHONES.sub(replacement, part))
+            text = redact_numeric_parts(text, lambda part: _MORE_CARDS.sub(_card, part))
+        text = own_rules(text)
+        letters = _with_letters(text)
+        if letters == text:
+            return fn(text) if fn else text
+        masked = own_rules(letters)
+        if fn:
+            masked = fn(masked)
+        if masked != letters:
+            return masked
+        # Nothing matched the letters. A function can also be written for the escaped form.
         return fn(text) if fn else text
 
     return redact
@@ -180,6 +230,8 @@ def _payload(value: Any) -> str:
             value = json.dumps(without_images(value), default=str)
         except Exception:
             value = hide_image_data(str(value))
+    if not value.isascii():
+        value = value.encode("utf-8", "replace").decode("utf-8")  # half of a character pair cannot be sent
     value = _redact(value)
     if len(value) > MAX_PAYLOAD_CHARS:
         value = value[:MAX_PAYLOAD_CHARS] + f"… [truncated {len(value) - MAX_PAYLOAD_CHARS} chars]"
@@ -513,19 +565,33 @@ if hasattr(os, "register_at_fork"):
     os.register_at_fork(after_in_child=_reset_clients_after_fork)
 
 
-def load_uncoil_env(cwd: Optional[str] = None) -> None:
-    """Copies UNCOIL_* lines from .env.local, then .env, in the working folder into os.environ. Non-empty values already set win; nothing else is read."""
+def load_uncoil_env(cwd: Optional[str] = None, only_content_off: bool = False) -> None:
+    """Copies UNCOIL_* lines from .env.local, then .env, in the working folder into os.environ. Non-empty values already set win; nothing else is read.
+    `only_content_off` copies just UNCOIL_CAPTURE_CONTENT, and only when it turns content off."""
+    found: Dict[str, str] = {}
     for name in (".env.local", ".env"):
         try:
-            lines = re.split(r"\r\n|\r|\n", _read_env_text(os.path.join(cwd or os.getcwd(), name))[0].replace("\0", ""))
+            path = os.path.join(cwd or os.getcwd(), name)
+            # Reading a pipe can wait for ever, so one is only read when the key is expected in it.
+            if only_content_off and not os.path.isfile(path): continue
+            lines = re.split(r"\r\n|\r|\n", _read_env_text(path)[0].replace("\0", "").replace("\u00ef\u00bb\u00bf", "", 1))  # a byte order mark read as Latin-1
         except OSError:
             continue
+        earlier = {key for key, value in found.items() if value}
         for line in lines:
-            match = re.match(r"^\s*(?:export\s+)?(UNCOIL_[A-Z0-9_]+)\s*=\s*(.*?)\s*$", line)
-            if match and not os.environ.get(match.group(1)):
+            colon = re.match(r"^\s*(?:export\s+)?(UNCOIL_CAPTURE_CONTENT)\s*:\s+(.*?)\s*$", line)
+            match = colon or re.match(r"^\s*(?:export\s+)?(UNCOIL_[A-Z0-9_]+)\s*=\s*(.*?)\s*$", line)
+            if match and match.group(1) not in earlier:
                 value = match.group(2)
                 quoted = re.match(r"^([\"'])(.*?)\1(?:\s+#.*)?$", value)
-                os.environ[match.group(1)] = quoted.group(2) if quoted else re.sub(r"\s+#.*$", "", value)
+                value = quoted.group(2) if quoted else re.sub(r"\s+#.*$", "", value)
+                # When a file sets the same name twice, the first line counts, but a line that turns content off always does.
+                # With a colon it is only read when it turns content off.
+                if colon and not turns_content_off(match.group(1), value): continue
+                if not found.get(match.group(1)) or turns_content_off(match.group(1), value): found[match.group(1)] = value
+    for name, value in found.items():
+        if not os.environ.get(name) and (not only_content_off or turns_content_off(name, value)):
+            os.environ[name] = value
 
 
 # What _post_span returns for a span that was refused only because too many arrived this minute.
@@ -576,6 +642,10 @@ class UncoilClient:
         self._accepted = 0  # spans Uncoil has accepted; the flush at exit goes on while this grows
         # When False, spans still queued at interpreter exit are left for the caller's own flush().
         self.flush_on_exit = flush_on_exit
+        # Before the first setting is read: the switches below can be saved in an env file. With a key from elsewhere, the project
+        # and address in the file may belong to another key, so only UNCOIL_CAPTURE_CONTENT=false is taken from it.
+        has_key = bool(api_key or os.environ.get("UNCOIL_API_KEY") or os.environ.get("TRACIFY_API_KEY"))
+        load_uncoil_env(only_content_off=has_key)
         self.capture_content = resolve_capture_content(capture_content)
         self.capture_images = resolve_capture_images(capture_images)
         # Send all text. That adds what SDKs before 0.9.0 did not send: the arguments of a function wrapped as an agent and the
@@ -584,8 +654,6 @@ class UncoilClient:
         self.capture_all_text = self.capture_content and resolve_capture_all_text(capture_all_text)
         self._warned: set = set()
         self._warned_lock = threading.RLock()
-        if not api_key and not (os.environ.get("UNCOIL_API_KEY") or os.environ.get("TRACIFY_API_KEY")):
-            load_uncoil_env()
         enabled = resolve_enabled(enabled)
         self.enabled = enabled
         # A disabled client behaves like one without a key: every send path already returns early.
@@ -682,7 +750,7 @@ class UncoilClient:
                 if saved:
                     self._log(f"sending {len(saved)} spans left on disk by an earlier run")
                 for item in saved:
-                    self._send_span(item)
+                    self._send_span(self._allowed(item, saved=True))
                 release_claimed()  # _send_span wrote each one to this client's spool first
             except Exception:
                 pass  # replay is best effort and must never break the app
@@ -1037,10 +1105,46 @@ class UncoilClient:
         if found:
             self._report(UncoilError("bad_number", "A span had a negative or non-finite number in latencyMs, costUsd, a token count or a timing field.", "latencyMs was set to 0 and the other bad values were omitted. Check the clock and cost calculation that produced the value."))
 
-    def _masked(self, value: Any) -> str:
-        """Text to send: without obvious secrets and image data, cut to size, and passed through the caller's own redaction."""
-        text = _payload(value)
-        return self._redactor(text) if self._redactor and text else text
+    def _mask(self, value: Any, cleaned: bool = False) -> str:
+        """Text cleaned of secrets, cut to size and passed through the caller's own redaction. ``cleaned`` text skips the first two."""
+        text = value if cleaned and isinstance(value, str) else _payload(value)
+        masked = self._redactor(text) if self._redactor and text else text
+        if not isinstance(masked, str):
+            raise TypeError("redact did not return a string")
+        return masked
+
+    def _report_redact_failed(self, error: Exception, what: str):
+        self._report(UncoilError("redact_failed", f"The redact function raised {error.__class__.__name__}, so this {what} was sent without its content.", "Fix the function passed as redact={'fn': ...}; it must accept a string and return a string."))
+
+    def _allowed(self, span: Dict[str, Any], saved: bool = False) -> Dict[str, Any]:
+        """The step as the settings in force allow it to be sent. New steps go through here, and so do ``saved`` ones, which an
+        earlier run left on disk: that run may have had other settings. Their text was cleaned and cut to size then."""
+        if not self.capture_content:
+            return strip_span_content(span)
+
+        def mask(value: Any) -> str:
+            return self._mask(value, saved)
+
+        allowed = dict(span)
+        try:
+            if allowed.get("attachments") and not self.capture_images:
+                allowed["attachments"] = without_image_data(allowed["attachments"])
+            if "input" in allowed:
+                allowed["input"], images = extract_images(allowed["input"], keep=self.capture_images)
+                if images:
+                    allowed["attachments"] = [*(allowed.get("attachments") or []), *images]
+            calls = (allowed.get("metadata") or {}).get("toolCalls")
+            if calls:
+                # The arguments of a tool call are model-written content, like the output. A long list was saved as one text.
+                allowed["metadata"] = {**allowed["metadata"], "toolCalls": [{**call, "arguments": mask(call["arguments"])} if isinstance(call, dict) and call.get("arguments") else call for call in calls] if isinstance(calls, (list, tuple)) else mask(calls)}
+            for key in ("input", "output", "errorMessage", "stackTrace"):
+                if key in allowed:
+                    allowed[key] = mask(allowed[key])
+            return allowed
+        except Exception as error:
+            # A failing redaction hook must not break the caller's agent or let unredacted text through.
+            self._report_redact_failed(error, "span")
+            return strip_span_content(span)
 
     def _ingest_alone(self, span: Dict[str, Any]):
         # The pieces of one stream share their step id, so that id keeps them in one run. The final piece closes it.
@@ -1076,6 +1180,9 @@ class UncoilClient:
             "metadata": {},
             **kwargs
         }
+        # Only an object can be metadata; the server refuses anything else.
+        given = span.get("metadata")
+        span["metadata"] = {**(self.metadata or {}), **(given if isinstance(given, collections.abc.Mapping) else {})}
         self._clean_numbers(span)
         if not span.get("runId"):
             span["runId"] = current_run_id()
@@ -1083,35 +1190,8 @@ class UncoilClient:
         parent = current_span_id()
         if not span.get("parentSpanId") and parent and parent != span["spanId"]:
             span["parentSpanId"] = parent
-        content_ok = self.capture_content
-        if content_ok:
-            try:
-                if span.get("attachments") and not self.capture_images:
-                    span["attachments"] = [{**{k: v for k, v in item.items() if k != "data"}, "omitted": "disabled"} if isinstance(item, dict) and "data" in item else item for item in span["attachments"]]
-                if isinstance(span.get("stackTrace"), str):
-                    span["stackTrace"] = hide_image_data(span["stackTrace"])
-                if "input" in span:
-                    scanned, images = extract_images(span["input"], keep=self.capture_images)
-                    if images:
-                        span["input"] = scanned
-                        span["attachments"] = [*(span.get("attachments") or []), *images]
-                calls = (span.get("metadata") or {}).get("toolCalls")
-                if isinstance(calls, list):
-                    # The arguments of a tool call are model-written content, like the output.
-                    span["metadata"] = {**span["metadata"], "toolCalls": [{**call, "arguments": self._masked(call["arguments"])} if isinstance(call, dict) and call.get("arguments") else call for call in calls]}
-                for key in ("input", "output", "errorMessage"):
-                    if key in span:
-                        span[key] = self._masked(span[key])
-            except Exception as error:
-                # A failing redaction hook must not break the caller's agent or let unredacted text through.
-                content_ok = False
-                self._report(UncoilError("redact_failed", f"The redact function raised {error.__class__.__name__}, so this span was sent without its content.", "Fix the function passed as redact={'fn': ...}; it must accept a string and return a string."))
-        if not content_ok:
-            span = strip_span_content(span)
-        if self.metadata:
-            span["metadata"] = {**self.metadata, **(span.get("metadata") or {})}
-        if isinstance(span.get("metadata"), dict):
-            span["metadata"] = _cap_metadata(span["metadata"])
+        span = self._allowed(span)
+        span["metadata"] = _cap_metadata(span["metadata"])
         for key, value in _trace_fields.get().items():
             span.setdefault(key, value)
         span.setdefault("release", self.release or (os.environ.get("UNCOIL_RELEASE") or os.environ.get("TRACIFY_RELEASE")))
@@ -1177,6 +1257,16 @@ class UncoilClient:
                 return fallback
             raise
 
+    def _allowed_feedback(self, payload: Dict[str, Any]) -> Dict[str, Any]:
+        """The feedback or score as the settings in force allow it to be sent."""
+        if not self.capture_content:
+            return strip_feedback_content(payload)
+        try:
+            return mask_feedback_content(payload, self._mask)
+        except Exception as error:
+            self._report_redact_failed(error, "feedback")
+            return strip_feedback_content(payload)
+
     def _send_feedback(self, payload: Dict[str, Any]):
         if not self.api_key:
             return
@@ -1187,8 +1277,7 @@ class UncoilClient:
         if isinstance(value, float) and not math.isfinite(value):
             self._report(UncoilError("bad_score_value", f"The value {value!r} is not a valid number, so this feedback or score was not sent.", "Pass a finite number, a boolean or a string."))
             return
-        if not self.capture_content:
-            payload = strip_feedback_content(payload)
+        payload = self._allowed_feedback(payload)
         signal = "score" if "name" in payload else "feedback"
         body = {k: v for k, v in payload.items() if v is not None}
         key = _signals.scope(self.host, self.project_id, self.api_key, payload.get("traceId"))
@@ -1966,7 +2055,7 @@ def llm_call(input_data: Any, output_data: Any, model_id: str, cost_usd: float, 
         costUsd=cost if cost is not None else 0,
         latencyMs=latency_ms,
         **_overrides(session_id, end_user_id, environment, release, tags, trace_name),
-        metadata={**(metadata or {}), **({"costUnknown": True} if cost is None else {})},
+        metadata={**(metadata if isinstance(metadata, dict) else {}), **({"costUnknown": True} if cost is None else {})},
         **extra,
     )
 

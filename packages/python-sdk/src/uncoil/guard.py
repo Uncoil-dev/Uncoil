@@ -494,6 +494,12 @@ class SpendGuard:
                     return 0
                 raise stop from error
 
+    def forget(self, reserved: float = 0) -> None:
+        """Take back a step that `before_step` counted, because something that knows more about it checks and counts it."""
+        with self._lock:
+            self._steps -= 1
+            self._reserved = max(0, self._reserved - reserved)
+
     def record(self, step: GuardStep, result: Optional[Dict[str, Any]] = None) -> None:
         """Count a step a framework only reported once it was under way. Nothing is checked here: the next `check` decides."""
         with self._lock:

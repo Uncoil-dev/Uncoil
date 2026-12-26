@@ -222,3 +222,17 @@ export function renderAlertEmail(args: { projectName: string; projectId: string;
   const text = `An alert fired in "${project}".\n\n${args.message}${first ? `\n\nRun behind it: ${short(first.runId)}: ${first.about}` : ""}\n\n${main.label}: ${main.url}${others.length ? `\n\nAlso behind this alert:\n${others.map((run) => `${run.about}\n${run.url}`).join("\n")}` : ""}${first ? `\n\n${all.label}: ${all.url}` : ""}\n\n${why} Change or pause it: ${alerts}\n\nKristoffer\nFounder, Uncoil`;
   return { subject: `Uncoil alert: ${args.ruleName} in ${project}`, html, text };
 }
+
+/** Tells the project owner their Free key was paused for sending too much. Sent once per pause. */
+export function renderKeyPausedEmail(args: { projectName: string; projectId: string; pausedKey?: string; origin: string; assets?: string }): RenderedEmail {
+  const project = args.projectName.trim().slice(0, 80) || "your project";
+  const keys = `${args.origin}/dashboard/${encodeURIComponent(args.projectId)}/settings?tab=API+Keys`;
+  const key = args.pausedKey?.slice(0, 160) || "One key";
+  const kept = "kept sending far more than the Free plan's 300 calls a minute.";
+  const why = "New runs are not saved while the keys are paused. The runs you already have are safe. Agents that use the SDK keep running, but model calls sent through the Uncoil gateway are refused until the keys are back on.";
+  const next = "Look for a loop, or lower the sample rate. Then turn the keys back on from the API keys page. If the traffic was not yours, replace or revoke that key there first.";
+  const content = `${button("Open the API keys page", keys)}<p style="margin:28px 0 0;font-family:${SANS};font-size:15px;line-height:25px;color:#33332f;">${next}</p>${signoff()}`;
+  const html = shell({ tag: "Key paused", hero: "no-trace-hero.png", heroAlt: "A trace waterfall with one yellow bar where the data stopped.", assets: args.assets ?? args.origin, greeting: "Heads up", heading: `Your API keys ${mark("are paused.")}`, intro: `We paused the API keys of <strong>${escapeHtml(project)}</strong>. ${escapeHtml(key[0].toUpperCase() + key.slice(1))} ${kept} ${why}`, content, footer: `You get this once each time keys are paused. Questions? <a href="mailto:kb@uncoil.dev" style="color:${YELLOW};">kb@uncoil.dev</a>.` });
+  const text = `We paused the API keys of "${project}". ${key[0].toUpperCase() + key.slice(1)} ${kept} ${why}\n\n${next}\n\nAPI keys page: ${keys}\n\nKristoffer\nFounder, Uncoil`;
+  return { subject: `Uncoil: the API keys of ${project} are paused`, html, text };
+}

@@ -200,6 +200,13 @@ test("a root span with status code 2 is stored as error", async () => {
   assert.deepEqual(g.__sent.map((event) => event.data.spanType), ["error"]);
 });
 
+test("a failed step's error keeps its reason and order number, without the secret in it", async () => {
+  const madeUp = "Vk3mirror" + "Canary81";
+  await exportSpans([span({ spanId: "root", status: { code: 2, message: `order 1766412345 refused: {'password': '${madeUp}'}` } })]);
+
+  assert.equal(g.__sent[0].data.errorMessage, "order 1766412345 refused: {'password': '[REDACTED_SECRET]'}");
+});
+
 test("the request model wins over gen_ai.system in either attribute order", async () => {
   const system = { key: "gen_ai.system", value: { stringValue: "openai" } };
   const model = { key: "gen_ai.request.model", value: { stringValue: "gpt-4o" } };
@@ -1118,4 +1125,60 @@ test("tool steps made from a Pipecat call stay within the size of one request, a
   await exportPipecat([ask("first", 0, asked, "Hi"), ...Array.from({ length: 60 }, (_, i) => ask(`ask-${i}`, i + 1, told(i), "Hi"))]);
   assert.equal(g.__sent.length, 1000);
   assert.ok([...g.__strings.values()].join("").length < 200_000);
+});
+
+/** Sends what `jas export` sends for one short session: an agent with a model call, a tool call and a second model call. */
+async function exportJas(scope: string, tool: Record<string, unknown> = {}) {
+  const usage = { "gen_ai.operation.name": "chat", "gen_ai.request.model": "gpt-4o", "gen_ai.usage.input_tokens": 1000, "gen_ai.usage.output_tokens": 100, "gen_ai.usage.cache_write.input_tokens": 400 };
+  const spans = [
+    step("root", undefined, "invoke_agent jas", { "gen_ai.operation.name": "invoke_agent", "gen_ai.agent.name": "jas" }),
+    step("model-1", "root", "chat gpt-4o", usage, { kind: 3 }),
+    step("tool-1", "root", "execute_tool read", { "gen_ai.operation.name": "execute_tool", "gen_ai.tool.name": "read", ...tool }),
+    step("model-2", "root", "chat gpt-4o", usage, { kind: 3 }),
+  ];
+  await POST(new Request("https://uncoil.test/api/otel", {
+    method: "POST",
+    headers: { authorization: "Bearer uncoil_sk_live_eu_test", "content-type": "application/json" },
+    body: JSON.stringify({ resourceSpans: [{ scopeSpans: [{ scope: { name: scope }, spans }] }] }),
+  }) as never);
+  return Object.fromEntries(g.__sent.map(({ data }) => [data.spanId, data])) as Record<string, Record<string, unknown> & { metadata: Record<string, unknown> }>;
+}
+
+test("a jas session sent without text keeps every step and counts each model call once", async () => {
+  const sent = await exportJas("jas");
+  assert.deepEqual(Object.values(sent).map((data) => [data.spanId, data.spanType, data.toolName, data.inputTokens]),
+    [["root", "run_end", "", 0], ["model-1", "llm_call", "", 1000], ["tool-1", "tool_call", "read", 0], ["model-2", "llm_call", "", 1000]]);
+  assert.equal(g.__sent.reduce((total, { data }) => total + Number(data.costUsd), 0), 0.007);
+  assert.equal(sent["model-1"].metadata.cacheWriteTokens, 400);
+  assert.ok(["model-1", "tool-1", "model-2"].every((id) => sent[id].metadata.contentRecorded === false));
+});
+
+test("a jas tool call sent with text shows its arguments and result", async () => {
+  const sent = await exportJas("jas", { "gen_ai.tool.call.arguments": '{"path":"hello.txt"}', "gen_ai.tool.call.result": "hi" });
+  assert.deepEqual([sent["tool-1"].input, sent["tool-1"].output, sent["tool-1"].metadata.contentRecorded], ['{"path":"hello.txt"}', "hi", undefined]);
+});
+
+test("another tracer's model calls without text are still left out, so a call two tracers report is not counted twice", async () => {
+  assert.deepEqual(Object.keys(await exportJas("opentelemetry.instrumentation.botocore")), ["root", "tool-1"]);
+});
+
+test("a tool call and a nested agent keep their place in the run without text, and add no tokens or cost", async () => {
+  const chat = { "gen_ai.operation.name": "chat", "gen_ai.request.model": "gpt-4o", "gen_ai.usage.input_tokens": 1000, "gen_ai.usage.output_tokens": 100, "gen_ai.prompt": "May I refund it?" };
+  const spans = [
+    step("root", undefined, "invoke_agent refund_agent", { "gen_ai.operation.name": "invoke_agent" }),
+    step("tool", "root", "execute_tool check_policy", { "gen_ai.operation.name": "execute_tool", "gen_ai.tool.name": "check_policy", "gen_ai.tool.call.arguments": '{"order":"A-1"}', "gen_ai.tool.call.result": "Allowed" }),
+    step("agent", "tool", "invoke_agent policy_agent", { "gen_ai.operation.name": "invoke_agent", "gen_ai.request.model": "gpt-4o", "gen_ai.usage.input_tokens": 1000, "gen_ai.usage.output_tokens": 100 }),
+    step("model", "agent", "chat gpt-4o", chat, { kind: 3 }),
+    step("http", "model", "POST", {}),
+  ];
+  await POST(new Request("https://uncoil.test/api/otel", {
+    method: "POST",
+    headers: { authorization: "Bearer uncoil_sk_live_eu_test", "content-type": "application/json" },
+    body: JSON.stringify({ resourceSpans: [{ scopeSpans: [{ scope: { name: "pydantic-ai" }, spans }] }] }),
+  }) as never);
+  const sent = Object.fromEntries(g.__sent.map(({ data }) => [data.spanId, data])) as Record<string, Record<string, unknown> & { metadata: Record<string, unknown> }>;
+  assert.deepEqual(Object.keys(sent), ["root", "tool", "agent", "model"]);
+  assert.deepEqual([sent.tool.spanType, sent.tool.input, sent.tool.output], ["tool_call", '{"order":"A-1"}', "Allowed"]);
+  assert.deepEqual([sent.agent.inputTokens, sent.agent.costUsd, sent.agent.metadata.contentRecorded], [0, 0, false]);
+  assert.equal(g.__sent.reduce((total, { data }) => total + Number(data.costUsd), 0), 0.0035);
 });

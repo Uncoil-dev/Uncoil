@@ -122,6 +122,8 @@ Every pull request description has a Changelog section: one ticked category and 
 - Of the page's address, the bot check on sign-in now receives only our site and the name of the page, such as `/sign-in`. Signing in, invitations, password resets and terminal sign-in work as before.
 - The fix prompt you copy from a failed run now has the steps before the failure with short inputs and outputs, and the request in the user's own words. It no longer shows the agent's name as the request or says the Uncoil tools return every step.
 - Steps that start within the same second now keep their real order in Common paths, the agent map, the first error columns and evaluators run on past runs, and project data exports give each step's exact start time. A step that starts in the same millisecond as its parent is listed after it. "Run on past runs" for evaluators no longer fails with an error.
+- One very busy run no longer switches off a Free project's API key. A key is paused only after about ten minutes of nonstop overload, the API keys page says so and has a button to turn the same key back on, and the owner gets one email. Plan limits are unchanged.
+- Signing in again opens the workspace you were last in, or the team you joined last if you never picked one. A link to a run or project opens it in its own workspace when you are a member. Switching workspace shows its projects at once, without a reload.
 - A run that finished without errors but failed a quality check now opens a "Check failed" panel in the trace view, instead of looking fine. When a run is recorded as failed and its step errors were followed by a successful retry, the panel says those errors do not explain the failed status and lists what is missing.
 - Billing and quota advice now depends on the kind of step. A tool call such as `charge_card` or `gpt4_invoice` no longer gets "top up your model provider" advice just because it carries a model id or has gpt or gemini in its name. The step box and the copied prompt now give the same advice, and rate limit, server error and timeout advice follows the same rule.
 - Evaluation monitors now send their alerts. When scores cross a monitor's line, the project's Slack, Teams and Discord channels get one message, and one more when the scores recover. In between it stays quiet. Before, the alert was saved in the project and no message went out. A score exactly on the line, and an average below it, now count as crossed whatever the recovery line is. An average of a yes/no check is the share that passed, a check that could not run no longer reads as a recovery of an average, and neither grading old runs nor running a test set sets off a monitor. The link in the message opens the traces from that hour.
@@ -179,6 +181,8 @@ Every pull request description has a Changelog section: one ticked category and 
 - Python SDK: setting `UNCOIL_CAPTURE_CONTENT=false` (or `capture_content=False` on the client) keeps prompts, answers, tool inputs and outputs, error messages, stack traces and feedback text out of everything the SDK sends. Names, timings, tokens, cost, status and error type are still recorded. Metadata you attach yourself is still sent.
 - Python SDK: `uncoil tail` prints the runs from the last hour, then each new run as it arrives, with the first error under a failed run. It accepts `--key`, `--region`, `--host` and `--json`.
 - TypeScript and Python SDKs: setting `UNCOIL_DISABLED=1` (or `enabled: false` / `enabled=False` on the client) turns the client into a no-op for staging, tests and CI. Your code still runs; nothing is sent and no warnings are printed.
+- A step whose cost is not a usable number, such as NaN from a cost function in SDK 0.8.1, is saved instead of refused, and the trace shows "cost unknown". When the step has token counts and the model has a price, that price is used.
+- When a step was saved but its run could not be updated, sending the step again no longer saves it twice.
 
 ### Breaking changes
 - None.
@@ -187,6 +191,8 @@ Every pull request description has a Changelog section: one ticked category and 
 - None.
 
 ### Security and operations
+- More secrets are hidden before a step, an error or a shared run is stored or shown, and errors keep their codes, order numbers and reasons. No automatic rule finds every secret, so leave out the ones you don't need to send.
+- Secrets in errors that were stored earlier are hidden when you open the run, the trace list or an error group. What is stored does not change.
 - The homepage, security page and privacy policy now describe encryption, masking and admin checks the same way.
 - Emails no longer stop when the main email provider hits its daily limit or is down: sign-up, password reset, invite and alert emails go out through a second provider (Brevo) instead.
 - Near the daily email limit, weekly summaries, setup reminders and other routine emails step aside so sign-up, password reset, invite and alert emails still go out.

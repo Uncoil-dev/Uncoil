@@ -63,7 +63,7 @@ const chapters = [
   {
     n: "01",
     title: "Capture everything.",
-    body: "Wrap your agent once. Every step streams in as it happens: model calls, tool calls, retrievals, with inputs, outputs, tokens and timing. Secrets get stripped before anything leaves your app.",
+    body: "Wrap your agent once. Every step streams in as it happens: model calls, tool calls, retrievals, with inputs, outputs, tokens and timing. Common secrets are stripped from inputs and outputs before they leave your app.",
     img: "/images/landing/capture-streams.png",
     tag: "Hundreds of steps, one clean trace",
   },

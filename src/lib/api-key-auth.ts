@@ -1,6 +1,6 @@
 import { api } from "convex/_generated/api";
 import { getConvexClient } from "@/lib/convex";
-import { apiKeyProjectCache, cachedProjectForKey } from "@/lib/ingest-cache";
+import { apiKeyProjectCache, cachedProjectForKey, pausedKeyCache } from "@/lib/ingest-cache";
 import { consumeRateLimit } from "@/lib/redis-cache";
 import { getWrongRegionApiKeyResponse, hashApiKey, isUncoilApiKey } from "@/lib/api-keys";
 import { apiKeyExpired, scopeAllows, type ApiKeyAction, type ApiKeyScope } from "../../convex/apiKeyAccess.ts";
@@ -16,6 +16,19 @@ function cachedKeyProject(apiKeyHash: string) {
 export async function lookupProjectByKeyHash(apiKeyHash: string) {
   const project = await cachedKeyProject(apiKeyHash);
   return project && !apiKeyExpired(project, Date.now()) ? project : null;
+}
+
+/**
+ * The answer for a key that was paused for sending too much, or null when the key is not paused. Ask only after the key matched no
+ * active project. The pause is remembered for a short time, so a client that keeps calling with the key costs no database reads.
+ */
+export async function pausedKeyResponse(apiKeyHash: string): Promise<Response | null> {
+  if (!pausedKeyCache.get(apiKeyHash)) {
+    const paused = await getConvexClient().query(api.projects.isApiKeyPaused, { apiKeyHash }).catch(() => false);
+    if (paused !== true) return null;
+    pausedKeyCache.set(apiKeyHash, true);
+  }
+  return Response.json({ error: "This API key is paused: it kept sending far more than the Free plan allows. Turn it back on, or make a new key, on the API keys page.", code: "key_paused" }, { status: 403 });
 }
 
 const ACTION_WORDS: Record<ApiKeyAction, string> = { send: "send data", read: "read data", runtime: "make SDK calls", manage: "change project settings" };
@@ -48,8 +61,12 @@ export async function projectForApiKeyRequest(request: Request, action: ApiKeyAc
   const wrongRegion = getWrongRegionApiKeyResponse(apiKey);
   if (wrongRegion) return { error: wrongRegion };
 
-  const project = await cachedKeyProject(hashApiKey(apiKey));
-  if (!project) return unauthorized;
+  const apiKeyHash = hashApiKey(apiKey);
+  const project = await cachedKeyProject(apiKeyHash);
+  if (!project) {
+    const paused = await pausedKeyResponse(apiKeyHash);
+    return paused ? { error: paused } : unauthorized;
+  }
   const denied = keyAccessError(project, action);
   if (denied) return { error: denied };
 

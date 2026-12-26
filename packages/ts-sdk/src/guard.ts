@@ -467,6 +467,12 @@ export class SpendGuard {
     }
   }
 
+  /** Take back a step that `beforeStep` counted, because something that knows more about it checks and counts it. */
+  forget(reserved = 0) {
+    this.steps -= 1;
+    this.reservedUsd = Math.max(0, this.reservedUsd - reserved);
+  }
+
   /** Count a step a framework only reported once it was under way. Nothing is checked here: the next `check` decides. */
   record(step: GuardStep, result: GuardStepResult = {}) {
     this.steps += 1;

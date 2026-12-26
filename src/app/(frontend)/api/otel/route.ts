@@ -1,6 +1,6 @@
 import { gunzipSync } from "node:zlib";
 import { recordKeyUse } from "@/lib/api-key-last-used";
-import { keyAccessError } from "@/lib/api-key-auth";
+import { keyAccessError, pausedKeyResponse } from "@/lib/api-key-auth";
 import { withRequestId } from "@/lib/request-id";
 import { after, type NextRequest } from "next/server";
 import { reportHandledError } from "@/lib/crash-report";
@@ -15,7 +15,7 @@ import { listPricesAt } from "@/lib/list-prices";
 import { getConvexClient } from "@/lib/convex";
 import { inngest } from "@/lib/inngest";
 import { getWrongRegionApiKeyResponse, hashApiKey, isUncoilApiKey } from "@/lib/api-keys";
-import { DEFAULT_REDACTION_RULES, redactCredentialShapes, redactPayload, redactRecord } from "@/lib/redaction";
+import { DEFAULT_REDACTION_RULES, encodedLimit, redactErrorText, redactPayload, redactRecord } from "@/lib/redaction";
 import { apiKeyProjectCache, cachedProjectForKey, noEvaluatorsCache } from "@/lib/ingest-cache";
 import { planLimitResponse, recordRateLimitStrike, refundPlanUsage } from "@/lib/plan-limits-server";
 import { ingestLimitPerMinute, MAX_SPANS_PER_REQUEST } from "@/lib/plan-limits";
@@ -39,6 +39,11 @@ const SEEN_SPAN_TTL_SECONDS = 24 * 60 * 60;
 const PENDING_SPAN_TTL_SECONDS = 60;
 /** How long a voice call is remembered after its last export with a model request. */
 const VOICE_CALL_TTL_SECONDS = 2 * 60 * 60;
+/**
+ * Tracers whose model calls are kept without text. Each sends a whole run by itself and reports every model call once, so the
+ * tokens can be added up. Other tracers can report a call that a second one reports too, which would count it twice.
+ */
+const COUNTED_ONCE_SCOPES = new Set(["jas"]);
 const PAID_INGEST_LIMIT_PER_MINUTE = Number((process.env.UNCOIL_INGEST_LIMIT_PER_MINUTE ?? process.env.TRACIFY_INGEST_LIMIT_PER_MINUTE) ?? 6_000);
 
 // ─── OTLP protobuf-JSON types ────────────────────────────────────
@@ -561,13 +566,8 @@ async function handlePost(request: NextRequest) {
   );
 
   if (!project) {
-    const paused = await convex.query(api.projects.isApiKeyPaused, { apiKeyHash: hashApiKey(apiKey) }).catch(() => false);
-    if (paused) {
-      return Response.json(
-        { error: "This API key was paused after repeated rate-limit errors. Create a new key on the API keys page.", code: "key_paused" },
-        { status: 403 },
-      );
-    }
+    const paused = await pausedKeyResponse(apiKeyHash);
+    if (paused) return paused;
     return Response.json({ error: "Invalid API key" }, { status: 401 });
   }
 
@@ -612,12 +612,14 @@ async function handlePost(request: NextRequest) {
   const now = Date.now();
   const redactionEnabled = project.redactionEnabled !== false;
   const redactionRules = project.redactionRules?.length ? project.redactionRules : [...DEFAULT_REDACTION_RULES];
+  // One limit for the whole request, so many small steps cost no more than one large one.
+  const encoded = encodedLimit();
   // Some exporters send a number or an object here, and one such step must not stop the others in the request.
   const cleanError = (value: unknown, fromCall: boolean) => {
     const text = typeof value === "string" ? value : JSON.stringify(value) ?? "";
     // The error of a call's tool is the tool's own answer, so it can hold what the caller said.
-    if (redactionEnabled && fromCall) return redactPayload(text, redactionRules);
-    return redactionEnabled && redactionRules.includes("api_key") ? redactCredentialShapes(text) : text;
+    if (redactionEnabled && fromCall) return redactPayload(text, redactionRules, encoded);
+    return redactionEnabled && redactionRules.includes("api_key") ? redactErrorText(text, encoded) : text;
   };
 
   // "Key last used" is rewritten at most once per interval; the write also confirms the key is still active.
@@ -650,6 +652,19 @@ async function handlePost(request: NextRequest) {
         if (idle.has(otelSpan.traceId)) continue;
         const fromCall = voiceCalls.has(otelSpan.traceId) || CALL_SCOPES.has(scopeSpans.scope?.name ?? "");
         const attrs = mapSpanAttributes(otelSpan.attributes);
+        const operation = getAttr(otelSpan.attributes, "gen_ai.operation.name");
+        const countedOnce = COUNTED_ONCE_SCOPES.has(scopeSpans.scope?.name ?? "") && Boolean(operation);
+        // A tool call has no tokens, and an agent step without text is stored without its own, so keeping them never adds to a run's cost.
+        const isToolOrAgent = operation === "execute_tool" || operation === "invoke_agent";
+        if (operation === "execute_tool") {
+          attrs.spanType ??= "tool_call";
+          attrs.input ??= getAttr(otelSpan.attributes, "gen_ai.tool.call.arguments");
+          attrs.output ??= getAttr(otelSpan.attributes, "gen_ai.tool.call.result");
+        }
+        if (countedOnce) {
+          const cacheWrite = Number(getAttr(otelSpan.attributes, "gen_ai.usage.cache_write.input_tokens"));
+          if (cacheWrite > 0) attrs.metadata.cacheWriteTokens ??= cacheWrite;
+        }
         // Run status is read from spanType alone, so a failed span (status code 2) is sent
         // as "error" and its original type is kept in metadata.
         addResourceMetadata(attrs.metadata, resourceSpans.resource?.attributes);
@@ -669,11 +684,11 @@ async function handlePost(request: NextRequest) {
         // A root span (no parent) closes its trace, so it is kept even when empty and
         // sent as run_end, or error when it failed, so the run stops showing as running.
         const isRootSpan = !otelSpan.parentSpanId;
-        // Other empty child spans are skipped, except the model, tool and agent steps of a voice call: LiveKit can leave the
-        // words out, and a missing step breaks the nesting under it.
-        const operation = getAttr(otelSpan.attributes, "gen_ai.operation.name");
+        // Other empty child spans are skipped, except tool calls, agents, and the model steps of a voice call: LiveKit can leave
+        // the words out. A missing step breaks the nesting under it.
         const isVoiceStep = voiceCalls.has(otelSpan.traceId) && Boolean(attrs.spanType || attrs.toolName || attrs.modelId || operation);
-        if (!input && !output && !isRootSpan && !isVoiceStep) continue;
+        if (!input && !output && !isRootSpan && !isVoiceStep && !countedOnce && !isToolOrAgent) continue;
+        if (!input && !output && !isVoiceStep && (countedOnce || isToolOrAgent)) attrs.metadata.contentRecorded = false;
         if (isRootSpan) attrs.metadata.otelSpanType = spanType;
 
         // Use traceId as runId (or a custom attribute override)
@@ -682,7 +697,7 @@ async function handlePost(request: NextRequest) {
         const closesRun = isRootSpan && !isErrorSpan && ownRunId === undefined;
 
         // An agent step reports the usage of the model calls inside it, so one kept without content adds no tokens or cost of its own.
-        const repeatsChildUsage = !input && !output && !isRootSpan && (attrs.spanType === "internal" || operation === "invoke_agent");
+        const repeatsChildUsage = !input && !output && !isRootSpan && (attrs.spanType === "internal" || (isToolOrAgent && !countedOnce));
         const inputTokens = repeatsChildUsage ? 0 : attrs.inputTokens ?? Number(attrs.metadata.inputTokens ?? 0);
         const outputTokens = repeatsChildUsage ? 0 : attrs.outputTokens ?? Number(attrs.metadata.outputTokens ?? 0);
         // In a voice call only a model request may look like one, so the turns and checks around it have none. A failed one gives its name to the failure.
@@ -699,8 +714,8 @@ async function handlePost(request: NextRequest) {
           projectId: projectDocId,
           projectDocId,
           spanType: isRootSpan ? (otelSpan.status?.code === 2 ? "error" : "run_end") : spanType,
-          input: redactionEnabled ? redactPayload(input, redactionRules) : jsonString(input),
-          output: redactionEnabled ? redactPayload(output, redactionRules) : jsonString(output),
+          input: redactionEnabled ? redactPayload(input, redactionRules, encoded) : jsonString(input),
+          output: redactionEnabled ? redactPayload(output, redactionRules, encoded) : jsonString(output),
           // A missing timestamp, or an end before the start (clock skew), gives 0 instead of a negative duration.
           // A root that ends well is rounded up to the next millisecond: a failed step can end in the same one, also
           // in an earlier export, and the run closes last.
@@ -710,7 +725,7 @@ async function handlePost(request: NextRequest) {
           costUsd: cost.costUsd,
           modelId,
           toolName: attrs.toolName ?? "",
-          metadata: redactionEnabled ? redactRecord(metadata, redactionRules) : metadata,
+          metadata: redactionEnabled ? redactRecord(metadata, redactionRules, 0, encoded) : metadata,
           parentSpanId: otelSpan.parentSpanId ?? "",
           sessionId: attrs.sessionId ?? getAttr(resourceSpans.resource?.attributes, "session.id") ?? "",
           endUserId: attrs.endUserId ?? getAttr(resourceSpans.resource?.attributes, "enduser.id") ?? "",

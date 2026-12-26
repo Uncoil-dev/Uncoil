@@ -7,14 +7,14 @@ type Row = { spanId: string; runId: string; sessionId: string; spanType: string;
 const services = vi.hoisted(() => ({ convex: null as unknown, stored: [] as Row[], claims: new Map<string, string>() }));
 vi.mock("next/server", () => ({ after: () => undefined }));
 vi.mock("@/lib/convex", () => ({ getConvexClient: () => services.convex }));
-vi.mock("@/lib/tinybird", () => ({ ingestSpan: async (row: Row) => void services.stored.push(row), storedRunIds: async () => [] }));
+vi.mock("@/lib/tinybird", () => ({ ingestSpanRows: async (rows: Row[]) => void services.stored.push(...rows), storedRunIds: async () => [] }));
 vi.mock("@/lib/inngest", () => ({ inngest: { send: async () => undefined } }));
 vi.mock("@/lib/transactional-email", () => ({ sendTransactionalEmail: async () => undefined }));
 vi.mock("@/lib/redis-cache", () => {
   const allowed = async () => ({ allowed: true, used: 0, remaining: 100, retryAfterSeconds: 0 });
   return {
-    consumeRateLimit: allowed, reserveQuota: allowed, returnRateLimit: async () => undefined,
-    getStrings: async (keys: string[]) => keys.map((key) => services.claims.get(key) ?? null),
+    consumeBatchLimit: allowed, consumeRateLimit: allowed, reserveQuota: allowed, returnRateLimit: async () => undefined,
+    getStrings: async (keys: string[]) => keys.map((key) => services.claims.get(key) ?? null), setStrings: async () => undefined,
     claimOnce: async (key: string, _ttl: number, value = "1") => !services.claims.has(key) && Boolean(services.claims.set(key, value)),
     updateString: async (_key: string, _ttl: number, change: (current: null) => string) => void change(null),
     extendClaim: async (key: string) => Boolean(services.claims.set(key, "1")), releaseClaim: async (key: string) => void services.claims.delete(key),

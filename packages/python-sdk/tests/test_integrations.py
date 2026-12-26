@@ -1,6 +1,7 @@
 import warnings
 import asyncio
 import json
+import types
 import httpx2 as httpx
 import pytest
 from openai import OpenAI, AsyncOpenAI, AsyncStream, Stream
@@ -575,6 +576,20 @@ def test_google_genai_says_that_chats_are_not_recorded():
         assert client.aio.chats is raw.aio.chats and len(caught) == 2
         warnings.simplefilter('error')
         assert client.chats is raw.chats
+
+def test_google_genai_says_when_it_cannot_record_the_object():
+    # google-generativeai keeps generate_content on the model object itself.
+    old = types.SimpleNamespace(generate_content=lambda contents: f'reply to {contents}')
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter('always')
+        assert uncoil.wrap_google_genai(old).generate_content('hi') == 'reply to hi'
+        assert len(caught) == 1 and 'records nothing for this object' in str(caught[0].message) and caught[0].filename == __file__
+        client = uncoil.wrap_google_genai(_FakeGenai(_FakeModels([])))
+        uncoil.wrap_google_genai(client)
+        uncoil.wrap_google_genai(_FakeGenai(None, _FakeAsyncModels([])))
+        assert len(caught) == 1
+        warnings.simplefilter('error')
+        assert uncoil.wrap_google_genai(old).generate_content('hi') == 'reply to hi'
 
 
 def response_events():

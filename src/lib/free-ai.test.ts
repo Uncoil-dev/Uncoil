@@ -2,7 +2,8 @@ import { HOSTED_AI } from "./hosted-ai";
 import { convexTest, type TestConvex } from "convex-test";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { api, internal } from "../../convex/_generated/api";
-import type { Id } from "../../convex/_generated/dataModel";
+import type { WithoutSystemFields } from "convex/server";
+import type { Doc, Id } from "../../convex/_generated/dataModel";
 import authSchema from "../../convex/betterAuth/schema";
 import schema from "../../convex/schema";
 import type { AiCall } from "./ai-cost";
@@ -35,7 +36,7 @@ beforeEach(() => {
 });
 afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
-const project = (fields: { planTier?: "free" | "pro" | "enterprise"; isInternalTest?: boolean } = {}) => t.run((ctx) => ctx.db.insert("projects", { hostedAi: { provider: HOSTED_AI.id, by: "owner", at: 0 }, name: "P", clerkOrgId: "org", clerkUserId: "owner", ...fields }));
+const project = (fields: Partial<WithoutSystemFields<Doc<"projects">>> = {}) => t.run((ctx) => ctx.db.insert("projects", { hostedAi: { provider: HOSTED_AI.id, by: "owner", at: 0 }, name: "P", clerkOrgId: "org", clerkUserId: "owner", ...fields }));
 const spent = () => t.run(async (ctx) => (await ctx.db.query("aiCheckBudget").withIndex("by_month", (q) => q.eq("month", month())).unique())?.microUsd ?? 0);
 const holds = () => t.run(async (ctx) => (await ctx.db.query("aiBudgetHolds").collect()).length);
 const spend = (microUsd: number) => t.run(async (ctx) => { await ctx.db.insert("aiCheckBudget", { month: month(), microUsd }); });
@@ -446,6 +447,13 @@ describe("the monthly budget for all AI on our key", () => {
     // The real cost replaces what was set aside in the share too.
     if (first.ok) await first.run(async () => null, () => true);
     expect((await start({ projectId: projects[0], calls })).ok).toBe(true);
+  });
+
+  test("a teammate's project on the workspace owner's Team plan counts toward the owner's share", async () => {
+    const projectId = await project({ planTier: "free", clerkUserId: "teammate", workspacePlan: { ownerId: "owner", organizationId: "org", planTier: "team" } });
+    const first = await start({ projectId, check: true });
+    expect(first.ok).toBe(true);
+    expect((await t.run((ctx) => ctx.db.query("aiAccountBudget").collect())).map((row) => row.account)).toEqual(["owner"]);
   });
 
   test("bought checks keep working and use up neither limit, for a top-up on Free and a monthly level on Pro", async () => {

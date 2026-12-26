@@ -132,7 +132,9 @@ async function upsertRunSummary(
     .unique();
 
   if (existing && args.spanId && existing.recentSpanIds?.includes(args.spanId)) {
-    return { id: existing._id, created: false };
+    // The answer to the first write can get lost, so the step that opened the run is told so again. Only known while all its step ids are kept.
+    const opened = existing.recentSpanIds.length === existing.spanCount && existing.recentSpanIds[0] === args.spanId;
+    return { id: existing._id, created: opened };
   }
   await touchProjectActivity(ctx, args.projectId);
   const recentSpanIds = args.spanId
@@ -217,28 +219,40 @@ async function upsertRunSummary(
   return { id: existing._id, created: false };
 }
 
+const runStep = {
+  runId: v.string(),
+  projectId: v.id("projects"),
+  costUsd: v.number(),
+  spanType: v.string(),
+  createdAt: v.string(),
+  modelId: v.optional(v.string()),
+  sessionId: v.optional(v.string()),
+  environment: v.optional(v.string()),
+  release: v.optional(v.string()),
+  spanId: v.optional(v.string()),
+  testTrace: v.optional(v.boolean()),
+  guardStop: v.optional(v.string()),
+  latencyMs: v.optional(v.number()),
+  // A failed model call after which the SDK always sends another step.
+  nextTryExpected: v.optional(v.boolean()),
+};
+
 export const upsertRunFromSpan = mutation({
-  args: {
-    serverSecret: v.string(),
-    runId: v.string(),
-    projectId: v.id("projects"),
-    costUsd: v.number(),
-    spanType: v.string(),
-    createdAt: v.string(),
-    modelId: v.optional(v.string()),
-    sessionId: v.optional(v.string()),
-    environment: v.optional(v.string()),
-    release: v.optional(v.string()),
-    spanId: v.optional(v.string()),
-    testTrace: v.optional(v.boolean()),
-    guardStop: v.optional(v.string()),
-    latencyMs: v.optional(v.number()),
-    // A failed model call after which the SDK always sends another step.
-    nextTryExpected: v.optional(v.boolean()),
-  },
+  args: { serverSecret: v.string(), ...runStep },
   handler: async (ctx, { serverSecret, ...args }) => {
     requireServer(serverSecret);
     return await upsertRunSummary(ctx, args);
+  },
+});
+
+/** Adds the steps to their runs in the given order, all or none. Returns for each step whether it opened its run. */
+export const upsertRunsFromSpans = mutation({
+  args: { serverSecret: v.string(), steps: v.array(v.object(runStep)) },
+  handler: async (ctx, { serverSecret, steps }) => {
+    requireServer(serverSecret);
+    const created: boolean[] = [];
+    for (const step of steps) created.push((await upsertRunSummary(ctx, step)).created);
+    return created;
   },
 });
 

@@ -2,7 +2,7 @@ import { v } from "convex/values";
 import { internalMutation, type MutationCtx, type QueryCtx } from "./_generated/server";
 import { mutation } from "./functions";
 import type { Doc, Id } from "./_generated/dataModel";
-import { ownedProjects, projectOwner } from "./billingAccounts";
+import { ownedProjects, projectOwner, projectPayer } from "./billingAccounts";
 import { requireServer } from "./serverAuth";
 import { isSelfHosted } from "../src/lib/self-hosted";
 import { projectPlanTier } from "../src/lib/past-due-grace";
@@ -22,8 +22,8 @@ function monthBudget(ctx: QueryCtx, month: string) {
 export const SITE_CHAT = "site";
 const accountMicroUsd = (account: string) => (account === SITE_CHAT ? AI_SITE_CHAT_USD_PER_MONTH : AI_ACCOUNT_USD_PER_MONTH) * 1_000_000;
 
-/** The account a project's AI use counts toward. */
-export const budgetAccount = (project: Doc<"projects">) => projectOwner(project) ?? project._id;
+/** The account a project's AI use counts toward: the person whose plan it runs on. */
+export const budgetAccount = (project: Doc<"projects">, now: number) => projectPayer(project, now) ?? project._id;
 
 function accountBudget(ctx: QueryCtx, month: string, account: string) {
   return ctx.db.query("aiAccountBudget").withIndex("by_month_and_account", (q) => q.eq("month", month).eq("account", account)).unique();
@@ -123,7 +123,7 @@ export async function hasBoughtChecks(ctx: QueryCtx, project: Doc<"projects">, n
 export async function budgetUsedUp(ctx: QueryCtx, project: Doc<"projects">, now: number): Promise<false | "everyone" | "account"> {
   if (isSelfHosted() || await hasBoughtChecks(ctx, project, now)) return false;
   const month = monthKey(new Date(now));
-  const account = budgetAccount(project);
+  const account = budgetAccount(project, now);
   if (BUDGET_MICRO_USD - ((await monthBudget(ctx, month))?.microUsd ?? 0) < NEARLY_EMPTY_MICRO_USD) return "everyone";
   return accountMicroUsd(account) - ((await accountBudget(ctx, month, account))?.microUsd ?? 0) < NEARLY_EMPTY_MICRO_USD && "account";
 }

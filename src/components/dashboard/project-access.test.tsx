@@ -95,7 +95,7 @@ const show = (page: ReactElement, access: Access | undefined) => {
 
 const CHANGE = "Ask a developer or an admin in your workspace.";
 const ADMIN = "Only a workspace owner or admin";
-const PAY = "Only the person who created this project can change its plan.";
+const PAY = "Only the person who created this project can change its plan";
 
 describe("pages leave out what the person may not do", () => {
   it.each([

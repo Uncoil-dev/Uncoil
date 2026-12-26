@@ -9,6 +9,7 @@ import { flowGraph, collapseFlowReturns, flowPairId, median, type FlowEdge, type
 import { latestUserTextSql, RUN_NAME, START_MS, START_MS_EXPR, STEP_ORDER } from "./trace-list-sql";
 import { createHash } from "node:crypto";
 import { getJsonCache, setJsonCache } from "./redis-cache";
+import { TRACE_ID_KEY } from "./otel-agent-usage";
 import { topicRunIds } from "./trace-topics";
 import { dropCutWords, readableError, shortError } from "./readable-error";
 import { CALL_ENDING, TOLD_IT_WORKED } from "./voice-calls/call-ending.ts";
@@ -302,6 +303,14 @@ export async function getStepsForRun(runId: string, projectId: string) {
   );
   const inputs = new Map(repeated.flatMap((row) => row.spanIds.map((id) => [id, row.sharedInput] as const)));
   return steps.map((step) => ({ ...step, input: inputs.get(step.spanId) ?? "" }));
+}
+
+/** Tokens and cost the stored steps of these runs already count, one row per step. */
+export async function getStoredUsage(projectId: string, runIds: string[]) {
+  const rows = await tinybirdRows<{ runId: string; spanId: string; parentSpanId: string; inputTokens: number; outputTokens: number; costUsd: number; traceId: string }>(
+    `SELECT runId, spanId, parentSpanId, inputTokens, outputTokens, costUsd, JSONExtractString(metadata, '${TRACE_ID_KEY}') AS traceId FROM spans WHERE projectId = '${sqlString(projectId)}' AND runId IN (${runIds.map((id) => `'${sqlString(id)}'`).join(", ")}) LIMIT 1 BY runId, spanId, streamSequence`,
+  );
+  return rows.map((row) => ({ ...row, inputTokens: Number(row.inputTokens), outputTokens: Number(row.outputTokens), costUsd: Number(row.costUsd) }));
 }
 
 /** Which of these runs have a stored step. */
@@ -1790,11 +1799,11 @@ export async function deleteRunAnalytics(projectId: string, runIds: readonly str
   }
 }
 
-/** Stores many span rows with one insert. */
+/** Stores many span rows with one insert. The error's cause is the HTTP status: 400 when ClickHouse cannot read a value. */
 export async function ingestSpanRows(spans: Array<Parameters<typeof ingestSpan>[0]>) {
   if (!spans.length) return;
   const res = await analyticsInsert("spans", spans.map(encodeSpan).join("\n") + "\n");
-  if (!res.ok) throw new Error(`Span ingest failed (${analyticsBackend()}): ${res.status} ${await res.text()}`);
+  if (!res.ok) throw new Error(`Span ingest failed (${analyticsBackend()}): ${res.status} ${await res.text()}`, { cause: res.status });
 }
 
 /**

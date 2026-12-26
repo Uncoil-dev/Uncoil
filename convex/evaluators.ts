@@ -274,7 +274,7 @@ export const gradeOf = internalQuery({
 /** One free check for today on Uncoil's key: inside the project's daily limit and the monthly budget. */
 async function takeFreeCheck(ctx: MutationCtx, project: Doc<"projects">, limit: number, maxMicroUsd: number | null, now: number, use: FreeDailyUse | undefined, bought: boolean): Promise<AiGrant> {
   if (!(await fitsFreeDay(ctx, project, "used", 1, limit, now))) return { ok: false, reason: "checks" };
-  const grant = await holdBudget(ctx, budgetAccount(project), maxMicroUsd, now, use && { project, use }, bought ? "bought" : "held");
+  const grant = await holdBudget(ctx, budgetAccount(project, now), maxMicroUsd, now, use && { project, use }, bought ? "bought" : "held");
   if (grant.ok) await addToFreeDay(ctx, project, "used", 1, now);
   return grant;
 }
@@ -364,12 +364,12 @@ async function grantCheck(ctx: MutationCtx, projectId: Id<"projects">, askedMicr
   const bought = (maxMicroUsd ?? 0) <= BOUGHT_CHECK_MAX_USD * 1_000_000 && await hasBoughtChecks(ctx, project, now);
   // Asked before any check is taken, so a used-up budget costs nobody a check. It never holds back a project that bought
   // checks. A web server from before the switch has no such budget for paid plans, so there it only holds back free checks.
-  const reason = hasSwitch ? await budgetRefusal(ctx, budgetAccount(project), maxMicroUsd, now) : null;
+  const reason = hasSwitch ? await budgetRefusal(ctx, budgetAccount(project, now), maxMicroUsd, now) : null;
   if (reason && !(bought && (reason === "budget" || reason === "account"))) return { grant: { ok: false, reason } };
   const tier = projectPlanTier(project, now);
   const daily = aiCheckDailyLimit(tier);
   const monthly = aiCheckMonthlyLimit(tier, project.aiCheckLevel);
-  const paid = async (from: CheckSource) => ({ grant: await holdBudget(ctx, budgetAccount(project), maxMicroUsd, now, undefined, bought ? "bought" : hasSwitch ? "held" : "counted"), from });
+  const paid = async (from: CheckSource) => ({ grant: await holdBudget(ctx, budgetAccount(project, now), maxMicroUsd, now, undefined, bought ? "bought" : hasSwitch ? "held" : "counted"), from });
   if (daily !== null) {
     const free = await takeFreeCheck(ctx, project, daily, maxMicroUsd, now, use, bought);
     if (free.ok) return { grant: free, from: "free" };
@@ -426,11 +426,11 @@ export const startAi = mutation({
     if (!args.daily) {
       // Counts toward the owner of a project the caller can open, or else toward the caller. Only the public website's chat has no caller.
       const identity = await ctx.auth.getUserIdentity();
-      const account = !identity ? SITE_CHAT : project && canAccess(project, identity) ? budgetAccount(project) : identity.subject;
+      const account = !identity ? SITE_CHAT : project && canAccess(project, identity) ? budgetAccount(project, now) : identity.subject;
       return holdBudget(ctx, account, args.maxMicroUsd, now);
     }
     if (!project) throw new Error("Project not found or access denied");
-    return holdBudget(ctx, budgetAccount(project), args.maxMicroUsd, now, aiCheckDailyLimit(projectPlanTier(project, now)) === null ? undefined : { project, use: args.daily });
+    return holdBudget(ctx, budgetAccount(project, now), args.maxMicroUsd, now, aiCheckDailyLimit(projectPlanTier(project, now)) === null ? undefined : { project, use: args.daily });
   },
 });
 

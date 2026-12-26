@@ -1,7 +1,10 @@
 import { CLAUDE_AGENT_PROMPT } from "@/lib/claude-agent-setup";
 import { getUncoilRegion, ownOrigin, type UncoilRegionId } from "@/lib/regions";
+import { CUSTOMER_IDS_CALL } from "@/lib/setup-snippets";
 
 export type QuickstartLang = "python" | "typescript";
+
+const CUSTOMER_LINE_START = "If the app serves many customers or chats";
 
 /**
  * The prompt the in-app quickstart copies for a coding agent. Mirrors the steps on the agent setup docs page.
@@ -68,6 +71,7 @@ ${where}
    ${routes.join("\n   ")}
    - ${CLAUDE_AGENT_PROMPT[lang]}
    - Another model library or plain ${python ? "requests" : "fetch"}: init() does not see those calls. Do the same as for my own loop, and run each model call in a span with type "llm" too. Set its model and tokens from the reply, or the cost is missing: ${python ? "step.set(model=..., input_tokens=..., output_tokens=...)" : "step.set({ model, inputTokens, outputTokens })"}
+   - ${CUSTOMER_LINE_START} and you traced the agent function yourself: remove that ${python ? "decorator" : "wrap"} and wrap the function at each call instead, with ids the app already has (never an email or a name): ${CUSTOMER_IDS_CALL[lang]}${python ? " (client = uncoil.UncoilClient(), made once at startup)" : ""}
    - Another agent framework: follow https://www.uncoil.dev/docs/provider-integrations
 7. Run the agent once for real, on a task that uses a tool. Ask me first if that could send a message, spend money or change live data.
 8. Check the key and connection. Run: ${doctor}
@@ -84,12 +88,14 @@ export type AgentLink = { id: "claude-code" | "cursor"; label: string; href: str
 /**
  * Links that open a coding agent with the setup prompt already typed in; the person still presses
  * Enter. Claude Code takes at most 5,000 prompt characters and Cursor 10,000 URL characters, so a
- * button is left out when the prompt would not fit (Copy still works). The line that names the
- * project goes first: the sign-in page starts on that project anyway. Keys never go into a URL.
+ * button is left out when the prompt would not fit (Copy still works). Before that, the line about
+ * customer ids goes, then the line that names the project: the sign-in page starts on that project
+ * anyway. Keys never go into a URL.
  */
 export function agentLinks(prompt: string): AgentLink[] {
   const full = prompt.replace(/uncoil_sk_\S+/g, "<key from .env.local>");
-  const texts = [full, full.replace(/\n {3}In the browser I have to choose the project .*/, "")];
+  const short = full.split("\n").filter((line) => !line.startsWith(`   - ${CUSTOMER_LINE_START}`)).join("\n");
+  const texts = [full, short, short.replace(/\n {3}In the browser I have to choose the project .*/, "")];
   const links: AgentLink[] = [];
   const claude = texts.find((text) => text.length <= 5000);
   if (claude !== undefined) links.push({ id: "claude-code", label: "Open Claude Code", href: `claude-cli://open?q=${encodeURIComponent(claude)}` });

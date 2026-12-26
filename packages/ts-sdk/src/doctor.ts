@@ -106,8 +106,8 @@ function ago(ms: number) {
   return `${count} ${unit}${count === 1 ? "" : "s"} ago`;
 }
 
-/** Runs of setup checks and test traces, which are not from an agent. */
-const CHECK_RUN = /^(onboarding-|doctor_|test_trace_)/;
+/** Runs of setup checks, test traces and the dashboard's sample data, which are not from the user's agent. */
+const CHECK_RUN = /^(onboarding-|doctor_|test_trace_|sample_)/;
 /** An agent run with a tool holds at least its root, a model call and the tool. A lone model call holds two steps. */
 const MIN_AGENT_STEPS = 3;
 
@@ -158,7 +158,7 @@ function agentCheck({ agentRun: run, otherRun }: WhoAmI, libraries: string[], ag
   const seen = `${run.name ? `"${run.name}"` : "a run without a name"}, ${ago(age)}, ${run.steps} step${run.steps === 1 ? "" : "s"}`;
   if (!(now - Date.parse(run.endedAt) <= MAX_AGE_MS)) return fail(`Couldn't confirm it: its newest run ended more than an hour ago (${seen}), so it may be from before your last change.`, "Run your agent once, then run this check again.");
   if (run.modelSteps === undefined) {
-    if (run.steps < MIN_AGENT_STEPS) return fail(`Couldn't confirm it: its newest run is too small to hold a model call and a tool (${seen}). If your app makes one call per run, that call arrived and nothing is missing. An agent that makes several calls is split into several runs this way, and its tools are missing.`, HOW_TO_GROUP);
+    if (run.steps < MIN_AGENT_STEPS) return fail(`Couldn't confirm it: its newest run is too small to hold a model call and a tool (${seen}). If your agent makes one model call and no tool call, its run arrived and nothing is missing. Otherwise it is split into several runs or its tools are missing.`, HOW_TO_GROUP);
     return { id: "agent", title: "Your agent", status: "warn", message: `Newest run: ${seen}. It arrived, but this server cannot say yet which steps it holds.`, hint: "Open the run on the Tracing page and check that its model calls and tool calls are there." };
   }
   if (run.bareCall) return fail(`Couldn't confirm it: its newest run is a single model call outside an agent run (${seen}). If your app makes one call per run, that call arrived and nothing is missing. An agent that makes several calls is split into several runs this way, and its tools are missing.`, HOW_TO_GROUP);

@@ -21,7 +21,8 @@ function runsFile(cwd: string | undefined) {
   const node = nodeModules();
   if (!node || !cwd) return null;
   const { fs, path, os, crypto } = node;
-  const home = os.homedir();
+  if (!path.isAbsolute(os.homedir())) return null; // no home folder is known
+  const home = fs.existsSync(os.homedir()) ? fs.realpathSync(os.homedir()) : os.homedir();
   let folder = fs.realpathSync(cwd);
   // A file in the home folder or above says nothing about which project this is.
   for (let dir = folder; dir !== home && dir !== path.dirname(dir); dir = path.dirname(dir)) {

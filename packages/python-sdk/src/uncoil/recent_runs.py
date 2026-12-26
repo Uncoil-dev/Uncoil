@@ -36,10 +36,10 @@ _started = False
 
 def _runs_file(cwd: Optional[str]) -> Optional[str]:
     """The file with this project folder's run ids. It is named after a hash of the folder; the TypeScript SDK derives the same name."""
-    if not cwd:
+    if not cwd or not os.path.isabs(os.path.expanduser("~")):  # no home folder is known
         return None
     folder = directory = os.path.realpath(cwd)
-    home = os.path.expanduser("~")
+    home = os.path.realpath(os.path.expanduser("~"))
     # A file in the home folder or above says nothing about which project this is.
     while directory != home and directory != os.path.dirname(directory):
         if any(os.path.exists(os.path.join(directory, name)) for name in PROJECT_FILES):

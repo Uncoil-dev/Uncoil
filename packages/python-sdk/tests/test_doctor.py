@@ -119,25 +119,26 @@ def test_names_another_agents_run_instead_of_passing_on_it(calls, capsys):
     assert any(c[1].endswith("?agentRun=1&agent=my+support") for c in calls)
 
 
-def listed(run_id, steps, minutes=2):
+def listed(run_id, steps, minutes):
     started = (datetime.now(timezone.utc) - timedelta(minutes=minutes)).strftime("%Y-%m-%d %H:%M:%S")
     return {"runId": run_id, "name": run_id, "startedAt": started, "durationMs": 1000, "spanCount": steps}
 
 
 @pytest.mark.parametrize("runs,expected,message", [
-    ([listed("doctor_1", 1, 0), listed("mine", 5)], "warn", '"mine", 2 minutes ago, 5 steps'),
-    ([listed("title", 2, 1), listed("mine", 5)], "warn", '"mine"'),
-    ([listed("mine", 2)], "fail", "too small to hold"),
-    ([listed("ancient", 5, 120)], "fail", "more than an hour ago"),
-    ([listed("theirs", 9)], "fail", 'The newest run in this project is "theirs"'),
-    ([listed("doctor_1", 1), listed("test_trace_1", 3)], "fail", "no run from it has arrived"),
-    ([listed(f"theirs_{i}", 5) for i in range(20)], "fail", "could not say"),
+    ([("doctor_1", 1, 0), ("mine", 5, 2)], "warn", '"mine", 2 minutes ago, 5 steps'),
+    ([("title", 2, 1), ("mine", 5, 2)], "warn", '"mine"'),
+    ([("mine", 2, 2)], "fail", "too small to hold"),
+    ([("ancient", 5, 120)], "fail", "more than an hour ago"),
+    ([("theirs", 9, 2)], "fail", 'The newest run in this project is "theirs"'),
+    ([("doctor_1", 1, 2), ("test_trace_1", 3, 2)], "fail", "no run from it has arrived"),
+    ([(f"theirs_{i}", 5, 2) for i in range(20)], "fail", "could not say"),
+    ([("sample_run_1", 9, 2)], "fail", "no run from it has arrived"),
     (None, "fail", "could not say"),
 ])
 def test_reads_the_runs_list_of_a_server_from_before_this_check(calls, monkeypatch, runs, expected, message):
     calls.fake()
     monkeypatch.setattr(doctor, "recent_runs", lambda: (["mine", "title", "ancient"], False))
-    monkeypatch.setattr(doctor, "_get_json", lambda url, timeout, headers=None: {"projectId": "p1"} if "/whoami" in url else runs and {"runs": runs})
+    monkeypatch.setattr(doctor, "_get_json", lambda url, timeout, headers=None: {"projectId": "p1"} if "/whoami" in url else runs and {"runs": [listed(*run) for run in runs]})
     result = doctor.run_doctor(api_key=KEY)
     agent = result["checks"][-1]
     assert (agent["id"], agent["status"]) == ("agent", expected) and message in agent["message"]

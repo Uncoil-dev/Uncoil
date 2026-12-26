@@ -2,6 +2,9 @@ import { SETUP_CHECK_PREFIXES } from "./onboarding-runs";
 import { STEP_TYPE, sqlString, tinybirdRows } from "./tinybird";
 import { RUN_NAME, START_MS_EXPR, uniqueSpans } from "./trace-list-sql";
 
+/** The setup check gives up on a slow answer, so a query stops well before that. */
+const LIMITS = { max_execution_time: "3" };
+
 export type NewestAgentRun = {
   runId: string; name: string; startedAt: string; endedAt: string; steps: number; modelSteps: number;
   /** Tool and retrieval steps: either one shows the user what their tool did. */
@@ -76,7 +79,7 @@ export async function newestAgentRun(projectId: string, agent: AgentIdentity): P
       min(${start}) AS startMs, max(${start} + latencyMs) AS endMs, countIf(${isModelCall}) AS modelSteps,
       countIf(${STEP_TYPE} IN ('tool', 'retrieval')) AS toolSteps, max(JSONExtractBool(metadata, 'implicitRoot')) AS bareCall
     FROM ${uniqueSpans(`${project} AND environment != 'sample' AND ${ownRuns}${byId}`)}
-    GROUP BY runId ${byName} ORDER BY startMs DESC LIMIT 200`);
+    GROUP BY runId ${byName} ORDER BY startMs DESC LIMIT 200`, LIMITS);
   const runs = rows.map((row) => ({
     runId: String(row.runId), name: String(row.name), startedAt: `${String(row.startedAt).replace(" ", "T")}Z`, steps: Number(row.steps),
     startMs: Number(row.startMs), endMs: Number(row.endMs), modelSteps: Number(row.modelSteps), toolSteps: Number(row.toolSteps), bareCall: Number(row.bareCall) === 1,
@@ -85,7 +88,7 @@ export async function newestAgentRun(projectId: string, agent: AgentIdentity): P
   const modelCalls = (runIds: string[]) => tinybirdRows<ModelCall>(`
     SELECT substring(input, 1, 200000) AS input, output, metadata
     FROM ${uniqueSpans(`${project} AND ${idIn(runIds)}`)}
-    WHERE ${isModelCall} ORDER BY ${start} LIMIT 20`);
+    WHERE ${isModelCall} ORDER BY ${start} LIMIT 20`, LIMITS);
   let run = pickAgentRun(runs);
   if (!run) return null;
   // A chat title or a follow-up suggestion is a lone call too. A tool that ran between lone calls means the agent itself ran
@@ -104,6 +107,6 @@ export async function newestOtherRun(projectId: string): Promise<{ name: string;
   const [row] = await tinybirdRows<{ name: string; startedAt: string }>(`
     SELECT ${RUN_NAME} AS name, min(createdAt) AS startedAt
     FROM spans WHERE projectId = '${sqlString(projectId)}' AND createdAt >= now() - INTERVAL 7 DAY AND environment != 'sample' AND ${ownRuns}
-    GROUP BY runId ORDER BY startedAt DESC LIMIT 1`);
+    GROUP BY runId ORDER BY startedAt DESC LIMIT 1`, LIMITS);
   return row ? { name: row.name, startedAt: `${row.startedAt.replace(" ", "T")}Z` } : null;
 }

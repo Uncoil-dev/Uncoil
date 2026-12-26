@@ -111,6 +111,7 @@ describe("setup checker", () => {
       ["does not pass on an old run", [listed("ancient", 5, 120)], "fail", "more than an hour ago"],
       ["names another agent's run", [listed("theirs", 9)], "fail", 'The newest run in this project is "theirs"'],
       ["finds nothing among setup checks", [listed("doctor_1", 1), listed("test_trace_1", 3)], "fail", "no run from it has arrived"],
+      ["does not take the sample data for the agent", [listed("sample_run_1", 9)], "fail", "no run from it has arrived"],
       ["claims nothing when a full list does not hold the run", Array.from({ length: 20 }, (_, i) => listed(`theirs_${i}`, 5)), "fail", "could not say"],
       ["claims nothing when the key cannot read runs", null, "fail", "could not say"],
     ])("%s", async (_name, runs, status, message) => {
@@ -123,6 +124,7 @@ describe("setup checker", () => {
     it("looks for a named run by its name", async () => {
       const { ok, urls } = await check([listed("from_a_container", 5)], "my support");
       expect(ok).toBe(true);
+      expect((await check([listed("sample_run_1", 9)], "support-agent")).ok).toBe(false);
       expect(urls.find((url) => url.includes("/api/v1/runs"))).toContain("agentName=my+support");
     });
   });

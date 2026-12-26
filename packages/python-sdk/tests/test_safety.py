@@ -865,6 +865,137 @@ with uncoil.span("open", client=client):
 print(uncoil.current_run_id(), uncoil.current_span_id())
 """) == ["True", "unknown", "None"]
 
+def test_a_step_ended_by_the_garbage_collector_stays_with_its_own_client_and_run():
+    # The interrupted code belongs to somebody else: its client may record text that this one keeps out.
+    assert run_script("""
+gc.disable()
+private = Client(api_key="uncoil_sk_live_eu_abcdefghijklmnop", failure_links=False, capture_content=False)
+private.sent = []
+
+@uncoil.trace_agent(client=private, end_user_id="ann")
+def first():
+    stream = lookup("private words")
+    next(stream)
+    kept.append(stream)
+
+def lookup(question):
+    with uncoil.span("lookup", input=question):
+        yield
+
+@uncoil.trace_agent(client=client, end_user_id="bob")
+def second():
+    kept[0] = [kept[0], kept]
+    kept.append(kept[0])
+    kept[0].append(kept[0])
+    del kept[:]
+    gc.collect()
+
+kept = []
+first()
+second()
+uncoil.flush()
+print([span["toolName"] for span in client.sent], *[(span["toolName"], span["endUserId"], span.get("input")) for span in private.sent if span["toolName"] == "lookup"], sep="|")
+""") == "['second']|('lookup',|'ann',|'')".replace(",|", ", ").split()
+
+
+def test_a_task_keeps_its_step_limit_when_the_garbage_collector_ends_the_agent_that_started_it():
+    assert run_script("""
+import asyncio
+
+@uncoil.trace_agent(client=client, max_steps=3)
+async def agent(go, started):
+    started.append(asyncio.ensure_future(child(go)))
+    waiting = asyncio.get_running_loop().create_future()
+    waiting.itself = [waiting]
+    await waiting
+
+async def child(go):
+    await go.wait()
+    for number in range(9):
+        try:
+            with uncoil.span("work"):
+                pass
+        except uncoil.StepLimitError:
+            return print("stopped", number)
+
+async def main():
+    go, started = asyncio.Event(), []
+    asyncio.ensure_future(agent(go, started))
+    await asyncio.sleep(0)
+    await asyncio.sleep(0)
+    gc.collect()
+    go.set()
+    await started[0]
+
+gc.disable()
+asyncio.run(main())
+""") == ["stopped", "3"]
+
+
+def test_overlapping_generators_leave_no_run_behind():
+    assert run_script("""
+@uncoil.observe(name="numbers", client=client)
+def numbers():
+    with uncoil.span("inner", client=client):
+        yield from range(2)
+
+def plain():
+    with uncoil.span("plain", client=client):
+        yield from range(2)
+
+list(zip(plain(), plain()))
+list(zip(numbers(), numbers()))
+gc.collect()
+print(uncoil.current_run_id(), uncoil.current_span_id())
+""") == ["unknown", "None"]
+
+def test_a_finished_agent_is_not_current_any_more_while_a_stream_it_opened_is_still_open():
+    assert run_script("""
+def words():
+    with uncoil.span("words"):
+        yield from "ab"
+
+@uncoil.trace_agent(client=client)
+def agent():
+    stream = words()
+    next(stream)
+    return stream
+
+stream = agent()
+print(uncoil.current_run_id(), uncoil.current_span_id())
+other = Client(api_key="uncoil_sk_live_eu_abcdefghijklmnop", failure_links=False)
+other.sent = []
+
+@uncoil.trace_agent(client=other)
+def next_agent():
+    list(stream)
+    with uncoil.span("own"):
+        pass
+
+next_agent()
+print(uncoil.current_run_id(), uncoil.current_span_id(), uncoil.flush())
+print(*sorted(span["toolName"] for span in client.sent), "-", *sorted(span["toolName"] for span in other.sent))
+print(len({span["runId"] for span in client.sent}), next(span for span in other.sent if span["toolName"] == "next_agent").get("parentSpanId"))
+""") == "unknown None unknown None True agent words - next_agent own 1 None".split()
+
+
+def test_an_error_handler_can_wait_for_a_thread_that_records_steps():
+    assert run_script("""
+def handler(error):
+    thread = threading.Thread(target=lambda: client.ingest(spanType="tool", toolName="from handler"))
+    thread.start()
+    thread.join(5)
+    print(error.code, thread.is_alive())
+
+client.on_error = handler
+client._put_in_queue = lambda span, put=client._put_in_queue: uncoil.UncoilError("queue_full", "", "") if span["toolName"] == "left" else put(span)
+gc.disable()
+abandon()
+with client._sender_lock:
+    gc.collect()
+print(client.flush(5))
+""") in (["queue_full", "False", "True"], ["True", "queue_full", "False"])
+
 
 def test_flush_works_when_gevent_has_replaced_the_queue():
     assert run_script("""

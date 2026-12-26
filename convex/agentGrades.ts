@@ -3,6 +3,7 @@ import { mutation, query, type QueryCtx } from "./functions";
 import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { keyAllows, type ApiKeyAction } from "./apiKeyAccess";
+import { projectForKeyHash } from "./projectApiKeys";
 import { templatePrompt } from "./autoScoring";
 import { redactComment } from "../src/lib/comment-redaction";
 
@@ -16,7 +17,7 @@ const MAX_EXPLANATION = 2000;
 const MAX_ID = 200;
 
 async function projectFor(ctx: QueryCtx, apiKeyHash: string, action: ApiKeyAction) {
-  const project = await ctx.db.query("projects").withIndex("by_apiKeyHash", (q) => q.eq("apiKeyHash", apiKeyHash)).unique();
+  const project = await projectForKeyHash(ctx, apiKeyHash);
   return project && keyAllows(project, action, Date.now()) ? project : null;
 }
 

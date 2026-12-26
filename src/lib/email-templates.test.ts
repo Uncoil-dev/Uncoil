@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import test from "node:test";
-import { renderAlertEmail, renderDayLimitEmail, renderFailureEmail, renderFirstTraceEmail, renderInviteEmail, renderKeyPausedEmail, renderLatePaymentEmail, renderSetupEmail, renderWelcomeEmail } from "./email-templates.ts";
+import { renderAlertEmail, renderDayLimitEmail, renderFailureEmail, renderFirstTraceEmail, renderInviteEmail, renderKeyAddedEmail, renderKeyPausedEmail, renderLatePaymentEmail, renderSetupEmail, renderWelcomeEmail } from "./email-templates.ts";
 
 const origin = "https://www.uncoil.dev";
 
@@ -127,6 +127,14 @@ test("failed payment email names the plan and the day it ends, and links to one 
   assert.ok(!late.text.includes("December 29"), "no promise of a day that has passed");
 });
 
+test("new-key email names the key and who approved it, links the keys page and escapes", () => {
+  const email = renderKeyAddedEmail({ projectName: "<b>Bot</b>", projectId: "p 1", keyName: "<i>Laptop</i>", last4: "ab12", addedBy: "sam@example.com", origin });
+  const keys = `${origin}/dashboard/p%201/settings?tab=API+Keys`;
+  assert.ok(email.html.includes(keys) && email.text.includes(keys));
+  assert.ok(!/<b>Bot|<i>/.test(email.html));
+  for (const part of ["<i>Laptop</i>", "ending ab12", "sam@example.com approved it", "revoke the key"]) assert.ok(email.text.includes(part), part);
+});
+
 test("alert email escapes names, and with no run to blame it opens the list the rule looked at", () => {
   const args = { projectName: "<b>Bot</b>", projectId: "p1", ruleName: "Slow <i>", message: "Slow <i>: 9s (limit 5s).", runsLink: { label: "Open the slowest runs", href: "/dashboard/p1/tracing?sort=latency" }, origin };
   const email = renderAlertEmail({ ...args, runs: [] });
@@ -138,11 +146,13 @@ test("alert email escapes names, and with no run to blame it opens the list the 
 });
 
 test("key paused email says why, links the API keys page and escapes the project name", () => {
-  const email = renderKeyPausedEmail({ projectName: "<b>Bot</b>", projectId: "p 1", origin });
+  const email = renderKeyPausedEmail({ projectName: "<b>Bot</b>", projectId: "p 1", pausedKey: `the extra key "<i>laptop</i>" (ending 1234)`, origin });
   const keys = `${origin}/dashboard/p%201/settings?tab=API+Keys`;
   assert.ok(email.html.includes(keys) && email.text.includes(keys));
   assert.ok(!email.html.includes("<b>Bot</b>"));
   assert.match(email.text, /300 calls a minute/);
-  assert.match(email.text, /turn the same key back on/);
+  assert.match(email.text, /turn the keys back on/);
+  assert.match(email.text, /The extra key "<i>laptop<\/i>" \(ending 1234\) kept sending/);
+  assert.ok(!email.html.includes("<i>laptop"));
   assert.match(email.text, /gateway are refused/);
 });

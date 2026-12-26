@@ -53,6 +53,8 @@ const PROJECT_TABLES = {
  * aiCheckTopups holds payment records, and deviceLogins rows are cleared within the hour after they expire.
  */
 const PURGE_ONLY_TABLES = {
+  // Key hashes: removed on delete, never exported.
+  projectApiKeys: "by_projectId",
   sharedTraces: "by_projectId_and_runId",
   alertDeliveries: "by_projectId",
   alertQuietHours: "by_projectId",

@@ -56,7 +56,7 @@ export function SampleRuns() {
 
 export function SampleAlertRules() {
   const cards = [
-    { name: "Failed runs over 5%", state: "fires", value: "7.2%", limit: "limit 5%", tone: "bad" as const, bar: 100 },
+    { name: "Failed runs over 5 in an hour", state: "fires", value: "7", limit: "limit 5", tone: "bad" as const, bar: 100 },
     { name: "Daily spend over $50", state: "ok", value: "$31.40", limit: "limit $50", tone: "ok" as const, bar: 63 },
     { name: "Slow runs over 30s", state: "ok", value: "11s", limit: "limit 30s", tone: "ok" as const, bar: 36 },
   ];

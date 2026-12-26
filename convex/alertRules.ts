@@ -11,7 +11,7 @@ import { slackPayload, webhookPayload, type AlertEvent, siteBase } from "./alert
 import { runUrl, spendText } from "./spendMetrics";
 import { inQuietHours, isValidTimezone } from "./quietHours";
 import { ALERT_COOLDOWN_MS, describeBreach, lookbackMs, meetsRunFloor, metricAt, metricSeries, replayRule, hasTopRuns, topRunIdsAt, type SpikeRun } from "./alertMetrics";
-import { catchUp, loadStats, loadTopRuns } from "./alertStats";
+import { MAX_CHECK_ROWS, catchUp, loadStats, loadTopRuns } from "./alertStats";
 import { projectPlanTier } from "../src/lib/past-due-grace";
 import { INTERNAL_TEST_SENDS_NOTHING, isInternalProject } from "../src/lib/internal-test";
 import { isInternalHost } from "../src/lib/public-host";
@@ -382,7 +382,7 @@ export const measure = internalQuery({
     const now = Date.now();
     const rules = (await Promise.all(ruleIds.map((ruleId) => ctx.db.get(ruleId)))).filter((rule) => rule !== null);
     if (rules.length === 0) return [];
-    const { minutes, completeSince } = await loadStats(ctx, projectId, now - Math.max(...rules.map((rule) => lookbackMs(rule.metric, rule.windowMinutes))), needsOf(rules));
+    const { minutes, completeSince } = await loadStats(ctx, projectId, now - Math.max(...rules.map((rule) => lookbackMs(rule.metric, rule.windowMinutes))), { ...needsOf(rules), maxRows: MAX_CHECK_ROWS });
     if (completeSince > 0) console.warn("[alerts] too much to read in one check; older minutes left out", projectId);
     return rules.flatMap((rule) => {
       const value = metricAt(minutes, rule.metric, rule.windowMinutes, now, rule.environment);
@@ -402,7 +402,7 @@ export const runsBehind = internalQuery({
     const rule = await ctx.db.get(ruleId);
     if (!rule || !hasTopRuns(rule.metric)) return [];
     const now = Date.now();
-    const { minutes } = await loadStats(ctx, rule.projectId, now - lookbackMs(rule.metric, rule.windowMinutes), { tops: true, environments: [rule.environment] });
+    const { minutes } = await loadStats(ctx, rule.projectId, now - lookbackMs(rule.metric, rule.windowMinutes), { tops: true, environments: [rule.environment], maxRows: MAX_CHECK_ROWS });
     return await loadTopRuns(ctx, rule.projectId, rule.metric, topRunIdsAt(minutes, rule.metric, rule.windowMinutes, now, rule.environment));
   },
 });

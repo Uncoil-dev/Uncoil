@@ -1,10 +1,11 @@
+import { createHash } from "node:crypto";
 import { gunzipSync } from "node:zlib";
 import { recordKeyUse } from "@/lib/api-key-last-used";
 import { keyAccessError, pausedKeyResponse } from "@/lib/api-key-auth";
 import { withRequestId } from "@/lib/request-id";
 import { after, type NextRequest } from "next/server";
 import { reportHandledError } from "@/lib/crash-report";
-import { persistSpan, type SpanEvent } from "@/lib/span-pipeline";
+import { MAX_SPANS_PER_WRITE, persistSpans, type SpanEvent } from "@/lib/span-pipeline";
 import { followUpEventData } from "@/lib/span-follow-up";
 import { api } from "convex/_generated/api";
 import type { FunctionReturnType } from "convex/server";
@@ -19,7 +20,7 @@ import { DEFAULT_REDACTION_RULES, encodedLimit, redactErrorText, redactPayload, 
 import { apiKeyProjectCache, cachedProjectForKey, noEvaluatorsCache } from "@/lib/ingest-cache";
 import { planLimitResponse, recordRateLimitStrike, refundPlanUsage } from "@/lib/plan-limits-server";
 import { ingestLimitPerMinute, MAX_SPANS_PER_REQUEST } from "@/lib/plan-limits";
-import { claimOnce, consumeRateLimit, extendClaim, releaseClaim, updateString } from "@/lib/redis-cache";
+import { claimOnce, consumeBatchLimit, consumeRateLimit, extendClaim, getStrings, releaseClaim, updateString } from "@/lib/redis-cache";
 import { exceptionFromEvents } from "@/lib/otel-exception";
 import { getStoredUsage, storedRunIds } from "@/lib/tinybird";
 import { withoutHealthChecks } from "@/lib/otel-health-checks";
@@ -33,12 +34,14 @@ import { decodeTracesRequest, encodeTracesResponse } from "@/lib/otlp-protobuf";
 
 const MAX_BODY_BYTES = 4 * 1024 * 1024; // 4MB for batched OTLP traces
 const QUEUE_SEND_CONCURRENCY = 25;
-/** Runs stored side by side. Spans of one run update the same run summary, so only a few of them are stored at once. */
-const STORE_RUN_CONCURRENCY = 10;
-const STORE_SPANS_PER_RUN_CONCURRENCY = 4;
 /** Same de-duplication window and key as /api/ingest, so a retried export does not store a span twice. */
 const SEEN_SPAN_TTL_SECONDS = 24 * 60 * 60;
 const PENDING_SPAN_TTL_SECONDS = 60;
+/** Value of a claim whose span is not saved yet; `extendClaim` replaces it with "1". */
+const STORING = "storing";
+/** An export that storage failed on has used its share of the per-minute limit, so sending it again is free this often within this time. */
+const PAID_RETRIES = 20;
+const PAID_RETRY_TTL_SECONDS = 10 * 60;
 /** How long a voice call is remembered after its last export with a model request. */
 const VOICE_CALL_TTL_SECONDS = 2 * 60 * 60;
 /** How long the model calls of a trace are remembered, to recognize a second report of the same call. */
@@ -516,6 +519,9 @@ function mapSpanAttributes(attrs: OtlpKeyValue[] | undefined): {
   return { input, output, costUsd, modelId, namesModel, toolName, spanType, sessionId, endUserId, environment, release, tags, traceName, inputTokens, outputTokens, ttftMs, retryCount, isStreamChunk, streamSequence, streamFinal, payloadFormat, stackTrace, timedOut, timeoutMs, metadata };
 }
 
+/** The key that marks a step as stored. */
+const seenKeyOf = (span: SpanEvent) => `ingest-seen:${span.projectDocId}:${span.spanId}:${span.streamSequence}:${span.createdAt}`;
+
 // ─── Route handler ────────────────────────────────────────────────
 
 const countSpans = (resourceSpans: OtlpTracesExportRequest["resourceSpans"]) => resourceSpans.reduce(
@@ -552,6 +558,7 @@ async function handlePost(request: NextRequest) {
   }
 
   let body: OtlpTracesExportRequest;
+  let bodyHash: string;
   try {
     let rawBytes = Buffer.from(await request.arrayBuffer());
     if (rawBytes.byteLength > MAX_BODY_BYTES) {
@@ -568,6 +575,7 @@ async function handlePost(request: NextRequest) {
         return Response.json({ error: "Invalid gzip body" }, { status: 422 });
       }
     }
+    bodyHash = createHash("sha256").update(rawBytes).digest("hex");
     body = isProtobuf
       ? (decodeTracesRequest(new Uint8Array(rawBytes)) as unknown as OtlpTracesExportRequest)
       : JSON.parse(rawBytes.toString("utf8"));
@@ -605,9 +613,14 @@ async function handlePost(request: NextRequest) {
     );
   }
   const ingestLimit = ingestLimitPerMinute(project.planTier, PAID_INGEST_LIMIT_PER_MINUTE);
+  /** Set when storage failed on this exact export, so only spans that already counted can use it. */
+  const paidKey = `ingest-paid:${project._id}:${bodyHash}`;
   let quota;
   try {
-    quota = await consumeRateLimit(`ingest:${project._id}`, sentSpanCount, ingestLimit, 60);
+    const [paid] = await getStrings([paidKey]);
+    quota = paid && (await consumeRateLimit(`${paidKey}:retries`, 1, PAID_RETRIES, PAID_RETRY_TTL_SECONDS)).allowed
+      ? { allowed: true, remaining: 0, retryAfterSeconds: 0 }
+      : await consumeBatchLimit(`ingest:${project._id}`, sentSpanCount, ingestLimit, 60);
   } catch {
     return Response.json({ error: "Ingestion quota service unavailable" }, { status: 503 });
   }
@@ -658,6 +671,9 @@ async function handlePost(request: NextRequest) {
 
   // Map OTel spans → internal span payloads
   let pending: SpanEvent[] = [];
+  const keysInRequest = new Set<string>();
+  /** A step without any time is stamped with the moment it arrives, so sending it again stores it again. */
+  let everyStepHasTime = true;
   /** Agent steps that report usage of their own, per run. */
   const agentsWithUsage = new Map<string, SpanEvent[]>();
   const parentsInRequest: [string, string][] = [];
@@ -792,6 +808,11 @@ async function handlePost(request: NextRequest) {
             : nanoToIso(otelSpan.startTimeUnixNano, otelSpan.endTimeUnixNano),
         };
 
+        // A step the export holds twice is stored and counted once.
+        const seenKey = seenKeyOf(payload);
+        if (keysInRequest.has(seenKey)) continue;
+        keysInRequest.add(seenKey);
+        if (!nanoToMs(otelSpan.startTimeUnixNano) && !nanoToMs(otelSpan.endTimeUnixNano)) everyStepHasTime = false;
         if (!fromCall && !countedOnce) {
           // Added after redaction, which could take the digits of an id for a card or phone number.
           if (ownRunId !== undefined) payload.metadata = { ...(payload.metadata as Record<string, unknown>), [TRACE_ID_KEY]: otelSpan.traceId };
@@ -862,42 +883,44 @@ async function handlePost(request: NextRequest) {
   // Spans are stored before the export is answered, so a queue outage only delays alerts and
   // evaluations and never loses a span. If storage fails, the whole export gets a 503 and the
   // exporter retries it; spans already stored are then skipped by their de-duplication claim.
-  const byRun = new Map<string, SpanEvent[]>();
-  for (const span of pending) byRun.set(span.runId, [...(byRun.get(span.runId) ?? []), span]);
-  const runs = [...byRun.values()];
   const stored: SpanEvent[] = [];
-  let duplicates = 0;
+  /** Claims of spans that another request stored, or was storing when its server stopped. */
+  const storedElsewhere: string[] = [];
   /** Steps whose usage is saved, here or by another request, also when their run summary failed. */
   const usageSaved = new Set<SpanEvent>();
   let storageError: unknown;
-  const storeOnce = async (span: SpanEvent) => {
-    const seenKey = `ingest-seen:${projectDocId}:${span.spanId}:${span.streamSequence}:${span.createdAt}`;
-    let claimed = false;
-    try {
-      claimed = await claimOnce(seenKey, PENDING_SPAN_TTL_SECONDS);
-      if (!claimed) {
-        duplicates++;
-        usageSaved.add(span);
-        return;
-      }
-    } catch {
-      // Redis is unavailable: store the span rather than risk dropping it.
-    }
-    try {
-      await persistSpan(span, () => usageSaved.add(span));
-      stored.push(span);
-      if (claimed) await extendClaim(seenKey, SEEN_SPAN_TTL_SECONDS);
-    } catch (error) {
-      if (claimed) await releaseClaim(seenKey);
-      storageError ??= error;
-    }
-  };
-  for (let start = 0; start < runs.length && storageError === undefined; start += STORE_RUN_CONCURRENCY) {
-    await Promise.all(runs.slice(start, start + STORE_RUN_CONCURRENCY).map(async (spans) => {
-      for (let first = 0; first < spans.length && storageError === undefined; first += STORE_SPANS_PER_RUN_CONCURRENCY) {
-        await Promise.all(spans.slice(first, first + STORE_SPANS_PER_RUN_CONCURRENCY).map(storeOnce));
+  /** Set when storage failed on a whole group, so the groups after it are not tried. */
+  let storageDown = false;
+  /** Claims the spans no other request is storing, saves them together and remembers them. */
+  const storeTogether = async (spans: SpanEvent[]) => {
+    const claimed = new Set<SpanEvent>();
+    const taken = new Set<SpanEvent>();
+    await Promise.all(spans.map(async (span) => {
+      try {
+        ((await claimOnce(seenKeyOf(span), PENDING_SPAN_TTL_SECONDS, STORING)) ? claimed : taken).add(span);
+      } catch {
+        // Redis is unavailable: store the span rather than risk dropping it.
       }
     }));
+    for (const span of taken) { storedElsewhere.push(seenKeyOf(span)); usageSaved.add(span); }
+    const ours = spans.filter((span) => !taken.has(span));
+    if (ours.length === 0) return;
+    try {
+      const refused = await persistSpans(ours, (span) => usageSaved.add(span));
+      if (refused.size > 0) storageError ??= refused.values().next().value;
+      // When nothing of a group gets in, the cause is more likely the storage than the spans.
+      storageDown = refused.size === ours.length;
+      stored.push(...ours.filter((span) => !refused.has(span)));
+      await Promise.all([...claimed].map((span) => (refused.has(span) ? releaseClaim(seenKeyOf(span)) : extendClaim(seenKeyOf(span), SEEN_SPAN_TTL_SECONDS))));
+    } catch (error) {
+      await Promise.all([...claimed].map((span) => releaseClaim(seenKeyOf(span))));
+      storageError ??= error;
+      storageDown = true;
+    }
+  };
+  // One group after another: every span adds to the same project counters, so groups side by side would only collide.
+  for (let start = 0; start < pending.length && !storageDown; start += MAX_SPANS_PER_WRITE) {
+    await storeTogether(pending.slice(start, start + MAX_SPANS_PER_WRITE));
   }
   // Evaluations and failed-run alerts run in the background on spans that are already stored.
   // Each job is billed as several queue executions, so projects known to have no evaluators only queue errors.
@@ -905,7 +928,9 @@ async function handlePost(request: NextRequest) {
   // follow-up work must be queued now.
   const queueFollowUps = () => {
     const evaluatorsMayExist = project.hasOnlineEvaluators !== false && !noEvaluatorsCache.get(String(projectDocId));
-    const followUps = stored.filter((span) => span.spanType === "error" || evaluatorsMayExist);
+    // A step inside the run that came without its text has nothing to grade: a check would read it as an empty answer.
+    const canGrade = (span: SpanEvent) => span.spanType === "run_end" || (span.metadata as Record<string, unknown>).contentRecorded !== false;
+    const followUps = stored.filter((span) => span.spanType === "error" || (evaluatorsMayExist && canGrade(span)));
     if (followUps.length > 0) after(async () => {
       let failed = 0;
       let lastError: unknown;
@@ -920,7 +945,12 @@ async function handlePost(request: NextRequest) {
   };
   // Only stored spans count against the plan: duplicates, dropped spans and spans the retry will resend are given back.
   await refundPlanUsage(project, requestedSpanCount - stored.length, countedAt, reserved);
-  if (storageError !== undefined) {
+  // A request that was cut off leaves claims behind, so only a span whose claim says it is saved is answered as saved.
+  const unfinished = storageError === undefined && (await getStrings(storedElsewhere)).some((value) => value !== "1");
+  if (storageError !== undefined || unfinished) {
+    // Lets the retry in, which a big export would otherwise be refused because of its own first attempt.
+    if (everyStepHasTime) await claimOnce(paidKey, PAID_RETRY_TTL_SECONDS)
+      .catch((error) => console.error("The retry of a failed export counts toward the limit again:", error));
     const missing = new Set(pending.filter((span) => !usageSaved.has(span)));
     await Promise.all([...callsByTrace].map(async ([traceId, calls]) => {
       const spanIds = new Set([...calls].filter(([, { step }]) => missing.has(step)).map(([spanId]) => spanId));
@@ -929,7 +959,7 @@ async function handlePost(request: NextRequest) {
         .catch((error) => console.error("Steps that were not stored could not be forgotten:", error));
     }));
     queueFollowUps();
-    await reportHandledError("POST /api/otel span storage", storageError);
+    if (!unfinished) await reportHandledError("POST /api/otel span storage", storageError);
     return Response.json(
       { error: "Span storage is temporarily unavailable. Retry this export.", code: "storage_unavailable" },
       { status: 503, headers: { "Retry-After": "5" } },
@@ -938,7 +968,6 @@ async function handlePost(request: NextRequest) {
 
   queueFollowUps();
 
-  const accepted = stored.length + duplicates;
   if (isProtobuf) {
     return new Response(encodeTracesResponse(0) as BodyInit, {
       status: 200,
@@ -946,7 +975,7 @@ async function handlePost(request: NextRequest) {
     });
   }
   return Response.json(
-    { ok: true, accepted, failed: 0 },
+    { ok: true, accepted: pending.length, failed: 0 },
     { status: 202, headers: { "X-RateLimit-Remaining": String(quota.remaining) } },
   );
 }

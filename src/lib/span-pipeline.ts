@@ -3,7 +3,7 @@ import type { Id } from "convex/_generated/dataModel";
 
 import { getConvexClient } from "@/lib/convex";
 import { getStrings, setStrings } from "@/lib/redis-cache";
-import { ingestSpan } from "@/lib/tinybird";
+import { ingestSpan, ingestSpanRows } from "@/lib/tinybird";
 
 /** The normalized span event produced by /api/ingest (and the `uncoil/span.received` Inngest event). */
 export type SpanEvent = {
@@ -18,23 +18,30 @@ export type SpanEvent = {
   persisted?: boolean;
 };
 
+/** Fits a number a sender gave into a whole-number column; ClickHouse refuses the whole insert otherwise. */
+const wholeNumber = (value: number | undefined, max = 2 ** 32 - 1) => Math.min(max, Math.max(0, Math.round(value ?? 0) || 0));
+
+function rowOf(span: SpanEvent): Parameters<typeof ingestSpan>[0] {
+  return {
+    spanId: span.spanId, runId: span.runId, projectId: span.projectId, spanType: span.spanType,
+    input: span.input, output: span.output, attachments: span.attachments ?? "[]", latencyMs: wholeNumber(span.latencyMs, 2 ** 31 - 1),
+    costUsd: span.costUsd, modelId: span.modelId, toolName: span.toolName, parentSpanId: span.parentSpanId,
+    metadata: span.metadata as Record<string, unknown>, sessionId: span.sessionId ?? "", endUserId: span.endUserId ?? "",
+    environment: span.environment ?? "", release: span.release ?? "", tags: span.tags ?? [], traceName: span.traceName ?? "",
+    inputTokens: wholeNumber(span.inputTokens), outputTokens: wholeNumber(span.outputTokens), ttftMs: wholeNumber(span.ttftMs),
+    retryCount: wholeNumber(span.retryCount, 2 ** 16 - 1), errorType: span.errorType ?? "", errorMessage: span.errorMessage ?? "",
+    isStreamChunk: span.isStreamChunk ?? false, streamSequence: wholeNumber(span.streamSequence), streamFinal: span.streamFinal ?? true,
+    payloadFormat: span.payloadFormat ?? "json", stackTrace: span.stackTrace ?? "", timedOut: span.timedOut ?? false,
+    timeoutMs: wholeNumber(span.timeoutMs), createdAt: span.createdAt,
+  };
+}
+
 /**
  * Stores one span: the Tinybird row plus the Convex run and session summaries.
  * Ingestion runs this before it acknowledges a span, so storage never depends on a background queue.
  */
 export async function storeSpanRow(span: SpanEvent) {
-  await ingestSpan({
-    spanId: span.spanId, runId: span.runId, projectId: span.projectId, spanType: span.spanType,
-    input: span.input, output: span.output, attachments: span.attachments ?? "[]", latencyMs: span.latencyMs,
-    costUsd: span.costUsd, modelId: span.modelId, toolName: span.toolName, parentSpanId: span.parentSpanId,
-    metadata: span.metadata as Record<string, unknown>, sessionId: span.sessionId ?? "", endUserId: span.endUserId ?? "",
-    environment: span.environment ?? "", release: span.release ?? "", tags: span.tags ?? [], traceName: span.traceName ?? "",
-    inputTokens: span.inputTokens ?? 0, outputTokens: span.outputTokens ?? 0, ttftMs: span.ttftMs ?? 0,
-    retryCount: span.retryCount ?? 0, errorType: span.errorType ?? "", errorMessage: span.errorMessage ?? "",
-    isStreamChunk: span.isStreamChunk ?? false, streamSequence: span.streamSequence ?? 0, streamFinal: span.streamFinal ?? true,
-    payloadFormat: span.payloadFormat ?? "json", stackTrace: span.stackTrace ?? "", timedOut: span.timedOut ?? false,
-    timeoutMs: span.timeoutMs ?? 0, createdAt: span.createdAt,
-  });
+  await ingestSpan(rowOf(span));
 }
 
 /** Tag the SDK `test-trace` command puts on its sample run. */
@@ -49,6 +56,9 @@ export function guardStopOf(span: Pick<SpanEvent, "toolName" | "metadata">) {
   const primitive = (span.metadata as { primitive?: unknown } | null | undefined)?.primitive;
   return typeof primitive === "string" && GUARD_PRIMITIVES.has(primitive) ? primitive : undefined;
 }
+
+/** A group of spans takes longer to write and costs more to lose than one span, so it waits out more collisions. */
+const BATCH_WRITE_ATTEMPTS = 10;
 
 /**
  * Spans of one run often arrive in parallel, so two writes to the same run or session row can collide.
@@ -66,45 +76,55 @@ async function retryOnConflict<T>(write: () => Promise<T>, attempts = 4): Promis
   }
 }
 
-export async function recordRunSummary(span: SpanEvent) {
-  return retryOnConflict(() => getConvexClient().mutation(api.agentRuns.upsertRunFromSpan, {
-    serverSecret: process.env.EVALUATION_INTERNAL_SECRET ?? "",
+/** What a span adds to its run. */
+function runStepOf(span: SpanEvent) {
+  return {
     runId: span.runId, projectId: span.projectDocId as Id<"projects">, costUsd: span.costUsd, spanType: span.spanType, createdAt: span.createdAt,
     modelId: span.modelId || undefined, sessionId: span.sessionId || undefined,
     environment: span.environment || undefined, release: span.release || undefined,
     spanId: span.spanId || undefined, latencyMs: span.latencyMs || undefined, guardStop: guardStopOf(span),
     testTrace: span.tags?.includes(TEST_TRACE_TAG) || undefined,
-  }));
+  };
+}
+
+export async function recordRunSummary(span: SpanEvent) {
+  return retryOnConflict(() => getConvexClient().mutation(api.agentRuns.upsertRunFromSpan, { serverSecret: process.env.EVALUATION_INTERNAL_SECRET ?? "", ...runStepOf(span) }));
+}
+
+/** What a span adds to its session. */
+function sessionStepOf(span: SpanEvent, isNewTrace: boolean) {
+  const status: "failed" | "completed" | "running" = span.spanType === "error" ? "failed" : span.spanType === "run_end" ? "completed" : "running";
+  return {
+    projectId: span.projectDocId as Id<"projects">, sessionId: span.sessionId, endUserId: span.endUserId || undefined,
+    environment: span.environment || undefined, release: span.release || undefined,
+    traceName: span.traceName || undefined, tags: span.tags ?? [], createdAt: span.createdAt,
+    costUsd: span.costUsd, status, isNewTrace, spanId: span.spanId || undefined,
+  };
 }
 
 /** Adds the span to its Convex session summary; a no-op for spans without a session. */
 export async function recordSessionSummary(span: SpanEvent, isNewTrace: boolean) {
   if (span.sessionId) {
-    const status = span.spanType === "error" ? "failed" : span.spanType === "run_end" ? "completed" : "running";
-    await retryOnConflict(() => getConvexClient().mutation(api.sessions.upsertFromSpan, {
-      serverSecret: process.env.EVALUATION_INTERNAL_SECRET ?? "",
-      projectId: span.projectDocId as Id<"projects">, sessionId: span.sessionId, endUserId: span.endUserId || undefined,
-      environment: span.environment || undefined, release: span.release || undefined,
-      traceName: span.traceName || undefined, tags: span.tags ?? [], createdAt: span.createdAt,
-      costUsd: span.costUsd, status, isNewTrace, spanId: span.spanId || undefined,
-    }));
+    await retryOnConflict(() => getConvexClient().mutation(api.sessions.upsertFromSpan, { serverSecret: process.env.EVALUATION_INTERNAL_SECRET ?? "", ...sessionStepOf(span, isNewTrace) }));
   }
 }
 
 /** How long a half-stored span is remembered: as long as the ingest routes remember a stored one. */
 const SPAN_PROGRESS_TTL_SECONDS = 24 * 60 * 60;
+/** Longer than an exporter keeps trying after its request was cut off. */
+const CUT_OFF_TTL_SECONDS = 10 * 60;
+/** "row": the row is saved. "run" and "new-run": the run summary too, and whether this span opened the run. */
+type Progress = "row" | "run" | "new-run";
+const progressKeyOf = (span: SpanEvent) => `span-progress:${span.projectDocId}:${span.spanId}:${span.streamSequence ?? 0}:${span.createdAt}`;
 
 /**
  * Stores a span and adds it to its run and session. The row goes to an append-only table and the run adds up costs, so when a later
  * write fails, the finished ones are remembered and the sender's retry does only the rest.
- * `onRowStored` runs once the row is saved, also when a write after it fails.
  */
-export async function persistSpan(span: SpanEvent, onRowStored?: () => void) {
-  const progressKey = `span-progress:${span.projectDocId}:${span.spanId}:${span.streamSequence ?? 0}:${span.createdAt}`;
-  // "row": the row is saved. "run" and "new-run": the run summary too, and whether this span opened the run.
+export async function persistSpan(span: SpanEvent) {
+  const progressKey = progressKeyOf(span);
   let [done] = await getStrings([progressKey]);
   if (!done) await storeSpanRow(span);
-  onRowStored?.();
   done ??= "row";
   try {
     if (done === "row") {
@@ -119,4 +139,56 @@ export async function persistSpan(span: SpanEvent, onRowStored?: () => void) {
     await setStrings([[progressKey, done]], SPAN_PROGRESS_TTL_SECONDS);
     throw error;
   }
+}
+
+/** Most spans one `persistSpans` call may take. Below the 100 span ids a run remembers, so a repeated write is still recognized. */
+export const MAX_SPANS_PER_WRITE = 50;
+
+/** Saves the rows with one insert, or one by one when ClickHouse cannot read a value in them. Returns the spans it refused, with the error. */
+async function storeRows(spans: SpanEvent[]) {
+  const refused = new Map<SpanEvent, unknown>();
+  try {
+    await ingestSpanRows(spans.map(rowOf));
+  } catch (error) {
+    if ((error as Error).cause !== 400) throw error;
+    await Promise.all(spans.map((span) => ingestSpanRows([rowOf(span)]).catch((reason) => refused.set(span, reason))));
+  }
+  return refused;
+}
+
+/**
+ * Stores spans of one project together: one insert for the rows, one mutation for their runs and one for their sessions, each all or
+ * nothing. The totals come out the same as with `persistSpan` on each span in order, and a retry continues where a failure left off.
+ * `onRowStored` runs for each span whose row is saved, also when a summary write after it fails.
+ * When storage refuses the rows because of a value in one of them, the others are still saved. Returns the refused ones.
+ */
+export async function persistSpans(spans: SpanEvent[], onRowStored?: (span: SpanEvent) => void) {
+  const remembered = await getStrings(spans.map(progressKeyOf));
+  const progress = new Map<SpanEvent, Progress>();
+  spans.forEach((span, index) => { if (remembered[index]) progress.set(span, remembered[index] as Progress); });
+  const newRows = spans.filter((span) => !progress.has(span));
+  const refused = await storeRows(newRows);
+  for (const span of newRows) if (!refused.has(span)) progress.set(span, "row");
+  const saved = spans.filter((span) => progress.has(span));
+  // Written down after each write, so a server that stops halfway does not leave steps that the retry saves or counts again.
+  const remember = (done: SpanEvent[], ttlSeconds: number) => setStrings(done.map((span) => [progressKeyOf(span), progress.get(span)!]), ttlSeconds);
+  await remember(newRows.filter((span) => progress.has(span)), CUT_OFF_TTL_SECONDS);
+  saved.forEach((span) => onRowStored?.(span));
+  const serverSecret = process.env.EVALUATION_INTERNAL_SECRET ?? "";
+  try {
+    const uncounted = saved.filter((span) => progress.get(span) === "row");
+    if (uncounted.length > 0) {
+      const created = await retryOnConflict(() => getConvexClient().mutation(api.agentRuns.upsertRunsFromSpans, { serverSecret, steps: uncounted.map(runStepOf) }), BATCH_WRITE_ATTEMPTS);
+      uncounted.forEach((span, index) => progress.set(span, created[index] ? "new-run" : "run"));
+      await remember(uncounted, CUT_OFF_TTL_SECONDS);
+    }
+    const inSession = saved.filter((span) => span.sessionId);
+    if (inSession.length > 0) {
+      await retryOnConflict(() => getConvexClient().mutation(api.sessions.upsertFromSpans, { serverSecret, steps: inSession.map((span) => sessionStepOf(span, progress.get(span) === "new-run")) }), BATCH_WRITE_ATTEMPTS);
+    }
+  } catch (error) {
+    await remember(saved, SPAN_PROGRESS_TTL_SECONDS);
+    throw error;
+  }
+  return refused;
 }

@@ -1796,11 +1796,11 @@ export async function deleteRunAnalytics(projectId: string, runIds: readonly str
   }
 }
 
-/** Stores many span rows with one insert. */
+/** Stores many span rows with one insert. The error's cause is the HTTP status: 400 when ClickHouse cannot read a value. */
 export async function ingestSpanRows(spans: Array<Parameters<typeof ingestSpan>[0]>) {
   if (!spans.length) return;
   const res = await analyticsInsert("spans", spans.map(encodeSpan).join("\n") + "\n");
-  if (!res.ok) throw new Error(`Span ingest failed (${analyticsBackend()}): ${res.status} ${await res.text()}`);
+  if (!res.ok) throw new Error(`Span ingest failed (${analyticsBackend()}): ${res.status} ${await res.text()}`, { cause: res.status });
 }
 
 /**

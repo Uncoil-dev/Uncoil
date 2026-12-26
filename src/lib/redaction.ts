@@ -48,8 +48,9 @@ function applyRule(value: string, rule: RedactionRule) {
   if (rule === "email" && !value.includes("@")) return value;
   const { pattern, replacement } = PATTERNS[rule];
   if (rule === "api_key") {
+    // Usage counts, "tokens: 1200" and "tokens: { input: 1200 }", stay. A whole list or object was read by redactSecretFields before.
     value = hideAddressSecrets(value).replace(pattern, replacement);
-    return value.replace(/(\b(?![\w-]{60})[\w-]{0,40}(?:passwords?|passwd|passphrases?|pwds?|private[_-]?key|credentials?|secrets?|token(?:s(?!["']?\s*[:=]\s*["']?\d+(?!\w)))?|api[_-]?key|cookie)["']?\s*[:=]\s*["']?)(?!\[REDACTED_[A-Z_]+\](?:["'\s,;}&#]|$))[^\s"',;&}#]+/gi, "$1[REDACTED_SECRET]");
+    return value.replace(/(\b(?![\w-]{60})[\w-]{0,40}(?:passwords?|passwd|passphrases?|pwds?|private[_-]?key|credentials?|secrets?|token(?:s(?!["']?\s*[:=]\s*(?:["']?|\{\s*["']?\w{1,40}["']?\s*[:=]\s*)\d+(?!\w)))?|api[_-]?key|cookie)["']?\s*[:=]\s*["']?)(?!\[REDACTED_[A-Z_]+\](?:["'\s,;}&#]|$))[^\s"',;&}#]+/gi, "$1[REDACTED_SECRET]");
   }
   if (rule === "credit_card") value = value.replace(PLUS_CARD, (match) => hasCheckDigit(match.replaceAll("+", "")) ? replacement : match);
   return value.replace(pattern, replacement);
@@ -71,9 +72,11 @@ function isDateOrVersion(match: string) {
 
 function redactPhones(value: string, rules: RedactionRule[]) {
   const specific = (["ssn", "credit_card"] as const).filter((rule) => rules.includes(rule));
-  return value.replace(PATTERNS.phone.pattern, (match) => {
+  return value.replace(PATTERNS.phone.pattern, (match, start: number) => {
     const tokens = match.trim().split(/\s+/);
-    if (tokens.every(isDateOrVersion)) return match;
+    // "to%202026-12-31": the first two digits belong to the escape in front of the date.
+    const isEncodedDate = value[start - 1] === "%" && isDateOrVersion(match.slice(2));
+    if (isEncodedDate || tokens.every(isDateOrVersion)) return match;
     const labelled = specific.reduce(applyRule, match);
     return /\d/.test(labelled) ? PATTERNS.phone.replacement : labelled;
   });

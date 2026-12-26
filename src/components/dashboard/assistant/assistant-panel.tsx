@@ -8,13 +8,11 @@ import { ArrowUp, Bell, Check, ChevronDown, ChevronRight, CircleAlert, Coins, Co
 import { api } from "convex/_generated/api";
 import type { Id } from "convex/_generated/dataModel";
 import { authClient } from "@/lib/auth-client";
-import { HostedAiNotice } from "../hosted-ai-switch";
-import { deleteProjectCompletely } from "@/lib/delete-project";
 import { projectCreateError } from "@/lib/project-errors";
 import { ASK_EVENT, type AskDetail } from "@/lib/assistant-ask";
-import { splitUpgradeUrl } from "@/lib/plan-limits";
 import { getOpenRun, readSavedRun, runQuestions, sameRun, subscribeOpenRun, type OpenRun } from "@/lib/open-run";
 import { chatContinues, describeAction, findByName, partialReply, partialThinking, TOOL_RISK, tracingHref, type AssistantAction, type AssistantContext, type AssistantTurn } from "@/lib/assistant";
+import { splitUpgradeUrl } from "@/lib/plan-limits";
 
 type Status = "pending" | "running" | "done" | "denied" | "failed";
 type Message =
@@ -175,7 +173,6 @@ export function DashboardAssistant() {
   const { data: organization, refetch: refetchOrganization } = authClient.useActiveOrganization();
   const currentId = (params?.projectId as string | undefined) ?? null;
   const projectsQuery = useQuery(api.projects.getProjectsByUserOrOrg, {});
-  const rules = useQuery(api.alertRules.overview, currentId ? { projectId: currentId as Id<"projects"> } : "skip");
   const views = useQuery(api.savedViews.list, currentId ? { projectId: currentId as Id<"projects"> } : "skip");
 
   const [open, setOpen] = useState(false);
@@ -206,8 +203,6 @@ export function DashboardAssistant() {
   // The saved name and failure catch up with the open panel, which learns them once its steps have loaded.
   if (openRun && chatRun !== openRun && sameRun(chatRun, openRun)) setChatRun(openRun);
   const run = chatRun ?? (messages.length || general ? null : openRun);
-  // The project whose AI gets the next question.
-  const aiProject = run?.projectId ?? currentId;
   const elsewhere = messages.length > 0 && !chatContinues({ aboutRun: chatRun !== null, project: chatProject }, currentId);
   const waiting = useRef<AskDetail | null>(null);
   const openState = useRef({ open, menu, history: historyOpen, full });
@@ -273,10 +268,17 @@ export function DashboardAssistant() {
     if (dots.current) dots.current.style.backgroundPosition = `${((x / box.width) - 0.5) * -10}px ${((y / box.height) - 0.5) * -10}px`;
   }
 
-  function context(about: OpenRun | null): AssistantContext {
+  /** Read when a question is sent, since only the model needs the names. */
+  async function alertNames(): Promise<string[]> {
+    if (!currentId) return [];
+    const rules = await convex.query(api.alertRules.overview, { projectId: currentId as Id<"projects"> }).catch(() => null);
+    return (rules?.rules ?? []).map((rule) => rule.name);
+  }
+
+  async function context(about: OpenRun | null): Promise<AssistantContext> {
     // A chat keeps its run's own project, also after the person moves to another one.
     if (about) return { projectId: about.projectId, projectName: null, projects: [], alerts: [], views: [], page: "", runId: about.id };
-    return { projectId: currentId, projectName: current?.name ?? null, projects, alerts: (rules?.rules ?? []).map((rule) => rule.name), views: (views ?? []).map((view) => view.name), page: pathname ?? "", runId: null };
+    return { projectId: currentId, projectName: current?.name ?? null, projects, alerts: await alertNames(), views: (views ?? []).map((view) => view.name), page: pathname ?? "", runId: null };
   }
 
   function turns(list: Message[]): AssistantTurn[] {
@@ -287,7 +289,7 @@ export function DashboardAssistant() {
   async function reply(history: Message[], about: OpenRun | null): Promise<Message> {
     setLive("");
     setLiveThinking("");
-    const response = await fetch("/api/assistant", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ messages: turns(history), context: context(about), stream: true }) });
+    const response = await fetch("/api/assistant", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ messages: turns(history), context: await context(about), stream: true }) });
     if (!response.ok || !response.body) {
       const failed = await response.json().catch(() => ({})) as { error?: string };
       throw new Error(failed.error ?? "Something went wrong. Try again.");
@@ -311,8 +313,7 @@ export function DashboardAssistant() {
       if (message.kind === "assistant" && message.action && TOOL_RISK[message.action.tool] === "none") await carryOut(next, next.length - 1, message.action);
     } catch (error) {
       const { text, upgrade } = splitUpgradeUrl(error instanceof Error ? error.message : "Something went wrong. Try again.");
-      const project = about?.projectId ?? currentId;
-      setMessages([...history, { kind: "result", text, ok: false, ...(upgrade ? { href: project ? tracingHref(project, "billing") : "/pricing", linkLabel: "See plans" } : {}) }]);
+      setMessages([...history, { kind: "result", text, ok: false, ...(upgrade ? { href: currentId ? tracingHref(currentId, "billing") : "/pricing", linkLabel: "See plans" } : {}) }]);
     } finally {
       setBusy(false);
       setLive("");
@@ -430,19 +431,15 @@ export function DashboardAssistant() {
           const member = organization.members?.find((entry) => entry.user.email.toLowerCase() === action.email);
           if (!member) return fail(`${action.email} isn't on this team.`);
           if (member.role === "owner") return fail("The owner can't be removed.");
-          const keys = await convex.query(api.projects.listMemberKeys, { organizationId: organization.id, userId: member.userId });
           const result = await authClient.organization.removeMember({ memberIdOrEmail: member.id, organizationId: organization.id });
           if (result.error) return fail(result.error.message || "Could not remove them.");
           await refetchOrganization();
-          if (!keys) return { text: `${action.email} was removed. We could not check which API keys they made, so look on each project's API keys page.`, ok: true };
-          if (!keys.length) return { text: `${action.email} was removed.`, ok: true };
-          const names = keys.map((key) => `"${key.name}" in ${key.projectName}`).join(", ");
-          return { text: `${action.email} was removed. API keys they made still work: ${names}. Revoke them on each project's API keys page if nothing should use them.`, ok: true, href: `/dashboard/${keys[0].projectId}/settings?tab=API+Keys`, linkLabel: "Open API keys" };
+          return { text: `${action.email} was removed.`, ok: true };
         }
         case "delete_project": {
           const project = projectFor(action.project);
           if (typeof project === "string") return fail(project);
-          await deleteProjectCompletely(project.id, project.name, "DELETE");
+          await convex.mutation(api.projects.deleteProject, { projectId: project.id as Id<"projects">, confirmationName: project.name, confirmationWord: "DELETE" });
           if (project.id === currentId) router.push("/dashboard");
           return { text: `Project "${project.name}" deleted.`, ok: true };
         }
@@ -666,7 +663,6 @@ export function DashboardAssistant() {
                   <button type="button" onClick={() => setShowReasoning((value) => !value)} role="switch" aria-checked={showReasoning} className="flex w-full items-center justify-between px-3 py-2 text-left text-[12px] text-white/80 transition hover:bg-white/10">Show reasoning<span className={`h-4 w-7 p-0.5 transition-colors ${showReasoning ? "bg-[#f4d44d]" : "bg-white/20"}`}><span className={`block size-3 transition-transform duration-150 ${showReasoning ? "translate-x-3 bg-[#090909]" : "bg-white"}`} /></span></button>
                 </div>
               ) : null}
-              {open && aiProject ? <div className="mb-2 empty:hidden"><HostedAiNotice projectId={aiProject} /></div> : null}
               <div className="border border-white/15 bg-[#121212] transition-colors duration-200 focus-within:border-[#f4d44d]/70">
                 <label htmlFor="assistant-input" className="sr-only">Message the assistant</label>
                 <input ref={input} id="assistant-input" value={draft} onChange={(event) => setDraft(event.target.value)} maxLength={1000} placeholder={run ? "Ask about this run" : elsewhere ? "Ask here (starts a new chat)" : "Tell me what to do, or ask anything"} autoComplete="off" className="h-11 w-full bg-transparent px-3 text-[12px] text-white outline-none placeholder:text-white/35" />

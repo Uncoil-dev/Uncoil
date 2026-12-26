@@ -16,7 +16,7 @@ try:
 except ImportError as error:
     raise ImportError("Install uncoil-sdk[llamaindex] to use LlamaIndex tracing") from error
 from .integrations import Observation, _dict
-from . import current_run_id, current_span_id
+from . import _client, _payload, current_run_id, current_span_id
 
 _KINDS = (("LLM", "llm_call"), ("Retriever", "retrieval"), ("Tool", "tool_call"), ("Embedding", "retrieval"))
 
@@ -35,24 +35,30 @@ def _kind(name, instance=None):
     return next((kind for hint, kind in _KINDS if hint in owner), "agent")
 
 
-def _inputs(bound):
+def _inputs(bound, all_text):
     given = {key: value for key, value in bound.arguments.items() if key not in ("self", "cls")}
     if "init_state" in given and hasattr(given.get("start_event"), "model_dump"):
         # A workflow run, which every agent is. The question is in the start event; the state only describes the workflow.
         try: fields = given["start_event"].model_dump()
         except Exception: pass
-        else: return {key: value for key, value in {**fields, **(fields.pop("_data", None) or {})}.items() if value is not None and key != "_data"}
+        else:
+            fields = {key: value for key, value in {**fields, **(fields.pop("_data", None) or {})}.items() if value is not None and key != "_data"}
+            # Versions before 0.9.0 sent all arguments, where the question can be missing.
+            before = _payload(given)
+            if all_text or all(_payload(value).strip('"') in before for value in fields.values()): return fields
     # Methods taking **kwargs list those arguments under one "kwargs" key; lift them to the top level.
     return {**{k: v for k, v in given.items() if k != "kwargs"}, **(given.get("kwargs") or {})}
 
 
-def _reply(response):
-    """What to record of a chat reply. Its text form leaves out tool calls, so a reply that makes them is written out."""
+def _reply(response, all_text):
+    """What to record of a chat reply. Its text form leaves out tool calls, so a reply that makes them is written out. Their
+    arguments are new since 0.9.0."""
     message = _get(response, "message")
     try:
         calls = [dict(id=block.tool_call_id, type="function", function=dict(name=block.tool_name, arguments=block.tool_kwargs if isinstance(block.tool_kwargs, str) else json.dumps(block.tool_kwargs, default=str)))
                  for block in _get(message, "blocks") or [] if _get(block, "block_type") == "tool_call"]
         calls = calls or [_dict(call) for call in (_get(message, "additional_kwargs") or {}).get("tool_calls") or []]
+        if not all_text: calls = [dict(call, function=dict(name=(call.get("function") or {}).get("name"))) for call in calls]
     except Exception: return response
     return [dict(message=dict(role="assistant", content=_get(message, "content"), tool_calls=calls))] if calls else response
 
@@ -131,7 +137,7 @@ class UncoilSpanHandler(BaseSpanHandler):
         with self._guard:
             parent = self._steps.get(parent_span_id)
             outer = not parent and current_run_id() != "unknown"
-            step = Observation("llamaindex", "", _inputs(bound_args), self.options, dict(
+            step = Observation("llamaindex", "", _inputs(bound_args, getattr(_client(self.options.get("client")), "capture_all_text", False)), self.options, dict(
                 run_id=parent.data["runId"] if parent else current_run_id() if outer else str(uuid.uuid4()),
                 span_id=str(uuid.uuid4()), parent_span_id=parent.data["spanId"] if parent else current_span_id() if outer else None,
                 root=parent is None and not outer, type=kind, name=name, report_only=True, how_to_stop=_HOW_TO_STOP))
@@ -149,10 +155,11 @@ class UncoilSpanHandler(BaseSpanHandler):
             if step and (step.model_call or step.wraps_call) and (inspect.isgenerator(result) or inspect.isasyncgen(result)):
                 # The answer is still to come; the event handler ends the step. If nobody reads it, no event arrives.
                 step.streaming = True
+                step.hold("output", "error")  # versions before 0.9.0 ended the step before the answer came
                 weakref.finalize(result, self.end, id_, reader_left=True)
                 return step
             self._steps.pop(id_, None)
-        if step: step.finish("" if result is None else _reply(result) if step.data["spanType"] == "llm_call" else result)
+        if step: step.finish("" if result is None else _reply(result, step.all_text) if step.data["spanType"] == "llm_call" else result)
         return step
 
     def prepare_to_drop_span(self, id_, bound_args, instance=None, err=None, **kwargs):
@@ -188,7 +195,7 @@ class UncoilEventHandler(BaseEventHandler):
                 # Claude's own usage (input_tokens, no prompt_tokens) reports cached tokens beside the input, not inside it.
                 full = None if "prompt_tokens" in counts else sum(counts.get(key) or 0 for key in ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"))
                 if usage: step.usage(usage, model or None, full)
-            if step.streaming: self.spans.end(event.span_id, _reply(response) if response is not None else "")
+            if step.streaming: self.spans.end(event.span_id, _reply(response, step.all_text) if response is not None else "")
 
 
 def instrument(**options):

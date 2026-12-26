@@ -1,74 +1,15 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { convexTest } from "convex-test";
-import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { api, components } from "./_generated/api";
-import authSchema from "./betterAuth/schema";
+import { expect, test } from "vitest";
+import { api } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import schema from "./schema";
 import { isAllowedAdminEmail } from "./adminAccess";
-import { ADMIN_TABS, attentionItems, followUpLists, noContactReason } from "./adminAttention";
+import { ADMIN_TABS, attentionItems, followUpLists } from "./adminAttention";
 import { CAP, loadCustomerData } from "./adminCustomers";
 
 const modules = import.meta.glob("./**/*.ts");
-
-const site = (SITE_URL?: string, NEXT_PUBLIC_SITE_URL?: string) => { vi.stubEnv("SITE_URL", SITE_URL); vi.stubEnv("NEXT_PUBLIC_SITE_URL", NEXT_PUBLIC_SITE_URL); };
-beforeEach(() => site("https://eu.cloud.uncoil.dev"));
-afterEach(() => vi.unstubAllEnvs());
-
-const UNCOIL_ADMINS = ["admin@uncoil.dev", "kristoffer.bon@gmail.com", "kristofferbon@gmail.com"];
-
-/** What the backend answers for an account with this email. */
-async function adminAccess(email: string, emailVerified = true) {
-  const t = convexTest(schema, modules);
-  t.registerComponent("betterAuth", authSchema, import.meta.glob("./betterAuth/**/*.ts"));
-  const now = Date.now();
-  const user = (await t.mutation(components.betterAuth.adapter.create, { input: { model: "user", data: { name: email, email, emailVerified, createdAt: now, updatedAt: now } } as never })) as { _id: string };
-  return (await t.withIdentity({ subject: user._id, email }).query(api.admin.access, {})).allowed;
-}
-
-describe("who is an admin on which copy", () => {
-  test.each([["https://eu.cloud.uncoil.dev", undefined], ["https://www.uncoil.dev", undefined], ["https://eu.cloud.uncoil.dev", "https://eu.cloud.uncoil.dev"]])("Uncoil's cloud at %s keeps its own admins, confirmed ones only", async (a, b) => {
-    site(a, b);
-    for (const email of UNCOIL_ADMINS) {
-      expect(await adminAccess(email), email).toBe(true);
-      expect(await adminAccess(email, false), email).toBe(false);
-    }
-    expect(await adminAccess("someone@acme.example")).toBe(false);
-  });
-
-  test.each([
-    ["its own address", "https://traces.acme.example", undefined],
-    ["no address", undefined, undefined],
-    ["a blank address", " ", undefined],
-    ["an address that is not a URL", "eu.cloud.uncoil.dev", undefined],
-    ["one address of its own and one of Uncoil's", "https://traces.acme.example", "https://eu.cloud.uncoil.dev"],
-    ["a lookalike address", "https://uncoil.dev.acme.example", undefined],
-  ])("a copy with %s has no admin until its owner names one", async (_name, a, b) => {
-    site(a, b);
-    for (const setting of [undefined, "", " , ,"]) {
-      vi.stubEnv("UNCOIL_LIBRARY_ADMIN_EMAILS", setting);
-      vi.stubEnv("UNCOIL_ADMIN_USER_IDS", setting);
-      for (const email of [...UNCOIL_ADMINS, "owner@acme.example"]) expect(await adminAccess(email), `${email} with ${JSON.stringify(setting)}`).toBe(false);
-    }
-    vi.stubEnv("UNCOIL_LIBRARY_ADMIN_EMAILS", "owner@acme.example");
-    expect(await adminAccess("owner@acme.example")).toBe(true);
-    expect(await adminAccess("owner@acme.example", false)).toBe(false);
-    for (const email of UNCOIL_ADMINS) expect(await adminAccess(email), email).toBe(false);
-  });
-});
-
-test("only the account's own confirmed email counts as confirmed", async () => {
-  const t = convexTest(schema, modules);
-  t.registerComponent("betterAuth", authSchema, import.meta.glob("./betterAuth/**/*.ts"));
-  const now = Date.now();
-  const add = async (email: string, emailVerified: boolean) => ((await t.mutation(components.betterAuth.adapter.create, { input: { model: "user", data: { name: email, email, emailVerified, createdAt: now, updatedAt: now } } as never })) as { _id: string })._id;
-  const confirmed = await add("a@acme.example", true);
-  const unconfirmed = await add("b@acme.example", false);
-  expect(await t.withIdentity({ subject: confirmed }).query(api.auth.isEmailConfirmed, {})).toBe(true);
-  expect(await t.withIdentity({ subject: unconfirmed, email: "a@acme.example" }).query(api.auth.isEmailConfirmed, {})).toBe(false);
-  expect(await t.query(api.auth.isEmailConfirmed, {})).toBe(false);
-});
 
 test("only the exact admin list passes the admin rule", () => {
   for (const ok of ["admin@uncoil.dev", "Admin@Uncoil.dev", " admin@uncoil.dev ", "kristoffer.bon@gmail.com", "kristofferbon@gmail.com"]) {
@@ -155,7 +96,7 @@ test("follow-up lists pick real people who are stuck, with the right time cut-of
   const now = Date.UTC(2026, 11, 20);
   const day = 86_400_000;
   const user = (id: string, o = {}) => ({ id, email: `${id}@x.test`, name: id, verified: true, signedUpAt: now - 3 * day, projectCount: 0, ...o });
-  const project = (id: string, o = {}) => ({ id, name: id, owner: `u-${id}`, ownerEmail: `${id}@x.test`, hasApiKey: true, plan: "free", createdAt: now - 2 * day, minutesToFirstTrace: null as number | null, ...o });
+  const project = (id: string, o = {}) => ({ id, name: id, ownerEmail: `${id}@x.test`, hasApiKey: true, plan: "free", createdAt: now - 2 * day, minutesToFirstTrace: null as number | null, ...o });
   const lists = followUpLists({
     now,
     users: [user("stuck"), user("fresh", { signedUpAt: now - 3600_000 }), user("unverified", { verified: false }), user("hasProject", { projectCount: 1 }), user("old", { signedUpAt: now - 90 * day })],
@@ -165,43 +106,6 @@ test("follow-up lists pick real people who are stuck, with the right time cut-of
   expect(lists.noProject.map((u) => u.id)).toEqual(["stuck"]);
   expect(lists.noFirstTrace.map((p) => p.id)).toEqual(["nothing"]);
   expect(lists.stopped.map((p) => p.id)).toEqual(["quiet"]);
-});
-
-test("the follow-up lists say who must not be written to", () => {
-  const person = { verified: true, refused: false, sendsElsewhere: false };
-  expect(noContactReason(person)).toBeNull();
-  expect(noContactReason({ ...person, sendsElsewhere: true })).toBe("another project works");
-  expect(noContactReason({ ...person, verified: false })).toBe("email not confirmed");
-  expect(noContactReason({ ...person, verified: undefined })).toBe("account not loaded");
-  expect(noContactReason({ verified: false, refused: true, sendsElsewhere: true })).toBe("asked for no emails");
-});
-
-test("the admin page leaves teammates off the stuck list and marks who refused emails", async () => {
-  const t = convexTest(schema, modules);
-  t.registerComponent("betterAuth", authSchema, import.meta.glob("./betterAuth/**/*.ts"));
-  const now = Date.now();
-  const create = async (model: string, data: Record<string, unknown>) => ((await t.mutation(components.betterAuth.adapter.create, { input: { model, data } as never })) as { _id: string })._id;
-  const signUp = (name: string, email = `${name}@acme.example`) => create("user", { name, email, emailVerified: true, createdAt: now - 3 * 86_400_000, updatedAt: now });
-  const admin = await signUp("admin", "admin@uncoil.dev");
-  const [stuck, refused, teammate, builder, gone] = [await signUp("stuck"), await signUp("refused"), await signUp("teammate"), await signUp("builder"), "deleted-account"];
-  const team = await create("organization", { name: "Team", slug: "team", createdAt: now });
-  await create("member", { organizationId: team, userId: teammate, role: "member", createdAt: now });
-  await t.run(async (ctx) => {
-    await ctx.db.insert("adminStepUps", { email: "admin@uncoil.dev", sessionId: "s1", expiresAt: now + 3_600_000 });
-    await ctx.db.insert("emailOptOuts", { ownerId: refused, scope: "setup", createdAt: now });
-    const project = (name: string, ownerId: string, clerkOrgId?: string) => ctx.db.insert("projects", { name, ownerId, clerkOrgId, createdAt: now - 2 * 86_400_000 });
-    await project("quiet", builder, team);
-    await project("orphan", gone);
-    const works = await project("works", builder);
-    const at = new Date(now).toISOString();
-    await ctx.db.insert("agentRuns", { runId: "r1", status: "completed", spanCount: 1, totalCostUsd: 0, startedAt: at, createdAt: at, projectId: works });
-  });
-  const { followUp } = await t.withIdentity({ subject: admin, email: "admin@uncoil.dev", sessionId: "s1" }).query(api.admin.overview, {});
-  const noProject = new Map(followUp.noProject.map((u) => [u.id, u.noContact]));
-  expect(noProject.get(stuck)).toBeNull();
-  expect(noProject.get(refused)).toBe("asked for no emails");
-  expect(noProject.has(teammate)).toBe(false);
-  expect(new Map(followUp.noFirstTrace.map((p) => [p.name, p.noContact]))).toEqual(new Map([["quiet", "another project works"], ["orphan", "account not loaded"]]));
 });
 
 test("the admin people and project lists include test accounts, tagged", async () => {

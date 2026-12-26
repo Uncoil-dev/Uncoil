@@ -5,7 +5,7 @@ import { useQuery } from "convex/react";
 import { ArrowRight } from "lucide-react";
 
 import { api } from "convex/_generated/api";
-import { openBillingPortal } from "@/components/dashboard/billing-portal-button";
+import { openBillingPortal } from "@/components/dashboard/billing-portal";
 import { latePayment, latePaymentText, type LatePayment } from "@/lib/late-payment";
 
 /** The signed-in person's open payment, or null. Live, so it clears as soon as the payment works. */

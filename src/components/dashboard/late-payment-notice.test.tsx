@@ -2,12 +2,11 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, expect, it, vi } from "vitest";
 
 const state = vi.hoisted((): { value: unknown } => ({ value: null }));
-vi.mock("convex/react", async () => {
-  const { getFunctionName } = await import("convex/server");
-  return { useQuery: (ref: never) => (getFunctionName(ref) === "projects:myAccess" ? { canChange: true, canAdmin: true, canPay: true } : state.value) };
-});
+vi.mock("convex/react", () => ({ useQuery: () => state.value }));
 vi.mock("next/navigation", () => ({ usePathname: () => "/dashboard/p1", useSearchParams: () => new URLSearchParams() }));
 vi.mock("@/hooks/use-convex-auth-readiness", () => ({ useConvexAuthReadiness: () => ({ isAuthenticated: true }) }));
+vi.mock("@/components/dashboard/project-access", () => ({ useProjectAccess: () => ({ canPay: true, known: true }), RoleNote: () => null }));
+vi.mock("@/hooks/use-day-usage", () => ({ useDayUsage: () => null }));
 vi.mock("@/hooks/use-monthly-usage", () => ({ useMonthlyUsage: () => ({ spans: 60_000, planTier: "free", trialAvailable: true }) }));
 
 import { LatePaymentNotice } from "./late-payment-notice";

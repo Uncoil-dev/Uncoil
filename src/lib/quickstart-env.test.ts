@@ -1,17 +1,8 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 
 import { keyEnvLines } from "./quickstart-env";
 
 describe("keyEnvLines", () => {
-  afterEach(() => vi.unstubAllEnvs());
-
-  it("adds the address on a self-hosted copy, or the SDK would send to the cloud", () => {
-    vi.stubEnv("NEXT_PUBLIC_SITE_URL", "https://traces.acme.example/");
-    const lines = keyEnvLines("uncoil_sk_live_eu_abc", "eu");
-    expect(lines.dotenv).toContain("\nUNCOIL_HOST=https://traces.acme.example");
-    expect(lines.powershell).toContain('$env:UNCOIL_HOST="https://traces.acme.example"');
-  });
-
   it("writes the key and region as .env lines", () => {
     expect(keyEnvLines("uncoil_sk_live_eu_abc", "eu").dotenv).toBe("UNCOIL_API_KEY=uncoil_sk_live_eu_abc\nUNCOIL_REGION=eu");
   });

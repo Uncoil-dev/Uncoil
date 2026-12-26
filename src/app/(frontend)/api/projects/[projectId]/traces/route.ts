@@ -6,7 +6,7 @@ import { applyResolutions, type ResolvedAtBySignature } from "@/lib/error-group-
 import { reportHandledError } from "@/lib/crash-report";
 import { withFixChecks } from "@/lib/fix-check";
 import { denyProjectAccess } from "@/lib/project-route-access";
-import { hideListSecrets } from "@/lib/stored-secrets";
+import { hideGroupSecrets, hideListSecrets } from "@/lib/stored-secrets";
 import { listTraces, traceErrorGroups, traceFacets, traceHistogram, traceStats } from "@/lib/tinybird";
 import { resolveTraceFlowFilters } from "@/lib/tinybird";
 import { facetValues, invalidTraceParam, parseTraceFilters } from "@/lib/trace-filters";
@@ -44,7 +44,7 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
         const groups = await withFixChecks(projectId, applyResolutions(found.groups, resolvedAt, true), resolvedAt, {
           onError: (error) => reportHandledError("GET /api/projects/[projectId]/traces fix check", error),
         });
-        return { ...found, groups };
+        return { ...found, groups: await hideGroupSecrets(projectId, groups) };
       }) : null,
     ]);
     const tookMs = Date.now() - startedAt;

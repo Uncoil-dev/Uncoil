@@ -1,12 +1,12 @@
+import { api } from "convex/_generated/api";
+import type { Id } from "convex/_generated/dataModel";
 import { NextResponse, type NextRequest } from "next/server";
 import { getAuthedConvexClient } from "@/lib/convex-server";
-import { AI_DOWN_MESSAGE } from "@/lib/ai-answer";
-import { startAi } from "@/lib/free-ai";
-import { hostedAltKey, hostedKey } from "@/lib/hosted-keys";
-import { chainCalls, completeWithFallback } from "@/lib/llm-chain";
+import { completeWithFallback } from "@/lib/llm-chain";
 import { DEFAULT_SMALL_MODEL, ownChatBody, ownConnectionModel, ownKeyErrorMessage } from "@/lib/llm-providers";
 import { openAiUsage, tracedJsonRequest } from "@/lib/llm-trace";
 import { providerForKey } from "@/lib/openai-chat";
+import { AI_CHECK_LIMIT_MESSAGE } from "@/lib/plan-limits";
 import { MAX_PLAIN_WORDS, plainWordsPrompt, readPlainWords } from "@/lib/plain-words-filter";
 import { denyProjectAccess } from "@/lib/project-route-access";
 import { openOwnConnection } from "@/lib/own-connection";
@@ -16,8 +16,8 @@ export const maxDuration = 30;
 
 /** The hosted key for this feature: the alternate provider if set, else a dedicated or OpenAI key. Anthropic keys are not used here. */
 function hostedKeys() {
-  const key = hostedKey("UNCOIL_ASK_AI_API_KEY", "OPENAI_API_KEY");
-  return { alt: hostedAltKey(), openai: key && providerForKey(key) === "openai" ? key : undefined };
+  const openai = process.env.UNCOIL_ASK_AI_API_KEY || process.env.OPENAI_API_KEY || "";
+  return { alt: process.env.ASK_AI_ALT_API_KEY || undefined, openai: openai && providerForKey(openai) === "openai" ? openai : undefined };
 }
 
 /**
@@ -39,13 +39,12 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
   const { own, stop } = await openOwnConnection(convex, projectId);
   if (stop) return stop;
   const keys = hostedKeys();
-  if (!own && !keys.alt && !keys.openai) return NextResponse.json({ error: AI_DOWN_MESSAGE }, { status: 503 });
-  const system = plainWordsPrompt();
-  const models = { alt: process.env.ASK_AI_ALT_MODEL, openai: process.env.UNCOIL_ASK_AI_MODEL || DEFAULT_SMALL_MODEL };
-  const prompt = { system, user: text, temperature: 0, maxOutputTokens: 800, timeoutMs: 15_000 };
-  const ai = await startAi({ convex, projectId, own, check: true, calls: chainCalls(keys, models, prompt) });
-  if (!ai.ok) return NextResponse.json({ error: ai.error, limit: ai.status === 429 }, { status: ai.status });
+  if (!own && !keys.alt && !keys.openai) return NextResponse.json({ error: "Plain-words filters are not switched on for this workspace. Type filters like status:error instead." }, { status: 503 });
+  if (!own && (await convex.mutation(api.evaluators.useAiCheck, { projectId: projectId as Id<"projects"> })) !== true) {
+    return NextResponse.json({ error: AI_CHECK_LIMIT_MESSAGE, limit: true }, { status: 429 });
+  }
 
+  const system = plainWordsPrompt();
   let raw = "";
   if (own) {
     const model = ownConnectionModel(own.provider, own.model, DEFAULT_SMALL_MODEL);
@@ -57,8 +56,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     if (response && !response.ok) return NextResponse.json({ error: ownKeyErrorMessage(response.status) }, { status: 502 });
     raw = data?.choices?.[0]?.message?.content ?? "";
   } else {
-    raw = (await ai.run(() => completeWithFallback("Plain-words filter", keys, models, prompt), (result) => result.text.length > 0)).text;
-    if (!raw) return NextResponse.json({ error: AI_DOWN_MESSAGE }, { status: 503 });
+    raw = (await completeWithFallback("Plain-words filter", keys, { alt: process.env.ASK_AI_ALT_MODEL, openai: process.env.UNCOIL_ASK_AI_MODEL || DEFAULT_SMALL_MODEL }, { system, user: text, temperature: 0, maxOutputTokens: 300, timeoutMs: 15_000 })).text;
   }
 
   const result = readPlainWords(raw, Date.now(), offset);

@@ -1,11 +1,10 @@
-import { uncoilOnly } from "../../src/lib/self-hosted";
 import { createClient, type AuthFunctions } from "@convex-dev/better-auth";
 import { dash, sentinel } from "@better-auth/infra";
 import { convex } from "@convex-dev/better-auth/plugins";
 import { isActionCtx, type GenericCtx } from "@convex-dev/better-auth/utils";
 import { betterAuth, type BetterAuthOptions } from "better-auth";
 import { organization } from "better-auth/plugins";
-import { APIError, createAuthMiddleware, getSessionFromCtx, isAPIError } from "better-auth/api";
+import { APIError } from "better-auth/api";
 import { components, internal } from "../_generated/api";
 import type { DataModel } from "../_generated/dataModel";
 import type { GenericActionCtx } from "convex/server";
@@ -16,9 +15,8 @@ import { orgClaims } from "./orgClaims";
 import { samlFinish } from "./samlFinish";
 import { renderInviteEmail, type RenderedEmail } from "../../src/lib/email-templates";
 import { deliverEmail } from "../emailProviders";
-import { isWorkspaceOwner } from "../membership";
 
-const authFunctions: AuthFunctions = internal.memberAudit;
+const authFunctions: AuthFunctions = internal.endedMemberships;
 
 export const authComponent = createClient<DataModel, typeof schema>(
   components.betterAuth,
@@ -28,32 +26,13 @@ export const authComponent = createClient<DataModel, typeof schema>(
     authFunctions,
     triggers: {
       member: {
-        onCreate: async (ctx, member) => {
-          const { _id, organizationId, userId, role } = member;
-          if (isWorkspaceOwner(member)) await ctx.runMutation(internal.endedMemberships.ownersChanged, { organizationId });
-          await ctx.runMutation(internal.memberAudit.record, { change: "added", memberId: _id, organizationId, userId, role });
-        },
-        onUpdate: async (ctx, member, before) => {
-          const { _id, organizationId, userId, role } = member;
-          if (isWorkspaceOwner(member) !== isWorkspaceOwner(before)) await ctx.runMutation(internal.endedMemberships.ownersChanged, { organizationId });
-          if (role !== before.role) await ctx.runMutation(internal.memberAudit.record, { change: "role_changed", memberId: _id, organizationId, userId, role, previousRole: before.role });
-        },
-        onDelete: async (ctx, { _id, organizationId, userId, role }) => {
+        onDelete: async (ctx, { organizationId, userId }) => {
           await ctx.runMutation(internal.endedMemberships.record, { organizationId, userId });
-          await ctx.runMutation(internal.memberAudit.record, { change: "removed", memberId: _id, organizationId, userId, role });
         },
       },
     },
   },
 );
-
-type ChangedMember = { id: string; organizationId: string; role: string };
-/** The member each endpoint answers with after a removal or a role change. */
-const CHANGED_MEMBER: Record<string, (returned: unknown) => ChangedMember> = {
-  "/organization/remove-member": (returned) => (returned as { member: ChangedMember }).member,
-  "/organization/leave": (returned) => returned as ChangedMember,
-  "/organization/update-member-role": (returned) => returned as ChangedMember,
-};
 
 const escapeHtml = (value: string) => value.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c] ?? c);
 
@@ -73,7 +52,7 @@ async function sendAuthEmail(args: { to: string; subject: string; heading: strin
 
 /** Sends an already rendered email. Used for invitations, which must never block creating the invite: the link can still be copied. */
 async function sendRenderedEmail(to: string, email: RenderedEmail, idempotencyKey: string) {
-  const outcome = await deliverEmail({ from: process.env.EMAIL_FROM || "Uncoil <kb@uncoil.dev>", replyTo: uncoilOnly("kb@uncoil.dev"), to, subject: email.subject, html: email.html, text: email.text, idempotencyKey });
+  const outcome = await deliverEmail({ from: process.env.EMAIL_FROM || "Uncoil <kb@uncoil.dev>", replyTo: "kb@uncoil.dev", to, subject: email.subject, html: email.html, text: email.text, idempotencyKey });
   if (outcome.notConfigured) console.info("[auth-email] no email key set, email skipped:", email.subject);
   else if (!outcome.ok) console.error("[auth-email] invitation email returned", outcome.status ?? "no answer");
 }
@@ -86,6 +65,9 @@ function nativePasswordHashing(ctx: GenericActionCtx<DataModel>) {
       ctx.runAction(internal.passwordHashing.verify, { hash, password }),
   };
 }
+
+/** Pull request previews (<number>.preview.uncoil.dev). Only the test backend turns this on, never the live one. */
+const PREVIEW_HOSTS = process.env.UNCOIL_PREVIEW_SIGN_IN === "true" ? ["*.preview.uncoil.dev"] : [];
 
 /** The workspace a new session starts in, or null for the personal space. A failed lookup never stops a sign-in. */
 async function startingWorkspace(ctx: GenericCtx<DataModel>, userId: string) {
@@ -109,8 +91,6 @@ async function rememberWorkspace(ctx: GenericCtx<DataModel>, userId: string, org
 export const createAuthOptions = (ctx: GenericCtx<DataModel>) => {
   const database = authComponent.adapter(ctx);
   const siteUrl = process.env.SITE_URL ?? "https://eu.cloud.uncoil.dev";
-  // These options are built anew for each request, so this is when the current one started.
-  let requestStartedAt: number | undefined;
   return {
   appName: "uncoil",
   // Auth requests are proxied through the regional Next.js deployment. Resolve
@@ -122,19 +102,13 @@ export const createAuthOptions = (ctx: GenericCtx<DataModel>) => {
       "eu.cloud.tracify.tech",
       "www.tracify.tech",
       "tracify.tech",
-      "*.preview.tracify.tech",
       "eu.cloud.uncoil.dev",
       "admin.uncoil.dev",
       "staging.eu.cloud.uncoil.dev",
       "staging.uncoil.dev",
       "www.uncoil.dev",
       "uncoil.dev",
-      "*.preview.uncoil.dev",
-      "tracifytech.vercel.app",
-      "*.tracify-tech.vercel.app",
-      // Vercel branch previews: <project>-git-<branch>-tracify-tech.vercel.app
-      "tracify-git-*-tracify-tech.vercel.app",
-      "tracify-cloud-eu-git-*-tracify-tech.vercel.app",
+      ...PREVIEW_HOSTS,
       "localhost:*",
       "127.0.0.1:*",
     ],
@@ -177,26 +151,21 @@ export const createAuthOptions = (ctx: GenericCtx<DataModel>) => {
       });
     },
   },
+  // Exact names of our own sites.
   trustedOrigins: [
     siteUrl,
     "https://eu.cloud.tracify.tech",
     "https://www.tracify.tech",
     "https://tracify.tech",
-    // Coolify per-PR previews: <pr number>.preview.tracify.tech
-    "https://*.preview.tracify.tech",
     "https://eu.cloud.uncoil.dev",
     "https://admin.uncoil.dev",
     "https://staging.eu.cloud.uncoil.dev",
     "https://staging.uncoil.dev",
     "https://www.uncoil.dev",
     "https://uncoil.dev",
-    "https://*.preview.uncoil.dev",
-    "https://*.tracify-tech.vercel.app",
-    "https://tracify-git-*-tracify-tech.vercel.app",
-    "https://tracify-cloud-eu-git-*-tracify-tech.vercel.app",
+    ...PREVIEW_HOSTS.map((host) => `https://${host}`),
     "http://localhost:3000",
     "http://localhost:4000",
-    "https://uncoiltech.vercel.app",
   ].filter((origin): origin is string => Boolean(origin)),
   advanced: {
     // The Next.js auth handler overwrites these headers from the actual request
@@ -258,24 +227,6 @@ export const createAuthOptions = (ctx: GenericCtx<DataModel>) => {
         },
       },
     },
-  },
-  hooks: {
-    before: createAuthMiddleware(async () => { requestStartedAt = Date.now(); }),
-    // Puts the name of the person who made a member change on its audit entries. The change is already saved, so a
-    // problem here is logged and leaves the entry without a name.
-    after: createAuthMiddleware(async (request) => {
-      const changed = CHANGED_MEMBER[request.path];
-      const { returned } = request.context;
-      if (!changed || !returned || isAPIError(returned) || !("runMutation" in ctx) || requestStartedAt === undefined) return;
-      try {
-        const session = await getSessionFromCtx(request);
-        if (!session) return;
-        const { id, organizationId, role } = changed(returned);
-        await ctx.runMutation(internal.memberAudit.nameActor, { memberId: id, organizationId, role, startedAt: requestStartedAt, actorId: session.user.id, actorEmail: session.user.email });
-      } catch (error) {
-        console.error("[audit] could not name who changed a member", error);
-      }
-    }),
   },
   plugins: [
     organization({

@@ -8,7 +8,6 @@
  * @module
  */
 
-import type * as accountNudge from "../accountNudge.js";
 import type * as admin from "../admin.js";
 import type * as adminTwoStep from "../adminTwoStep.js";
 import type * as agentGrades from "../agentGrades.js";
@@ -17,7 +16,6 @@ import type * as aiChecks from "../aiChecks.js";
 import type * as alertMessages from "../alertMessages.js";
 import type * as alertMetrics from "../alertMetrics.js";
 import type * as alertRules from "../alertRules.js";
-import type * as alertStats from "../alertStats.js";
 import type * as alerts from "../alerts.js";
 import type * as autoScoring from "../autoScoring.js";
 import type * as analyticsCache from "../analyticsCache.js";
@@ -46,7 +44,6 @@ import type * as emailUnsubscribe from "../emailUnsubscribe.js";
 import type * as endedMemberships from "../endedMemberships.js";
 import type * as evaluationEngine from "../evaluationEngine.js";
 import type * as evaluators from "../evaluators.js";
-import type * as freeAiBudget from "../freeAiBudget.js";
 import type * as experiments from "../experiments.js";
 import type * as failureEmail from "../failureEmail.js";
 import type * as fixes from "../fixes.js";
@@ -55,7 +52,6 @@ import type * as guardHalts from "../guardHalts.js";
 import type * as healthReports from "../healthReports.js";
 import type * as http from "../http.js";
 import type * as keptRuns from "../keptRuns.js";
-import type * as keyAddedEmail from "../keyAddedEmail.js";
 import type * as keyPausedEmail from "../keyPausedEmail.js";
 import type * as lastWorkspace from "../lastWorkspace.js";
 import type * as latePayment from "../latePayment.js";
@@ -63,12 +59,10 @@ import type * as leads from "../leads.js";
 import type * as notificationPreferences from "../notificationPreferences.js";
 import type * as ownerMigration from "../ownerMigration.js";
 import type * as projectActivity from "../projectActivity.js";
-import type * as projectApiKeys from "../projectApiKeys.js";
 import type * as projectData from "../projectData.js";
 import type * as notify from "../notify.js";
 import type * as onboardingAnswers from "../onboardingAnswers.js";
 import type * as passwordHashing from "../passwordHashing.js";
-import type * as projectMoves from "../projectMoves.js";
 import type * as projects from "../projects.js";
 import type * as prompts from "../prompts.js";
 import type * as quietHours from "../quietHours.js";
@@ -82,9 +76,7 @@ import type * as sharedTraces from "../sharedTraces.js";
 import type * as sessions from "../sessions.js";
 import type * as batchActions from "../batchActions.js";
 import type * as batchRules from "../batchRules.js";
-import type * as linkedRecords from "../linkedRecords.js";
 import type * as llmConnections from "../llmConnections.js";
-import type * as memberAudit from "../memberAudit.js";
 import type * as modelDefinitions from "../modelDefinitions.js";
 import type * as monthlySpans from "../monthlySpans.js";
 import type * as modelPricing from "../modelPricing.js";
@@ -98,7 +90,6 @@ import type * as spendMetrics from "../spendMetrics.js";
 import type * as usageNotices from "../usageNotices.js";
 import type * as userFeedback from "../userFeedback.js";
 import type * as weeklySummary from "../weeklySummary.js";
-import type * as workspacePlans from "../workspacePlans.js";
 import type * as welcomeEmail from "../welcomeEmail.js";
 
 import type {
@@ -108,7 +99,6 @@ import type {
 } from "convex/server";
 
 declare const fullApi: ApiFromModules<{
-  accountNudge: typeof accountNudge;
   admin: typeof admin;
   adminTwoStep: typeof adminTwoStep;
   agentGrades: typeof agentGrades;
@@ -117,7 +107,6 @@ declare const fullApi: ApiFromModules<{
   alertMessages: typeof alertMessages;
   alertMetrics: typeof alertMetrics;
   alertRules: typeof alertRules;
-  alertStats: typeof alertStats;
   alerts: typeof alerts;
   autoScoring: typeof autoScoring;
   analyticsCache: typeof analyticsCache;
@@ -146,7 +135,6 @@ declare const fullApi: ApiFromModules<{
   endedMemberships: typeof endedMemberships;
   evaluationEngine: typeof evaluationEngine;
   evaluators: typeof evaluators;
-  freeAiBudget: typeof freeAiBudget;
   experiments: typeof experiments;
   failureEmail: typeof failureEmail;
   fixes: typeof fixes;
@@ -155,7 +143,6 @@ declare const fullApi: ApiFromModules<{
   healthReports: typeof healthReports;
   http: typeof http;
   keptRuns: typeof keptRuns;
-  keyAddedEmail: typeof keyAddedEmail;
   keyPausedEmail: typeof keyPausedEmail;
   lastWorkspace: typeof lastWorkspace;
   latePayment: typeof latePayment;
@@ -163,12 +150,10 @@ declare const fullApi: ApiFromModules<{
   notificationPreferences: typeof notificationPreferences;
   ownerMigration: typeof ownerMigration;
   projectActivity: typeof projectActivity;
-  projectApiKeys: typeof projectApiKeys;
   projectData: typeof projectData;
   notify: typeof notify;
   onboardingAnswers: typeof onboardingAnswers;
   passwordHashing: typeof passwordHashing;
-  projectMoves: typeof projectMoves;
   projects: typeof projects;
   prompts: typeof prompts;
   quietHours: typeof quietHours;
@@ -182,9 +167,7 @@ declare const fullApi: ApiFromModules<{
   sessions: typeof sessions;
   batchActions: typeof batchActions;
   batchRules: typeof batchRules;
-  linkedRecords: typeof linkedRecords;
   llmConnections: typeof llmConnections;
-  memberAudit: typeof memberAudit;
   modelDefinitions: typeof modelDefinitions;
   monthlySpans: typeof monthlySpans;
   modelPricing: typeof modelPricing;
@@ -198,7 +181,6 @@ declare const fullApi: ApiFromModules<{
   usageNotices: typeof usageNotices;
   userFeedback: typeof userFeedback;
   weeklySummary: typeof weeklySummary;
-  workspacePlans: typeof workspacePlans;
   welcomeEmail: typeof welcomeEmail;
 }>;
 

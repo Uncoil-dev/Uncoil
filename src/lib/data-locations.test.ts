@@ -143,3 +143,13 @@ describe("email storage wording", () => {
     }
   });
 });
+
+describe("AI provider wording", () => {
+  it("names OpenCode in the table and on the privacy and security pages", () => {
+    const row = dataLocations.find((entry) => entry.what === "AI checks and AI answers");
+    expect(row?.note).toContain("OpenCode");
+    for (const file of ["../app/(frontend)/privacy/page.tsx", "../app/(frontend)/security/page.tsx"]) {
+      expect(readFileSync(new URL(file, import.meta.url), "utf8"), file).toContain("OpenCode");
+    }
+  });
+});

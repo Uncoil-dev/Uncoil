@@ -1,15 +1,18 @@
 import { NextResponse } from "next/server";
+import { ConvexHttpClient } from "convex/browser";
 import { api } from "convex/_generated/api";
 import type { Id } from "convex/_generated/dataModel";
 import { getAuthedConvexClient } from "@/lib/convex-server";
-import { planEnded } from "@/lib/plan-status";
 import { getStripe, stripePriceIds } from "@/lib/stripe";
-import { createAccountCustomer, hasRunningPlan, keepOnlyCheckout } from "@/lib/stripe-checkout";
+import { createAccountCustomer, keepOnlyCheckout, runningPlan } from "@/lib/stripe-checkout";
+import { syncPlan } from "@/lib/stripe-sync";
 import { getDeploymentRegion } from "@/lib/regions";
 import { getPublicOrigin } from "@/lib/public-origin";
+import { planHeld } from "@/lib/plan-status";
 import { trialDaysFor } from "@/lib/checkout-trial";
 
 const ALREADY_PAID = "You already have a plan at Stripe. It can take a minute to show here.";
+const UNFINISHED = "Your last payment did not finish, so nothing was bought. Finish it in the Stripe tab you had open, or try again tomorrow, when Stripe has closed it.";
 
 export async function POST(request: Request) {
   try {
@@ -24,16 +27,13 @@ export async function POST(request: Request) {
   const account = client ? await client.query(api.billing.getMyBillingAccount, {}) : null;
   const guest = !account;
   const projectId = body.projectId;
-  // The plan lands on the payer's own account. It covers their projects, and from Team up the workspaces they created, so
-  // nobody else can pay for this project, and nobody pays for one that the workspace owner's plan already covers.
+  // The plan lands on the payer's own account, so only a project's owner can pay for the plan that covers it.
   if (client && account && projectId) {
     const project = await client.query(api.projects.getProjectForAdmin, { projectId: projectId as Id<"projects"> });
     if (!project) return NextResponse.json({ error: "Project not found or admin access required" }, { status: 403 });
-    if (project.workspacePlanOwnerId && project.workspacePlanOwnerId !== account.ownerId) return NextResponse.json({ error: "The workspace owner's plan already covers this project, so you don't need to buy one. Ask them if it needs a bigger plan." }, { status: 409 });
-    if (!project.canPayForPlan) return NextResponse.json({ error: "Only the person who created this project or this workspace can pay for its plan." }, { status: 403 });
-    if (body.plan === "pro" && project.ownerId && project.ownerId !== account.ownerId) return NextResponse.json({ error: "A teammate created this project, and Pro only covers projects you created. Choose Team to cover the whole workspace." }, { status: 409 });
+    if (project.ownerId && project.ownerId !== account.ownerId) return NextResponse.json({ error: "Only the person who created this project can pay for its plan. A plan covers that person's projects." }, { status: 403 });
   }
-  if (account?.stripeSubscriptionId && !planEnded(account.stripeSubscriptionStatus)) {
+  if (account?.stripeSubscriptionId && planHeld(account.stripeSubscriptionStatus)) {
     return NextResponse.json({ error: "Manage the existing subscription in the billing portal" }, { status: 409 });
   }
   const price = stripePriceIds[body.plan][body.interval];
@@ -44,7 +44,14 @@ export async function POST(request: Request) {
     customer = await createAccountCustomer(stripe, account.ownerId, region);
     await client.mutation(api.billing.attachCustomer, { syncSecret: process.env.STRIPE_SYNC_SECRET ?? "", ownerId: account.ownerId, stripeCustomerId: customer });
   }
-  if (customer && await hasRunningPlan(stripe, customer)) return NextResponse.json({ error: ALREADY_PAID }, { status: 409 });
+  const running = customer ? await runningPlan(stripe, customer) : null;
+  if (running) {
+    if (!planHeld(running.status)) return NextResponse.json({ error: UNFINISHED }, { status: 409 });
+    // Stripe has a plan we don't show, so save it now instead of waiting for Stripe's next message about it.
+    const convexUrl = process.env.NEXT_PUBLIC_CONVEX_URL;
+    if (convexUrl) await syncPlan({ stripe, client: new ConvexHttpClient(convexUrl), syncSecret: process.env.STRIPE_SYNC_SECRET ?? "" }, running.id).catch((error) => console.error("Could not save a running plan", error));
+    return NextResponse.json({ error: ALREADY_PAID }, { status: 409 });
+  }
   const origin = getPublicOrigin(request);
   const plan = body.plan;
   const trialDays = trialDaysFor(account);

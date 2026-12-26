@@ -3,7 +3,7 @@ import { notFound } from "next/navigation";
 import { ConvexHttpClient } from "convex/browser";
 import { api } from "convex/_generated/api";
 import { ogImageUrl } from "@/lib/seo";
-import { costText, unpriced } from "@/components/dashboard/tracing/format";
+import { costText, unknownCostStep } from "@/components/dashboard/tracing/format";
 import { formatCurrency } from "@/lib/utils";
 import { mapInTurns } from "@/lib/map-in-turns";
 import { redactForShare } from "@/lib/redaction";
@@ -21,8 +21,12 @@ function withoutAmounts(text: string) {
   return text.replace(/\$\s?\d(?:[\d.,]*\d)?(?:e[+-]?\d+)?/gi, "[hidden]").replace(/\b\d(?:[\d.,]*\d)?(?:e[+-]?\d+)?(?= tokens\b)/gi, "[hidden]");
 }
 
-/** A step's own name is the customer's text, so it is cleaned, and left out of links that hide text unless it is one of ours. */
-function stepName(name: string | undefined, hideContent: boolean) {
+/**
+ * A step's own name is the customer's text, so it is cleaned, and left out of links that hide text unless it is one of ours.
+ * Links made before the page showed names get none.
+ */
+function stepName(name: string | undefined, hideContent: boolean, showNames: boolean) {
+  if (!showNames) return "";
   if (hideContent) return name === AGENT_REPLY || name === CALLER ? name : "";
   return redactForShare(name ?? "");
 }
@@ -75,7 +79,7 @@ export default async function SharedTracePage({ params }: { params: Promise<{ to
   let unknownCostSteps = shared.unknownCostSteps ?? 0;
   try {
     const rows = await getSpansForRun(shared.runId, shared.projectId);
-    unknownCostSteps = Math.max(unknownCostSteps, rows.filter((span) => unpriced(span.metadata)).length);
+    unknownCostSteps = Math.max(unknownCostSteps, rows.filter(unknownCostStep).length);
     // Only what is needed to read the trace. User ids, sessions, metadata and stack traces stay private.
     spans = await mapInTurns(rows.slice(0, MAX_SPANS), (span) => {
       const input = shown(span.input);
@@ -85,12 +89,12 @@ export default async function SharedTracePage({ params }: { params: Promise<{ to
         parentSpanId: span.parentSpanId || "",
         spanType: span.spanType,
         failed: isFailed(span),
-        label: span.modelId || span.toolName || stepName(span.traceName, hideContent) || span.spanType,
+        label: span.modelId || span.toolName || stepName(span.traceName, hideContent, shared.showNames === true) || span.spanType,
         spoken: spokenLines({ ...span, input, output }),
         input,
         output,
         latencyMs: Number(span.latencyMs) || 0,
-        cost: hideCost ? "" : costText(span.costUsd, Number(unpriced(span.metadata)), formatCurrency),
+        cost: hideCost ? "" : costText(span.costUsd, Number(unknownCostStep(span)), formatCurrency),
         inputTokens: hideCost ? 0 : Number(span.inputTokens) || 0,
         outputTokens: hideCost ? 0 : Number(span.outputTokens) || 0,
         errorMessage: shown(span.errorMessage),

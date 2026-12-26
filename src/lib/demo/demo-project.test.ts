@@ -2,11 +2,15 @@ import { describe, expect, it } from "vitest";
 
 import { quickAnswer } from "@/lib/ask-ai";
 import { endingFailure } from "@/lib/ending-failure";
-import { failedStepIds } from "@/lib/failed-steps";
 import { suggestStepFix } from "@/lib/error-group-fix";
-import { callCost, getModel } from "../tools/models";
-import { DEMO_DAILY_BUDGET_USD, demoAlertHistory, demoCostStats, demoFilter, demoGroups, demoList, demoStats, demoSummary } from "./demo-queries";
-import { demoIncidents, demoRuns, demoSpans, demoSteps } from "./demo-project";
+import { failedStepIds } from "@/lib/failed-steps";
+import { recoveredFailures } from "@/lib/step-fix";
+import { callCost, getModel } from "@/lib/tools/models";
+import { detectRetries } from "@/lib/trace-retries";
+import { DEMO_CONVERSATIONS } from "./conversations";
+import { DEMO_DAILY_BUDGET_USD, demoAgentTable, demoAlertHistory, demoCostStats, demoErrorGroups, demoFilter, demoGroups, demoList, demoStats, demoSummary } from "./demo-queries";
+import { demoIncidents, demoRunFailed, demoRuns, demoSpans, demoSteps, type DemoRun } from "./demo-project";
+import { DEMO_RETRY_RUN_ID } from "./retry-run";
 import { DEMO_VOICE_RUN_ID } from "./voice-call";
 
 const NOW = Date.UTC(2026, 9, 16, 12, 0, 0);
@@ -51,6 +55,86 @@ describe("public demo project", () => {
     const { groups } = demoSummary(30, NOW).errorGroups;
     expect(groups.length).toBeGreaterThan(0);
     for (const group of groups) expect(group.sampleRunId).toMatch(/\S/);
+  });
+
+  // A word from each question's subject that a right answer has to contain.
+  const SUBJECTS: Array<[RegExp, RegExp]> = [
+    [/email address/, /address/], [/annual plan/, /20%/], [/teammate/, /viewers are free/], [/invoices/, /Billing → History/], [/after I cancel/, /30 days/],
+    [/CSV/, /CSV/], [/two-factor/, /Two-factor/], [/monthly limit/, /limit/], [/Slack/, /Slack/], [/key is invalid/, /key was deleted/],
+    [/meant to arrive Tuesday/, /running late|later than planned/], [/check the status/, /shipped|packed/], [/says delivered/, /marked .* as handed/], [/shipped yet/, /^Not yet|^Yes/], [/tracking link/, /https:/],
+    [/arrived broken/, /broken/], [/wrong size/, /sending it back/], [/never showed up/, /lost/], [/Changed my mind/, /returned/], [/charged twice/, /second charge/],
+    [/resetting my password/, /unlocked/], [/shipping address/, /shipping address/], [/cancel my subscription/, /subscription ends/], [/charged after cancelling/, /charge made after you cancelled/],
+    [/speak to a person/, /a person/], [/answer was wrong/, /answer was wrong/], [/outage credit/, /outage credit/],
+    [/first trace/, /trace shows up/], [/Python agent/, /pip install uncoil-sdk,/], [/put my API key/, /UNCOIL_API_KEY/], [/first run shows up/, /few seconds/],
+  ];
+
+  it("answers the question that was asked, in every healthy run", () => {
+    const newest = new Map<string, DemoRun[]>();
+    for (const run of demoRuns(NOW).filter((item) => !item.errorCount && item.runId !== DEMO_RETRY_RUN_ID).reverse()) {
+      const question = run.input.replace(/ORD-\d+/, "{order}");
+      newest.set(question, [...(newest.get(question) ?? []), run]);
+    }
+    expect([...newest.keys()].sort()).toEqual(Object.values(DEMO_CONVERSATIONS).flat().map((item) => item.question).sort());
+    for (const [question, runs] of newest) {
+      const subject = SUBJECTS.filter(([asked]) => asked.test(question));
+      expect(subject, question).toHaveLength(1);
+      for (const run of runs) expect(run.output, question).toMatch(subject[0]![1]);
+      for (const run of runs.slice(0, 8)) {
+        const { spans } = demoSpans(run.runId, NOW)!;
+        const order = /ORD-\d+/.exec(run.input)?.[0];
+        expect(spans[0]!.output).toBe(run.output);
+        expect(JSON.stringify(spans)).not.toContain("{order}");
+        if (order) expect(run.output).toContain(order);
+        // The newest support prompt allows two sentences.
+        expect(run.output.split(/[.!?] (?=[A-Z])/).length, run.output).toBeLessThanOrEqual(2);
+      }
+    }
+  });
+
+  it("shows the facts an answer is based on in the steps above it", () => {
+    const find = (question: RegExp) => {
+      const run = demoRuns(NOW).findLast((item) => !item.errorCount && question.test(item.input))!;
+      const { spans } = demoSpans(run.runId, NOW)!;
+      return { run, output: (tool: string) => spans.find((span) => span.toolName === tool)!.output, lastInput: spans.at(-1)!.input };
+    };
+    const twoFactor = find(/two-factor/);
+    expect(twoFactor.output("search_kb")).toContain("Set up two-factor sign in");
+    expect(twoFactor.lastInput).toContain("Scan the QR code");
+    const tracking = find(/tracking link/);
+    expect(tracking.run.output).toContain((JSON.parse(tracking.output("lookup_order")) as { tracking_url: string }).tracking_url);
+    expect(find(/charged twice/).output("lookup_order")).toContain('"charges":2');
+    expect(find(/cancel my subscription/).output("update_account")).toContain('"subscription":"ends at end of month"');
+  });
+
+  it("keeps one run with a failed try and a retry that worked on the same link at any time", () => {
+    for (const now of [NOW, NOW + 5 * 60_000, NOW + 86_400_000]) {
+      const filters = { fromMs: now - 3_600_000, toMs: now };
+      expect(demoList(demoFilter(filters, undefined, now), filters).rows.find((row) => row.runId === DEMO_RETRY_RUN_ID)).toMatchObject({ errorCount: 1, recovered: 1 });
+      const { run, spans } = demoSpans(DEMO_RETRY_RUN_ID, now)!;
+      expect(run.startMs + run.durationMs).toBeLessThanOrEqual(now);
+      expect(demoRuns(now).every((item, i, all) => i === 0 || all[i - 1]!.startMs <= item.startMs)).toBe(true);
+      const [first, second] = spans.filter((span) => span.spanType === "llm");
+      expect([first!.costUsd, second!.costUsd]).toEqual([0.02, 0.03]);
+      expect(run.totalCostUsd).toBeCloseTo(0.05, 10);
+      for (const span of [first!, second!]) expect(callCost(getModel(span.modelId)!, span.inputTokens, span.outputTokens)).toBeCloseTo(span.costUsd, 10);
+      const tries = spans.filter((span) => span.toolName === "write_report");
+      expect(tries.map((span) => span.errorType)).toEqual(["InvalidJSON", ""]);
+      expect([first!.parentSpanId, second!.parentSpanId]).toEqual(tries.map((span) => span.spanId));
+      expect([...recoveredFailures(spans)]).toEqual([tries[0]!.spanId]);
+      expect(() => JSON.parse(first!.output)).toThrow();
+      expect(JSON.parse(second!.output)).toHaveProperty("tickets");
+      const retries = detectRetries(spans.map((span) => ({ ...span, name: span.toolName || span.modelId })));
+      expect(retries.get(tries[1]!.spanId)).toMatchObject({ ofSpanId: tries[0]!.spanId, attempt: 2 });
+    }
+  });
+
+  it("counts the run with the retry as recovered, not failed", () => {
+    const filters = { fromMs: NOW - 3_600_000, toMs: NOW, facets: { traceName: ["ticket-report"] } };
+    const runs = demoFilter(filters, undefined, NOW);
+    expect(demoStats(runs)).toMatchObject({ traces: 1, errors: 0, recovered: 1 });
+    expect(demoFilter({ ...filters, status: "error" }, undefined, NOW)).toEqual([]);
+    expect(demoErrorGroups(runs).groups).toMatchObject([{ errorType: "InvalidJSON", traces: 1, recoveredTraces: 1 }]);
+    expect(demoAgentTable(NOW).find((row) => row.name === "ticket-report")).toMatchObject({ runs: 1, failedRuns: 0 });
   });
 
   it("keeps the failed phone call on the same link and near the top of the list at any time", () => {
@@ -135,11 +219,11 @@ describe("public demo project", () => {
       expect(failing(runs)).toBeGreaterThan(0.15);
       if (kind === "loop") expect(daily.find((day) => day.day === new Date(startMs).toISOString().slice(0, 10))!.costUsd).toBeGreaterThan(usualCost * 1.8);
     }
-    // Any production hour a visitor can count above 30% has its alert.
-    const rate = alerts.filter((item) => item.rule.startsWith("Error rate"));
+    // Any production hour a visitor can count with more than 10 failed runs has its alert.
+    const rate = alerts.filter((item) => item.rule.startsWith("Failed runs"));
     const hours = Map.groupBy(demoRuns(now).filter((run) => run.environment === "production" && run.startMs > now - 40 * 86_400_000), (run) => (Math.floor(run.startMs / 3_600_000) + 1) * 3_600_000);
     for (const [to, inHour] of hours) {
-      if (to > now || inHour.length < 30 || failing(inHour) <= 0.3) continue;
+      if (to > now || inHour.filter(demoRunFailed).length <= 10) continue;
       expect(rate.some((item) => item.firedMs <= to && (item.resolvedMs ?? Infinity) >= to)).toBe(true);
     }
     expect(rate.length).toBeGreaterThan(0);

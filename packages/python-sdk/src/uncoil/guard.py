@@ -1,5 +1,6 @@
 """Spend Guard: limits enforced in code around every step of an agent run. Checks run before a step
 starts and raise a GuardStopError, so the model never gets a say. Once a run is stopped it stays stopped."""
+import contextlib
 import hashlib
 import json
 import math
@@ -15,7 +16,7 @@ from ._collecting import Var
 
 TRAIL_SIZE = 10
 MAX_PERIOD = 4
-DEFAULT_TOOL_REPEATS = 10
+TOOL_REPEATS_WARNING = 10
 
 
 @dataclass
@@ -48,8 +49,9 @@ class GuardPolicy:
     # Cost reserved for a step before it runs. Defaults to the most expensive model call so far for type "llm", else 0.
     estimate_cost_usd: Optional[Callable[[GuardStep], float]] = None
     # None or a dict (max_repeats, window) keeps loop stop on; False turns it off.
-    # max_repeats (3) counts back-to-back repeats. max_tool_repeats (10) counts tool calls that repeat with other kinds of
-    # steps, such as model calls, in between. It is higher because an agent that waits for a job does that too.
+    # max_repeats (3) counts back-to-back repeats. max_tool_repeats counts tool calls that repeat with other kinds of
+    # steps, such as model calls, in between. It only stops a run when you set it, because an agent that waits for a job
+    # does that too; without it the guard prints one warning after 10 repeats.
     loop: Union[None, bool, Dict[str, int]] = None
     on_stop: Optional[Callable[[Dict[str, Any]], None]] = None  # called once when the guard stops the run (or would, with dry_run)
     # Try limits without enforcing them: a limit that would stop the run records one receipt (dryRun: True),
@@ -241,6 +243,20 @@ def resume_all() -> None:
 MAX_TRACKED = 1000
 
 
+def _cycle(w: List[Dict[str, Any]], nxt: Dict[str, Any], repeats: int) -> int:
+    """The length (1 to 4) of a cycle that already ran `repeats` times and that `nxt` would continue, or 0."""
+    for period in range(1, MAX_PERIOD + 1):
+        span = period * repeats
+        if len(w) < span:
+            break
+        tail = w[-span:]
+        cyclic = all(i < period or (e["signature"] == tail[i - period]["signature"] and e["outcome"] == tail[i - period]["outcome"]) for i, e in enumerate(tail))
+        due = tail[span - period]
+        if cyclic and due["signature"] == nxt["signature"] and nxt.get("outcome", due["outcome"]) == due["outcome"]:
+            return period
+    return 0
+
+
 class _SpendLedger:
     """Spend per key as (time, dollars) entries. The least recently used key is evicted past MAX_TRACKED, so memory stays bounded."""
 
@@ -300,6 +316,7 @@ class SpendGuard:
         self._window: List[Dict[str, Any]] = []
         # Tool steps only: a model turn between two identical tool calls does not make them progress.
         self._tool_window: List[Dict[str, Any]] = []
+        self._warned_repeats = False
         self._recorded = 0
         self._outran = False  # a step reported by a framework finished after the stop, so the framework never saw it
         self._obeyed = False  # a framework ended an agent because of the stop
@@ -477,6 +494,12 @@ class SpendGuard:
                     return 0
                 raise stop from error
 
+    def forget(self, reserved: float = 0) -> None:
+        """Take back a step that `before_step` counted, because something that knows more about it checks and counts it."""
+        with self._lock:
+            self._steps -= 1
+            self._reserved = max(0, self._reserved - reserved)
+
     def record(self, step: GuardStep, result: Optional[Dict[str, Any]] = None) -> None:
         """Count a step a framework only reported once it was under way. Nothing is checked here: the next `check` decides."""
         with self._lock:
@@ -499,6 +522,7 @@ class SpendGuard:
 
     def after_step(self, step: GuardStep, result: Optional[Dict[str, Any]] = None, reserved: float = 0) -> None:
         """Record what a step cost and returned (keys: cost_usd, input_tokens, output_tokens, output, error).
+        `shown_error` is what the receipt says in place of an error text that is not sent.
         Spend is counted even when the guard has already stopped the run."""
         result = result or {}
         raw_cost = result.get("cost_usd")
@@ -523,7 +547,7 @@ class SpendGuard:
         }
         if cost: entry["costUsd"] = cost
         if error:
-            entry["error"] = error[:300]
+            entry["error"] = str(result.get("shown_error") or error)[:300]
             # This error text says nothing about the cause, so it only counts as the same error for the same step and input.
             if step.late_input or result.get("vague_error"): entry["outcome"] = f"error:{(exact_input or unique) if result.get('vague_error') else _exact(error)}"
         with self._lock:
@@ -540,9 +564,19 @@ class SpendGuard:
                     self._tool_window = (self._tool_window + [{**entry, **seen}])[-(MAX_PERIOD * self._tool_repeats() + 1):]
 
     def _tool_repeats(self) -> int:
-        """Never below `max_repeats`, so raising that one cannot be undone by this default."""
+        """The limit from the policy, or else the count to warn at. That is never below `max_repeats`."""
         loop = self.policy.loop if isinstance(self.policy.loop, dict) else {}
-        return max(2, int(loop.get("max_tool_repeats") or max(DEFAULT_TOOL_REPEATS, loop.get("max_repeats") or 0)))
+        return max(2, int(loop.get("max_tool_repeats") or max(TOOL_REPEATS_WARNING, loop.get("max_repeats") or 0)))
+
+    def _check_tools(self, step: GuardStep, w: List[Dict[str, Any]], nxt: Dict[str, Any]) -> None:
+        """Stops the run at `max_tool_repeats` if the policy sets it, and only warns, once, if it does not."""
+        repeats = self._tool_repeats()
+        if isinstance(self.policy.loop, dict) and self.policy.loop.get("max_tool_repeats"):
+            return self._check_cycle(step, w, nxt, repeats)
+        if self._warned_repeats or not _cycle(w, nxt, repeats): return
+        self._warned_repeats = True
+        with contextlib.suppress(Exception):  # stderr can be closed, and a warning must not end the run
+            print(f'Uncoil Warning: "{nxt["name"]}" keeps running with the same input and result ({repeats} times so far) in run {self.run_id}. The run goes on. To stop runs like this, set loop={{"max_tool_repeats": {repeats}}} on the guard.', file=sys.stderr)
 
     def _check_loop(self, step: GuardStep) -> None:
         """Trips when the next step would continue a cycle (period 1 to 4) that already ran `max_repeats` times
@@ -557,27 +591,21 @@ class SpendGuard:
         if step.late_input:
             # This step's input is not known yet, so look at whether the last one already went past the limit.
             w = self._tool_window
-            if w: self._check_cycle(step, w[:-1], w[-1], self._tool_repeats())
+            if w: self._check_tools(step, w[:-1], w[-1])
         else:
             nxt = {"name": step.name, "signature": fingerprint([step.type, step.name, step.input])}
             self._check_cycle(step, self._window, nxt, repeats)
             signature = _exact([step.name, step.input]) if _is_tool(step.type) else None
-            if signature: self._check_cycle(step, self._tool_window, {"name": step.name, "signature": signature}, self._tool_repeats())
+            if signature: self._check_tools(step, self._tool_window, {"name": step.name, "signature": signature})
         last = [e for e in self._window if e.get("error")][-repeats:]
         if len(last) == repeats and all(e["outcome"] == last[0]["outcome"] for e in last):
             self._limit(step, "repeated_error", repeats, repeats, f"The run hit the same error {repeats} times: {last[0]['error']}", "loop_stop")
 
     def _check_cycle(self, step: GuardStep, w: List[Dict[str, Any]], nxt: Dict[str, Any], repeats: int) -> None:
-        for period in range(1, MAX_PERIOD + 1):
-            span = period * repeats
-            if len(w) < span:
-                break
-            tail = w[-span:]
-            cyclic = all(i < period or (e["signature"] == tail[i - period]["signature"] and e["outcome"] == tail[i - period]["outcome"]) for i, e in enumerate(tail))
-            due = tail[span - period]
-            if cyclic and due["signature"] == nxt["signature"] and nxt.get("outcome", due["outcome"]) == due["outcome"]:
-                message = f'"{nxt["name"]}" already ran {repeats} times in a row with the same result.' if period == 1 else f"The run is cycling through the same {period} steps with the same results."
-                self._limit(step, "repeated_action" if period == 1 else "action_cycle", repeats, repeats, message, "loop_stop")
+        period = _cycle(w, nxt, repeats)
+        if period:
+            message = f'"{nxt["name"]}" already ran {repeats} times in a row with the same result.' if period == 1 else f"The run is cycling through the same {period} steps with the same results."
+            self._limit(step, "repeated_action" if period == 1 else "action_cycle", repeats, repeats, message, "loop_stop")
 
     def _limit(self, step: GuardStep, reason: str, threshold: float, observed: float, message: str, primitive: str = "cost_cap"):
         stop = self._trip(primitive, reason, message, threshold=threshold, observed=observed, step=step)

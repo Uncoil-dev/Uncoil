@@ -25,7 +25,7 @@ beforeEach(() => {
     if (name.includes("myAccess")) return { canChange, canAdmin: false, canPay: false };
     if (name.includes("latestVersion")) return 2;
     if (name.includes("gradedKeys")) return ["r1:s1:e1:2"];
-    if (name.includes("summary")) return { aiOn: true, dailyLimit: 50, usedToday: 48, monthlyLimit: null, usedThisMonth: 0, topupChecksLeft: 0 };
+    if (name.includes("summary")) return { dailyLimit: 50, usedToday: 48, monthlyLimit: null, usedThisMonth: 0, topupChecksLeft: 0 };
     return { _id: "e1", type: "llm_judge", name: "Polite" };
   });
 });

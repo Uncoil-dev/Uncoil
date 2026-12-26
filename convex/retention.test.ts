@@ -1,11 +1,9 @@
 import { convexTest } from "convex-test";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, expect, test } from "vitest";
 import { api } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { isJobAuthorized } from "./retention";
-import { LINKED_TABLES, type LinkedTable } from "./linkedRecords";
 import schema from "./schema";
-import { periodBounds } from "./spendMetrics";
 
 const modules = import.meta.glob("./**/*.ts");
 const SECRET = "retention-test-secret";
@@ -66,18 +64,6 @@ function addCache(t: T, projectId: Id<"projects">, runId: string, updatedAt: num
   return t.run((ctx) => ctx.db.insert("runSpanCache", { projectId, runId, spans: [], updatedAt, source: "test" }));
 }
 
-/** Reads every page of the saved copies the way the daily job does. */
-async function sweep(t: T, projectId: Id<"projects">, table: LinkedTable, olderThan = CUTOFF) {
-  let found = 0;
-  let cursor: string | null = null;
-  do {
-    const page: { found: number; continueCursor: string | null } = await t.mutation(api.retention.sweepLinkedRecords, { projectId, olderThan, jobSecret: SECRET, table, cursor });
-    found += page.found;
-    cursor = page.continueCursor;
-  } while (cursor);
-  return found;
-}
-
 const count = (t: T, table: "agentRuns" | "sessions" | "runSpanCache") =>
   t.run(async (ctx) => (await ctx.db.query(table).collect()).length);
 
@@ -91,11 +77,9 @@ test("deletes only records strictly older than the cutoff, in all three tables",
   await addCache(t, projectId, "old", CUTOFF - 1);
   await addCache(t, projectId, "exact", CUTOFF);
 
-  // The daily job sweeps the saved copies before it removes runs.
-  expect(await sweep(t, projectId, "runSpanCache")).toBe(1);
   const result = await t.mutation(api.retention.purgeProjectData, { projectId, olderThan: CUTOFF, jobSecret: SECRET });
 
-  expect(result).toEqual({ deleted: 2, hasMore: false, linked: {}, linkedDeleted: false });
+  expect(result).toEqual({ deleted: 3, hasMore: false });
   const runs = await t.run((ctx) => ctx.db.query("agentRuns").collect());
   expect(runs.map((r) => r.runId).sort()).toEqual(["exact", "new"]);
   expect(await count(t, "sessions")).toBe(1);
@@ -134,27 +118,23 @@ test("an empty project deletes nothing and reports no more work", async () => {
   expect(await t.mutation(api.retention.purgeProjectData, { projectId, olderThan: CUTOFF, jobSecret: SECRET })).toEqual({
     deleted: 0,
     hasMore: false,
-    linked: {},
-    linkedDeleted: false,
   });
 });
 
-test("more old runs than one call takes reports hasMore, and repeated calls drain the table and stop", async () => {
+test("a full batch of 500 reports hasMore, and repeated calls drain the table and stop", async () => {
   const { t, projectId } = await setup();
   await t.run(async (ctx) => {
     for (let i = 0; i < 520; i++) {
-      await ctx.db.insert("agentRuns", { runId: `r${i}`, status: "completed", spanCount: 1, totalCostUsd: 0, projectId, createdAt: iso(CUTOFF - 1), startedAt: iso(CUTOFF - 1) });
       await ctx.db.insert("runSpanCache", { projectId, runId: `r${i}`, spans: [], updatedAt: CUTOFF - 1, source: "test" });
     }
   });
-  expect(await sweep(t, projectId, "runSpanCache")).toBe(520);
-  expect(await count(t, "runSpanCache")).toBe(0);
 
-  const purge = () => t.mutation(api.retention.purgeProjectData, { projectId, olderThan: CUTOFF, jobSecret: SECRET });
-  expect(await purge()).toMatchObject({ deleted: 200, hasMore: true });
-  expect(await purge()).toMatchObject({ deleted: 200, hasMore: true });
-  expect(await purge()).toMatchObject({ deleted: 120, hasMore: false });
-  expect(await count(t, "agentRuns")).toBe(0);
+  const first = await t.mutation(api.retention.purgeProjectData, { projectId, olderThan: CUTOFF, jobSecret: SECRET });
+  expect(first).toEqual({ deleted: 500, hasMore: true });
+
+  const second = await t.mutation(api.retention.purgeProjectData, { projectId, olderThan: CUTOFF, jobSecret: SECRET });
+  expect(second).toEqual({ deleted: 20, hasMore: false });
+  expect(await count(t, "runSpanCache")).toBe(0);
 });
 
 test("old records behind a full page of newer ones are still purged, in all three tables", async () => {
@@ -177,11 +157,9 @@ test("old records behind a full page of newer ones are still purged, in all thre
   await addSession(t, projectId, "s-old", iso(CUTOFF - 1));
   await addRun(t, projectId, "old", { createdAt: iso(CUTOFF - 1), startedAt: iso(CUTOFF - 1) });
 
-  // The daily job sweeps the saved copies before it removes runs.
-  expect(await sweep(t, projectId, "runSpanCache")).toBe(1);
   const result = await t.mutation(api.retention.purgeProjectData, { projectId, olderThan: CUTOFF, jobSecret: SECRET });
 
-  expect(result).toEqual({ deleted: 2, hasMore: false, linked: {}, linkedDeleted: false });
+  expect(result).toEqual({ deleted: 3, hasMore: false });
   expect(await count(t, "runSpanCache")).toBe(500);
   expect(await count(t, "sessions")).toBe(500);
   expect(await count(t, "agentRuns")).toBe(500);
@@ -289,7 +267,7 @@ test("kept runs survive the purge without being read, and a lapsed keep lets its
 
   const result = await t.mutation(api.retention.purgeProjectData, { projectId, olderThan: CUTOFF, jobSecret: SECRET });
 
-  expect(result).toEqual({ deleted: 2, hasMore: false, linked: {}, linkedDeleted: false });
+  expect(result).toEqual({ deleted: 2, hasMore: false });
   const runs = await t.run((ctx) => ctx.db.query("agentRuns").collect());
   expect(runs).toHaveLength(500);
   expect(runs.every((run) => run.runId.startsWith("kept"))).toBe(true);
@@ -403,296 +381,6 @@ test("on a personal project the owner may lock retention", async () => {
   const personal = await t.run((ctx) => ctx.db.insert("projects", { name: "Mine", clerkUserId: "solo" }));
   await t.withIdentity({ subject: "solo" }).mutation(api.projects.setRetentionLock, { projectId: personal, locked: true });
   expect(await t.run((ctx) => ctx.db.get(personal))).toMatchObject({ retentionLocked: true });
-});
-
-/** The clock is frozen while rows are added, because a row's age is the moment Convex stored it. Add older rows first. */
-async function at<R>(ms: number, work: () => Promise<R>) {
-  vi.useFakeTimers({ toFake: ["Date"], now: ms });
-  try { return await work(); } finally { vi.useRealTimers(); }
-}
-const OLD = CUTOFF - 5 * 86_400_000;
-/** A project that is older than all its rows. */
-const oldSetup = () => at(OLD - 86_400_000, setup);
-const NEW = CUTOFF + 5 * 86_400_000;
-
-/** One run with everything that can belong to it: what the clean-up removes and what people made. */
-async function addFullRun(t: T, projectId: Id<"projects">, runId: string, when: number, options: { keepUntil?: number; withoutRun?: boolean } = {}) {
-  await at(when, () => t.run(async (ctx) => {
-    const { keepUntil, withoutRun } = options;
-    if (!withoutRun) await ctx.db.insert("agentRuns", { runId, status: "failed", spanCount: 1, totalCostUsd: 0, projectId, createdAt: iso(when), startedAt: iso(when), keepUntil });
-    if (keepUntil) await ctx.db.insert("keptRuns", { projectId, runId, keepUntil });
-    const evaluatorId = await ctx.db.insert("evaluators", { projectId, name: "Judge", type: "llm_judge", criteria: "c", active: true, createdBy: "owner", createdAt: when, updatedAt: when });
-    await ctx.db.insert("alerts", { projectId, runId, type: "run_failed", message: "customer text", triggeredAt: iso(when), state: "active" });
-    const jobId = await ctx.db.insert("evaluationJobs", { projectId, mode: "online", status: "completed", traceId: runId, itemCount: 1, completedCount: 1, failedCount: 1, createdBy: "system", createdAt: when });
-    await ctx.db.insert("evaluationResults", { projectId, jobId, evaluatorId, evaluatorVersion: 1, traceId: runId, value: 0, dataType: "numeric", status: "failed", explanation: "customer text", createdAt: when });
-    const score = { projectId, traceId: runId, name: "Judge", value: 0, dataType: "numeric" as const, createdAt: when };
-    await ctx.db.insert("scores", { ...score, source: "llm", comment: "customer text", createdBy: "system" });
-    await ctx.db.insert("scores", { ...score, source: "human", createdBy: "owner" });
-    await ctx.db.insert("scores", { ...score, source: "user", createdBy: "api" });
-    const item = { projectId, traceId: runId, status: "queued" as const, notes: "customer text", createdAt: when };
-    await ctx.db.insert("annotations", { ...item, createdBy: "system" });
-    await ctx.db.insert("annotations", { ...item, createdBy: "owner" });
-    await ctx.db.insert("annotations", { ...item, createdBy: "system", status: "completed", label: "bad" });
-    const givenBack = await ctx.db.insert("annotations", { ...item, createdBy: "system" });
-    await ctx.db.insert("annotationReviews", { projectId, annotationId: givenBack, reviewerId: "ann", reviewerName: "Ann", notes: "mine", status: "assigned", createdAt: when, updatedAt: when });
-    await ctx.db.insert("comments", { projectId, runId, spanId: "s", userId: "owner", userName: "O", content: "note", createdAt: when });
-    await ctx.db.insert("evaluationFeedback", { projectId, traceId: runId, kind: "text", value: "thanks", createdAt: when });
-    await ctx.db.insert("traceSummaries", { projectId, runId, intent: "customer text", sentiment: "s", outcome: "o", issues: [] });
-    await ctx.db.insert("runSpanCache", { projectId, runId, spans: [], updatedAt: when, source: "test" });
-  }));
-}
-
-/** Every row in the database, so "untouched" means identical and not just the same number. */
-const ALL = [...LINKED_TABLES, "agentRuns", "keptRuns", "comments", "evaluationFeedback", "annotationReviews", "evaluators", "alertRules", "costBudgets", "datasetItems"] as const;
-const snapshot = (t: T, wanted: (row: { projectId?: string; runId?: string; traceId?: string }) => boolean) =>
-  t.run(async (ctx) => Object.fromEntries(await Promise.all(ALL.map(async (table) => [table, (await ctx.db.query(table).collect()).filter(wanted)] as const))));
-const sizes = (rows: Record<string, unknown[]>) => Object.fromEntries(Object.entries(rows).filter(([, list]) => list.length).map(([table, list]) => [table, list.length]));
-
-/** What the daily job does for one project (src/lib/retention-job.ts), and what it would report. */
-async function clean(t: T, projectId: Id<"projects">, olderThan = CUTOFF, maxRounds = 200) {
-  const linked: Record<string, number> = {};
-  const add = (table: string, rows: number) => { if (rows) linked[table] = (linked[table] ?? 0) + rows; };
-  for (const table of LINKED_TABLES) {
-    const found = await sweep(t, projectId, table, olderThan);
-    if (table !== "runSpanCache") add(table, found);
-  }
-  for (let round = 0; round < maxRounds; round++) {
-    const result = await t.mutation(api.retention.purgeProjectData, { projectId, olderThan, jobSecret: SECRET });
-    for (const [table, rows] of Object.entries(result.linked)) add(table, rows as number);
-    if (!result.hasMore) break;
-  }
-  return linked;
-}
-const switchOn = () => vi.stubEnv("UNCOIL_RETENTION_LINKED", "delete");
-afterEach(() => { vi.unstubAllEnvs(); });
-
-const REMOVED = { alerts: 1, evaluationResults: 1, evaluationJobs: 1, scores: 1, annotations: 1, traceSummaries: 1 };
-const MADE_BY_PEOPLE = { scores: 2, annotations: 3, comments: 1, evaluationFeedback: 1 };
-
-test("with the switch on, an old run goes with everything that belongs to it and leaves what people made", async () => {
-  const { t, projectId } = await oldSetup();
-  const otherId = await at(OLD, () => t.run((ctx) => ctx.db.insert("projects", { name: "Other", clerkOrgId: "org2", clerkUserId: "x" })));
-  const later = Date.now() + 86_400_000;
-  await addFullRun(t, projectId, "old", OLD);
-  await addFullRun(t, projectId, "kept", OLD, { keepUntil: later });
-  await addFullRun(t, projectId, "gone", OLD, { withoutRun: true });
-  // Same run ids in a project whose clean-up is not running.
-  await addFullRun(t, otherId, "old", OLD);
-  await addFullRun(t, otherId, "gone", OLD, { withoutRun: true });
-  await addFullRun(t, projectId, "new", NEW);
-  // The old run was opened again yesterday, which saved a fresh copy of it.
-  await t.run(async (ctx) => {
-    const copy = await ctx.db.query("runSpanCache").withIndex("by_projectId_and_runId", (q) => q.eq("projectId", projectId).eq("runId", "old")).unique();
-    await ctx.db.patch(copy!._id, { updatedAt: NEW });
-  });
-  const stays = (row: { projectId?: string; runId?: string; traceId?: string }) => row.projectId === otherId || ["new", "kept"].includes(row.runId ?? row.traceId ?? "");
-  const before = await snapshot(t, stays);
-  expect(before.alerts).toHaveLength(4);
-
-  switchOn();
-  const linked = await clean(t, projectId);
-
-  expect(linked).toEqual({ ...Object.fromEntries(Object.entries(REMOVED).map(([table, rows]) => [table, rows * 2])), runSpanCache: 1 });
-  expect(await snapshot(t, stays)).toEqual(before);
-  for (const runId of ["old", "gone"]) {
-    expect(sizes(await snapshot(t, (row) => row.projectId === projectId && (row.runId ?? row.traceId) === runId)), runId).toEqual(MADE_BY_PEOPLE);
-  }
-  // Nothing is left to do.
-  expect(await clean(t, projectId)).toEqual({});
-});
-
-test("with the switch off the same records are only counted, and the count is what the switch then removes", async () => {
-  const fill = async () => {
-    const { t, projectId } = await oldSetup();
-    // Enough runs that a call ends in the middle of the list.
-    for (let i = 0; i < 100; i++) await addFullRun(t, projectId, `old-${i}`, OLD);
-    await addFullRun(t, projectId, "gone", OLD, { withoutRun: true });
-    await addFullRun(t, projectId, "new", NEW);
-    return { t, projectId };
-  };
-  const off = await fill();
-  const linkedOnly = (rows: Record<string, unknown[]>) => Object.fromEntries(LINKED_TABLES.filter((table) => table !== "runSpanCache").map((table) => [table, rows[table]]));
-  const before = linkedOnly(await snapshot(off.t, () => true));
-  for (const value of ["", "count", "true", "DELETE"]) {
-    vi.stubEnv("UNCOIL_RETENTION_LINKED", value);
-    await sweep(off.t, off.projectId, "alerts");
-  }
-  vi.unstubAllEnvs();
-  const counted = await clean(off.t, off.projectId);
-  expect(counted).toMatchObject({ alerts: 101, traceSummaries: 101 });
-  expect(linkedOnly(await snapshot(off.t, () => true))).toEqual(before);
-  expect(await count(off.t, "agentRuns")).toBe(1);
-
-  const on = await fill();
-  switchOn();
-  expect(await clean(on.t, on.projectId)).toEqual(counted);
-  // Records counted while the switch was off are found again by the sweep, although their run has gone since.
-  expect(await clean(off.t, off.projectId)).toEqual(counted);
-});
-
-test("switching off midway stops the deleting, and the next run finishes the job without touching anything else", async () => {
-  const { t, projectId } = await oldSetup();
-  await at(OLD, () => t.run(async (ctx) => {
-    await ctx.db.insert("agentRuns", { runId: "big", status: "failed", spanCount: 1, totalCostUsd: 0, projectId, createdAt: iso(OLD), startedAt: iso(OLD) });
-    for (let i = 0; i < 700; i++) await ctx.db.insert("alerts", { projectId, runId: "big", type: `t${i}`, message: "m", triggeredAt: iso(OLD) });
-    for (let i = 0; i < 450; i++) await ctx.db.insert("alerts", { projectId, runId: `gone${i}`, type: "run_failed", message: "m", triggeredAt: iso(OLD) });
-  }));
-  await addFullRun(t, projectId, "new", NEW);
-  const isNew = (row: { runId?: string; traceId?: string }) => (row.runId ?? row.traceId) === "new";
-  const before = await snapshot(t, isNew);
-  const alerts = async () => (await snapshot(t, () => true)).alerts.length;
-
-  switchOn();
-  const first = await t.mutation(api.retention.sweepLinkedRecords, { projectId, olderThan: CUTOFF, jobSecret: SECRET, table: "alerts", cursor: null });
-  // The first page holds alerts of the run that still exists, which wait for that run.
-  expect(first).toMatchObject({ found: 0, continueCursor: expect.any(String) });
-  expect(await sweep(t, projectId, "alerts")).toBe(450);
-  // The run has more alerts than one call takes, so it stays until they are gone.
-  expect(await t.mutation(api.retention.purgeProjectData, { projectId, olderThan: CUTOFF, jobSecret: SECRET })).toMatchObject({ deleted: 0, hasMore: true, linked: { alerts: 500 } });
-  expect(await count(t, "agentRuns")).toBe(2);
-  expect(await alerts()).toBe(201);
-
-  vi.stubEnv("UNCOIL_RETENTION_LINKED", "");
-  expect(await t.mutation(api.retention.purgeProjectData, { projectId, olderThan: CUTOFF, jobSecret: SECRET })).toMatchObject({ linked: { alerts: 200 }, linkedDeleted: false });
-  expect(await alerts()).toBe(201);
-
-  switchOn();
-  expect(await clean(t, projectId)).toEqual({ alerts: 200 });
-  expect(await snapshot(t, isNew)).toEqual(before);
-  expect(await alerts()).toBe(1);
-});
-
-test("alerts of a rule that is still firing or a budget still over stay, and closed ones of the same age go", async () => {
-  const { t, projectId } = await oldSetup();
-  const now = Date.now();
-  const month = periodBounds("month", now).key;
-  await at(OLD, () => t.run(async (ctx) => {
-    const rule = { projectId, name: "Errors", metric: "failed_runs" as const, threshold: 1, windowMinutes: 60, emailTo: [], enabled: true, createdBy: "owner", createdAt: OLD, updatedAt: OLD };
-    const firing = await ctx.db.insert("alertRules", { ...rule, state: "firing" });
-    const calm = await ctx.db.insert("alertRules", { ...rule, state: "ok" });
-    const budgetId = await ctx.db.insert("costBudgets", { projectId, name: "B", period: "month", limitUsd: 1, warnAtPercent: 80, emailTo: [], enabled: true, overPeriod: month, createdBy: "owner", createdAt: OLD, updatedAt: OLD });
-    const alert = (runId: string, message: string, extra = {}) => ctx.db.insert("alerts", { projectId, runId, type: "x", message, triggeredAt: iso(OLD), state: "active", ...extra });
-    await alert("rule:1", "stays: firing", { ruleId: firing });
-    await alert("rule:2", "goes: closed", { ruleId: firing, state: "resolved" });
-    await alert("rule:3", "goes: rule is calm", { ruleId: calm });
-    await alert(`budget:${budgetId}:${month}:over`, "stays: over this month");
-    await alert(`budget:${budgetId}:2020-01:over`, "goes: earlier month");
-    await alert("budget:nonsense", "goes: no such budget");
-    await alert("again", "stays: went off again since", { triggeredAt: iso(NEW) });
-  }));
-  switchOn();
-  expect(await sweep(t, projectId, "alerts")).toBe(4);
-  const left = await t.run((ctx) => ctx.db.query("alerts").collect());
-  expect(left.map((alert) => alert.message)).toEqual(["stays: firing", "stays: over this month", "stays: went off again since"]);
-});
-
-test("results and jobs of tests on a dataset stay, whatever their age", async () => {
-  const { t, projectId } = await oldSetup();
-  await at(OLD, () => t.run(async (ctx) => {
-    const datasetId = await ctx.db.insert("datasets", { projectId, name: "d", createdBy: "owner", createdAt: OLD, updatedAt: OLD });
-    const datasetItemId = await ctx.db.insert("datasetItems", { projectId, datasetId, input: "q", createdAt: OLD });
-    const evaluatorId = await ctx.db.insert("evaluators", { projectId, name: "J", type: "code", criteria: "c", active: true, createdBy: "owner", createdAt: OLD, updatedAt: OLD });
-    const jobId = await ctx.db.insert("evaluationJobs", { projectId, mode: "offline", status: "completed", itemCount: 1, completedCount: 1, failedCount: 0, createdBy: "owner", createdAt: OLD });
-    await ctx.db.insert("evaluationResults", { projectId, jobId, evaluatorId, evaluatorVersion: 1, datasetItemId, value: true, dataType: "boolean", status: "passed", createdAt: OLD });
-    await ctx.db.insert("scores", { projectId, datasetItemId, name: "J", value: true, dataType: "boolean", source: "code", createdBy: "system", createdAt: OLD });
-  }));
-  const before = await snapshot(t, () => true);
-  switchOn();
-  expect(await clean(t, projectId)).toEqual({});
-  expect(await snapshot(t, () => true)).toEqual(before);
-});
-
-test("the sweep needs the job secret, also from the project's owner", async () => {
-  const { t, projectId } = await oldSetup();
-  await addFullRun(t, projectId, "gone", OLD, { withoutRun: true });
-  switchOn();
-  await expect(t.withIdentity({ subject: "owner" }).mutation(api.retention.sweepLinkedRecords, { projectId, olderThan: CUTOFF, jobSecret: "wrong", table: "alerts", cursor: null })).rejects.toThrow("Retention job unauthorized");
-  expect((await snapshot(t, () => true)).alerts).toHaveLength(1);
-});
-
-const DAY = 86_400_000;
-/** The cutoff the job worked out from a 30-day window before the project changed. */
-const jobCutoff = () => Date.now() - 30 * DAY;
-const everything = (t: T) => snapshot(t, () => true);
-
-test("a plan or window that changed after the job started counts in every batch, and the earlier cutoff wins", async () => {
-  switchOn();
-  const when = Date.now() - 40 * DAY;
-  const changes: [string, { planTier: "free" | "pro" | "enterprise"; retentionDays?: number }, boolean][] = [
-    ["moved to Pro", { planTier: "pro" }, true],
-    ["no limit any more", { planTier: "enterprise" }, true],
-    ["a longer window of its own", { planTier: "enterprise", retentionDays: 60 }, true],
-    ["a shorter window waits for the next job", { planTier: "pro", retentionDays: 35 }, false],
-    ["still Free", { planTier: "free" }, false],
-  ];
-  for (const [label, change, stays] of changes) {
-    const { t, projectId } = await at(when - DAY, setup);
-    await addFullRun(t, projectId, "old", when);
-    await addFullRun(t, projectId, "gone", when, { withoutRun: true });
-    await addSession(t, projectId, "s", iso(when));
-    const olderThan = jobCutoff();
-    await t.run((ctx) => ctx.db.patch(projectId, change));
-    const before = await everything(t);
-    const removed = await clean(t, projectId, olderThan);
-    if (stays) {
-      expect(removed, label).toEqual({});
-      expect(await everything(t), label).toEqual(before);
-    } else expect(removed, label).toMatchObject({ alerts: 2, traceSummaries: 2 });
-    expect(await count(t, "sessions"), label).toBe(stays ? 1 : 0);
-  }
-});
-
-test("a run on the list of kept runs stays although its own mark is missing, and gets the mark back", async () => {
-  const { t, projectId } = await oldSetup();
-  const keepUntil = Date.now() + DAY;
-  await addFullRun(t, projectId, "kept", OLD, { keepUntil });
-  await addFullRun(t, projectId, "old", OLD);
-  await t.run(async (ctx) => {
-    const run = await ctx.db.query("agentRuns").withIndex("by_projectId_and_runId", (q) => q.eq("projectId", projectId).eq("runId", "kept")).unique();
-    await ctx.db.patch(run!._id, { keepUntil: undefined });
-  });
-  const linkedToKept = async () => ({ ...(await snapshot(t, (row) => (row.runId ?? row.traceId) === "kept")), agentRuns: [] });
-  const before = await linkedToKept();
-  switchOn();
-  await clean(t, projectId);
-  expect(await linkedToKept()).toEqual(before);
-  expect(await t.run((ctx) => ctx.db.query("agentRuns").collect())).toMatchObject([{ runId: "kept", keepUntil }]);
-});
-
-test("a note a person saved on a waiting review item stays, and so does a job a person started for a run", async () => {
-  const { t, projectId } = await oldSetup();
-  await at(OLD, () => t.run(async (ctx) => {
-    for (const runId of ["old", "gone"]) {
-      if (runId === "old") await ctx.db.insert("agentRuns", { runId, status: "failed", spanCount: 1, totalCostUsd: 0, projectId, createdAt: iso(OLD), startedAt: iso(OLD) });
-      await ctx.db.insert("annotations", { projectId, traceId: runId, status: "queued", notes: "from the check", createdBy: "system", createdAt: OLD });
-      const job = { projectId, mode: "online" as const, status: "completed" as const, traceId: runId, itemCount: 1, completedCount: 1, failedCount: 0, createdAt: OLD };
-      for (const createdBy of ["system", "coding-agent", "owner"]) await ctx.db.insert("evaluationJobs", { ...job, createdBy });
-    }
-  }));
-  const items = await t.run((ctx) => ctx.db.query("annotations").collect());
-  for (const item of items) await t.withIdentity({ subject: "owner" }).mutation(api.annotations.update, { projectId, annotationId: item._id, status: "queued", notes: "my own words" });
-  switchOn();
-  expect(await clean(t, projectId)).toEqual({ evaluationJobs: 4 });
-  const left = await everything(t);
-  expect(left.annotations.map((item) => (item as { notes?: string }).notes)).toEqual(["my own words", "my own words"]);
-  expect(left.evaluationJobs.map((job) => (job as { createdBy: string }).createdBy)).toEqual(["owner", "owner"]);
-});
-
-test("a run with megabytes of notes from people does not hold up the runs behind it", async () => {
-  const { t, projectId } = await oldSetup();
-  await at(OLD, () => t.run(async (ctx) => {
-    await ctx.db.insert("agentRuns", { runId: "talked about", status: "failed", spanCount: 1, totalCostUsd: 0, projectId, createdAt: iso(OLD), startedAt: iso(OLD) });
-    const item = { projectId, traceId: "talked about", status: "queued" as const, createdAt: OLD };
-    for (let i = 0; i < 6; i++) await ctx.db.insert("annotations", { ...item, notes: "x".repeat(500_000), createdBy: "owner" });
-    await ctx.db.insert("annotations", { ...item, notes: "from the check", createdBy: "system" });
-  }));
-  await addFullRun(t, projectId, "behind", OLD + 1);
-  switchOn();
-  expect(await clean(t, projectId, CUTOFF, 3)).toMatchObject({ alerts: 1, traceSummaries: 1 });
-  expect(await count(t, "agentRuns")).toBe(0);
-  // The check's item sat behind the notes. The next day's sweep finds it, and the notes stay.
-  expect(await clean(t, projectId)).toEqual({ annotations: 1 });
-  expect((await everything(t)).annotations.filter((item) => (item as { traceId?: string }).traceId === "talked about")).toHaveLength(6);
 });
 
 test("a plan or window that changed after the job listed the projects counts when runs and experiments are deleted", async () => {

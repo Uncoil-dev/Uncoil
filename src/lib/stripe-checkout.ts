@@ -1,5 +1,5 @@
 import type Stripe from "stripe";
-import { planEnded } from "@/lib/plan-status";
+import { planEnded, planHeld } from "@/lib/plan-status";
 
 // AI check levels are subscriptions of their own beside the plan, so they never stand in for one.
 const isPlan = (item: { metadata: Stripe.Metadata | null }) => item.metadata?.kind !== "ai_checks_level";
@@ -10,12 +10,29 @@ export async function createAccountCustomer(stripe: Stripe, ownerId: string, reg
   return customer.id;
 }
 
-/** Whether Stripe has a plan for this customer that has not ended. Our own copy lags until Stripe's events arrive. */
-export async function hasRunningPlan(stripe: Stripe, customer: string) {
+/** A plan Stripe has for this customer that has not ended, or null. One with an unfinished first payment only counts when there is no other. Our own copy lags until Stripe's events arrive. */
+export async function runningPlan(stripe: Stripe, customer: string) {
+  let unfinished: Stripe.Subscription | null = null;
   for await (const subscription of stripe.subscriptions.list({ customer, status: "all", limit: 100 })) {
-    if (isPlan(subscription) && !planEnded(subscription.status)) return true;
+    if (isPlan(subscription) && !planEnded(subscription.status)) {
+      if (planHeld(subscription.status)) return subscription;
+      unfinished = subscription;
+    }
   }
-  return false;
+  return unfinished;
+}
+
+/** Closes the customer's open plan checkouts, apart from `keepId`, so none of them can still be paid. */
+export async function closeOpenCheckouts(stripe: Stripe, customer: string, keepId?: string) {
+  for await (const other of stripe.checkout.sessions.list({ customer, status: "open", limit: 100 })) {
+    if (other.id === keepId || other.mode !== "subscription" || !isPlan(other)) continue;
+    try {
+      await stripe.checkout.sessions.expire(other.id);
+    } catch (error) {
+      // Another tab may have closed or paid it first. One that is still open could be paid later.
+      if ((await stripe.checkout.sessions.retrieve(other.id)).status === "open") throw error;
+    }
+  }
 }
 
 /**
@@ -25,16 +42,8 @@ export async function hasRunningPlan(stripe: Stripe, customer: string) {
 export async function keepOnlyCheckout(stripe: Stripe, customer: string, session: { id: string }) {
   let alone = false;
   try {
-    for await (const other of stripe.checkout.sessions.list({ customer, status: "open", limit: 100 })) {
-      if (other.id === session.id || other.mode !== "subscription" || !isPlan(other)) continue;
-      try {
-        await stripe.checkout.sessions.expire(other.id);
-      } catch (error) {
-        // Another tab may have closed it first. One that is still open could be paid as well as ours; a paid one shows up below.
-        if ((await stripe.checkout.sessions.retrieve(other.id)).status === "open") throw error;
-      }
-    }
-    alone = !(await hasRunningPlan(stripe, customer));
+    await closeOpenCheckouts(stripe, customer, session.id);
+    alone = !(await runningPlan(stripe, customer));
     return alone;
   } finally {
     if (!alone) await stripe.checkout.sessions.expire(session.id).catch((error) => console.error("Could not close a Stripe checkout", error));

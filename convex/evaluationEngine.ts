@@ -1,4 +1,4 @@
-import { getDocumentSize, ConvexError, type Infer, v } from "convex/values";
+import { ConvexError, getDocumentSize, type Infer, v } from "convex/values";
 import { internalMutation, internalQuery, mutation, query, type MutationCtx, type QueryCtx } from "./functions";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
@@ -6,6 +6,7 @@ import { recordAlert } from "./alerts";
 import { checkTrigger, judgeModel } from "./autoScoring";
 import { noteDroppedFeedback } from "./setupHealth";
 import { roleCanAnnotate, roleCanChange } from "./memberRoles";
+import { redactComment } from "../src/lib/comment-redaction";
 
 type Identity = { subject: string; tokenIdentifier: string };
 
@@ -469,6 +470,12 @@ function assertFeedbackLengths(args: Infer<typeof apiFeedbackArgs>) {
   }
 }
 
+/** Feedback is text from people and models. A category is a label that scores are grouped by, so it stays as it is. */
+function hidePrivateText(project: Doc<"projects">, args: Infer<typeof apiFeedbackArgs>): Infer<typeof apiFeedbackArgs> {
+  const hide = <T>(value: T) => typeof value === "string" ? redactComment(value, project) : value;
+  return { ...args, value: args.dataType === "categorical" ? args.value : hide(args.value), reason: hide(args.reason), comment: hide(args.comment) };
+}
+
 /** Returns the feedback id, or null when the run is not stored yet and the feedback waits for it. */
 export const recordApiFeedback = mutation({
   args: { ...apiFeedbackFields, internalSecret: v.string() },
@@ -479,11 +486,12 @@ export const recordApiFeedback = mutation({
     if (!args.traceId.trim()) throw new Error("Trace ID is required");
     assertFeedbackLengths(args);
     assertScoreValue(apiFeedbackType(args), args.value);
+    const feedback = hidePrivateText(project, args);
     const sentAt = Date.now();
-    if (await projectHasRun(ctx, args.projectId, args.traceId.trim())) return saveApiFeedback(ctx, args, sentAt);
+    if (await projectHasRun(ctx, args.projectId, args.traceId.trim())) return saveApiFeedback(ctx, feedback, sentAt);
     const shard = await takeWaitingPlace(ctx, args.projectId);
     if (shard === null) throw new ConvexError({ status: 429, message: `No run with this traceId is stored, and ${MAX_WAITING_FEEDBACK.toLocaleString("en-US")} other scores or feedback of this project already wait for their runs. Check the traceId, or send this again once the run is stored.` });
-    await ctx.scheduler.runAfter(EARLY_FEEDBACK_WAITS_MS[0]!, internal.evaluationEngine.saveEarlyFeedback, { feedback: args, sentAt, attempt: 0, shard });
+    await ctx.scheduler.runAfter(EARLY_FEEDBACK_WAITS_MS[0]!, internal.evaluationEngine.saveEarlyFeedback, { feedback, sentAt, attempt: 0, shard });
     return null;
   },
 });
@@ -491,9 +499,11 @@ export const recordApiFeedback = mutation({
 export const saveEarlyFeedback = internalMutation({
   args: { feedback: apiFeedbackArgs, sentAt: v.number(), attempt: v.number(), shard: v.number() },
   handler: async (ctx, { feedback, sentAt, attempt, shard }): Promise<null> => {
-    if (!(await ctx.db.get(feedback.projectId))) return null;
+    const project = await ctx.db.get(feedback.projectId);
+    if (!project) return null;
     if (await projectHasRun(ctx, feedback.projectId, feedback.traceId.trim())) {
-      await saveApiFeedback(ctx, feedback, sentAt);
+      // Once more, because the project's hiding settings can change while feedback waits.
+      await saveApiFeedback(ctx, hidePrivateText(project, feedback), sentAt);
       await freeWaitingPlace(ctx, feedback.projectId, shard);
       return null;
     }
@@ -721,7 +731,8 @@ export const persistExecutionResult = internalMutation({
     const job = await ctx.db.get(args.jobId);
     if (job) await ctx.db.patch(args.jobId, { itemCount: Math.max(job.itemCount, job.completedCount + 1), completedCount: job.completedCount + 1, failedCount: job.failedCount + (args.status === "failed" || args.status === "error" ? 1 : 0), status: "completed", completedAt: now });
     const evaluator = await ctx.db.get(args.evaluatorId);
-    await ctx.db.insert("scores", { projectId: args.projectId, traceId: args.traceId, spanId: args.spanId, name: evaluator?.name ?? "evaluation", value: args.value, dataType: args.dataType, source: evaluator?.type === "llm_judge" ? "llm" : "code", comment: args.explanation?.slice(0, 4000), createdBy: "system", createdAt: now });
+    // A skipped check says nothing about the run, so it leaves no score.
+    if (args.status !== "skipped") await ctx.db.insert("scores", { projectId: args.projectId, traceId: args.traceId, spanId: args.spanId, name: evaluator?.name ?? "evaluation", value: args.value, dataType: args.dataType, source: evaluator?.type === "llm_judge" ? "llm" : "code", comment: args.explanation?.slice(0, 4000), createdBy: "system", createdAt: now });
     if (args.status === "failed" || args.status === "error") {
       const existingAnnotation = await ctx.db.query("annotations").withIndex("by_projectId_and_traceId", (q) => q.eq("projectId", args.projectId).eq("traceId", args.traceId)).first();
       if (!existingAnnotation) await ctx.db.insert("annotations", { projectId: args.projectId, traceId: args.traceId, spanId: args.spanId, status: "queued", label: evaluator?.name ?? "evaluation_failure", notes: args.explanation?.slice(0, 2000) || args.error?.slice(0, 2000), createdBy: "system", createdAt: now, queuedAt: now });

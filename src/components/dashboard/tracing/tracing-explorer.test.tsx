@@ -3,7 +3,7 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { PanelActions, TracingExplorer, errorRateFilter, patchFilters, facetsFor, facetsIdentityKey, facetsRequestParams, listViewKey, traceRequestParams } from "./tracing-explorer";
+import { PanelActions, TracingExplorer, facetsFor, facetsIdentityKey, facetsRequestParams, listViewKey, traceRequestParams } from "./tracing-explorer";
 import { listQuery } from "./format";
 import { PathsPanel, pathsRequest } from "./paths-panel";
 import { VersionsPanel, versionsRequest } from "./versions-panel";
@@ -69,7 +69,7 @@ describe("TracingExplorer toolbar", () => {
   });
 
   it("shows Failed, Slow and Costly as 40px toggles right under the header controls on phones, with a summary when one is on", () => {
-    vi.stubGlobal("window", { location: { search: "?failedOnly=1", pathname: "/dashboard/p1/tracing" } });
+    vi.stubGlobal("window", { location: { search: "?status=error", pathname: "/dashboard/p1/tracing" } });
     const html = renderToStaticMarkup(createElement(TracingExplorer, { projectId: "p1", initialQuery: {} }));
     const controls = html.indexOf('data-testid="trace-header-controls"');
     const phoneGroup = html.match(/<div role="group" aria-label="Quick filters" class="[^"]*sm:hidden[^"]*"[^>]*>/)!;
@@ -80,32 +80,6 @@ describe("TracingExplorer toolbar", () => {
     for (const label of ["Failed", "Slow", "Costly"]) expect(phone).toMatch(new RegExp(`<button [^>]*aria-pressed="(true|false)"[^>]*h-10[^>]*>${label}</button>`));
     expect(phone).toMatch(/<button [^>]*aria-pressed="true"[^>]*>Failed<\/button>/);
     expect(html).toContain("Showing failed traces");
-  });
-
-  it("does not call the errors filter Failed, because it also lists recovered and running runs", () => {
-    vi.stubGlobal("window", { location: { search: "?status=error", pathname: "/dashboard/p1/tracing" } });
-    const html = renderToStaticMarkup(createElement(TracingExplorer, { projectId: "p1", initialQuery: {} }));
-    expect(html).not.toContain("Showing failed traces");
-    expect(html).toContain('aria-label="Remove filter Errors only"');
-  });
-
-  it("opens the failed runs from the error rate, or the runs with errors when all of them recovered", () => {
-    expect(errorRateFilter({ errors: 2 })).toEqual({ failedOnly: "1", status: "" });
-    expect(errorRateFilter({ errors: 0 })).toEqual({ failedOnly: "", status: "error" });
-  });
-
-  it("ends Failed when a status is picked, and marks no status while Failed is on", () => {
-    expect(patchFilters({ failedOnly: "1", modelId: "m" }, { status: "healthy" })).toEqual({ status: "healthy", modelId: "m" });
-    expect(patchFilters({ failedOnly: "1" }, { modelId: "m" })).toEqual({ failedOnly: "1", modelId: "m" });
-    expect(patchFilters({ status: "healthy" }, { failedOnly: "1", status: "" })).toEqual({ failedOnly: "1" });
-    const pressed = (search: string) => {
-      vi.stubGlobal("window", { location: { search, pathname: "/dashboard/p1/tracing" }, innerWidth: 1200 });
-      const html = renderToStaticMarkup(createElement(TracingExplorer, { projectId: "p1", initialQuery: {} }));
-      const group = html.slice(html.indexOf('aria-label="Status"'));
-      return [...group.slice(0, group.indexOf("</div>")).matchAll(/aria-pressed="(true|false)"/g)].map((match) => match[1]);
-    };
-    expect(pressed("?failedOnly=1")).toEqual(["false", "false", "false"]);
-    expect(pressed("")).toEqual(["true", "false", "false"]);
   });
 
   it("shows no quick filter summary when none is active", () => {

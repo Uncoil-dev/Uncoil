@@ -1,7 +1,7 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { CheckoutButton, PlanCard, buildPlanCards, requestCheckoutUrl, subscriptionLine } from "./billing-plan";
+import { CheckoutButton, buildPlanCards, requestCheckoutUrl, subscriptionLine } from "./billing-plan";
 import { addedFeatures, dueLines, planAction, planTiles } from "./change-plan-dialog";
 
 describe("CheckoutButton", () => {
@@ -9,22 +9,6 @@ describe("CheckoutButton", () => {
     const html = renderToStaticMarkup(createElement(CheckoutButton, { projectId: "p1", plan: "team", interval: "monthly" }));
     expect(html).toContain("Choose Team");
     expect(html).not.toContain("Choose team");
-  });
-});
-
-describe("PlanCard", () => {
-  const card = (paidByOwner: boolean, byTeammate = false, index = 2) => renderToStaticMarkup(createElement(PlanCard, { plan: buildPlanCards("monthly")[index], current: false, interval: "monthly", canPay: true, hasSubscription: false, paidByOwner, byTeammate, onChoose: () => {} }));
-
-  it("sells nothing on a project the workspace owner pays for", () => {
-    expect(card(false)).toContain("Choose Team");
-    expect(card(true)).toContain("Ask the workspace owner");
-    expect(card(true)).not.toContain("<button");
-  });
-
-  it("offers Team but not Pro on a project a teammate created", () => {
-    expect(card(false, true)).toContain("Choose Team");
-    expect(card(false, true, 1)).toContain("Covers only projects you created");
-    expect(card(false, true, 1)).not.toContain("<button");
   });
 });
 
@@ -101,6 +85,7 @@ describe("change plan popup", () => {
       { label: "People", from: "2", to: "3" },
       { label: "AI checks", from: "50 a day", to: "2,000 a month" },
       { label: "Trace API calls a minute", from: "300", to: "6,000" },
+      { label: "Meaning searches a day", from: "20", to: "200" },
     ]);
   });
 

@@ -39,7 +39,7 @@ function actionKind(name: string): Kind {
 // ─── Whether a tool worked, judged by its result ──────────────────
 
 const FAILED_STATUS = /^(?:error|fail|failed|failure)$/i;
-const REFUSED_STATUS = /^(?:unavailable|rejected|declined|conflict|not[_ ]\w+)$/i;
+const REFUSED_STATUS = /^(?:unavailable|rejected|declined|conflict|not[_ ](?:available|found|booked|possible|confirmed|created|allowed|accepted|scheduled|reserved|sent|completed))$/i;
 const EMPTY_ERROR = /^(?:none|null|no|no errors?|false|n\/a|ok|success|0)?$/i;
 const FAILED_TEXT = /^\W*(?:error|failed|failure|request failed|internal server error|bad gateway|service unavailable|request timed out|(?:an |there was an )error (?:occurred|\w+ing)|[45]\d\d (?:not found|bad request|unauthorized|forbidden|conflict|internal))\b|\bno result returned\b|\bHTTP(?: status)?(?: code)? [45]\d\d\b|\bstatus code:? [45]\d\d\b/i;
 const REFUSED_TEXT = new RegExp([
@@ -61,10 +61,11 @@ const isTrue = (value: unknown) => value === true || value === 1 || typeof value
 const noError = (text: string) => EMPTY_ERROR.test(text.trim().slice(0, 100).replace(/[^\p{L}\p{N}/]+/gu, " ").trim());
 
 /** An error field that holds an error, and not "none", an empty list or a message that says success. */
-function filled(value: unknown): boolean {
-  if (Array.isArray(value)) return value.some(filled);
-  if (value !== null && typeof value === "object" && "message" in value) return filled(value.message);
-  if (value !== null && typeof value === "object") return Object.values(value).some(filled);
+function filled(value: unknown, depth = 0): boolean {
+  if (depth > 20) return true;
+  if (Array.isArray(value)) return value.some((item) => filled(item, depth + 1));
+  if (value !== null && typeof value === "object" && "message" in value) return filled(value.message, depth + 1);
+  if (value !== null && typeof value === "object") return Object.values(value).some((item) => filled(item, depth + 1));
   return typeof value === "string" ? !noError(value) : Boolean(value);
 }
 
@@ -94,11 +95,15 @@ function partFailed(part: Record<string, unknown>, action: boolean): boolean | u
   if ([part.success, part.ok, part.booked].some(isFalse)) return true;
   if ([part.success, part.ok, part.booked].some(isTrue)) return false;
   const status = typeof part.status === "string" ? part.status : "";
-  const code = Number(part.statusCode ?? part.status_code ?? part.code ?? part.status);
+  const code = Number(part.statusCode ?? part.status_code ?? part.status);
   if (filled(part.error) || filled(part.errors) || filled(part.errorMessage) || isTrue(part.isError) || FAILED_STATUS.test(status) || action && REFUSED_STATUS.test(status)) return true;
   if (WORKED_TEXT.test(status) || /^pending/i.test(status)) return false;
-  if (code >= 400 && code < 600 || action && isFalse(part.confirmed)) return true;
+  const isFailedCode = (value: number) => value >= 400 && value < 600;
+  if (isFailedCode(code) || action && isFalse(part.confirmed)) return true;
   const texts = [part.message, part.result, part.output, part.detail].filter((value): value is string => typeof value === "string");
+  // "code" can also be a confirmation or an area code, so it is a status only beside a message that doesn't say it worked.
+  const saysWorked = (value: string) => WORKED_TEXT.test(straight(value.slice(0, TEXT_LIMIT)).replace(NO_SUCCESS, " "));
+  if (isFailedCode(Number(part.code)) && texts.length > 0 && !texts.some(saysWorked)) return true;
   return texts.some((value) => textFailed(value, action)) || undefined;
 }
 
@@ -166,11 +171,19 @@ export function callOutcome(steps: VoiceStep[]): Outcome {
   });
   const fits = (claim: Kind, entry: { action: boolean; kind: Kind }) => claim === "any" || claim === entry.kind || !entry.action;
 
+  // Worked out once for all tools, because a call can hold thousands of steps.
+  const lastByName = new Map(tools.map((entry) => [entry.tool.name, entry.index]));
+  const lastBooked = worked.findLast((entry) => entry.kind === "book")?.index ?? -1;
+  const lastEmptyClaim = (["cancel", "send", "book", "any"] as const).map((kind) => {
+    const firstWorked = worked.find((entry) => fits(kind, entry))?.index ?? Infinity;
+    return { kind, index: claims.findLast((claim) => claim.kind === kind && claim.index < firstWorked)?.index ?? -1 };
+  });
+
   const failures = tools.flatMap((entry) => {
     const { tool, index, action, kind, reason } = entry;
-    const done = tools.some((later) => later.index > index && (later.tool.name === tool.name || kind === "book" && later.kind === "book" && worked.includes(later)));
+    const done = lastByName.get(tool.name)! > index || kind === "book" && lastBooked > index;
     if (done) return [];
-    const claimed = claims.some((claim) => claim.index > index && fits(claim.kind, entry) && !worked.some((other) => other.index < claim.index && fits(claim.kind, other)));
+    const claimed = lastEmptyClaim.some((claim) => claim.index > index && fits(claim.kind, entry));
     if (!claimed && !(action && reason) || !action && !reason) return [];
     return [{ name: tool.name, reason: reason ?? "no result came back before the call ended", claimed, index }];
   });

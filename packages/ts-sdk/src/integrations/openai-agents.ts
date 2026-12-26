@@ -1,5 +1,7 @@
 import { currentTraceContext } from "../index";
-import { observation, type Observation, type IntegrationOptions } from "./observation";
+import { withErrorCode } from "../privacy";
+import { openAgentTraces } from "./agents-context";
+import { clientFor, errorField, observation, type Observation, type IntegrationOptions } from "./observation";
 
 type Value = Record<string, any>;
 
@@ -61,8 +63,13 @@ export class UncoilTracingProcessor {
     if (root) root.data.traceName = identity.traceName;
   }
 
+  /** Whether the client sends the text that versions before 0.9.0 left out. */
+  private allText(): boolean {
+    return clientFor(this.options).captureAllText;
+  }
+
   private begin(runId: string, id: string, parent: string | undefined, type: string, name: string, model: string, input?: unknown) {
-    const step = observation("openai-agents", model, input, this.options, { runId, spanId: id, parentSpanId: parent, root: parent === undefined, type, name, reportOnly: true, lateInput: true });
+    const step = observation("openai-agents", model, input, this.options, { runId, spanId: id, parentSpanId: parent, root: parent === undefined, type, name, reportOnly: true, lateInput: true, ownGuard: openAgentTraces.get(runId)?.get(this)?.calls.has(id) });
     Object.assign(step.data, this.traces.get(runId)?.identity);
     this.steps.set(id, step);
   }
@@ -123,7 +130,7 @@ export class UncoilTracingProcessor {
     const sent = this.traces.get(span.traceId)?.sentErrors;
     sent?.add(message);
     const cause = span.error.data?.error;
-    if (typeof cause !== "string" || !cause || cause === "Error" || message.includes(cause)) return message;
+    if (typeof cause !== "string" || !cause || cause === "Error" || message.includes(cause) || !this.allText()) return message;
     // "Error: 400 bad request" repeats an inner step's "400 bad request", so nothing new leaves the process.
     if (!this.contentAllowed(span) && !sent?.has(cause.replace(/^\w+: /, ""))) return message;
     sent?.add(cause);
@@ -151,13 +158,17 @@ export class UncoilTracingProcessor {
   async start() {}
 
   async onTraceStart(trace: Value) {
-    const meta: Value = trace.metadata ?? {};
+    // Versions before 0.9.0 sent no session or user, so those wait for the same setting as the prompts.
+    const all = this.allText();
+    const meta: Value = (all && trace.metadata) || {};
     const user = meta.end_user_id ?? meta.user_id ?? meta.endUserId ?? meta.userId;
     this.traces.set(trace.traceId, {
-      identity: { ...(trace.groupId ? { sessionId: String(trace.groupId) } : {}), ...(user ? { endUserId: String(user) } : {}) },
+      identity: { ...(all && trace.groupId ? { sessionId: String(trace.groupId) } : {}), ...(user ? { endUserId: String(user) } : {}) },
       failures: [],
       sentErrors: new Set(),
     });
+    const recording = openAgentTraces.get(trace.traceId) ?? new Map();
+    openAgentTraces.set(trace.traceId, recording.set(this, { client: clientFor(this.options), calls: new Map(), leaveGuard: (id: string) => this.steps.get(id)?.leaveGuard() }));
     this.nameRun(trace.traceId, trace.name);
     this.begin(trace.traceId, trace.traceId, undefined, "agent", trace.name ?? "agent", "");
   }
@@ -167,6 +178,7 @@ export class UncoilTracingProcessor {
     const failure = this.traces.get(trace.traceId)?.failures.slice(-1)[0];
     this.steps.delete(trace.traceId);
     this.traces.delete(trace.traceId);
+    this.leave(trace.traceId);
     root?.finish(undefined, failure?.error);
   }
 
@@ -189,8 +201,9 @@ export class UncoilTracingProcessor {
   async onSpanEnd(span: Value) {
     this.aliases.delete(span.spanId);
     this.noteContent(span);
-    const failure = span.error ? new Error(this.failureText(span)) : undefined;
+    let failure = span.error ? new Error(this.failureText(span)) : undefined;
     this.noteOutcome(span, failure);
+    const allowed = this.contentAllowed(span);
     this.live.delete(span.spanId);
     const step = this.steps.get(span.spanId);
     if (!step) return;
@@ -198,22 +211,71 @@ export class UncoilTracingProcessor {
     const data: Value = span.spanData ?? {};
     // The SDK fills in tool arguments, prompts and the handoff target after the span starts, so read them when it ends.
     const input = data.input ?? data._input;
-    if (this.options.captureInput !== false && input?.length) step.data.input = input;
+    if (this.options.captureInput !== false && input?.length) {
+      const known = step.data.input as { length?: number } | undefined;
+      if (step.allText || !known?.length) step.data.input = input;
+      // Versions before 0.9.0 did not read the input again here.
+      if (!known?.length) step.hold("input");
+    }
     if (data.type === "handoff" && data.to_agent) step.data.toolName = `handoff: ${data.from_agent} -> ${data.to_agent}`;
     // Chat Completions models put the raw completion, with its usage, in the span output.
     const response: Value | undefined = data._response ?? (data.type === "generation" ? data.output?.[0] : undefined);
-    const usage = data.usage ?? response?.usage;
-    if (usage) step.usage(usage, response?.model ?? data.model);
+    const calls = openAgentTraces.get(span.traceId)?.get(this)?.calls;
+    const call = calls?.get(span.spanId);
+    calls?.delete(span.spanId);
+    const usage = (call?.data.metadata?.usage as Value | undefined) ?? data.usage ?? response?.usage;
+    if (usage) step.usage(usage, response?.model ?? data.model ?? call?.data.modelId);
     else if (response?.model) step.data.modelId = response.model;
     if (data.type === "agent") {
       const extra = Object.fromEntries(["handoffs", "tools", "output_type"].filter((key) => data[key]?.length).map((key) => [key, data[key]]));
       step.data.metadata = { ...step.data.metadata, ...extra };
     }
+    let vagueError = failure && hidesCause(span.error, failure.message);
+    if (call) {
+      const text = errorField(call.outcome.error, "message");
+      const named = Boolean(text && span.error?.message?.includes?.(text));
+      // A failed Responses call leaves no prompt on its span. In versions with task spans, the provider's text in the SDK's
+      // message shows that sensitive data is on.
+      const inTask = data.type === "response" && [...this.around(span)].some(([, live]) => live.type === "task");
+      this.addCall(step, call, allowed || (named && inTask));
+      const shown = allowed || named;
+      if (failure && call.outcome.error !== undefined) {
+        // The SDK often keeps only "Error getting response". The call has the error itself.
+        step.data.metadata = withErrorCode(step.data.metadata, call.outcome.error);
+        if (shown) vagueError = false;
+        failure = Object.assign(new Error(shown ? text ?? String(call.outcome.error) : failure.message), { name: errorField(call.outcome.error, "name") ?? "Error" });
+      }
+    }
     // The SDK leaves the input empty when sensitive data is off; a call without arguments has "{}".
-    step.finish(data.output ?? response?.output, failure, false, { input: input?.length ? input : undefined, vagueError: failure && hidesCause(span.error, failure.message) });
+    const output = data.output ?? response?.output ?? (allowed && !call?.keeps("output") ? call?.data.output : undefined);
+    call?.count({ output, error: call.outcome.error }, step.data);
+    step.finish(output, failure, !failure && Boolean(call?.outcome.cancelled), { input: input?.length ? input : undefined, vagueError });
+  }
+
+  /** Fill in what the span leaves out from the model call that `init()` saw. */
+  private addCall(step: Observation, { data }: Observation, shown: boolean) {
+    if (step.data.costUsd === undefined && data.costUsd !== undefined) {
+      step.data.costUsd = data.costUsd;
+      step.data.metadata = { ...step.data.metadata, costKnown: true };
+    }
+    if (data.ttftMs !== undefined) step.data.ttftMs = data.ttftMs;
+    if (data.tags) step.data.tags = data.tags;
+    if (data.metadata?.finishReason) step.data.metadata = { ...step.data.metadata, finishReason: data.metadata.finishReason };
+    if (shown && this.options.captureInput !== false) {
+      step.data.input = data.input;
+      step.release("input"); // init() sent the prompt before 0.9.0 as well
+    }
+  }
+
+  /** Stop taking the model calls of this trace from `init()`. */
+  private leave(traceId: string) {
+    const recording = openAgentTraces.get(traceId);
+    recording?.delete(this);
+    if (!recording?.size) openAgentTraces.delete(traceId);
   }
 
   async shutdown() {
+    for (const id of this.traces.keys()) this.leave(id);
     this.steps.clear();
     this.aliases.clear();
     this.live.clear();

@@ -13,7 +13,7 @@ type Span = { traceId: string; parentSpanId?: string; kind: number; attributes?:
 type ResourceSpans = { scopeSpans?: { spans?: Span[] }[] };
 
 const isProxyStep = (span: Span) =>
-  span.attributes?.some((attr) => attr.key === "code.function.name" && attr.value?.stringValue?.startsWith(PROXY_FUNCTION)) ?? false;
+  span.attributes?.some((attr) => attr.key === "code.function.name" && typeof attr.value?.stringValue === "string" && attr.value.stringValue.startsWith(PROXY_FUNCTION)) ?? false;
 
 function isProbeRequest(span: Span): boolean {
   if (span.parentSpanId || span.kind !== SERVER_KIND) return false;

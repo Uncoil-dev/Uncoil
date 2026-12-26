@@ -24,13 +24,13 @@ const VIEWS: readonly ReactNode[] = [
     </div>
   </div>,
   <div key="agents" className="relative">
-    <Shot src={COSTS} w={2000} h={1101} crop={{ x: 26, y: 110, w: 1948, h: 150 }} alt="The Costs page header: $516.63 total, $0.0346 per trace, $17.22 per day, 197.6M tokens, claude-sonnet-5-6 the biggest spender." className="border-2 border-[#eceae3]/25" />
+    <Shot src={COSTS} w={2000} h={1101} crop={{ x: 26, y: 110, w: 1948, h: 150 }} alt="The Costs page header: $503.32 total, $0.0348 per trace, $16.78 per day, 192.3M tokens, claude-sonnet-5-6 the biggest spender." className="border-2 border-[#eceae3]/25" />
     <div className="relative -mb-8 ml-auto mt-[-2%] w-[92%] border-2 border-[#090909] shadow-[8px_8px_0_0_#f4d44d] md:-mr-6">
-      <Shot src={COSTS} w={2000} h={1101} crop={{ x: 1014, y: 636, w: 960, h: 442 }} mark={{ x: 1020, y: 700, w: 948, h: 92 }} alt="Spend by agent: support-agent $227.18, order-status $45.35, onboarding-helper $38.12, refund-agent $205.93." />
+      <Shot src={COSTS} w={2000} h={1101} crop={{ x: 1014, y: 636, w: 960, h: 442 }} mark={{ x: 1020, y: 700, w: 948, h: 92 }} alt="Spend by agent: support-agent $222.35, order-status $43.63, refund-agent $200.50, onboarding-helper $36.75." />
     </div>
   </div>,
   <div key="guard" className="relative">
-    <Shot src={ALERTS} w={2000} h={952} crop={{ x: 26, y: 160, w: 1580, h: 280 }} mark={{ x: 30, y: 382, w: 1572, h: 56 }} alt="Alert rules, including daily spend over $35 sent to a finance webhook." className="border-2 border-[#eceae3]/25" />
+    <Shot src={ALERTS} w={2000} h={952} crop={{ x: 26, y: 160, w: 1650, h: 280 }} mark={{ x: 30, y: 382, w: 1642, h: 56 }} alt="Alert rules, including daily spend over $35 sent to a finance webhook." className="border-2 border-[#eceae3]/25" />
     <pre className="relative -mb-8 ml-auto mt-6 w-[78%] overflow-x-auto border-2 border-[#090909] bg-[#eceae3] p-5 font-mono text-[14px] leading-7 text-[#090909] shadow-[8px_8px_0_0_#f4d44d] md:-mr-6">{`traceAgent(run, {
   name: "support-agent",
   guard: "safe", // $5 a run, 100 steps
@@ -41,7 +41,7 @@ const VIEWS: readonly ReactNode[] = [
 const QUESTIONS = [
   { tag: "Per run", q: "What did this run cost?", a: "Every model call is priced as it happens and added to its run, so a run's cost sits next to its steps." },
   { tag: "Per agent", q: "Which agent eats the bill?", a: "Split spend by agent, model or day, with what one run costs in each." },
-  { tag: "Spend guard", q: "Can it stop a run that loops?", a: "One option turns on the guard: a run that reaches its cap or repeats itself is stopped before its next step. A spend rule tells you when a day costs too much." },
+  { tag: "Spend guard", q: "Can it stop a run that loops?", a: "One option turns on the guard: a run that passes its cap or repeats itself ends before it spends more. A spend rule tells you when a day costs too much." },
 ] as const;
 
 /** Drafting dots on the dark block behind the window, fading toward the left. */

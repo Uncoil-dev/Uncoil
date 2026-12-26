@@ -121,11 +121,11 @@ export const en: Copy = {
         ["Spans per day", "10,000", "No daily cap", "No daily cap", "On Free, one runaway loop cannot burn the whole month in a day."],
         ["At the monthly limit", "New data stops until next month", "10% buffer, then stops", "10% buffer, then stops", "You are never billed extra. Data already saved stays."],
         ["Requests per minute", "300", "6,000", "6,000", "Per project."],
-        ["AI checks", "50 a day", "2,000 a month", "5,000 a month", "On our model key, counted per project. Code checks, and checks on your own model key, are not counted."],
+        ["AI checks", "50 a day", "2,000 a month", "5,000 a month", "On our model key, counted per project. Anyone can buy top-ups. Pro and Team can also add a monthly level. Code checks, and checks on your own model key, are not counted."],
         ["Span size", "256 KB, longer text is trimmed", "1 MB per request", "1 MB per request", "Trimmed spans still show up, just shortened."]
       ] },
       { title: "People and data", rows: [
-        ["Projects", "2", "3", "10", "The plan is on your account, not on a project. Every project you create shares its monthly spans. Team also covers the projects teammates make in workspaces you created."],
+        ["Projects", "2", "3", "10", "The plan is on your account, not on a project. Every project you own shares its monthly spans."],
         ["Members", "2", "3", "10", ""],
         ["Retention", "30 days", "90 days", "90 days", "How long traces are kept."]
       ] },
@@ -137,7 +137,7 @@ export const en: Copy = {
         ["Remote kill switch", "—", "Included", "Included", "Stop a run, an agent or a whole project from outside your code. Cost caps and loop stops in the SDK work on every plan."],
         ["Prompt versions", "Included", "Included", "Included", ""],
         ["Alerts (email + Slack)", "—", "Included", "Included", "Alerts stay off on Free."],
-        ["Ask AI", "Any question", "Any question", "Any question", "A question about a run uses one AI check, or your own model key."],
+        ["Ask AI", "Any question", "Any question", "Any question", "On a run in the trace view. The dashboard Assistant is separate: asking it about a run uses one AI check, or your own model key."],
         ["Release gates", "Included", "Included", "Included", ""],
         ["Collaboration + reviews", "Included", "Included", "Included", "Comments and reviews reach as many people as the plan has members."],
         ["Support", "Community", "Standard", "Priority", ""]
@@ -151,11 +151,11 @@ export const en: Copy = {
       ["Is there a trial for Pro and Team?", "Yes. New paid subscriptions start with 7 days free. You add a card at checkout, and it is not charged until the trial ends. Cancel before then and you pay nothing. Each account gets one trial."],
       ["Can I try it without paying?", "Yes. Free gives you 50,000 spans a month, up to 2 projects and 30 days of history. No card. You confirm your email before you create your first key."],
       ["What happens when I reach my limit?", "Free stops saving new data at 50,000 spans a month, or 10,000 in one day. Pro and Team get a 10% buffer first. You are never billed extra, and what is already saved stays. Counts reset at the start of each UTC month, or you can upgrade at any time."],
-      ["Do I pay per seat or per project?", "Neither. You pay per account: one plan covers all your projects (Free 2, Pro 3, Team 10), and they share its monthly spans. Team also covers the projects teammates make in workspaces you created. Each plan has a member limit, and open invitations count toward it, but there is no per-seat price."],
+      ["Do I pay per seat or per project?", "Neither. You pay per account: one plan covers all your projects (Free 2, Pro 3, Team 10), and they share its monthly spans. Each plan has a member limit, and open invitations count toward it, but there is no per-seat price."],
       ["How does annual billing work?", "Pick annual and Pro and Team are about 20% cheaper per month. You are billed once a year instead of monthly. The toggle at the top shows the exact price."],
       ["How do I start a paid plan?", "Choose Pro or Team and you go to a short checkout page. The plan covers all your projects, and Stripe opens for the payment. Card details are handled by Stripe."],
       ["Is tax included, and do I get an invoice?", "Prices are without tax. Stripe adds any VAT or sales tax that applies where you are and shows the full amount before you confirm. After each payment, Link (Stripe's checkout service) emails you the invoice and receipt as PDFs. The charge on your card statement starts with LINK.COM."],
-      ["Can I change or cancel later?", "Yes. Open Billing in your dashboard to switch plan, update your card or cancel. It opens the Stripe portal, so you do not need to email us. After a paid plan ends, runs older than 30 days are kept for 30 more days, so you can come back without losing them."],
+      ["Can I change or cancel later?", "Yes. Open Billing in your dashboard to switch plan, update your card or cancel. It opens the Stripe portal, so you do not need to email us."],
       ["What can I send traces from?", "The TypeScript and Python SDKs, OpenTelemetry, or plain HTTP. All plans get all of them."],
       ["How many spans will I use?", "Use the price calculator above. Slide your runs per month and steps per run, and it shows the plan that fits."],
       ["Do you offer anything bigger than Team?", "Enterprise adds custom spans and retention, rollout support, and hands-on help running Uncoil on your own servers. SAML single sign-on comes with Team and Enterprise. Talk to us and we will size it."],

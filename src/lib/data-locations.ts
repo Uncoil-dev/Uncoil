@@ -1,4 +1,3 @@
-import { HOSTED_AI } from "./hosted-ai.ts";
 import { PLAN_RETENTION_DAYS } from "./retention.ts";
 
 /**
@@ -93,17 +92,17 @@ export const dataLocations: readonly DataLocation[] = [
   },
   {
     what: "AI checks and AI answers",
-    where: `${HOSTED_AI.name}, or the AI key you add`,
-    place: `${HOSTED_AI.country} (${HOSTED_AI.name})`,
-    eu: HOSTED_AI.eu ? "yes" : "no",
-    note: "Off until an owner or admin of the project turns it on. Then only the text a check or question needs is sent.",
+    where: "OpenAI, or the AI key you add",
+    place: "United States (OpenAI)",
+    eu: "no",
+    note: "The run text a check or question needs, when you run one or switch on automatic checks. Ask AI, the dashboard assistant, error explanations and plain-words search can go through OpenCode, which can be outside the EU. Search by meaning sends the first message of the runs it searches, always to OpenAI.",
   },
   {
     what: "Sign-in protection",
     where: "Better Auth",
     place: "Can be in the United States",
     eu: "no",
-    note: "Browser details when you open a sign-in page. It can also receive sign-in activity with your email and IP address.",
+    note: "Browser details and the name of the page when you open a sign-in, sign-up or password page, sign in or out, change your account or team, or open a project in another team. It can also receive account and team activity with names, email addresses and IP addresses.",
   },
 ];
 

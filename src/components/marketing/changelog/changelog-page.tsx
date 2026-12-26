@@ -84,7 +84,7 @@ function Top({ chapters }: { chapters: readonly Chapter[] }) {
   const release = chapters.find((c) => c.released);
   const since = chapters.find((c) => !c.released);
   const shot = pick && SCREENS[pick.entry.area];
-  const fade = (d: number) => (calm ? {} : { initial: { opacity: 0, y: 18 }, animate: { opacity: 1, y: 0 }, transition: { duration: 0.9, delay: d, ease: EASE } });
+  const fade = (d: number) => ({ initial: { opacity: 0, y: 18 }, animate: { opacity: 1, y: 0 }, transition: calm ? { duration: 0 } : { duration: 0.9, delay: d, ease: EASE } });
   return (
     <PaperGround marks="release" rich>
       <header className={`${WRAP} grid items-center gap-12 pb-20 pt-14 md:pt-20 lg:min-h-[min(820px,calc(100svh-64px))] lg:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)] lg:gap-16 lg:pb-24`}>

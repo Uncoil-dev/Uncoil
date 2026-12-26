@@ -34,13 +34,6 @@ describe("FirstRunPanel", () => {
     expect(html).not.toContain("Your agent failed");
   });
 
-  it("gives no hints about code or .env files while a phone agent is connected", () => {
-    const waiting = (voice: boolean) => renderToStaticMarkup(createElement(FirstRunPanel, { projectName: "demo", projectId: "p1", keyDisplay: "k", elapsed: 90, run: null, probeState: "accepted", voice }));
-    expect(waiting(false)).toContain(".env");
-    expect(waiting(true)).not.toMatch(/\.env|test span|Run your agent/);
-    expect(waiting(true)).toContain("01:30");
-  });
-
   it("shows no waiting time when the run was already there", () => {
     const panel = (elapsed: number) => renderToStaticMarkup(createElement(FirstRunPanel, { projectName: "demo", projectId: "p1", keyDisplay: "k", elapsed, run: { ...baseRun, status: "completed" }, probeState: "idle" }));
     expect(panel(4)).toContain("found in 00:04");

@@ -10,8 +10,6 @@ import { inngest } from "@/lib/inngest";
 import { recordJobRun } from "@/lib/job-health";
 import { noEvaluatorsCache } from "@/lib/ingest-cache";
 import { recordRunSummary, recordSessionSummary, storeSpanRow, type SpanEvent } from "@/lib/span-pipeline";
-import { redactErrorText } from "./redaction.ts";
-import { noErrorMessage } from "./run-failed-message.ts";
 import { runRetention } from "@/lib/retention-job";
 import { convexSiteUrl } from "./convex-site-url.ts";
 
@@ -27,17 +25,19 @@ export function reportFinalFailure(job: string, error: unknown) {
  * Milestone 2 activation pipeline:
  * write the span to Tinybird, then update Convex so onboarding can react.
  */
+const SPAN_RETRIES = 3;
+
 export const processSpan = inngest.createFunction(
   {
     id: "process-span",
     name: "Process ingested span",
-    retries: 3,
+    retries: SPAN_RETRIES,
     // At most 5 spans per project run at once: one noisy project cannot use up the shared run slots, and 5 is the plan limit Inngest accepts when syncing.
     concurrency: { limit: 5, key: "event.data.projectDocId" },
     triggers: [{ event: "uncoil/span.received" }],
     onFailure: ({ error }) => reportFinalFailure("process-span", error),
   },
-  async ({ event, step }) => {
+  async ({ event, step, attempt }) => {
     const span = event.data;
 
     // /api/ingest and /api/otel store spans themselves before acknowledging them; only older queued events still need storing here.
@@ -93,6 +93,8 @@ export const processSpan = inngest.createFunction(
             metadata: text.metadata || "{}",
             judge: own ? { apiKey: own.apiKey, baseUrl: own.baseUrl, model: own.model, provider: own.provider } : undefined,
             judgeUnusable: judgeUnusable || undefined,
+            // On the last try the AI checks are skipped instead, so the checks and alerts that need no AI still run.
+            readsConnectionAgain: (attempt ?? 0) < SPAN_RETRIES,
           }),
         });
         if (!response.ok) {
@@ -146,15 +148,11 @@ export const processSpan = inngest.createFunction(
   },
 );
 
-/**
- * The step's own error for the alert and failure email, cut to 500 characters; a generic line when the step sent none.
- * Alerts leave Uncoil for chat apps and inboxes, so secrets are hidden here even when a project stores its text as sent.
- */
+/** The step's own error for the alert and failure email, cut to 500 characters; a generic line when the step sent none. */
 function failedRunMessage(span: { runId?: unknown; errorType?: unknown; errorMessage?: unknown }): string {
   const text = [span.errorType, span.errorMessage].map((part) => (typeof part === "string" ? part.trim() : "")).filter(Boolean).join(": ");
-  if (!text) return noErrorMessage(String(span.runId));
-  const shown = redactErrorText(text);
-  return shown.length > 500 ? `${shown.slice(0, 499)}…` : shown;
+  if (!text) return `Run ${String(span.runId)} encountered an error span.`;
+  return text.length > 500 ? `${text.slice(0, 499)}…` : text;
 }
 
 export const processAlert = inngest.createFunction(
@@ -182,20 +180,6 @@ export const processAlert = inngest.createFunction(
 
     // alerts.createFromServer posts a new alert to the project's Discord, Slack and Teams channels (a failed run after a 90-second retry wait); a repeat for the same run posts nothing.
     return { ok: true, duplicate: !logged.created };
-  },
-);
-
-/** Every day at 03:47 UTC, after the workspace plans are refreshed: end monthly AI check levels whose project is on Free, and resume the ones we ended once a plan covers it again. */
-export const matchAiCheckLevelsNightly = inngest.createFunction(
-  { id: "match-ai-check-levels", name: "Match AI check levels to plans", retries: 2, triggers: [{ cron: "47 3 * * *" }] },
-  async ({ step }) => {
-    const syncSecret = process.env.STRIPE_SYNC_SECRET;
-    if (!process.env.STRIPE_SECRET_KEY || !syncSecret) return { skipped: true, reason: "Stripe is not set up" };
-    return await step.run("match", async () => {
-      // Loaded here, so the other jobs do not pull in Stripe.
-      const [{ getStripe }, { matchAiCheckLevels }] = await Promise.all([import("@/lib/stripe"), import("@/lib/stripe-sync")]);
-      return matchAiCheckLevels({ stripe: getStripe(), client: getConvexClient(), syncSecret });
-    });
   },
 );
 

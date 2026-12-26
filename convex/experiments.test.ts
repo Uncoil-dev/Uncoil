@@ -99,3 +99,13 @@ test("another project's caller cannot read or change the experiment", async () =
   await expect(outsider.mutation(api.experiments.create, { projectId, datasetId, name: "Nope" })).rejects.toThrow("access denied");
   expect((await owner.query(api.experiments.get, { projectId, experimentId }))?.experiment.status).toBe("draft");
 });
+
+test.each(["viewer", "annotator"])("the %s role reads experiments and cannot start or change one", async (role) => {
+  const { t, owner, projectId, datasetId, itemIds } = await setup();
+  const experimentId = await owner.mutation(api.experiments.create, { projectId, datasetId, name: "Run" });
+  const as = t.withIdentity({ subject: "teammate", org_id: "org", org_role: role });
+  await expect(as.mutation(api.experiments.create, { projectId, datasetId, name: "Mine" })).rejects.toThrow("Developer access required");
+  await expect(as.mutation(api.experiments.setStatus, { projectId, experimentId, status: "running" })).rejects.toThrow("Developer access required");
+  await expect(as.mutation(api.experiments.recordResult, { projectId, experimentId, datasetItemId: itemIds[0]!, output: "x", latencyMs: 1, costUsd: 0 })).rejects.toThrow("Developer access required");
+  expect((await as.query(api.experiments.get, { projectId, experimentId }))?.experiment.status).toBe("draft");
+});

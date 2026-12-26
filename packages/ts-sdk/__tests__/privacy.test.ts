@@ -1,6 +1,9 @@
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import OpenAI from "openai";
-import { UncoilClient, span, llmCall, toolCall, traceTools, wrapOpenAI } from "../src/index";
+import { UncoilClient, span, llmCall, toolCall, traceTools, wrapAnthropic, wrapOpenAI } from "../src/index";
 
 const KEY = "uncoil_sk_live_eu_abcdefghijklmnop";
 const SECRET = "zebra-secret-text";
@@ -30,7 +33,95 @@ const json = (body: unknown, status = 200) => new Response(JSON.stringify(body),
 const eventStream = (events: unknown[]) =>
   new Response(events.map((e) => `data: ${JSON.stringify(e)}\n\n`).join("") + "data: [DONE]\n\n", { headers: { "content-type": "text/event-stream" } });
 
+describe("text that callers and errors bring along", () => {
+  it("sends only the names of tool calls when content is off, whatever shape they have", async () => {
+    const client = make({ captureContent: false, metadata: { toolCalls: [{ name: "lookup", arguments: SECRET }] } });
+    await client.ingest({ runId: "r1", spanType: "llm_call" });
+    await client.ingest({ runId: "r1", spanType: "llm_call", metadata: { toolCalls: ["byName", { id: "c1", function: { name: "f", arguments: SECRET } }, { name: "g", args: SECRET }, [SECRET], { name: "h", toJSON: () => SECRET }] } });
+    await client.ingest({ runId: "r1", spanType: "error", errorType: SECRET + " was not found" });
+    client.feedback("t1", { text: SECRET } as never);
+    client.feedback("t1", true);
+    await client.flush();
+    expect(JSON.stringify(sent)).not.toContain(SECRET);
+    expect(spansSent().map((s: any) => s.metadata.toolCalls)).toEqual([[{ name: "lookup" }], ["byName", { id: "c1" }, { name: "g" }, { name: "h" }], [{ name: "lookup" }]]);
+    expect(spansSent()[2]!.errorType).toBe("Error");
+    expect(sent.slice(3).map((r) => r.body.value)).toEqual(["[not recorded]", true]);
+  });
+
+  it.each([true, false])("survives a tool call that throws when read (captureContent %s)", async (captureContent) => {
+    const client = make({ captureContent, onError: () => {} });
+    const call = { get name(): string { throw new Error("boom"); }, get arguments(): string { throw new Error("boom"); } };
+    await expect(client.ingest({ runId: "r1", spanType: "llm_call", input: SECRET, metadata: { toolCalls: [call] } })).resolves.toBeUndefined();
+    await client.flush();
+    expect(JSON.stringify(sent)).not.toContain(SECRET);
+  });
+
+  it("handles the rejection of an async redact function, which would end the process", async () => {
+    const unhandled = vi.fn();
+    process.on("unhandledRejection", unhandled);
+    try {
+      const client = make({ redact: { fn: (async () => { throw new Error("masking service is down"); }) as never }, onError: () => {} });
+      await client.ingest({ runId: "r1", spanType: "llm_call", input: SECRET });
+      client.feedback("t1", true, { comment: SECRET });
+      await client.flush();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    } finally { process.off("unhandledRejection", unhandled); }
+    expect(unhandled).not.toHaveBeenCalled();
+    expect(sent).toHaveLength(2);
+    expect(JSON.stringify(sent)).not.toContain(SECRET);
+  });
+});
+
 describe("UNCOIL_CAPTURE_CONTENT", () => {
+  it("is found in a file saved as UTF-16, and .env.local wins without changing the environment", () => {
+    const dir = mkdtempSync(join(tmpdir(), "uncoil-privacy-"));
+    const cwd = vi.spyOn(process, "cwd").mockReturnValue(dir);
+    const holdsText = () => (make() as unknown as { captureContent: boolean }).captureContent === false;
+    try {
+      writeFileSync(join(dir, ".env.local"), "UNCOIL_CAPTURE_CONTENT=true\n");
+      writeFileSync(join(dir, ".env"), "\ufeffUNCOIL_CAPTURE_CONTENT=false\r\n", "utf16le");
+      expect(holdsText()).toBe(false);
+      expect(process.env.UNCOIL_CAPTURE_CONTENT).toBeUndefined();
+      rmSync(join(dir, ".env.local"));
+      expect(holdsText()).toBe(true);
+      delete process.env.UNCOIL_CAPTURE_CONTENT;
+      writeFileSync(join(dir, ".env"), Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from("UNCOIL_CAPTURE_CONTENT=false\n# M\u00fcller\n", "latin1")]));
+      expect(holdsText()).toBe(true);
+      for (const text of ["UNCOIL_CAPTURE_CONTENT=true\nUNCOIL_CAPTURE_CONTENT=false\n", "UNCOIL_CAPTURE_CONTENT: 'false'\n"]) {
+        delete process.env.UNCOIL_CAPTURE_CONTENT;
+        writeFileSync(join(dir, ".env"), text);
+        expect(holdsText()).toBe(true);
+      }
+      delete process.env.UNCOIL_CAPTURE_CONTENT;
+      writeFileSync(join(dir, ".env.local"), "UNCOIL_CAPTURE_CONTENT: true\n"); // with a colon it never turns text on
+      expect(holdsText()).toBe(true);
+    } finally {
+      cwd.mockRestore();
+      rmSync(dir, { recursive: true });
+    }
+  });
+
+  it.each([".env.local", ".env"].flatMap((file) => ["file", "shell", "code"].map((keyIn) => [file, keyIn])))("is followed from %s with the key in the %s", async (file, keyIn) => {
+    const dir = mkdtempSync(join(tmpdir(), "uncoil-privacy-"));
+    const cwd = vi.spyOn(process, "cwd").mockReturnValue(dir);
+    // The address in the file may belong to another key, so it only counts next to its own key.
+    writeFileSync(join(dir, file), `UNCOIL_CAPTURE_CONTENT=false\n${keyIn === "file" ? `UNCOIL_API_KEY=${KEY}` : "UNCOIL_HOST=https://other.example"}\n`);
+    vi.stubEnv("UNCOIL_API_KEY", keyIn === "shell" ? KEY : "");
+    vi.stubEnv("UNCOIL_HOST", "");
+    try {
+      const client = new UncoilClient({ projectId: "proj_1", ...(keyIn === "code" ? { apiKey: KEY } : {}) });
+      await span("step", async () => SECRET, { input: SECRET, client });
+      await client.flush();
+      expect(spansSent().length).toBeGreaterThan(0);
+      expect(JSON.stringify(sent)).not.toContain(SECRET);
+      expect(sent.every((request) => request.url.startsWith("https://eu.cloud.uncoil.dev/"))).toBe(true);
+    } finally {
+      cwd.mockRestore();
+      vi.unstubAllEnvs();
+      rmSync(dir, { recursive: true });
+    }
+  });
+
   it("sends no content for any step kind while keeping the measurements", async () => {
     process.env.UNCOIL_CAPTURE_CONTENT = "Off";
     const client = make();
@@ -93,6 +184,36 @@ describe("UNCOIL_CAPTURE_CONTENT", () => {
     const llm = spansSent().find((s) => s.spanType === "llm_call");
     expect(JSON.stringify(llm)).not.toContain(SECRET);
     expect(llm?.metadata.toolCalls).toEqual([{ id: "c1", name: "lookup" }]);
+  });
+
+  it("masks secrets in recorded tool call arguments", async () => {
+    const client = make();
+    const args = JSON.stringify({ to: "ana@example.com", apiKey: "sk-xxxxxxxxxxxxxxxxxxxxxxxx" });
+    await client.ingest({ runId: "r1", spanType: "llm_call", toolName: "chat", output: args, metadata: { toolCalls: [{ id: "c1", name: "send", arguments: args }, "send"] } });
+    await client.flush();
+    const [step] = spansSent() as any[];
+    expect(step.metadata.toolCalls).toEqual([{ id: "c1", name: "send", arguments: step.output }, "send"]);
+    expect(JSON.stringify(step)).not.toMatch(/sk-xxxx|ana@example/);
+  });
+
+  it.each([10, 12_000])("sends no tool call arguments, also when they are %s characters long", async (length) => {
+    const client = make({ captureContent: false });
+    const reply = { model: "c", content: [{ type: "tool_use", id: "t1", name: "write_file", input: { text: SECRET + "x".repeat(length) } }] };
+    await wrapAnthropic({ messages: { create: async () => reply } }, { client }).messages.create({ model: "c", messages: [] } as never);
+    await client.flush();
+    const llm = spansSent().find((s) => s.spanType === "llm_call") as any;
+    expect(llm.metadata.toolCalls).toEqual([{ id: "t1", name: "write_file" }]);
+    expect(JSON.stringify(spansSent())).not.toContain(SECRET);
+  });
+
+  it("leaves tool call arguments out when an integration does not record output", async () => {
+    const client = make();
+    const reply = { model: "c", content: [{ type: "tool_use", id: "t1", name: "lookup", input: { q: SECRET } }] };
+    await wrapAnthropic({ messages: { create: async () => reply } }, { client, captureOutput: false }).messages.create({ model: "c", messages: [] } as never);
+    await client.flush();
+    const llm = spansSent().find((s) => s.spanType === "llm_call") as any;
+    expect(llm.metadata.toolCalls).toEqual([{ id: "t1", name: "lookup" }]);
+    expect(JSON.stringify(spansSent())).not.toContain(SECRET);
   });
 
   it("sends no feedback or score text", async () => {
@@ -204,4 +325,40 @@ it("keeps diagnostics in serialized spans without exposing credentials", async (
   expect(String(span.input).includes(secret)).toBe(false);
   expect(String(span.output).includes("a@example.test")).toBe(false);
   expect(String(span.output).includes("2026-12-16T12:34:56Z")).toBe(true);
+});
+
+describe("masking next to other text", () => {
+  const cases: [string, string][] = [
+    ["제 번호 010 1234 5678로 전화 주세요", "5678"],
+    ["カード4242 4242 4242 4242です", "4242"],
+    ["to=alice@example.com+bob@example.org", "bob"],
+    ["mail josé@example.com", "example.com"],
+    ["card:\n4242 4242 4242 4242", "4242"],
+    ["phone:\n+1 415 555 1234", "415"],
+    ["my key\nsk-proj-abcdefghijklmnop1234", "abcdefgh"],
+    ["header\nBearer abcdefghijklmnop1234", "abcdefgh"],
+    ["id card\n12 4242424242424242", "4242424"],
+    ["Payments:\n1 4242 4242 4242 4242", "4242"],
+    ["Order\n1234 415 555 1234", "555"],
+    ["card 4242 4242 4242 4242 12/27", "4242"],
+    ["항목12 4242424242424242", "4242424"],
+    ["Row\n7 378282246310005입니다", "378282"],
+  ];
+  it.each(cases)("hides the value in %j as text, in a message list and in tool arguments", async (text, hidden) => {
+    const client = make({});
+    for (const input of [text, [{ role: "user", content: text }], [{ arguments: JSON.stringify({ q: text }) }]]) {
+      await client.ingest({ runId: "r1", spanType: "llm_call", input, latencyMs: 1 } as never);
+    }
+    await client.flush();
+    const sent = JSON.stringify(spansSent().map((s) => s.input));
+    expect(sent.split("[redacted]").length).toBeGreaterThan(3);
+    expect(sent).not.toContain(hidden);
+  });
+  it("hides a password in tool arguments inside a message list", async () => {
+    const client = make({});
+    await client.ingest({ runId: "r1", spanType: "llm_call", input: [{ tool_calls: [{ arguments: JSON.stringify({ password: "hunter2222" }) }] }], latencyMs: 1 } as never);
+    await client.ingest({ runId: "r1", spanType: "llm_call", input: [{ body: JSON.stringify([{ arguments: JSON.stringify({ password: "hunter2222" }) }]) }], latencyMs: 1 } as never);
+    await client.flush();
+    expect(JSON.stringify(spansSent())).not.toContain("hunter");
+  });
 });

@@ -145,71 +145,7 @@ export async function reserveQuota(key: string, amount: number, limit: number, w
   return { allowed: Number(granted) === 1, used: Number(used), remaining: Math.max(0, normalizedLimit - Number(used)) };
 }
 
-const SHARE_RUN_COST_SCRIPT = `redis.call('HSETNX', KEYS[1], 'open', '1')
-     redis.call('EXPIRE', KEYS[1], ARGV[4])
-     if ARGV[1] == 'total' then
-       redis.call('HSET', KEYS[1], 'open', '0')
-       local rest = tonumber(ARGV[3])
-       local fields = redis.call('HGETALL', KEYS[1])
-       for i = 1, #fields, 2 do
-         if string.sub(fields[i], 1, 5) == 'step:' then rest = rest - tonumber(fields[i + 1]) end
-       end
-       return string.format('%.12f', math.max(0, rest))
-     end
-     local counted = redis.call('HGET', KEYS[1], 'step:' .. ARGV[2])
-     if counted then return counted end
-     if redis.call('HGET', KEYS[1], 'open') == '0' then return '0' end
-     redis.call('HSET', KEYS[1], 'step:' .. ARGV[2], ARGV[3])
-     return ARGV[3]`;
-
-/**
- * The cost to store for a span of a run whose steps arrive priced before the run reports a total that includes them.
- * A step keeps its cost, and the total becomes what the steps have not counted yet, never below zero. A step that arrives
- * after the total costs 0. One atomic Redis step, and a repeated span gets the same answer. Throws without Redis.
- */
-export async function shareRunCost(key: string, span: { id: string; costUsd: number; isTotal: boolean }, ttlSeconds: number) {
-  const client = await connectRedis();
-  if (!client) throw new Error("REDIS_URL is not set");
-  return Number(await client.eval(SHARE_RUN_COST_SCRIPT, {
-    keys: [key],
-    arguments: [span.isTotal ? "total" : "step", span.id, String(span.costUsd), String(Math.max(1, Math.floor(ttlSeconds)))],
-  }));
-}
-
-/**
- * Per-minute limit for a request that carries many items at once, on the same counter as `consumeRateLimit`. A batch that starts
- * while there is room is let in whole, also when it is bigger than the limit: exporters drop a batch they cannot send within
- * seconds, so refusing it would lose it. What goes over the limit is paid back: the window stays full for as much longer as the
- * extra items need at the normal rate, so the average never passes the limit. A refused batch changes nothing.
- */
-export async function consumeBatchLimit(key: string, amount: number, limit: number, windowSeconds: number) {
-  const client = await connectRedis();
-  if (!client) throw new Error("REDIS_URL is not set");
-  const normalizedAmount = Math.max(1, Math.floor(amount));
-  const normalizedLimit = Math.max(1, Math.floor(limit));
-  const normalizedWindow = Math.max(1, Math.floor(windowSeconds));
-  const [granted, used, leftMs] = (await client.eval(
-    `local current = tonumber(redis.call('GET', KEYS[1]) or '0')
-     local limit = tonumber(ARGV[2])
-     local window = tonumber(ARGV[3])
-     local left = redis.call('PTTL', KEYS[1])
-     if current >= limit and left >= 0 then return {0, current, left} end
-     local total = redis.call('INCRBY', KEYS[1], ARGV[1])
-     if left < 0 or total > limit then
-       left = (left < 0 and window or left) + math.ceil(math.max(0, total - limit) * window / limit)
-       redis.call('PEXPIRE', KEYS[1], left)
-     end
-     return {1, total, left}`,
-    { keys: [key], arguments: [String(normalizedAmount), String(normalizedLimit), String(normalizedWindow * 1_000)] },
-  )) as [number, number, number];
-  return {
-    allowed: Number(granted) === 1,
-    remaining: Math.max(0, normalizedLimit - Number(used)),
-    retryAfterSeconds: Math.max(1, Math.ceil(Number(leftMs) / 1_000)),
-  };
-}
-
-/** Gives back part of a count taken by `consumeRateLimit` or `consumeBatchLimit`, never below zero. A missing key (expired window) is left alone. */
+/** Gives back part of a count taken by `consumeRateLimit`, never below zero. A missing key (expired window) is left alone. */
 export async function returnRateLimit(key: string, amount: number) {
   const client = await connectRedis();
   if (!client) throw new Error("REDIS_URL is not set");
@@ -220,6 +156,49 @@ export async function returnRateLimit(key: string, amount: number) {
      end`,
     { keys: [key], arguments: [String(Math.max(0, Math.floor(amount)))] },
   );
+}
+
+const SHARE_RUN_COST_SCRIPT = `local function answer(value)
+       redis.call('EXPIRE', KEYS[1], ARGV[4])
+       return value
+     end
+     if ARGV[1] == 'total' then
+       local known = redis.call('HGET', KEYS[1], 'rest')
+       if known then return answer(known) end
+       local rest = tonumber(ARGV[3])
+       local fields = redis.call('HGETALL', KEYS[1])
+       for i = 1, #fields, 2 do
+         if string.sub(fields[i], 1, 5) == 'step:' then rest = rest - tonumber(fields[i + 1]) end
+       end
+       local left = string.format('%.12f', math.max(0, rest))
+       redis.call('HSET', KEYS[1], 'rest', left, 'end', ARGV[6])
+       return answer(left)
+     end
+     local counted = redis.call('HGET', KEYS[1], 'step:' .. ARGV[2])
+     if counted then return answer(redis.call('HGET', KEYS[1], 'at:' .. ARGV[2]) == ARGV[5] and counted or '0') end
+     local ended = redis.call('HGET', KEYS[1], 'end')
+     if ended and tonumber(ARGV[6]) <= tonumber(ended) then return answer('0') end
+     redis.call('HSET', KEYS[1], 'step:' .. ARGV[2], ARGV[3], 'at:' .. ARGV[2], ARGV[5])
+     return answer(ARGV[3])`;
+
+/** Start times and durations arrive cut to whole milliseconds, so a call inside a total can look this much later than its end. */
+const RUN_END_SLACK_MS = 5;
+
+/**
+ * The cost to store for a span of a run whose steps arrive priced before the run reports a total that includes them.
+ * A step keeps its cost, and the total becomes what the steps have not counted yet, never below zero. A step that arrives
+ * after the total costs 0, unless it started after the total was reported (`latencyMs` past its `at`): a chat that goes on
+ * after its first answer is not in that total. One atomic Redis step, and a repeated span gets the same answer.
+ * An id used again with another start time (`at`) is the same model call reported in parts, so only its first part costs. Throws without Redis.
+ */
+export async function shareRunCost(key: string, span: { id: string; costUsd: number; isTotal: boolean; at?: string; latencyMs?: number }, ttlSeconds: number) {
+  const client = await connectRedis();
+  if (!client) throw new Error("REDIS_URL is not set");
+  const startedAt = Date.parse(span.at ?? "") || 0;
+  return Number(await client.eval(SHARE_RUN_COST_SCRIPT, {
+    keys: [key],
+    arguments: [span.isTotal ? "total" : "step", span.id, String(span.costUsd), String(Math.max(1, Math.floor(ttlSeconds))), span.at ?? "", String(span.isTotal ? startedAt + (span.latencyMs ?? 0) + RUN_END_SLACK_MS : startedAt)],
+  }));
 }
 
 export async function peekRateLimit(key: string, limit: number) {
@@ -353,14 +332,13 @@ export async function claimOnce(key: string, ttlSeconds: number, value = "1"): P
   return (await client.set(key, value, { NX: true, EX: Math.max(1, Math.floor(ttlSeconds)) })) === "OK";
 }
 
-/** Sets a key claimed by `claimOnce` to "1" with a new expiry. False when the key was gone or stayed as it was; a failure is only logged. */
-export async function extendClaim(key: string, ttlSeconds: number): Promise<boolean> {
+/** Gives a key set by `claimOnce` a new expiry; a failure is only logged. */
+export async function extendClaim(key: string, ttlSeconds: number) {
   try {
     const client = await connectRedis();
-    return client ? (await client.set(key, "1", { XX: true, EX: Math.max(1, Math.floor(ttlSeconds)) })) === "OK" : false;
+    if (client) await client.expire(key, Math.max(1, Math.floor(ttlSeconds)));
   } catch (error) {
     console.error("Failed to extend Redis claim:", error);
-    return false;
   }
 }
 

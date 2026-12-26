@@ -4,9 +4,9 @@ import { useAction, useMutation, useQuery } from "convex/react";
 import { useEffect, useState } from "react";
 import { api } from "../../../convex/_generated/api";
 import { Id } from "../../../convex/_generated/dataModel";
+import { RoleNote, useProjectAccess } from "@/components/dashboard/project-access";
 import { HIDDEN } from "@/lib/mask-address";
 import { WebhookField, webhookUpdate, type WebhookChange } from "./webhook-field";
-import { RoleNote, useProjectAccess } from "@/components/dashboard/project-access";
 
 export function UncoilIntegrations({ projectId }: { projectId: string }) {
   const project = useQuery(api.projects.getProjectById, { projectId: projectId as Id<"projects"> });

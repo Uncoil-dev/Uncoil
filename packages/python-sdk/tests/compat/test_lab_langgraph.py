@@ -89,6 +89,7 @@ def test_anthropic_chat_model_called_directly_is_one_run_with_usage(provider, in
 
 
 def test_tool_calls_the_model_asked_for_are_in_the_recorded_output(provider, ingest, client):
+    client.capture_all_text = True
     provider.queue(tool("get_weather", {"city": "Oslo"}, "call_1", 30, 8), text("4C", 50, 5))
     uncoil.init(client=client)
     build_graph(openai_model(provider), [get_weather]).invoke({"messages": [HumanMessage("weather?")]})

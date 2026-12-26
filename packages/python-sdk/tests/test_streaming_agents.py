@@ -19,6 +19,12 @@ import uncoil
 from uncoil import GuardPolicy, GuardStopError, UncoilClient
 
 
+@pytest.fixture(autouse=True)
+def all_text(monkeypatch):
+    """These tests look at text that is only sent with this setting on. test_all_text.py covers the default."""
+    monkeypatch.setenv("UNCOIL_CAPTURE_ALL_TEXT", "true")
+
+
 class Recorder(UncoilClient):
     def __init__(self):
         super().__init__(api_key="uncoil_sk_live_eu_test")

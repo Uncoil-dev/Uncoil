@@ -150,21 +150,6 @@ test("removal ends access to the workspace and leaves the person's other workspa
   expect([await s.opens(there, otherProject), await s.opens(there, s.projectId)]).toEqual([true, false]);
 });
 
-test("a project someone moved into the workspace stays there when they are removed", async () => {
-  const s = await setup();
-  await s.invite(s.orgId, "dev@acme.com", "admin");
-  await s.companySignIn("dev@acme.com");
-  const dev = await s.userId("dev@acme.com");
-  const moved = await s.t.run((ctx) => ctx.db.insert("projects", { name: "Brought along", clerkUserId: dev, ownerId: dev }));
-  const personal = s.t.withIdentity({ subject: dev });
-  await personal.mutation(api.projectMoves.move, { projectId: moved, organizationId: s.orgId });
-  await s.remove("dev@acme.com");
-  expect([await s.opens(personal, moved), await s.opens(s.holding(dev, s.orgId, "admin"), moved)]).toEqual([false, false]);
-  const boss = await s.userId("boss@acme.com");
-  expect(await s.opens(s.holding(boss, s.orgId, "owner"), moved)).toBe(true);
-  expect(await s.t.run((ctx) => ctx.db.get(moved))).toMatchObject({ clerkOrgId: s.orgId, ownerId: dev });
-});
-
 test.each(["company sign-in", "email domain", "invitation link"])("a new invitation lets a removed person back in with the invited role: %s", async (way) => {
   const s = await setup();
   const first = await s.companySignIn("dev@acme.com");
@@ -201,6 +186,24 @@ test("removing someone cancels their open invitations to that workspace only", a
   expect((await s.find("invitation", { _id: colleague }))?.status).toBe("pending");
 });
 
+test("invitations are found when there are hundreds of others", async () => {
+  const s = await setup();
+  for (let i = 0; i < 250; i++) await s.invite(s.otherOrg, `person${i}@other.com`, "member");
+  await s.invite(s.orgId, "dev@acme.com", "viewer");
+  await s.companySignIn("dev@acme.com");
+  const dev = await s.userId("dev@acme.com");
+  expect(await s.roleIn(s.orgId, dev)).toBe("viewer");
+
+  const later = await s.invite(s.orgId, "dev@acme.com", "admin");
+  await s.remove("dev@acme.com");
+  expect((await s.find("invitation", { _id: later }))?.status).toBe("canceled");
+
+  await s.invite(s.orgId, "dev@acme.com", "annotator");
+  expect((await s.companySignIn("dev@acme.com")).to).toBe("/dashboard");
+  const now = (await s.t.query(components.betterAuth.adapter.findMany, { model: "member", where: [{ field: "userId", value: dev }], paginationOpts: { cursor: null, numItems: 10 } } as never)) as { page: { role: string }[] };
+  expect(now.page.map((row) => row.role)).toEqual(["annotator"]);
+}, 30_000);
+
 test("joining by email domain takes a plain address, and one with a plus sign needs an invitation", async () => {
   const s = await setup();
   const id = await s.create("user", { name: "Dev", email: "dev+2@acme.com", emailVerified: true, createdAt: s.now, updatedAt: s.now });
@@ -220,23 +223,39 @@ test("emails about a project go to a workspace owner while its creator is not in
   const boss = await s.userId("boss@acme.com");
   const made = await s.project(s.orgId, dev);
   const personal = await s.t.run((ctx) => ctx.db.insert("projects", { name: "Own", clerkUserId: dev, ownerId: dev }));
-  // A setup check run that is over the plan's spans: the usage email is due, and so is the setup reminder.
-  const at = new Date().toISOString();
-  await s.t.run((ctx) => ctx.db.insert("agentRuns", { projectId: made, runId: "test_trace_9f8e7d6c5b4a3210", status: "completed", spanCount: 900_000_000, totalCostUsd: 0, startedAt: at, createdAt: at }));
   const recipients = async (projectId: Id<"projects">) => ({
     failure: (await s.t.query(internal.failureEmail.target, { projectId }))?.ownerId,
     aiChecks: (await s.t.query(internal.aiChecks.noticeTarget, { projectId }))?.ownerId,
-    setup: (await s.t.query(internal.setupNudge.due, { now: Date.now() + 1.5 * DAY })).find((item) => item.projectId === projectId)?.ownerId,
   });
-  const usage = async () => (await s.t.query(internal.usageNotices.pageToCheck, { cursor: null })).due.find((item) => item.projectId === made)?.ownerId;
-  const all = (id: string) => ({ failure: id, aiChecks: id, setup: id });
-  expect([await recipients(made), await usage()]).toEqual([all(dev), dev]);
+  const all = (id: string) => ({ failure: id, aiChecks: id });
+  expect(await recipients(made)).toEqual(all(dev));
 
   await s.remove("dev@acme.com");
-  expect([await recipients(made), await usage()]).toEqual([all(boss), boss]);
+  expect(await recipients(made)).toEqual(all(boss));
   expect(await recipients(personal)).toEqual(all(dev));
 
   await s.invite(s.orgId, "dev@acme.com", "member");
   await s.companySignIn("dev@acme.com");
   expect((await recipients(made)).failure).toBe(dev);
+});
+
+test("costs and steps close at once for a removed person whose token still names the workspace", async () => {
+  const s = await setup();
+  await s.companySignIn("dev@acme.com");
+  const dev = await s.userId("dev@acme.com");
+  const projectId = s.projectId;
+  const stats = { projectId, rangeDays: 7, refresh: "normal" as const, dailyCosts: [], modelCosts: [] };
+  const run = { projectId, runId: "r1", runStatus: "completed" as const, refresh: "normal" as const, spans: [] };
+  const calls = (as: ReturnType<typeof s.holding>) => [
+    () => as.mutation(api.analyticsCache.reserveStatsRefresh, { projectId, rangeDays: 7, refresh: "normal" }),
+    () => as.mutation(api.analyticsCache.upsertStatsCache, stats),
+    () => as.query(api.analyticsCache.getStatsCache, { projectId, rangeDays: 7 }),
+    () => as.mutation(api.analyticsCache.reserveRunSpanRefresh, { projectId, runId: "r1", runStatus: "completed", refresh: "normal" }),
+    () => as.mutation(api.analyticsCache.upsertRunSpanCache, run),
+    () => as.query(api.analyticsCache.getRunSpanCache, { projectId, runId: "r1" }),
+  ];
+  const old = s.holding(dev, s.orgId, "member");
+  for (const call of calls(old)) await expect(call()).resolves.not.toBeNull();
+  await s.remove("dev@acme.com");
+  for (const call of calls(old)) await expect(call()).rejects.toThrow("Project not found or access denied");
 });

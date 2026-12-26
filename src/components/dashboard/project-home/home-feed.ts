@@ -1,21 +1,16 @@
 import { formatCost, formatDuration, parseTime } from "@/components/dashboard/tracing/format";
 import { attentionHref } from "@/components/dashboard/hub/attention-items";
 import { homeTracingHref } from "@/lib/tracing-href";
-import { alertRunsLink } from "@/lib/alert-links";
 import type { AgentVersions } from "@/lib/tinybird";
 
 export type FeedGroup = {
   id: string; tool: string; errorType: string; message: string; traces: number; users: number; firstSeen: string; lastSeen: string;
-  /** Runs that hit the error but got past it, and runs still going. Neither ended failed. */
-  recoveredTraces?: number; runningTraces?: number;
-  /** The newest run that ended failed this way, when there is one. */
+  /** The newest run with this error, one that ended failed when there is one. */
   sampleRunId?: string;
   resolved?: boolean; cameBack?: boolean;
   fixCheck?: { status: string; since: string; runsAfter: number; failedAfter: number };
 };
 export type FeedAlert = { _id: string; runId: string; type: string; message: string; triggeredAt: string };
-/** An alert rule or cost budget that is over its limit right now. */
-export type FiringRule = { ruleId: string; name: string; metric: string; environment?: string; message: string; triggeredAt: string };
 export type FeedTone = "bad" | "warn" | "good" | "info";
 export type FeedItem = { id: string; at: number; tone: FeedTone; title: string; detail: string; actions: { label: string; href: string }[] };
 
@@ -36,31 +31,15 @@ function sentence(message: string) {
   return /[.!?…]$/.test(text) ? text : `${text}.`;
 }
 
-/**
- * Error groups as problems: `traces` counts only the runs that ended failed, and an open group with none is left out,
- * because an agent that is still running or got past the error does not need fixing first.
- */
-export function failingGroups(groups: FeedGroup[]): FeedGroup[] {
-  return groups.flatMap((g) => {
-    const failed = g.traces - (g.recoveredTraces ?? 0) - (g.runningTraces ?? 0);
-    if (g.resolved) return [g];
-    return failed > 0 ? [{ ...g, traces: failed }] : [];
-  });
-}
+/** The way into a problem: the run itself when there is only one, else the list of them. */
+const openRuns = (g: FeedGroup, runs: (filters: Record<string, string>) => string, many: string) => ({
+  label: g.traces === 1 ? "Open the run" : many,
+  href: runs({ errorGroup: g.id, ...(g.traces === 1 && g.sampleRunId ? { trace: g.sampleRunId } : {}) }),
+});
 
-/** The way into a problem: the failed run itself when there is only one, else the list of them. */
-const openRuns = (g: FeedGroup, runs: (filters: Record<string, string>) => string, many: string) => (g.traces === 1 && g.sampleRunId
-  ? { label: "Open the run", href: runs({ ...groupFilters(g), trace: g.sampleRunId }) }
-  : { label: g.traces === 1 ? "Open the run" : many, href: runs(groupFilters(g)) });
-
-/** The runs a problem counts. Failed runs only when others hit the same error, so the list matches the number. */
-export function groupFilters(g: FeedGroup): Record<string, string> {
-  return { errorGroup: g.id, ...(!g.resolved && (g.recoveredTraces || g.runningTraces) ? { failedOnly: "1" } : {}) };
-}
-
-/** What changed in a project since `since`: new, returning and fixed errors, prompt changes and cost or speed alerts. Rules over their limit come first, failures before cost and speed, however long ago they fired. */
-export function buildFeed({ projectId, since, groups, versions, alerts, firing = [], firstVisit = false }: {
-  projectId: string; since: number; groups: FeedGroup[]; versions: AgentVersions[]; alerts: FeedAlert[]; firing?: FiringRule[];
+/** What changed in a project since `since`: new, returning and fixed errors, prompt changes and cost or speed alerts. */
+export function buildFeed({ projectId, since, groups, versions, alerts, firstVisit = false }: {
+  projectId: string; since: number; groups: FeedGroup[]; versions: AgentVersions[]; alerts: FeedAlert[];
   /** With no stored visit, open problems from the whole window are listed even if last seen before `since`. */
   firstVisit?: boolean;
 }): FeedItem[] {
@@ -101,8 +80,8 @@ export function buildFeed({ projectId, since, groups, versions, alerts, firing =
   if (ranked.length > 3) {
     items.push({ id: "older", at: Math.max(...ranked.slice(3).map((g) => parseTime(g.lastSeen))), tone: "warn",
       title: `${ranked.length - 3} more older problem${ranked.length - 3 === 1 ? "" : "s"} still happening`,
-      detail: ranked.slice(3, 6).map((g) => `${g.tool} (${plural(count(g.traces), "run")})`).join(", "),
-      actions: [{ label: "Open failed runs", href: runs({ failedOnly: "1" }) }] });
+      detail: ranked.slice(3, 6).map((g) => `${g.tool || g.errorType} (${plural(count(g.traces), "run")})`).join(", "),
+      actions: [{ label: "Open failed runs", href: runs({ status: "error" }) }] });
   }
 
   for (const agent of versions) {
@@ -129,20 +108,7 @@ export function buildFeed({ projectId, since, groups, versions, alerts, firing =
       actions: [{ label: "Open the run", href: attentionHref(projectId, hits[0].runId) }] });
   }
 
-  items.sort((a, b) => TONE_RANK[a.tone] - TONE_RANK[b.tone] || b.at - a.at);
-  const failure = (rule: FiringRule) => (rule.metric.startsWith("failed_") ? 0 : 1);
-  return [...[...firing].sort((a, b) => failure(a) - failure(b)).map((rule): FeedItem => ({
-    id: `rule:${rule.ruleId}`, at: Date.parse(rule.triggeredAt), tone: "bad", title: `${rule.metric === "cost_budget" ? "Over budget" : "Alert firing"}: ${rule.name}`, detail: rule.message,
-    actions: [alertRunsLink(projectId, rule), { label: "See the alert", href: `/dashboard/${projectId}/alerts` }],
-  })), ...items];
-}
-
-/** What Home says when nothing new came up. It is only all clear when no older problem is still open. */
-export function calmLine(projectId: string, openProblems: number, capped = false) {
-  if (!openProblems) return { heading: "All clear", title: "Nothing needs you right now", detail: "No open problems, and no alert needs you.", actions: [{ label: "Open Tracing", href: homeTracingHref(projectId, 1) }] };
-  const one = openProblems === 1 && !capped;
-  return { heading: "Nothing new", title: `${openProblems}${capped ? "+" : ""} older ${one ? "problem is" : "problems are"} still open`, detail: "Nothing new since you were last here, and no alert needs you.",
-    actions: [{ label: one ? "Open the problem" : "Open the problems", href: homeTracingHref(projectId, FEED_DAYS, { panel: "errors" }) }] };
+  return items.sort((a, b) => TONE_RANK[a.tone] - TONE_RANK[b.tone] || b.at - a.at);
 }
 
 /** Where "since your last visit" starts: the stored visit, at most 7 days back; a day back on a first visit. */

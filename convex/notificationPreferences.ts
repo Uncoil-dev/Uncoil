@@ -1,7 +1,6 @@
 import { v } from "convex/values";
 import { components, internal } from "./_generated/api";
 import { internalAction, internalQuery, mutation, query } from "./functions";
-import type { QueryCtx } from "./_generated/server";
 import { setNewsletterMembership } from "./newsletterList";
 
 function key(identity: { tokenIdentifier: string }) { return identity.tokenIdentifier; }
@@ -36,12 +35,10 @@ export const DEFAULT_PREFERENCES = { operational: true, product: false };
  * Looks up a user's preferences for server-side senders. Rows are keyed by the auth token identifier,
  * which is the Convex site URL (the Better Auth issuer) and the user id joined by "|".
  */
-export async function preferencesFor(ctx: Pick<QueryCtx, "db">, userId: string) {
-  const row = await ctx.db.query("notificationPreferences").withIndex("by_userKey", (q) => q.eq("userKey", `${process.env.CONVEX_SITE_URL}|${userId}`)).unique();
-  return row ? { operational: row.operational, product: row.product } : DEFAULT_PREFERENCES;
-}
-
 export const forUser = internalQuery({
   args: { userId: v.string() },
-  handler: (ctx, { userId }) => preferencesFor(ctx, userId),
+  handler: async (ctx, { userId }) => {
+    const row = await ctx.db.query("notificationPreferences").withIndex("by_userKey", (q) => q.eq("userKey", `${process.env.CONVEX_SITE_URL}|${userId}`)).unique();
+    return row ? { operational: row.operational, product: row.product } : DEFAULT_PREFERENCES;
+  },
 });

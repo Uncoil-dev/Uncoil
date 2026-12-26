@@ -7,7 +7,7 @@ import { captureAnalytics } from "@/lib/analytics";
 
 import { publishOnboardingDraft } from "@/components/onboarding/onboarding-draft";
 import { getOneTimeApiKey, SDK_ENV_FILE_NOTE } from "@/lib/onboarding-client-state";
-import { CODING_AGENT_SETUP_PATH, VOICE_SETUP_PATH, getStoredOnboardingProjectId } from "@/lib/onboarding-navigation";
+import { getStoredOnboardingProjectId } from "@/lib/onboarding-navigation";
 import { copyText } from "@/lib/clipboard";
 import { keyEnvLines } from "@/lib/quickstart-env";
 import { getDeploymentRegion, getRegionKeyNote, getUncoilRegion } from "@/lib/regions";
@@ -24,11 +24,8 @@ const isPostHogConfigured = Boolean(
 export function ApiKeyStep() {
   const router = useRouter();
   const [copied, setCopied] = useState(false);
-  // Copied or downloaded, now or on an earlier visit to this page.
-  const [saved, setSaved] = useState(false);
   const [copyBlocked, setCopyBlocked] = useState(false);
   const keyRef = useRef<HTMLElement>(null);
-  const [confirmSkip, setConfirmSkip] = useState(false);
   const [apiKey, setApiKey] = useState("");
   const [initialized, setInitialized] = useState(false);
   const region = getUncoilRegion(getDeploymentRegion());
@@ -37,7 +34,6 @@ export function ApiKeyStep() {
   useEffect(() => {
     const id = window.setTimeout(() => {
       setApiKey(getOneTimeApiKey());
-      setSaved(window.sessionStorage.getItem(API_KEY_COPIED_STORAGE_KEY) === "true");
       setInitialized(true);
     }, 0);
     return () => window.clearTimeout(id);
@@ -46,21 +42,6 @@ export function ApiKeyStep() {
     () => (apiKey ? `${keyEnvLines(apiKey, region.id, projectId ?? "").dotenv}\n` : ""),
     [apiKey, region.id, projectId],
   );
-
-  /** The next page then starts on the steps that use this key. */
-  function markSaved() {
-    window.sessionStorage.setItem(API_KEY_COPIED_STORAGE_KEY, "true");
-    setSaved(true);
-    publishOnboardingDraft({ keyCopied: true });
-  }
-
-  /** A copy by hand, such as Ctrl+C after the browser blocked the button. Part of the key does not count. */
-  function onManualCopy() {
-    if (!window.getSelection()?.toString().includes(apiKey)) return;
-    setCopyBlocked(false);
-    setCopied(true);
-    markSaved();
-  }
 
   async function copyKey() {
     if (!apiKey) return;
@@ -78,13 +59,9 @@ export function ApiKeyStep() {
     if (isPostHogConfigured) {
       captureAnalytics("api_key_copied", { issuance_flow: "onboarding" });
     }
+    window.sessionStorage.setItem(API_KEY_COPIED_STORAGE_KEY, "true");
     setCopied(true);
-    markSaved();
-  }
-
-  function goToInstall(path = "/onboarding/install") {
-    if (projectId) void updateProgress({ projectId: projectId as Id<"projects">, step: "install" });
-    router.push(path);
+    publishOnboardingDraft({ keyCopied: true });
   }
 
   function downloadEnv() {
@@ -96,12 +73,11 @@ export function ApiKeyStep() {
     anchor.download = ".env";
     anchor.click();
     URL.revokeObjectURL(url);
-    markSaved();
   }
 
   const guidance = (
     <p className="mt-6 border-t border-[#1F242C] pt-4 font-sans text-[12px] leading-5 text-[#8B93A1]">
-      It works like a password for your agent, and you only see it once. Keep it in your .env file or secrets manager, never in code. {SDK_ENV_FILE_NOTE} {getRegionKeyNote(region)}
+      It works like a password for your agent and is shown once. Keep it in your .env file or secrets manager, never in code. {SDK_ENV_FILE_NOTE} {getRegionKeyNote(region)}
     </p>
   );
   const secondary = "h-11 border border-[#262C35] px-5 font-mono text-[12px] uppercase tracking-[0.1em] text-[#E6E9EE] transition-colors hover:border-[#f4d44d]";
@@ -113,7 +89,7 @@ export function ApiKeyStep() {
         </div>
       ) : apiKey ? (
         <>
-          <div onCopy={onManualCopy} className="relative border border-[#262C35] bg-[#0B0D10] p-5 pt-8 font-mono text-sm text-[#E6E9EE]">
+          <div className="relative border border-[#262C35] bg-[#0B0D10] p-5 pt-8 font-mono text-sm text-[#E6E9EE]">
             <span className="absolute right-3 top-3 font-mono text-[9px] uppercase tracking-[0.14em] text-[#f4d44d]">shown once</span>
             <code ref={keyRef} className="block break-all">{apiKey}</code>
           </div>
@@ -121,7 +97,7 @@ export function ApiKeyStep() {
             <button
               type="button"
               onClick={copyKey}
-              className="h-11 bg-[#f4d44d] px-6 font-mono text-[12px] uppercase tracking-[0.1em] text-[#090909] shadow-[4px_4px_0_#000] transition-colors hover:bg-[#fff4b5]"
+              className={secondary}
             >
               {copied ? "Copied ✓" : "Copy key"}
             </button>
@@ -133,35 +109,20 @@ export function ApiKeyStep() {
               Download .env
             </button>
           </div>
-          <p className="mt-3 font-sans text-[12px] leading-5 text-[#8B93A1]">Your browser may save the file as env.txt. Rename it to .env in your project folder.</p>
-          <div className="mt-6 border border-[#1F242C] bg-[#0E1115] p-4">
-            <p className="font-mono text-[12px] text-[#E6E9EE]">Using Claude Code, Cursor or Codex?</p>
-            <p className="mt-1 font-sans text-[12px] leading-5 text-[#8B93A1]">You don&apos;t need to copy this key. The next page has one prompt for your coding agent. It signs you in and saves a key for you.</p>
-            <button type="button" onClick={() => goToInstall(CODING_AGENT_SETUP_PATH)} className={`mt-3 ${secondary}`}>
-              Use my coding agent →
-            </button>
-          </div>
-          <div className="mt-3 border border-[#1F242C] bg-[#0E1115] p-4">
-            <p className="font-mono text-[12px] text-[#E6E9EE]">Phone agents on Retell or Vapi?</p>
-            <p className="mt-1 font-sans text-[12px] leading-5 text-[#8B93A1]">You don&apos;t need this key either. The next page makes one web address to paste in Retell or Vapi.</p>
-            <button type="button" onClick={() => goToInstall(VOICE_SETUP_PATH)} className={`mt-3 ${secondary}`}>
-              Connect Retell or Vapi →
-            </button>
-          </div>
+          <p className="mt-3 font-sans text-[12px] leading-5 text-[#8B93A1]">Your browser may save the file as env.txt or _env. Rename it to .env in your project folder.</p>
           <div className="mt-6 flex flex-wrap items-center gap-3">
             <button
               type="button"
               onClick={() => {
-                if (!saved && !confirmSkip) { setConfirmSkip(true); return; }
-                goToInstall();
+                if (projectId) void updateProgress({ projectId: projectId as Id<"projects">, step: "install" });
+                router.push("/onboarding/install");
               }}
-              className={secondary}
+              className="h-11 bg-[#f4d44d] px-6 font-mono text-[12px] uppercase tracking-[0.1em] text-[#090909] shadow-[4px_4px_0_#000] transition-colors hover:bg-[#fff4b5]"
             >
-              {!saved && confirmSkip ? "Continue without copying →" : "Continue →"}
+              Continue →
             </button>
           </div>
           {copyBlocked ? <p className="mt-3 font-sans text-sm text-[#f4d44d]" role="status">Your browser blocked copying. The key is selected: press Ctrl+C (or Cmd+C on a Mac).</p> : null}
-          {confirmSkip && !saved ? <p className="mt-3 font-sans text-sm text-[#f4d44d]">You only see this key once. Copy it first, or continue and rotate it later from settings.</p> : null}
         </>
       ) : (
         <KeyGonePanel projectId={getStoredOnboardingProjectId() || null} />

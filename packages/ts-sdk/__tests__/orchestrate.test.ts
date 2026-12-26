@@ -798,7 +798,7 @@ describe("orchestrate without an API key", () => {
   });
 });
 
-// ─── orchestrate — how the run ends ───────────────────────────────
+// ─── orchestrate: how the run ends ───────────────────────────────
 describe("orchestrate: how the run ends", () => {
   const ending = (type?: string) => type === "run_end" || type === "error";
 
@@ -861,8 +861,9 @@ describe("orchestrate: how the run ends", () => {
     const run = (...models: string[]) => sent((client) => client.orchestrate({ model: "gpt-4o", policy: makePolicy(), call: failing(...models), runId: "mine" }));
     expect((await run("gpt-4o")).map((s) => s.spanType)).toEqual(["llm_call", "llm_call"]);
     expect((await run(...both)).map((s) => s.spanType)).toEqual(["llm_call", "error"]);
+    // A step outside any run ends its own run.
     const inBareStep = await sent((client) => span("step", () => client.orchestrate({ model: "gpt-4o", policy: makePolicy(), call: failing(...both) }), { client }));
-    expect(inBareStep.map((s) => s.spanType)).toEqual(["llm_call", "error", "span"]);
+    expect(inBareStep.map((s) => s.spanType)).toEqual(["llm_call", "llm_call", "error"]);
   });
 
   it("fails a run with a given id when the cost cap stops the fallback after a failure, not when it only caps", async () => {

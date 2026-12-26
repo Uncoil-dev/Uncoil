@@ -1,6 +1,6 @@
 /** Model providers a project can connect, and the checks that keep a typed address safe to call from our server. Pure. */
 
-import { isReasoningModel } from "./openai-chat.ts";
+import { isReasoningModel, reasoningEffort } from "./openai-chat.ts";
 import { isInternalHost, isPublicWildcardHost } from "./public-host.ts";
 
 /** The model used when nobody picked one. */
@@ -12,7 +12,7 @@ export type ProviderPreset = { id: string; label: string; baseUrl: string; defau
 export const PROVIDER_PRESETS: ProviderPreset[] = [
   { id: "openai", label: "OpenAI", baseUrl: "https://api.openai.com/v1", defaultModel: DEFAULT_SMALL_MODEL, keyHint: "sk-…" },
   { id: "anthropic", label: "Anthropic", baseUrl: "https://api.anthropic.com/v1", defaultModel: "claude-haiku-5-5", keyHint: "sk-ant-…" },
-  { id: "google", label: "Google Gemini", baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai", defaultModel: "gemini-3.8-flash", keyHint: "AIza…" },
+  { id: "google", label: "Google Gemini", baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai", defaultModel: "gemini-3.5-flash-lite", keyHint: "AIza…" },
   { id: "xai", label: "xAI Grok", baseUrl: "https://api.x.ai/v1", defaultModel: "grok-4.7", keyHint: "xai-…" },
   { id: "opencode", label: "OpenCode", baseUrl: "https://opencode.ai/inference/openai/v1", defaultModel: "deepseek-v4.1-flash", keyHint: "Your OpenCode key" },
   { id: "openrouter", label: "OpenRouter", baseUrl: "https://openrouter.ai/api/v1", defaultModel: `openai/${DEFAULT_SMALL_MODEL}`, keyHint: "sk-or-…" },
@@ -63,7 +63,7 @@ const OPENAI_SWITCH = Date.UTC(2027, 0, 13);
 /** Saved models that their provider has switched off or will, what replaces them, and from when. */
 const REPLACED_MODELS: Record<string, { to: string; from: number }> = {
   "claude-3-5-haiku-latest": { to: "claude-haiku-5-5", from: 0 },
-  "gemini-2.0-flash": { to: "gemini-3.8-flash", from: 0 },
+  "gemini-2.0-flash": { to: "gemini-3.5-flash-lite", from: 0 },
   ...Object.fromEntries(["gpt-4o-mini", "gpt-4o-mini-2024-07-18", "gpt-4.1-mini", "gpt-4.1-mini-2025-04-14", "gpt-4o", "gpt-4o-2024-08-06", "gpt-4o-2024-11-20", "gpt-4.1", "gpt-4.1-2025-04-14"].flatMap((model) => ["", "openai/"].map((prefix) => [`${prefix}${model}`, { to: `${prefix}gpt-6-luna`, from: OPENAI_SWITCH }]))),
 };
 
@@ -110,7 +110,7 @@ export type ChatMessage = { role: "system" | "user"; content: string };
 /**
  * Request body for a chat call that may run on a customer's own model. Claude's OpenAI-format endpoint answers 400 to
  * a temperature below 1 (from Claude 4.7) and to JSON mode, and OpenAI's reasoning models refuse a custom temperature,
- * so those fields are left out for them. Those reasoning models get low effort, which keeps answers fast and cheap. Every prompt that needs JSON also asks for it in words.
+ * so those fields are left out for them. Every prompt that needs JSON also asks for it in words.
  */
 export function ownChatBody(model: string, messages: ChatMessage[], options: { temperature: number; json?: boolean }) {
   const claude = isClaudeModel(model);
@@ -118,7 +118,7 @@ export function ownChatBody(model: string, messages: ChatMessage[], options: { t
   return {
     model,
     messages,
-    ...(reasoning ? { reasoning_effort: "low" } : claude ? {} : { temperature: options.temperature }),
+    ...(reasoning ? { reasoning_effort: reasoningEffort(model) } : claude ? {} : { temperature: options.temperature }),
     ...(options.json && !claude ? { response_format: { type: "json_object" } } : {}),
   };
 }

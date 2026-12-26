@@ -40,9 +40,16 @@ export type Model = {
   maxOutput?: number;
   /** Short note shown in tables, for example who hosts an open model. */
   note?: string;
+  /** A price change the provider has announced. It replaces the prices above from that moment on, and the note no longer applies. */
+  next?: { from: string; input: number; output: number; cached?: number };
 };
 
-export const models: readonly Model[] = [
+/**
+ * Google dates its changes without a time zone. The Gemini API's own day ends at midnight Pacific time, so the change starts then.
+ */
+const GEMINI_FLASH_2027 = { from: "2027-01-01T00:00:00-08:00", input: 1.5, output: 7.5, cached: 0.15 };
+
+const priceTable: readonly Model[] = [
   // OpenAI
   { id: "gpt-6.3-astra", name: "GPT-6.3 Astra", provider: "OpenAI", family: "openai", input: 8, output: 40, cached: 0.4, context: 1050000, maxOutput: 128000 },
   { id: "gpt-6.2-astra", name: "GPT-6.2 Astra", provider: "OpenAI", family: "openai", input: 8, output: 40, cached: 0.4, context: 1050000, maxOutput: 128000 },
@@ -101,8 +108,8 @@ export const models: readonly Model[] = [
   { id: "gemini-4-argon", name: "Gemini 4 Argon", provider: "Google", family: "gemini", input: 4, output: 20, cached: 0.2, context: 1048576, maxOutput: 65536 },
   { id: "gemini-3.1-pro-preview", name: "Gemini 3.1 Pro (preview)", provider: "Google", family: "gemini", input: 2, output: 12, cached: 0.2, context: 1048576, note: "Prompts over 200K tokens cost $4 in, $18 out" },
   { id: "gemini-3.5-flash", name: "Gemini 3.5 Flash", provider: "Google", family: "gemini", input: 1.5, output: 9, cached: 0.15, context: 1048576, maxOutput: 65535 },
-  { id: "gemini-3.8-flash", name: "Gemini 3.8 Flash", provider: "Google", family: "gemini", input: 0.75, output: 3.75, cached: 0.075, context: 1048576, maxOutput: 65536, note: "Launch price; $1.50 in, $7.50 out from 1 January 2027" },
-  { id: "gemini-3.6-flash", name: "Gemini 3.6 Flash", provider: "Google", family: "gemini", input: 0.75, output: 3.75, cached: 0.075, context: 1048576, note: "Launch price; $1.50 in, $7.50 out from 1 January 2027" },
+  { id: "gemini-3.8-flash", name: "Gemini 3.8 Flash", provider: "Google", family: "gemini", input: 0.75, output: 3.75, cached: 0.075, context: 1048576, maxOutput: 65536, note: "Launch price; $1.50 in, $7.50 out from 1 January 2027", next: GEMINI_FLASH_2027 },
+  { id: "gemini-3.6-flash", name: "Gemini 3.6 Flash", provider: "Google", family: "gemini", input: 0.75, output: 3.75, cached: 0.075, context: 1048576, note: "Launch price; $1.50 in, $7.50 out from 1 January 2027", next: GEMINI_FLASH_2027 },
   { id: "gemini-3.5-flash-lite", name: "Gemini 3.5 Flash-Lite", provider: "Google", family: "gemini", input: 0.3, output: 2.5, cached: 0.03, context: 1048576 },
   { id: "gemini-3.1-flash-lite", name: "Gemini 3.1 Flash-Lite", provider: "Google", family: "gemini", input: 0.25, output: 1.5, cached: 0.025, context: 1048576, maxOutput: 65536 },
   { id: "gemini-2.5-pro", name: "Gemini 2.5 Pro", provider: "Google", family: "gemini", input: 1.25, output: 10, cached: 0.125, context: 1048576, maxOutput: 65535, note: "Prompts over 200K tokens cost more" },
@@ -125,6 +132,18 @@ export const models: readonly Model[] = [
   { id: "grok-4.5", name: "Grok 4.5", provider: "xAI", family: "grok", input: 2, output: 6, cached: 0.3, context: 500000, maxOutput: 500000 },
   { id: "grok-4.3", name: "Grok 4.3", provider: "xAI", family: "grok", input: 1.25, output: 2.5, cached: 0.2, context: 1000000, maxOutput: 1000000 },
 ];
+
+/** Every model with the price that applies at that moment. */
+export function modelsAt(at: number): readonly Model[] {
+  return priceTable.map(({ next, ...model }) => {
+    if (!next) return model;
+    const { from, ...prices } = next;
+    return at >= Date.parse(from) ? { ...model, ...prices, note: undefined } : { ...model, next };
+  });
+}
+
+/** The prices that apply now, for the tools. Price a recorded step with listPricesAt and the step's own time. */
+export const models = modelsAt(Date.now());
 
 export const providers: readonly Provider[] = ["OpenAI", "Anthropic", "Google", "Meta", "Mistral", "DeepSeek", "xAI"];
 

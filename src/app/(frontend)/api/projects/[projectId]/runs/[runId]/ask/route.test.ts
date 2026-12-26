@@ -5,14 +5,13 @@ const state = vi.hoisted(() => ({ plan: "pro", own: null as object | null, statu
 
 vi.mock("@/lib/auth-server", () => ({ isAuthenticated: async () => true }));
 vi.mock("@/lib/redis-cache", () => ({ consumeRateLimit: async () => ({ allowed: true }) }));
-vi.mock("convex/_generated/api", () => ({ api: { agentRuns: { getByRunIdForViewer: "run" }, projects: { getProjectById: "project" }, evaluators: { startAi: "start" }, freeAiBudget: { settle: "settle" } } }));
-vi.mock("@/lib/convex-server", () => ({ getAuthedConvexClient: async () => ({ query: async (name: string) => (name === "project" ? { planTier: state.plan } : { runId: "r1" }), mutation: async () => ({ ok: true, free: false, holdId: "h1" }) }) }));
-vi.mock("@/lib/convex", () => ({ getConvexClient: () => ({ mutation: async () => null }) }));
+vi.mock("convex/_generated/api", () => ({ api: { agentRuns: { getByRunIdForViewer: "run" }, projects: { getProjectById: "project" } } }));
+vi.mock("@/lib/convex-server", () => ({ getAuthedConvexClient: async () => ({ query: async (name: string) => (name === "project" ? { planTier: state.plan } : { runId: "r1" }) }) }));
 vi.mock("@/lib/tinybird", () => ({ getSpansForRun: async () => [{ spanId: "a", spanType: "tool", toolName: "send", errorType: "ApiError", errorMessage: "no order" }] }));
 vi.mock("@/lib/project-llm", () => ({ getProjectLlm: async () => state.own }));
 vi.stubGlobal("fetch", async (url: string) => {
   state.sent.push(url);
-  if (state.status !== 200) return Response.json({ errors: [{ message: "You have used up your daily free allocation of 10,000 neurons" }] }, { status: state.status });
+  if (state.status !== 200) return Response.json({ error: { message: "refused" } }, { status: state.status });
   return Response.json({ choices: [{ message: { content: "The order was missing [s1]." } }] });
 });
 const { POST } = await import("./route");
@@ -35,11 +34,6 @@ it("names the problem with the own key and does not switch to Uncoil's", async (
   state.status = 401;
   expect((await ask("Which order was it?")).body.answer).toMatch(/key/i);
   expect(state.sent).toHaveLength(1);
-});
-
-it("says when Uncoil's AI is used up for the day", async () => {
-  Object.assign(state, { own: null, status: 429 });
-  expect((await ask("Which order was it?")).body.answer).toMatch(/Uncoil.s AI has run out for today.*connect your own model key/);
 });
 
 it("keeps typed questions a Pro feature", async () => {

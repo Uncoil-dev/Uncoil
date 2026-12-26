@@ -509,11 +509,15 @@ describe("framework integrations", () => {
     expect(run.ran).toHaveLength(4);
   });
 
-  it("stops an endless repeat after ten calls by default, and keeps a higher maxRepeats", async () => {
+  it("warns once about a repeat with model calls in between, and stops the run only with maxToolRepeats", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const run = agentsRun(same(30), {}, { signal: true });
-    await expect(run.result).rejects.toMatchObject({ receipt: { reason: "repeated_action", threshold: 10 } });
-    expect(run.ran).toHaveLength(11);
-    await expect(agentsRun(same(15), { loop: { maxRepeats: 20 } }, { signal: true }).result).resolves.toBe("the answer");
+    await expect(run.result).resolves.toBe("the answer");
+    expect(run.ran).toHaveLength(30);
+    expect(warn.mock.calls.filter(([text]) => String(text).includes("maxToolRepeats: 10"))).toHaveLength(1);
+    const limited = agentsRun(same(30), { loop: { maxToolRepeats: 10 } }, { signal: true });
+    await expect(limited.result).rejects.toMatchObject({ receipt: { reason: "repeated_action", threshold: 10 } });
+    expect(limited.ran).toHaveLength(11);
   });
 
   it("OpenAI Agents: different calls and polling that finishes are not loops, whatever their errors look like", async () => {

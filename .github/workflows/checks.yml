@@ -95,8 +95,8 @@ jobs:
           fi
 
           # Heavy jobs wait until every review thread on the pull request is
-          # resolved. The gate fails meanwhile, and resolving a thread reruns
-          # this workflow (see rerun-after-review.yml).
+          # resolved. The gate fails meanwhile. GitHub has no workflow event for
+          # a resolved thread, so re-run all jobs by hand or push a commit then.
           if [ "$EVENT" = "pull_request" ]; then
             waiting=$(gh api graphql -F owner="${GH_REPO%/*}" -F name="${GH_REPO#*/}" -F number="$PR_NUMBER" \
               -f query='query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){reviewThreads(first:100){nodes{isResolved}}}}}' \
@@ -358,7 +358,7 @@ jobs:
           WAITING: ${{ needs.precheck.outputs.waiting }}
         run: |
           if [ "${WAITING:-0}" -gt 0 ]; then
-            echo "$WAITING review thread(s) are unresolved. Build and tests run once they are resolved."
+            echo "$WAITING review thread(s) are unresolved. Resolve them, then choose Re-run all jobs."
             exit 1
           fi
           echo "$NEEDS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'

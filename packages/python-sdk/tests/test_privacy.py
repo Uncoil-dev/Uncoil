@@ -1,4 +1,6 @@
 import json
+import os
+import time
 import httpx2 as httpx
 import pytest
 from openai import OpenAI
@@ -111,6 +113,66 @@ def test_other_values_keep_capturing(requests_sent, monkeypatch, value):
     assert SECRET in sent[0]["input"] and "contentRecorded" not in sent[0]["metadata"]
 
 
+@pytest.mark.parametrize("name", [".env.local", ".env"])
+@pytest.mark.parametrize("key_in", ["file", "shell", "code"])
+def test_switch_saved_in_an_env_file_is_used_wherever_the_key_is(requests_sent, tmp_path, monkeypatch, name, key_in):
+    monkeypatch.chdir(tmp_path)
+    # Set first, so that what the client reads from the file is undone after the test.
+    for setting in ("UNCOIL_CAPTURE_CONTENT", "UNCOIL_API_KEY", "UNCOIL_PROJECT_ID", "UNCOIL_HOST"):
+        monkeypatch.setenv(setting, "")
+    if key_in == "shell": monkeypatch.setenv("UNCOIL_API_KEY", KEY)
+    key_line = f"UNCOIL_API_KEY={KEY}\n" if key_in == "file" else "UNCOIL_HOST=https://other.example\n"
+    (tmp_path / name).write_text(f"UNCOIL_CAPTURE_CONTENT=false\n{key_line}", encoding="utf-8-sig")
+    client = UncoilClient(project_id="proj_1", **({"api_key": KEY} if key_in == "code" else {}))
+    client._http = None
+    uncoil.llm_call(SECRET, SECRET, "m", 0, 1, client=client)
+    sent = spans(requests_sent, client)
+    assert sent and SECRET not in json.dumps(sent)
+    assert all(s["metadata"]["contentRecorded"] is False for s in sent)
+    # The address in the file may belong to another key.
+    assert client.host == "https://eu.cloud.uncoil.dev"
+
+
+@pytest.mark.parametrize("raw", ["# M\u00fcller\nUNCOIL_CAPTURE_CONTENT=false\n".encode("utf-16"), b"# M\xfcller\nUNCOIL_CAPTURE_CONTENT=false\n", b"\xef\xbb\xbfUNCOIL_CAPTURE_CONTENT=false\n# M\xfcller\n", b"UNCOIL_CAPTURE_CONTENT=true\nUNCOIL_CAPTURE_CONTENT=false\n", b"UNCOIL_CAPTURE_CONTENT: 'false'\n"])
+def test_switch_is_found_in_a_file_with_another_encoding_or_spelling(tmp_path, monkeypatch, raw):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("UNCOIL_CAPTURE_CONTENT", "")
+    (tmp_path / ".env").write_bytes(raw)
+    assert make().capture_content is False
+
+
+def test_a_line_with_a_colon_never_turns_text_on(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("UNCOIL_CAPTURE_CONTENT", "")
+    (tmp_path / ".env.local").write_text("UNCOIL_CAPTURE_CONTENT: true\n")
+    (tmp_path / ".env").write_text("UNCOIL_CAPTURE_CONTENT=false\n")
+    assert make().capture_content is False
+
+
+def test_a_file_that_allows_text_leaves_room_for_a_later_setting(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("UNCOIL_CAPTURE_CONTENT", "")
+    (tmp_path / ".env.local").write_text("UNCOIL_CAPTURE_CONTENT=true\n")
+    (tmp_path / ".env").write_text("UNCOIL_CAPTURE_CONTENT=false\n")
+    assert make().capture_content is True  # .env.local wins
+    assert os.environ["UNCOIL_CAPTURE_CONTENT"] == ""
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs named pipes")
+def test_a_pipe_does_not_hold_up_a_client_that_has_its_key(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    os.mkfifo(tmp_path / ".env")
+    assert make().enabled
+
+
+def test_an_env_file_does_not_turn_recording_off_for_a_key_from_code(tmp_path, monkeypatch):
+    """A developer's file can end up on a server, where the key is set by the platform."""
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("UNCOIL_DISABLED", "")
+    (tmp_path / ".env").write_text("UNCOIL_DISABLED=true\n")
+    assert make().enabled
+
+
 def test_option_overrides_env_and_env_is_read_at_creation(requests_sent, monkeypatch):
     monkeypatch.setenv("UNCOIL_CAPTURE_CONTENT", "false")
     kept = make(capture_content=True)
@@ -163,13 +225,16 @@ def test_string_option_is_parsed_like_the_env_var(requests_sent, value):
     assert SECRET not in json.dumps(sent) and sent[0]["metadata"]["contentRecorded"] is False
 
 
-def test_failing_redaction_hook_sends_no_text_and_does_not_raise(requests_sent):
+@pytest.mark.parametrize("fn", [lambda text: 1 / 0, lambda text: None], ids=["raises", "returns nothing"])
+def test_failing_redaction_hook_sends_no_text_and_does_not_raise(requests_sent, fn):
     errors = []
-    client = make(redact={"fn": lambda text: 1 / 0}, on_error=errors.append)
+    client = make(redact={"fn": fn}, on_error=errors.append)
     uncoil.llm_call(SECRET, SECRET, "m", 0, 1, client=client, input_tokens=4)
+    client.feedback("t1", SECRET, comment=SECRET)
     sent = spans(requests_sent, client)
-    assert SECRET not in json.dumps(sent) and sent[0]["inputTokens"] == 4
-    assert sent[0]["metadata"]["contentRecorded"] is False
+    assert sent[0]["inputTokens"] == 4 and sent[0]["metadata"]["contentRecorded"] is False
+    assert [body["value"] for url, body in requests_sent if url.endswith("/api/feedback")] == ["[not recorded]"]
+    assert SECRET not in json.dumps(requests_sent)
     assert [e.code for e in errors] == ["redact_failed"]
 
 
@@ -273,6 +338,13 @@ def test_common_provider_token_formats_are_masked_in_free_text():
     assert all(token not in masked for token in tokens) and masked.startswith("deploy with")
 
 
+@pytest.mark.parametrize("start", ["Bearer ", "sk-", "sk_", "pk-", "pk_", "rk-", "rk_", "eyJ", "ghp_", "gho_", "ghu_", "ghs_", "ghr_", "github_pat_", "AKIA", "xoxb-", "AIza", "npm_"])
+def test_every_kind_of_key_is_masked_after_a_line_break(start):
+    from uncoil import _payload
+    rest = {"eyJ": ".".join(["a1B2c3D4"] * 3), "AKIA": "A1B2" * 4, "AIza": "a1B2c" * 7}.get(start, "a1B2" * 9)
+    assert _payload([{"content": "the key\n" + start + rest}]) == '[{"content": "the key\\n[redacted]"}]'
+
+
 # Fixtures are assembled at runtime so the repository secret scanner does not flag them.
 # The Slack format allows a trailing hyphen but not an underscore.
 _TOKENS_ENDING_IN_SEPARATOR = [
@@ -309,3 +381,115 @@ def test_ordinary_ids_near_provider_prefixes_are_left_alone():
     ordinary = ["task_AIza" + "x" * 35, "AIza" + "x" * 36, "AIza-short-id", "xoxb-short", "npm_" + "z9Y8" * 10]
     text = json.dumps({"ids": ordinary})
     assert _payload(text) == text
+
+
+@pytest.mark.parametrize("text, masked", [
+    ("call +47 912 34 567 now", "call [redacted] now"),
+    ('{"to": "+4791234567"}', '{"to": "[redacted]"}'),
+    ("+44 20 7946 0958 or (+47) 91 23 45 67", "[redacted] or ([redacted]"),
+    ("+1 (415) 555-0100", "[redacted]"),
+    ("order 912 34 567, ref 4791234567, ORD-2026-0012345", "order 912 34 567, ref 4791234567, ORD-2026-0012345"),
+    ("balance +1234567.50, change +12 345, id a+4791234567", "balance +1234567.50, change +12 345, id a+4791234567"),
+])
+def test_a_number_with_a_country_code_is_masked_however_it_is_grouped(text, masked):
+    assert uncoil.build_redactor()(text) == masked
+
+
+def test_off_keeps_only_the_names_of_tool_calls_from_any_source(requests_sent):
+    client = make(capture_content=False, metadata={"toolCalls": [{"name": "lookup", "arguments": SECRET}], "team": "a"})
+    client.ingest(runId="r1", spanType="llm_call")
+    client.ingest(runId="r1", spanType="llm_call", metadata={"toolCalls": [{"id": "c1", "type": "function", "function": {"name": "f", "arguments": SECRET}}, {"name": "g", "args": {"q": SECRET}}, [SECRET]]})
+    client.ingest(runId="r1", spanType="error", errorType=f"{SECRET} was not found")
+    sent = spans(requests_sent, client)
+    assert SECRET not in json.dumps(sent)
+    assert [span["metadata"]["toolCalls"] for span in sent] == [[{"name": "lookup"}], [{"id": "c1", "type": "function"}, {"name": "g"}], [{"name": "lookup"}]]
+    assert sent[0]["metadata"]["team"] == "a" and sent[2]["errorType"] == "Error"
+
+
+def test_off_sends_no_feedback_value_that_can_hold_text(requests_sent):
+    client = make(capture_content=False)
+    client.feedback("t1", {"text": SECRET})
+    client.feedback("t1", True)
+    assert client.flush(30)
+    assert [body["value"] for body in feedback_bodies(requests_sent)] == ["[not recorded]", True]
+
+
+@pytest.mark.parametrize("content", [True, False])
+def test_metadata_that_is_not_an_object_does_not_reach_the_caller_as_an_error(requests_sent, content):
+    client = make(capture_content=content)
+    uncoil.tool_call("t", "a", "b", 1, client=client, metadata="batch-7")
+    uncoil.llm_call("a", "b", "m", 0, 1, client=client, metadata=["x"])
+    sent = [span for span in spans(requests_sent, client) if span["spanType"] in ("tool_call", "llm_call")]
+    assert len(sent) == 2 and all("a" == span["input"] for span in sent) is content
+
+
+def test_redaction_rules_match_letters_outside_ascii_in_structured_text(requests_sent):
+    client = make(redact={"patterns": ["Müller", "東京"]})
+    client.ingest(runId="r1", spanType="llm_call", input=[{"role": "user", "content": "Müller in 東京 \ud83d"}], metadata={"toolCalls": [{"name": "f", "arguments": {"who": "Müller"}}]})
+    span = spans(requests_sent, client)[0]
+    assert span["input"] == '[{"role": "user", "content": "[redacted] in [redacted] \\ud83d"}]'
+    assert span["metadata"]["toolCalls"] == [{"name": "f", "arguments": '{"who": "[redacted]"}'}]
+
+
+def test_masking_long_unbroken_text_is_quick():
+    import time
+    redact = uncoil.build_redactor()
+    started = time.perf_counter()
+    for _ in range(20):
+        redact("A" * 10_000)
+    assert time.perf_counter() - started < 0.5  # over a second when the time grows with the square of the length
+
+
+@pytest.mark.parametrize(
+    "text, hidden",
+    [
+        ("제 번호 010 1234 5678로 전화 주세요", "5678"),
+        ("カード4242 4242 4242 4242です", "4242"),
+        ("to=alice@example.com+bob@example.org", "bob"),
+        ("mail josé@example.com", "example.com"),
+        ("card:\n4242 4242 4242 4242", "4242"),
+        ("phone:\n+1 415 555 1234", "415"),
+        ("my key\nsk-proj-abcdefghijklmnop1234", "abcdefgh"),
+        ("header\nBearer abcdefghijklmnop1234", "abcdefgh"),
+        ("id card\n12 4242424242424242", "4242424"),
+        ("Payments:\n1 4242 4242 4242 4242", "4242"),
+        ("Order\n1234 415 555 1234", "555"),
+        ("card 4242 4242 4242 4242 12/27", "4242"),
+        ("항목12 4242424242424242", "4242424"),
+        ("Row\n7 378282246310005입니다", "378282"),
+    ],
+)
+@pytest.mark.parametrize("wrap", ids=["text", "messages", "tool arguments"], argvalues=[lambda t: t, lambda t: [{"role": "user", "content": t}], lambda t: [{"arguments": json.dumps({"q": t})}]])
+def test_masking_does_not_depend_on_what_stands_next_to_the_value(requests_sent, text, hidden, wrap):
+    client = make()
+    client.ingest(span_type="llm_call", input=wrap(text), latency_ms=1)
+    sent = "".join(span.get("input") or "" for span in spans(requests_sent, client))
+    assert "[redacted]" in sent
+    assert hidden not in sent
+
+
+def test_a_short_password_with_letters_outside_ascii_is_masked_in_structured_text(requests_sent):
+    client = make()
+    client.ingest(span_type="llm_call", input={"password": "비밀번호"}, latency_ms=1)
+    (span,) = spans(requests_sent, client)[:1]
+    assert json.loads(span["input"]) == {"password": "[redacted]"}
+
+
+def test_a_password_in_tool_arguments_inside_a_message_list_is_masked(requests_sent):
+    client = make()
+    client.ingest(span_type="llm_call", input=[{"tool_calls": [{"arguments": json.dumps({"password": "hunter2222"})}]}], latency_ms=1)
+    assert "hunter" not in spans(requests_sent, client)[0]["input"]
+
+
+def test_own_rules_and_functions_see_each_text_once_and_in_the_form_they_were_written_for():
+    escaped = json.dumps([{"content": "Herr Müller"}])
+    assert "M" not in uncoil.build_redactor(fn=lambda text: text.replace("M\\u00fcller", "X"))(escaped)
+    assert "M" not in uncoil.build_redactor(fn=lambda text: text.replace("Müller", "X"))(escaped)
+    assert uncoil.build_redactor(patterns=["red"])("red car") == "[redacted] car"
+
+
+def test_the_key_rules_stay_quick_on_a_long_text():
+    text = "-eyJ" * 50_000
+    start = time.monotonic()
+    assert uncoil._redact(text) == text
+    assert time.monotonic() - start < 2

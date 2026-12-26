@@ -17,7 +17,7 @@ const per = (windowMinutes: number) => (windowMinutes >= 1440 ? "day" : "hour");
 
 export const METRICS: Record<Metric, MetricConfig> = {
   failed_runs: {
-    title: "Failures", hint: "runs that failed or died midway", sentence: "failed runs", unit: "runs", defaultLimit: 5,
+    title: "Failures", hint: "failed runs", sentence: "failed runs", unit: "runs", defaultLimit: 5,
     defaultName: (w) => `Failed runs per ${per(w)}`,
     format: (value) => String(value),
     condition: (t, w) => `> ${t} / ${per(w)}`,
@@ -31,7 +31,7 @@ export const METRICS: Record<Metric, MetricConfig> = {
   cost_usd: {
     title: "Cost", hint: "spend", sentence: "spend", unit: "USD", defaultLimit: 30,
     defaultName: (w) => `Spend per ${per(w)}`,
-    format: (value) => (value > 0 && value < 0.01 ? `$${Number(value.toPrecision(2))}` : `$${value.toFixed(2)}`),
+    format: (value) => `$${value.toFixed(2)}`,
     condition: (t, w) => `> $${t} / ${per(w)}`,
   },
   slow_p95_seconds: {
@@ -65,6 +65,3 @@ export const METRICS: Record<Metric, MetricConfig> = {
     condition: (t, w) => `> +${t}% vs last ${per(w)}`,
   },
 };
-
-/** Rules about failures, whose messages can carry the error of each run. */
-export const sendsErrors = (metric: Metric) => metric.startsWith("failed_");

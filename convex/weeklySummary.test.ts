@@ -138,37 +138,3 @@ test("annotators and viewers cannot change the weekly summary; developers can", 
   await t.withIdentity({ subject: "dev", orgId: "org", orgRole: "member" }).mutation(api.weeklySummary.save, { projectId, enabled: true, emailTo: ["a@example.com"] });
   expect((await settings())?.emailTo).toEqual(["a@example.com"]);
 });
-
-test("the summary that is sent counts every run of both weeks, past 5,000, and sends once", async () => {
-  vi.useFakeTimers({ now: Date.parse("2026-01-26T08:00:00.000Z") });
-  const sent: string[] = [];
-  vi.stubGlobal("fetch", async (_url: string, init: { body: string }) => { sent.push(JSON.parse(init.body).text); return new Response("ok"); });
-  try {
-    const { t, projectId, owner } = await setup();
-    const at = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString();
-    const add = (count: number, run: { unknownCostSteps?: number; runId: string; days: number; status: "completed" | "failed"; totalCostUsd: number; primaryModel: string }) => t.run(async (ctx) => {
-      const { days, runId, ...rest } = run;
-      for (let i = 0; i < count; i++) await ctx.db.insert("agentRuns", { ...rest, runId: `${runId}-${i}`, projectId, spanCount: 1, startedAt: at(days), createdAt: at(days) });
-    });
-    await add(1, { runId: "too-old", unknownCostSteps: 7, days: 14.5, status: "failed", totalCostUsd: 900, primaryModel: "old" });
-    await add(1_000, { unknownCostSteps: 1, runId: "last-week", days: 9, status: "completed", totalCostUsd: 0.01, primaryModel: "small" });
-    await add(1, { unknownCostSteps: 2, runId: "big", days: 6, status: "failed", totalCostUsd: 30, primaryModel: "large" });
-    await add(5_999, { runId: "small", days: 1, status: "completed", totalCostUsd: 0.01, primaryModel: "small" });
-    await owner.mutation(api.weeklySummary.save, { projectId, enabled: true, emailTo: [], slackUrl: "https://hooks.slack.com/services/T/B/x" });
-    await owner.mutation(api.budgets.create, { projectId, name: "Month", period: "month", limitUsd: 500, warnAtPercent: 80, emailTo: ["ada@example.com"] });
-    for (let i = 0; i < 2; i++) {
-      await t.action(internal.weeklySummary.sendAll, {});
-      await t.finishAllScheduledFunctions(vi.runAllTimers);
-    }
-    expect(sent).toHaveLength(1);
-    expect(sent[0]).toContain("Runs: 6,000 (up 500% on last week)");
-    expect(sent[0]).toContain("Failed runs: 1,");
-    expect(sent[0]).toContain("Spend: $89.99 + unknown. 2 steps have no known cost, so the real total may be higher.");
-    expect(sent[0]).toContain("Biggest spend: small $59.99, large $30.00 + unknown");
-    expect(sent[0]).toContain('Budget "Month": $999.99 of $500 this month');
-    expect(sent[0]).toContain("$30.00 + unknown large, failed, run big-0");
-  } finally {
-    vi.useRealTimers();
-    vi.unstubAllGlobals();
-  }
-});

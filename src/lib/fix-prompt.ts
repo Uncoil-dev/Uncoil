@@ -86,7 +86,7 @@ function howToCheck(failing: FixPromptSpan, loopSentence: boolean, ruleCheck?: s
   }
   if (loopSentence) lines.push(`Confirm the run makes at most one ${name} call per distinct input.`);
   if (ruleCheck) lines.push(clean(ruleCheck));
-  else if (!loopSentence) lines.push(`Repeat the same request with every call that changes data mocked, and confirm ${name} no longer fails.`);
+  else if (!loopSentence) lines.push(`Repeat the same request with every call that changes data mocked, and let a mock refuse what the real call refused. Check that ${name} no longer fails and that the run now does what was asked: skipping ${name} would also hide the error.`);
   lines.push(`When the fix is live, save a note with the run id below: \`npx @uncoil.dev/sdk fix <run id> "what you changed"\`. This works in Python projects too. After ${RUNS_BEFORE_VERDICT} more runs, call \`check_fix\` with the same run id to compare the runs before and after it. It is one of the Uncoil trace tools: https://www.uncoil.dev/docs/coding-agent-trace-tool`);
   return lines.map((line) => `- ${line}`).join("\n");
 }
@@ -126,14 +126,16 @@ export function buildFixPrompt(spans: FixPromptSpan[], selectedStepId?: string):
 
 /**
  * Does the sorting, failure and recovery analysis once, so many steps of one run can each get a prompt
- * without repeating that work. build() with no id covers the first unrecovered failure.
+ * without repeating that work. build() with no id covers the first unrecovered failure, or the step whose
+ * error ended the run when that is a different error.
  */
 export function prepareFixPrompts(spans: FixPromptSpan[]) {
   const ordered = [...spans].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
   const failures = actionableFailures(ordered);
   const firstFailure = ordered.find((span) => failures.has(span.spanId));
   // When the agent's own code crashed, the step that ended the run is the agent itself, which can also hold failed steps.
-  const endingId = endingFailure(ordered)?.step.spanId;
+  const ending = endingFailure(ordered);
+  const endingId = ending?.step.spanId;
   const root = ordered.find((s) => !s.parentSpanId) ?? ordered[0];
   const request = requestOf(ordered);
   const models = unique(ordered.map((s) => s.modelId));
@@ -141,11 +143,15 @@ export function prepareFixPrompts(spans: FixPromptSpan[]) {
   const recovered = recoveredFailures(ordered);
   const explanation = failures.size ? explainFailure(ordered.filter((span) => !recovered.has(span.spanId)).map((span) => (span.errorMessage ? { ...span, errorMessage: hideSecrets(span.errorMessage) } : span))) : null;
   const byId = new Map(ordered.map((span) => [span.spanId, span]));
+  // The fix check follows the error that ended the run, so the prompt must not send someone to an error the run got past.
+  // When only the agent itself reports the last error, the failed step inside it says more.
+  const same = (a?: FixPromptSpan, b?: FixPromptSpan) => !!a && !!b && stepName(a) === stepName(b) && a.errorType === b.errorType;
+  const main = ending?.endedRun && ending.step.parentSpanId && !same(ending.step, firstFailure) ? ending.step : firstFailure;
 
   return {
     failures,
     build(selectedStepId?: string): string | null {
-      const failing = selectedStepId ? (failures.has(selectedStepId) || selectedStepId === endingId ? byId.get(selectedStepId) : undefined) : firstFailure;
+      const failing = selectedStepId ? (failures.has(selectedStepId) || selectedStepId === endingId ? byId.get(selectedStepId) : undefined) : main;
       if (!failing) return null;
       const isFirst = firstFailure === failing;
       const error = [failing.timedOut ? "Timed out" : undefined, failing.errorType, hideSecrets(failing.errorMessage ?? "")].filter(Boolean).join(": ") || "The step was marked as an error without a message.";
@@ -159,6 +165,8 @@ export function prepareFixPrompts(spans: FixPromptSpan[]) {
         {
           text: isFirst
             ? `## First failing step\n${label(stepName(failing))} (${label(failing.spanType)})\nStep id: ${label(failing.spanId, 80)}`
+            : !selectedStepId
+            ? `## Step that ended the run\n${label(stepName(failing))} (${label(failing.spanType)})\nStep id: ${label(failing.spanId, 80)}\nAn earlier step also failed, but the run went on after it. This prompt covers the error that ended the run.`
             : `## Selected failing step\n${label(stepName(failing))} (${label(failing.spanType)})\nStep id: ${label(failing.spanId, 80)}\nAn earlier step also failed. This prompt covers the selected step only.`,
           data: true,
         },
@@ -291,7 +299,7 @@ export function fixPromptText(prompt: string, run: { runId: string; url: string 
 
 // Says only what the MCP tools in src/app/(frontend)/api/mcp/route.ts return. Keep the two in step.
 const runSection = (run: { runId: string; url: string }) =>
-  `\n\n## The run in Uncoil\n${runUrlLabel(run.url)}\nRun id: ${runIdLabel(run.runId)}\nIf the Uncoil MCP tools are connected, get_run with this run id returns the run's totals and any failing steps (up to 5), not the other steps. get_span with this run id and a step id returns one step's input and output, each cut at 8 KB.`;
+  `\n\n## The run in Uncoil\n${runUrlLabel(run.url)}\nRun id: ${runIdLabel(run.runId)}\nIf the Uncoil MCP tools are connected, get_run with this run id lists the run's steps in order, each with its step id, and marks the failed ones (fromStep reads on in a long run). get_span with this run id and a step id returns that step's input and output, each cut at 8 KB.`;
 
 // The run id and address are trace-adjacent text too: one line, scrubbed and bounded, so neither can forge a heading.
 const runIdLabel = (runId: string) => sanitizePromptLabel(runId, 120);

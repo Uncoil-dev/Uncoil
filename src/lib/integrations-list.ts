@@ -17,8 +17,6 @@ export const integrations: Integration[] = [
   { name: "Vercel AI SDK", description: "Trace streaming calls, tool use, and multi-step generations from the Vercel AI SDK.", category: "Providers" },
   { name: "Next.js", description: "Server-side tracing for Node.js route handlers and Server Actions through the TypeScript SDK.", category: "Runtimes" },
   { name: "Python", description: "Wrap ordinary Python functions and agent runs with the Python SDK decorators for automatic span collection.", category: "Runtimes" },
-  { name: "Retell", description: "Send finished Retell calls through one webhook address: the conversation, tool calls, cost, and bookings that failed.", category: "Voice" },
-  { name: "Vapi", description: "Send Vapi end-of-call reports through the assistant's server URL: the conversation, tool calls, cost, and bookings that failed.", category: "Voice" },
   { name: "Slack", description: "Route alerts and failed-trace notifications into Slack channels through webhooks.", category: "Alerts" },
   { name: "Microsoft Teams", description: "Route alerts and failed-trace notifications into a Teams channel through an incoming webhook or Power Automate flow.", category: "Alerts" },
   { name: "Discord", description: "Route alerts and failed-trace notifications into a Discord channel through a webhook.", category: "Alerts" },

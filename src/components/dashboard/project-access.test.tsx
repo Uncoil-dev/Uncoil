@@ -7,10 +7,9 @@ type Access = { canChange: boolean; canAdmin: boolean; canPay: boolean };
 const state = vi.hoisted(() => ({ access: undefined as Access | null | undefined, usage: undefined as { spans: number; planTier: string; projects: number; trialAvailable: boolean } | undefined }));
 const answers: Record<string, unknown> = {
   "projects:getProjectManagementSummary": { project: { planTier: "free" }, totals: { totalCostUsd: 0, totalRuns: 0, totalSpans: 0, failedRuns: 0 } },
-  "projects:onlyTeamCovers": false,
-  "projects:getProjectById": { name: "Bot", planTier: "free", apiKeyStatus: "paused" },
-  "billing:getMyPlan": { hasCustomer: true, hasSubscription: false, trialAvailable: true },
-  "aiChecks:summary": { planTier: "pro", monthlyLimit: 100, dailyLimit: null, usedThisMonth: 1, usedToday: 1, topupChecksLeft: 0, level: 5_000, alerts: true, aiOn: true, aiPaused: false, returnsPaused: false, days: [], topups: [] },
+  "projects:getProjectById": { name: "Bot", planTier: "free" },
+  "billing:getMyPlan": { hasCustomer: true, hasSubscription: false },
+  "aiChecks:summary": { planTier: "pro", monthlyLimit: 100, dailyLimit: null, usedThisMonth: 1, usedToday: 1, topupChecksLeft: 0, level: 0, alerts: true, freePaused: false, days: [], topups: [] },
   "budgets:overview": { now: 0, truncated: false, budgets: [{ _id: "b", name: "Monthly", period: "month", limitUsd: 5, warnAtPercent: 80, enabled: true, emailTo: [], spent: 1, unknownSteps: 0, level: "ok", projected: null, periodEnd: 1 }] },
   "weeklySummary:get": { enabled: true, emailTo: ["a•••@acme.com"], hasSlack: true, lastSentWeek: null, sendDay: 0, sendHour: 8, emailConfigured: true, truncated: false, preview: { title: "Week", lines: [], topRuns: [], totals: { runs: 1 } }, scanLimit: 1 },
   "automations:list": [{ _id: "r", name: "Page me", eventSource: "run.failed", actionType: "webhook", destination: "x", active: true }],
@@ -31,14 +30,17 @@ const answers: Record<string, unknown> = {
   "batchActions:preview": { matched: 1, scanned: 1, capped: false, problem: null, sample: [] },
 };
 vi.mock("convex/react", () => ({
-  useQuery: (ref: FunctionReference<"query">, args: "skip" | { projectId?: string }) => {
-    // The server refuses an id that is not a project's, and the page then breaks.
-    if (args !== "skip" && args.projectId === "demo") throw new Error("ArgumentValidationError");
-    return getFunctionName(ref) === "projects:myAccess" ? state.access : answers[getFunctionName(ref)];
+  useQuery: (ref: FunctionReference<"query">, args?: object | "skip") => {
+    if (getFunctionName(ref) !== "projects:myAccess") return answers[getFunctionName(ref)];
+    // The server refuses the demo's id, and a refused query breaks the page.
+    if (typeof args === "object" && "projectId" in args && args.projectId === "demo") throw new Error("not a project id");
+    return args === "skip" ? undefined : state.access;
   },
   useMutation: () => async () => null,
   useAction: () => async () => null,
 }));
+vi.mock("@/hooks/use-refreshed-query", () => ({ useRefreshedQuery: (ref: FunctionReference<"query">) => ({ data: answers[getFunctionName(ref)], refresh: () => {} }) }));
+vi.mock("@/hooks/use-day-usage", () => ({ useDayUsage: () => null }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn(), replace: vi.fn() }), usePathname: () => "/dashboard/p", useSearchParams: () => new URLSearchParams() }));
 vi.mock("@/lib/auth-client", () => ({ authClient: { useSession: () => ({ data: { user: { id: "me", email: "me@acme.com" } } }) } }));
 vi.mock("@/hooks/use-monthly-usage", () => ({ useMonthlyUsage: () => state.usage }));
@@ -56,14 +58,16 @@ import { DatasetsWorkspace } from "./datasets/datasets-workspace";
 import { EvaluationEngineDashboard } from "./evaluation-engine-dashboard";
 import { EvaluatorsWorkspace, PastRuns } from "./evaluators/evaluators-workspace";
 import { ExperimentsWorkspace } from "./experiments/experiments-workspace";
+import { FoundingCard } from "./founding-card";
+import { useProjectAccess } from "./project-access";
 import { ProjectDataControls } from "./project-data-controls";
 import { PromptManagement } from "./prompt-management";
 import { PlaygroundWorkspace } from "./prompts/playground-workspace";
 import { PromptsWorkspace } from "./prompts/prompts-workspace";
 import { SpendGuardSettings } from "./spend-guard-settings";
-import { UpgradeLink } from "./tracing/ask-ai-panel";
+import { UpgradeToPro } from "./tracing/ask-ai-panel";
 import { BatchBar } from "./tracing/batch-bar";
-import { SavedViews, ShareChoice } from "./tracing/saved-views";
+import { ShareChoice } from "./tracing/saved-views";
 import { LockedRange } from "./tracing/time-range-picker";
 import { UncoilBatchActions } from "./uncoil-batch-actions";
 import { UncoilIntegrations } from "./uncoil-integrations";
@@ -91,7 +95,7 @@ const show = (page: ReactElement, access: Access | undefined) => {
 
 const CHANGE = "Ask a developer or an admin in your workspace.";
 const ADMIN = "Only a workspace owner or admin";
-const PAY = "Only the person who created this project or its workspace can change its plan.";
+const PAY = "Only the person who created this project can change its plan.";
 
 describe("pages leave out what the person may not do", () => {
   it.each([
@@ -115,11 +119,11 @@ describe("pages leave out what the person may not do", () => {
     ["Evaluation monitors", <EvaluationEngineDashboard key="p" projectId="p" section="monitors" />, ["Enable monitor", ">Disable<"], viewer, developer, CHANGE],
     ["Playground", <PlaygroundWorkspace key="p" projectId="p" />, [">Run<"], viewer, developer, CHANGE],
     ["Selected runs", <BatchBar key="p" projectId="p" runIds={["r"]} onClear={() => {}} />, ["Add to test set", "Run a check"], viewer, developer, CHANGE],
-    ["API keys", <ApiKeysManager key="p" projectId="p" />, ["New key", "Turn it back on"], developer, admin, ADMIN],
+    ["API keys", <ApiKeysManager key="p" projectId="p" />, ["New key"], developer, admin, ADMIN],
     ["Model connections", <UncoilLlmConnections key="p" projectId="p" />, ["Remove Main", "Make default", "Save connection"], developer, admin, ADMIN],
     ["Integrations", <UncoilIntegrations key="p" projectId="p" />, ["Save integrations", "Send test alert"], developer, admin, ADMIN],
     ["Data", <ProjectDataControls key="p" projectId="p" projectName="Bot" />, ["Download all data", "Delete this project"], developer, admin, ADMIN],
-    ["AI checks", <AiChecksBilling key="p" projectId="p" />, ["Monthly AI check level", "Email the project owner"], developer, admin, ADMIN],
+    ["AI checks", <AiChecksBilling key="p" projectId="p" />, ["Monthly AI check level", "Top up, one-time", "Email the project owner"], developer, admin, ADMIN],
     ["Billing", <BillingPlan key="p" projectId="p" />, ["Change plan<", "Choose Pro", "Choose Team"], admin, creator, PAY],
   ] as const)("%s", (_name, page, controls, refused, allowed, note) => {
     const without = show(page, refused);
@@ -132,8 +136,9 @@ describe("pages leave out what the person may not do", () => {
     expect(show(page, undefined)).not.toContain('role="note"');
   });
 
-  it("shows the billing portal to anyone who has paid before, because it opens their own billing", () => {
-    for (const person of [developer, admin]) expect(show(<BillingPlan projectId="p" />, person)).toContain("Manage billing");
+  it("hides the billing portal from people who are not project admins", () => {
+    expect(show(<BillingPlan projectId="p" />, developer)).not.toContain("Manage billing");
+    expect(show(<BillingPlan projectId="p" />, admin)).toContain("Manage billing");
   });
 
   it.each([
@@ -141,7 +146,7 @@ describe("pages leave out what the person may not do", () => {
     ["banner", <UpgradeBanner key="p" projectId="p" />],
     ["usage meter", <UsageMeter key="p" projectId="p" />],
     ["account usage tab", <ProjectUsage key="p" projectId="p" name="Bot" tier="free" />],
-    ["Ask AI answer", <UpgradeLink key="p" projectId="p" />],
+    ["Ask AI answer", <UpgradeToPro key="p" projectId="p" />],
   ] as const)("tells people who can't pay who can, instead of the checkout link in the %s", (_name, page) => {
     state.usage = { spans: 50_000, planTier: "free", projects: 1, trialAvailable: true };
     const refused = show(page, admin);
@@ -178,6 +183,8 @@ describe("pages leave out what the person may not do", () => {
   });
 
   it("keeps every control in the public demo", () => {
+    const Asks = () => <p>{String(useProjectAccess("demo").known)}</p>;
+    expect(show(<Asks />, creator)).toBe("<p>false</p>");
     expect(show(<PlaygroundWorkspace projectId="demo" demo />, undefined)).toContain(">Run<");
     const Demo = () => <DashboardsBoard projectId="demo" store={useDemoBoards()} demo basePath="/demo" />;
     const page = show(<Demo />, undefined);
@@ -185,8 +192,9 @@ describe("pages leave out what the person may not do", () => {
     expect(page).toContain("Edit board");
   });
 
-  it("opens in the public demo, which is not a project the server knows", () => {
-    expect(() => show(<SavedViews projectId="demo" target="traces" query={{}} columns={[]} onApply={() => {}} />, undefined)).not.toThrow();
+  it("shows the founding code only to the person who can use it", () => {
+    expect(show(<FoundingCard projectId="p" />, admin)).toBe("");
+    expect(show(<FoundingCard projectId="p" />, creator)).toContain("Founding members");
   });
 
   it("links a longer time range to checkout only for the person who can pay", () => {

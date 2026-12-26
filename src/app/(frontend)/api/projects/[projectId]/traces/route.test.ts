@@ -15,7 +15,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock("@/lib/project-route-access", () => ({ denyProjectAccess: mocks.deny }));
 vi.mock("@/lib/convex-server", () => ({ getAuthedConvexClient: async () => ({ query: mocks.query }) }));
 vi.mock("@/lib/crash-report", () => ({ reportHandledError: vi.fn() }));
-vi.mock("@/lib/fix-check", () => ({ withFixChecks: vi.fn() }));
+vi.mock("@/lib/fix-check", () => ({ withFixChecks: vi.fn(async (_projectId: string, groups: unknown) => groups) }));
 vi.mock("@/lib/tinybird", () => ({
   listTraces: mocks.listTraces,
   traceHistogram: mocks.traceHistogram,
@@ -60,6 +60,14 @@ describe("GET /api/projects/[projectId]/traces facets", () => {
       expect(body.rows).toEqual([]);
     }
     expect(mocks.traceFacets).not.toHaveBeenCalled();
+  });
+
+  it("hides a secret in the example of an error group", async () => {
+    mocks.listTraces.mockResolvedValue({ rows: [], total: 0, page: 0, pageSize: 25 });
+    mocks.query.mockResolvedValueOnce({}).mockResolvedValue({ redactionEnabled: true });
+    mocks.traceErrorGroups.mockResolvedValue({ total: 1, groups: [{ id: "g1", message: "login failed for order 1182", sample: "login failed for order 1182: password=Tr0ub4dor-9x" }] });
+    const text = await (await call("errors=1", "groups")).text();
+    expect(text).toContain("order 1182: password=[REDACTED_SECRET]");
   });
 
   it("hides secrets in previews and errors stored readable, unless the project turned hiding off", async () => {

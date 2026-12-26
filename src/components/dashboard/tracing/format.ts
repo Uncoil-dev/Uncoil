@@ -1,5 +1,6 @@
 import { errorRateShare } from "../../../lib/error-rate.ts";
 import { failedStepIds } from "../../../lib/failed-steps.ts";
+import { isInternalCall } from "../../../lib/internal-calls.ts";
 import { cacheTokensFrom } from "../../../../convex/modelPricing.ts";
 
 export function formatDuration(ms: number | null | undefined) {
@@ -46,14 +47,16 @@ export function costNote(unknownSteps: number | string | null | undefined) {
   return `${count.toLocaleString("en-US")} ${count === 1 ? "step has" : "steps have"} no known cost, so ${count === 1 ? "it is" : "they are"} not in the total. Save a price for the model under Settings, Model Definitions, or check the cost function in your code. A new price applies to new runs.`;
 }
 
-/** Errors, cost and median latency across the listed runs; null latency when there are none. */
-export function traceTotals(rows: { errorCount?: number | string | null; totalCostUsd?: number | string | null; unknownCostSteps?: number | null; durationMs?: number | string | null }[]) {
+/** Errors, cost and median latency across the listed runs; null latency when there are none. The failed steps of runs that finished are counted apart from errors. */
+export function traceTotals(rows: { errorCount?: number | string | null; recovered?: number | boolean | string; totalCostUsd?: number | string | null; unknownCostSteps?: number | null; durationMs?: number | string | null }[]) {
   const durations = rows.map((row) => Number(row.durationMs) || 0).sort((a, b) => a - b);
   const mid = Math.floor(durations.length / 2);
   const p50 = !durations.length ? null : durations.length % 2 ? durations[mid] : (durations[mid - 1] + durations[mid]) / 2;
+  const errorsIn = (listed: typeof rows) => listed.reduce((sum, row) => sum + (Number(row.errorCount) || 0), 0);
   return {
     count: rows.length,
-    errors: rows.reduce((sum, row) => sum + (Number(row.errorCount) || 0), 0),
+    errors: errorsIn(rows.filter((row) => !runRecovered(row))),
+    failedSteps: errorsIn(rows.filter(runRecovered)),
     costUsd: rows.reduce((sum, row) => sum + (Number(row.totalCostUsd) || 0), 0),
     unknownCostSteps: rows.reduce((sum, row) => sum + (Number(row.unknownCostSteps) || 0), 0),
     p50Ms: p50,
@@ -316,6 +319,13 @@ export function unpriced(metadata: string | object | null | undefined): boolean 
   return typeof parsed === "object" && parsed !== null && (parsed as { costSource?: unknown }).costSource === "none";
 }
 
+/** True for a step that makes its run's cost incomplete; the same rule as UNKNOWN_COST in lib/trace-list-sql.ts. */
+export function unknownCostStep(step: { costUsd?: number | null; modelId?: string; spanType?: string; inputTokens?: number | null; outputTokens?: number | null; metadata?: string | object | null }): boolean {
+  if (Number(step.costUsd)) return false;
+  const repeatsChildCalls = !step.modelId && step.spanType !== "llm_call" && Number(step.inputTokens ?? 0) + Number(step.outputTokens ?? 0) > 0;
+  return !repeatsChildCalls && unpriced(step.metadata);
+}
+
 export const NO_PRICE_NOTE = "Uncoil has no usable cost for this step. Save a price for the model under Settings, Model Definitions, or check the cost function in your code. A new price applies to new runs.";
 
 export const LIST_PRICE_NOTE = "Worked out from public list prices. Save your own price under Settings, Model Definitions.";
@@ -440,10 +450,10 @@ function stringify(value: unknown) {
   return typeof value === "string" ? value : JSON.stringify(value);
 }
 
-/** Text of one content part: plain text, an Anthropic tool_use or tool_result block, an "[image]" marker for image parts (their base64 data is not shown), or nothing. */
+/** Text of one content part: plain text, an Anthropic tool_use or tool_result block, a Vercel AI SDK tool-call or tool-result part, an "[image]" marker for image parts (their base64 data is not shown), or nothing. */
 function partText(part: unknown): string {
   if (!part || typeof part !== "object") return "";
-  const p = part as { type?: unknown; text?: unknown; name?: unknown; input?: unknown; content?: unknown; functionCall?: { name?: unknown; args?: unknown }; functionResponse?: { name?: unknown; response?: unknown } };
+  const p = part as { type?: unknown; text?: unknown; name?: unknown; toolName?: unknown; input?: unknown; output?: { value?: unknown }; content?: unknown; functionCall?: { name?: unknown; args?: unknown }; functionResponse?: { name?: unknown; response?: unknown } };
   if (p.functionCall) return `tool_call ${String(p.functionCall.name ?? "")}(${stringify(p.functionCall.args ?? {})})`;
   if (p.functionResponse) return `tool_result ${String(p.functionResponse.name ?? "")}: ${stringify(p.functionResponse.response ?? "")}`;
   if (p.type === "image" || p.type === "image_url" || p.type === "input_image") return "[image]";
@@ -452,6 +462,8 @@ function partText(part: unknown): string {
     const inner = Array.isArray(p.content) ? p.content.map(partText).filter(Boolean).join("\n") : p.content === undefined || p.content === null ? "" : stringify(p.content);
     return `tool_result: ${inner}`;
   }
+  if (p.type === "tool-call") return `tool_call ${String(p.toolName ?? "")}(${stringify(p.input ?? {})})`;
+  if (p.type === "tool-result") return `tool_result ${String(p.toolName ?? "")}: ${stringify(p.output?.value ?? p.output ?? "")}`;
   return "text" in p ? String(p.text) : "";
 }
 
@@ -484,11 +496,12 @@ function replyMessages(value: unknown, asReply: boolean): unknown {
   return value;
 }
 
-/** Recognises OpenAI/Anthropic-style message arrays (also nested under `messages`), model replies and Gemini `contents` with `parts`. */
+/** Recognises OpenAI/Anthropic-style message arrays (also nested under `messages`, or `prompt` as the Vercel AI SDK does), model replies and Gemini `contents` with `parts`. */
 export function chatMessages(input: unknown, options?: { reply?: boolean }): ChatMessage[] | null {
   const value = replyMessages(input, options?.reply === true);
   const list = Array.isArray(value) ? value : value && typeof value === "object" && Array.isArray((value as { messages?: unknown }).messages) ? (value as { messages: unknown[] }).messages
-    : value && typeof value === "object" && Array.isArray((value as { contents?: unknown }).contents) ? (value as { contents: unknown[] }).contents : null;
+    : value && typeof value === "object" && Array.isArray((value as { contents?: unknown }).contents) ? (value as { contents: unknown[] }).contents
+    : value && typeof value === "object" && Array.isArray((value as { prompt?: unknown }).prompt) ? (value as { prompt: unknown[] }).prompt : null;
   if (!list || !list.length) return null;
   const messages: ChatMessage[] = [];
   for (const item of list) {
@@ -558,11 +571,16 @@ export function firstProblemSpan(spans: ProblemInput[]): { spanId: string; reaso
   return best ? { spanId: best.spanId, reason: best.reason } : null;
 }
 
-/** Accessible name for a trace row: its name (or short run id), whether it is running or failed, and when it started. */
-export function traceRowLabel(row: { traceName: string; runId: string; errorCount: number; startedAt: string; recovered?: number | boolean | string; running?: number | boolean | string }, failedCheck?: string) {
-  const errors = Number(row.errorCount);
-  const status = runRunning(row) ? `running${errors > 0 ? ` with ${errors} failed ${errors === 1 ? "step" : "steps"}` : ""}`
-    : runRecovered(row) ? "finished with failed steps" : errors > 0 ? "failed" : "succeeded";
+/** For a run's opening step without a recorded input: the first model call that is not a side call, which holds the question. Null when there is none to point to. */
+export function questionStepId(step: { spanId: string; parentSpanId?: string; spanType: string; input?: string }, spans: Array<{ spanId: string; spanType: string; createdAt: string; input?: string; metadata?: string }>): string | null {
+  if (step.parentSpanId || step.input || stepKind(step.spanType) === "llm") return null;
+  const first = spans.filter((span) => stepKind(span.spanType) === "llm" && !isInternalCall(span)).sort((a, b) => a.createdAt.localeCompare(b.createdAt))[0];
+  return first?.input ? first.spanId : null;
+}
+
+/** Accessible name for a trace row: its name (or short run id), whether it failed, and when it started. */
+export function traceRowLabel(row: { traceName: string; runId: string; errorCount: number; startedAt: string; recovered?: number | boolean | string }, failedCheck?: string) {
+  const status = runRecovered(row) ? "finished with failed steps" : Number(row.errorCount) > 0 ? "failed" : "succeeded";
   const outcome = failedCheck ? `${status === "succeeded" ? "completed" : status}, failed check ${failedCheck}` : status;
   return `${row.traceName || row.runId.slice(0, 12)}, ${outcome}, ${formatTime(row.startedAt)}`;
 }
@@ -693,24 +711,13 @@ export function runRecovered(row: { recovered?: number | boolean | string }) {
   return Number(row.recovered) > 0 || row.recovered === true;
 }
 
-/** The trace row's running flag: the run has not ended and was heard from in the last five minutes. */
-export function runRunning(row: { running?: number | boolean | string }) {
-  return Number(row.running) > 0 || row.running === true;
-}
-
-/** A run that ended failed: it has errors, it is not still going and no retry finished it. Runs without the flags count as failed. */
-export function runEndedFailed(row: { errorCount: number | string; recovered?: number | boolean | string; running?: number | boolean | string }) {
-  return Number(row.errorCount) > 0 && !runRecovered(row) && !runRunning(row);
-}
-
-/** One word for how a run stands, for lists that have no room for a badge. */
-export function runOutcome(row: Parameters<typeof runEndedFailed>[0]): "running" | "failed" | "recovered" | "ok" {
-  if (runRunning(row)) return "running";
-  return runEndedFailed(row) ? "failed" : runRecovered(row) ? "recovered" : "ok";
+/** A run that ended failed: it has errors and no retry finished it. Runs without a recovered flag count as failed. */
+export function runEndedFailed(row: { errorCount: number | string; recovered?: number | boolean | string }) {
+  return Number(row.errorCount) > 0 && !runRecovered(row);
 }
 
 /** The run a compare view opens as the bad one (the first that ended failed) and the one it sets against it (the first without errors, else any other). */
-export function comparePair<T extends { runId: string; errorCount: number | string; recovered?: number | boolean | string; running?: number | boolean | string }>(runs: T[]) {
+export function comparePair<T extends { runId: string; errorCount: number | string; recovered?: number | boolean | string }>(runs: T[]) {
   const bad = runs.find(runEndedFailed) ?? runs[0]!;
   const good = runs.find((run) => Number(run.errorCount) === 0 && run.runId !== bad.runId) ?? runs.find((run) => run.runId !== bad.runId)!;
   return { bad, good };
@@ -718,10 +725,12 @@ export function comparePair<T extends { runId: string; errorCount: number | stri
 
 export { errorRateShare };
 
-/** The error-rate tile counts runs that ended failed; the hint names runs that recovered through a retry beside it. */
+/** The error-rate tile counts runs that ended failed; the hint counts runs that finished although a step failed apart, as partly failed. */
 export function errorRateHint(stats: { errors: number; recovered?: number }) {
   const failed = `${compactNumber(stats.errors)} failed`;
-  return stats.recovered ? `${failed} · ${compactNumber(stats.recovered)} recovered` : failed;
+  if (!stats.recovered) return failed;
+  const partly = `${compactNumber(stats.recovered)} partly`;
+  return stats.errors ? `${failed} · ${partly}` : `${partly} failed`;
 }
 
 const TYPED_RANGE_UNITS: Record<string, number> = { m: 60_000, h: 3_600_000, d: 86_400_000, w: 604_800_000 };

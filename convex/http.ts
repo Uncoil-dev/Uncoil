@@ -2,14 +2,10 @@ import { redactJudgeText as redactSensitive } from "../src/lib/judge-redaction";
 import { httpRouter } from "convex/server";
 import { httpAction } from "./_generated/server";
 import { api, internal } from "./_generated/api";
-import { DEFAULT_JUDGE_MODEL, gradeFailureStatus, JudgeKeyMissingError, JudgeNoAnswerError, OwnConnectionUnusableError, judgeCost, judgeModel, startOfUtcDay, stepMatches, templateMatches, templatePrompt } from "./autoScoring";
+import { DEFAULT_JUDGE_MODEL, gradeFailureStatus, JudgeKeyMissingError, OwnConnectionUnusableError, judgeCost, judgeModel, startOfUtcDay, stepMatches, templateMatches, templatePrompt } from "./autoScoring";
 import { verifyUnsubscribeToken } from "./emailUnsubscribe";
 import { scopeAllows } from "./apiKeyAccess";
-import { chatUrl, checkBaseUrl, liveModel, ownChatBody, ownConnectionModel, ownKeyErrorMessage } from "../src/lib/llm-providers";
-import { hostedKey } from "../src/lib/hosted-keys";
-import { AiMeter, JUDGE_MAX_OUTPUT_TOKENS, retryBudgetWrite, totalMaxCostMicroUsd, type AiCall } from "../src/lib/ai-cost";
-import { AI_DOWN_MESSAGE, hostedProblem, noReply, readGrade } from "../src/lib/ai-answer";
-import { answerLimit } from "../src/lib/openai-chat";
+import { chatUrl, checkBaseUrl, connectionModel, jsonAnswer, liveModel, ownChatBody, ownConnectionModel, ownKeyErrorMessage } from "../src/lib/llm-providers";
 import { FEEDBACK_WAITING, feedbackRefusal, withConflictRetry } from "../src/lib/feedback-answers";
 import type { Id } from "./_generated/dataModel";
 import { authComponent, createAuth } from "./betterAuth/auth";
@@ -66,7 +62,9 @@ http.route({
 type ExecutionBody = {
   /** Set by "run on past runs": grade with this evaluator only, ignoring its live settings. */
   backfillEvaluatorId?: string;
-  /** The web server found the project's own connection but could not open it, or could not tell. */
+  /** Sent by web servers that read the project's own connection again when this answers 409. */
+  readsConnectionAgain?: boolean;
+  /** The web server found the project's own connection but could not open it. */
   judgeUnusable?: boolean;
   projectId: string;
   traceId: string;
@@ -98,19 +96,11 @@ type FeedbackBody = {
 };
 
 
-type JudgeReply = { choices?: Array<{ message?: { content?: string } }>; usage?: { prompt_tokens?: number; completion_tokens?: number }; error?: { message?: string } };
-const JUDGE_RETRIES = 1;
-
-/** Calls the judge, with one retry. Every request is counted by `meter`, also one that failed or timed out. */
-async function fetchJudge(url: string, init: RequestInit, model: string, meter: AiMeter, retries = JUDGE_RETRIES) {
+async function fetchJudge(url: string, init: RequestInit, retries = 1) {
   let lastError: unknown;
   for (let attempt = 0; attempt <= retries; attempt += 1) {
     try {
-      const response = await meter.track(model, async () => {
-        const reply = await fetch(url, { ...init, signal: AbortSignal.timeout(10_000) });
-        const data = await reply.json() as JudgeReply;
-        return { ok: reply.ok, status: reply.status, data, usage: { inputTokens: data.usage?.prompt_tokens, outputTokens: data.usage?.completion_tokens } };
-      });
+      const response = await fetch(url, { ...init, signal: AbortSignal.timeout(10_000) });
       if (response.ok || attempt === retries) return response;
       lastError = new Error(`Judge request returned ${response.status}`);
     } catch (error) {
@@ -200,13 +190,13 @@ http.route({
     // Most projects have no online evaluators; skip the job write (and the rest) for them.
     if (!bundle.some((item) => backfillId || item.version.config.enabledOnline)) return Response.json({ ok: true, noEvaluators: true, evaluated: 0, results: [] });
     const ownAddress = body.judge?.apiKey ? checkBaseUrl(body.judge.baseUrl, true) : null;
-    const ownJudge = body.judge && ownAddress?.ok ? { apiKey: body.judge.apiKey, url: chatUrl(ownAddress.url), model: body.judge.model, provider: body.judge.provider } : null;
+    const ownJudge = body.judge && ownAddress?.ok ? { apiKey: body.judge.apiKey, url: chatUrl(ownAddress.url), model: connectionModel(body.judge.provider, body.judge.model), provider: body.judge.provider } : null;
     // A project that chose its own connection is never graded on Uncoil's key, whatever the web server sent.
-    const ownUnusable = !ownJudge && bundle.some((item) => item.evaluator.type === "llm_judge") && await ctx.runQuery(internal.llmConnections.hasConnection, { projectId });
+    const ownUnusable = !ownJudge && bundle.some((item) => item.evaluator.type === "llm_judge" && (backfillId || item.version.config.enabledOnline)) && await ctx.runQuery(internal.llmConnections.hasConnection, { projectId });
     // The caller had no connection on file and there is one now: it reads it again and sends the step once more.
-    if (ownUnusable && !body.judge && !body.judgeUnusable) return Response.json({ error: "This project has its own model connection", code: "own_connection" }, { status: 409 });
+    if (body.readsConnectionAgain && ownUnusable && !body.judge && !body.judgeUnusable) return Response.json({ error: "This project has its own model connection", code: "own_connection" }, { status: 409 });
     const jobId = await ctx.runMutation(internal.evaluationEngine.createOnlineJob, { projectId, traceId: body.traceId });
-    const outputs: Array<{ resultId?: string; evaluatorId: string; scoreName?: string; value?: number | boolean | string; status: string; noAnswer?: boolean }> = [];
+    const outputs: Array<{ resultId?: string; evaluatorId: string; scoreName?: string; value?: number | boolean | string; status: string }> = [];
     for (const item of bundle) {
       const config = item.version.config;
       if (!backfillId) {
@@ -220,28 +210,15 @@ http.route({
         if (gradedToday >= config.trigger.dailyLimit) continue;
       }
       const dedupeKey = `${body.traceId}:${body.spanId}:${item.evaluator._id}:${item.version.version}`;
-      const judgeKey = ownJudge?.apiKey ?? hostedKey("OPENAI_API_KEY");
-      const configured = liveModel(judgeModel(config.model)?.id ?? DEFAULT_JUDGE_MODEL);
-      const model = ownJudge ? ownConnectionModel(ownJudge.provider, ownJudge.model, configured) : configured;
-      let holdId: Id<"aiBudgetHolds"> | null = null;
-      let answered = false;
-      let messages: Array<{ role: "system" | "user"; content: string }> = [];
-      let meter = new AiMeter([]);
       if (item.evaluator.type !== "code") {
         // A step that was sent again (or a retried job) keeps its first grade, so it is never judged or counted twice.
         if (await ctx.runQuery(internal.evaluators.alreadyGraded, { dedupeKey })) continue;
-        const prompt = config.prompt || templatePrompt(config.template) || item.evaluator.criteria;
-        messages = [{ role: "system", content: `${redactSensitive(prompt)}\nReturn only JSON with score, passed, and explanation. score must be between 0 and 1.` }, { role: "user", content: JSON.stringify({ input: redactSensitive(body.input ?? ""), output: redactSensitive(body.output ?? ""), expectedOutput: body.expectedOutput ? redactSensitive(body.expectedOutput) : undefined, metadata: body.metadata ? redactSensitive(body.metadata) : {} }) }];
-        // Every project gets a number of AI checks on our model key, inside the monthly AI budget; code checks and the project's own key are not counted.
-        if (!ownJudge && !ownUnusable && judgeKey) {
-          const calls = Array<AiCall>(1 + JUDGE_RETRIES).fill({ model, input: messages.map((message) => message.content), maxOutputTokens: JUDGE_MAX_OUTPUT_TOKENS });
-          const grant = await retryBudgetWrite(() => ctx.runMutation(internal.evaluators.takeAiCheck, { projectId, maxMicroUsd: totalMaxCostMicroUsd(calls) }));
-          if (!grant.ok) continue;
-          holdId = grant.holdId;
-          meter = new AiMeter(calls);
-        }
+        // Free projects get a daily number of AI checks on our model key; code checks and the project's own key are not counted.
+        if (!ownJudge && !ownUnusable && !(await ctx.runMutation(internal.evaluators.takeAiCheck, { projectId }))) continue;
       }
       const startedAt = Date.now();
+      // What is stored when a call on the project's own connection fails. A raw error can repeat the key that was sent.
+      let ownFailure = "Your own AI connection didn't give an answer that could be read.";
       try {
         let value: number | boolean | string;
         let status: "passed" | "failed";
@@ -253,17 +230,18 @@ http.route({
           value = result.value; status = result.status; explanation = result.explanation;
         } else {
           if (ownUnusable) throw new OwnConnectionUnusableError();
-          if (!judgeKey) throw new JudgeKeyMissingError();
-          const reply = await fetchJudge(ownJudge?.url ?? "https://api.openai.com/v1/chat/completions", { method: "POST", redirect: "error", headers: { "content-type": "application/json", authorization: `Bearer ${judgeKey}` }, body: JSON.stringify({ ...ownChatBody(model, messages, { temperature: 0, json: true }), ...(ownJudge ? {} : answerLimit(model, JUDGE_MAX_OUTPUT_TOKENS)) }) }, model, meter).catch(noReply(ownJudge));
-          const chat = reply && { response: reply, data: reply.data };
-          const problem = ownJudge ? null : hostedProblem(chat);
-          if (problem || !reply || !chat) throw new JudgeNoAnswerError(problem ?? AI_DOWN_MESSAGE);
-          const data = reply.data;
-          if (!reply.ok) throw new Error(ownKeyErrorMessage(reply.status));
-          const parsed = readGrade(chat, true);
-          const score = parsed?.score;
-          answered = parsed !== null;
-          if (!parsed || score === undefined || score < 0 || score > 1) throw new Error("Judge returned an invalid score");
+          const key = ownJudge?.apiKey ?? process.env.OPENAI_API_KEY;
+          if (!key) throw new JudgeKeyMissingError();
+          const configured = liveModel(judgeModel(config.model)?.id ?? DEFAULT_JUDGE_MODEL);
+          const model = ownJudge ? ownConnectionModel(ownJudge.provider, ownJudge.model, configured) : configured;
+          const prompt = config.prompt || templatePrompt(config.template) || item.evaluator.criteria;
+          const judge = await fetchJudge(ownJudge?.url ?? "https://api.openai.com/v1/chat/completions", { method: "POST", redirect: "error", headers: { "content-type": "application/json", authorization: `Bearer ${key}` }, body: JSON.stringify(ownChatBody(model, [{ role: "system", content: `${redactSensitive(prompt)}\nReturn only JSON with score, passed, and explanation. score must be between 0 and 1.` }, { role: "user", content: JSON.stringify({ input: redactSensitive(body.input), output: redactSensitive(body.output), expectedOutput: body.expectedOutput ? redactSensitive(body.expectedOutput) : undefined, metadata: body.metadata ? redactSensitive(body.metadata) : {} }) }], { temperature: 0, json: true })) });
+          if (ownJudge && !judge.ok) ownFailure = ownKeyErrorMessage(judge.status);
+          const data = await judge.json() as { choices?: Array<{ message?: { content?: string } }>; usage?: { prompt_tokens?: number; completion_tokens?: number }; error?: { message?: string } };
+          if (!judge.ok) throw new Error(data.error?.message || "Judge request failed");
+          const parsed = jsonAnswer(data.choices?.[0]?.message?.content);
+          const score = Number(parsed.score);
+          if (!Number.isFinite(score) || score < 0 || score > 1) throw new Error("Judge returned an invalid score");
           value = config.scoreType === "boolean" ? Boolean(parsed.passed) : config.scoreType === "categorical" ? String(parsed.label || parsed.score) : config.scoreType === "text" ? String(parsed.explanation || "") : score;
           dataType = config.scoreType;
           status = Boolean(parsed.passed ?? score >= (config.minScore ?? 0.5)) ? "passed" : "failed";
@@ -271,19 +249,15 @@ http.route({
           // Grades on the project's own key cost Uncoil nothing; their provider bills them.
           costUsd = ownJudge ? 0 : judgeCost(model, data.usage?.prompt_tokens || 0, data.usage?.completion_tokens || 0);
         }
-        // Many grades saved at the same moment can collide. A second try keeps the grade, and the dedupe key keeps it from being saved twice.
-        const { resultId } = await retryBudgetWrite(() => ctx.runMutation(internal.evaluationEngine.persistExecutionResult, { projectId, jobId, evaluatorId: item.evaluator._id, evaluatorVersion: item.version.version, traceId: body.traceId, spanId: body.spanId, environment: body.environment, modelId: body.modelId, tags: body.tags, value, dataType, status, explanation, latencyMs: Date.now() - startedAt, costUsd, dedupeKey }));
+        const { resultId } = await ctx.runMutation(internal.evaluationEngine.persistExecutionResult, { projectId, jobId, evaluatorId: item.evaluator._id, evaluatorVersion: item.version.version, traceId: body.traceId, spanId: body.spanId, environment: body.environment, modelId: body.modelId, tags: body.tags, value, dataType, status, explanation, latencyMs: Date.now() - startedAt, costUsd, dedupeKey });
         outputs.push({ resultId, evaluatorId: item.evaluator._id, scoreName: item.evaluator.name, value, status });
       } catch (error) {
         const failureStatus = gradeFailureStatus(error);
-        await retryBudgetWrite(() => ctx.runMutation(internal.evaluationEngine.persistExecutionResult, { projectId, jobId, evaluatorId: item.evaluator._id, evaluatorVersion: item.version.version, traceId: body.traceId, spanId: body.spanId, environment: body.environment, modelId: body.modelId, tags: body.tags, value: false, dataType: "boolean", status: failureStatus, explanation: error instanceof JudgeNoAnswerError || error instanceof OwnConnectionUnusableError ? error.message : failureStatus === "skipped" ? "Skipped: no model key is set." : "Evaluator execution failed.", latencyMs: Date.now() - startedAt, error: error instanceof Error ? error.message : "Evaluator execution failed", dedupeKey: failureStatus === "skipped" ? undefined : dedupeKey }));
-        outputs.push({ evaluatorId: item.evaluator._id, status: failureStatus, noAnswer: error instanceof JudgeNoAnswerError || undefined });
-      } finally {
-        // If this fails, the reservation and the check stay counted, so the budget never undercounts.
-        if (holdId) await retryBudgetWrite(() => ctx.runMutation(internal.freeAiBudget.settleInternal, { holdId, microUsd: meter.microUsd, noAnswer: answered ? undefined : meter.promptMayBeCause ? "unanswered" as const : "refused" as const })).catch((error) => console.error("AI budget could not be settled:", error));
+        await ctx.runMutation(internal.evaluationEngine.persistExecutionResult, { projectId, jobId, evaluatorId: item.evaluator._id, evaluatorVersion: item.version.version, traceId: body.traceId, spanId: body.spanId, environment: body.environment, modelId: body.modelId, tags: body.tags, value: false, dataType: "boolean", status: failureStatus, explanation: error instanceof OwnConnectionUnusableError ? error.message : failureStatus === "skipped" ? "Skipped: no model key is set." : "Evaluator execution failed.", latencyMs: Date.now() - startedAt, error: ownJudge && item.evaluator.type !== "code" ? ownFailure : error instanceof Error ? error.message : "Evaluator execution failed", dedupeKey: failureStatus === "skipped" ? undefined : dedupeKey });
+        outputs.push({ evaluatorId: item.evaluator._id, status: failureStatus });
       }
     }
-    return Response.json({ ok: true, evaluated: outputs.length, results: outputs });
+    return Response.json({ ok: true, evaluated: outputs.filter((output) => output.status !== "skipped").length, results: outputs });
   }),
 });
 

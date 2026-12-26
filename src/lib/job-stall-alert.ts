@@ -37,7 +37,6 @@ export async function alertStalledJobs(health: JobHealth, now = Date.now()) {
   if (health.ok || !health.stalled.length) return { sent: false as const, reason: "healthy" as const };
   // Local and test servers have no scheduled jobs running, so their stalls are expected.
   if (process.env.NODE_ENV !== "production" || process.env.PLAYWRIGHT_LOCAL_SERVER === "1") return { sent: false as const, reason: "not production" as const };
-  if (!CRASH_DIGEST_TO) return { sent: false as const, reason: "no address" as const };
   let claimed = false;
   try {
     claimed = await claimOnce(STALL_ALERT_KEY, STALL_ALERT_HOURS * 3600);

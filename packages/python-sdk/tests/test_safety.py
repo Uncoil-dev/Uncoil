@@ -119,7 +119,14 @@ def test_environment_key_wins_over_env_files(monkeypatch, tmp_path):
 def test_traced_function_runs_without_a_key(monkeypatch, capsys):
     monkeypatch.delenv("UNCOIL_API_KEY", raising=False)
     posts = []
-    monkeypatch.setattr("httpx.Client.post", lambda self, *args, **kwargs: posts.append(args))
+    # Clients from earlier tests may still be sending from their own threads.
+    earlier = set(threading.enumerate()) - {threading.current_thread()}
+
+    def post(self, *args, **kwargs):
+        if threading.current_thread() not in earlier:
+            posts.append(args)
+
+    monkeypatch.setattr("httpx.Client.post", post)
 
     @uncoil.trace_agent()
     def agent(question):
@@ -401,8 +408,10 @@ def test_masking_can_be_turned_off():
 
 def test_redaction_applies_to_error_messages():
     client = Recorder(redact={"pii": True})
-    client.ingest(spanType="error", runId="x", errorType="ValueError", errorMessage="no account for jane.doe@example.com")
-    assert "jane.doe" not in client.sent[0]["errorMessage"]
+    message = "no account for jane.doe@example.com"
+    client.ingest(spanType="error", runId="x", errorType="ValueError", errorMessage=message, stackTrace=f"ValueError: {message}")
+    assert client.sent[0]["errorMessage"] == "no account for [redacted]"
+    assert client.sent[0]["stackTrace"] == "ValueError: no account for [redacted]"
 
 
 def test_redaction_applies_to_what_is_sent():
@@ -866,3 +875,10 @@ def agent():
 agent()
 print(uncoil.flush(), len(client.sent))
 """, first="from gevent import monkey; monkey.patch_all()") == ["True", "1"]
+
+
+def test_the_user_name_and_password_in_an_address_are_masked():
+    login = ":".join(("app", "pw-1"))
+    assert uncoil._payload({"db": f"postgres://{login}@db.example.com:5432/x"}) == '{"db": "postgres://[redacted]@db.example.com:5432/x"}'
+    for text in ("http://localhost:3000/a", "https://example.com:8080/@user", "https://example.com/a:b@c"):
+        assert uncoil._payload(text) == text

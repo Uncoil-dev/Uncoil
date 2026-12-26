@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { isSilentTurn } from "./otel-livekit.ts";
 import { cameBackEmpty, toolsToldTo } from "./otel-pipecat.ts";
 
@@ -40,6 +41,10 @@ type ResourceSpans = { scopeSpans?: { scope?: { name?: string }; spans?: Span[] 
 type State = { tools: Record<string, string>; asked?: boolean; answered?: number; failed?: number; words: number[]; empty?: { at: number; end: number }; spoke?: number; turnEnd?: number };
 type Steps = Record<Kind, Span[]>;
 const MAX_WORDS = 200;
+/** Tool calls remembered per call. Later ones get no step of their own. */
+const MAX_TOOLS = 1000;
+/** Ids come from outside and are kept in Redis, so a long one is replaced by its hash. */
+const short = (id: unknown) => { const text = String(id); return text.length <= 64 ? text : createHash("sha256").update(text).digest("hex"); };
 /**
  * In nanoseconds. A request that was open when the caller hung up ends together with the turn, one the model refused ends
  * before it. The call itself can end much later, once the agent has saved its notes.
@@ -49,7 +54,8 @@ const LEFT_WAITING = 5e8;
 const TIME_FOR_A_GOODBYE = 4e9;
 
 export type CallMemory = {
-  toolOwner: (traceId: string, toolCallId: string) => string | undefined;
+  /** Whether this request was the first to report the tool call. */
+  isToolOwner: (span: Pick<Span, "traceId" | "spanId">, toolCallId: string) => boolean;
   /** Why nobody answered what the caller said last. Undefined when somebody did. */
   unanswered: (traceId: string) => string | undefined;
 };
@@ -68,13 +74,18 @@ const endOf = (span: Span) => Number(span.endTimeUnixNano ?? 0) || 0;
 const later = (a: number | undefined, b: number) => Math.max(a ?? b, b);
 
 /** Adds the steps of one export to what earlier exports of the call left behind. The same export again changes nothing. */
-function withSteps(known: State | undefined, { requests, answers, words, spoken, turns }: Steps): State {
-  const state: State = { ...known, tools: { ...known?.tools }, words: [...(known?.words ?? []), ...words.map(startOf)] };
+function withSteps(before: State | undefined, { requests, answers, words, spoken, turns }: Steps): State {
+  const state: State = { ...before, tools: { ...before?.tools }, words: [...(before?.words ?? []), ...words.map(startOf)] };
+  let known = Object.keys(state.tools).length;
   for (const span of requests) {
     // A model has to ask for a tool first, so what the first request already holds comes from before this call.
-    const owner = state.asked ? span.spanId : "";
+    const owner = state.asked ? short(span.spanId) : "";
     state.asked = true;
-    for (const { id } of toolsToldTo(span)) state.tools[id] ??= owner;
+    for (const id of toolsToldTo(span).map((tool) => short(tool.id))) {
+      if (id in state.tools || known >= MAX_TOOLS) continue;
+      state.tools[id] = owner;
+      known++;
+    }
     if (cameBackEmpty(span)) {
       if (startOf(span) >= (state.empty?.at ?? 0)) state.empty = { at: startOf(span), end: endOf(span) };
       continue;
@@ -125,14 +136,14 @@ export async function rememberCalls(resourceSpans: ResourceSpans[], update: (tra
   await Promise.all([...traces].map(async ([traceId, steps]) => {
     steps.requests.sort((a, b) => startOf(a) - startOf(b));
     states.set(traceId, withSteps(undefined, steps));
-    await update(traceId, (stored) => {
+    await update(short(traceId), (stored) => {
       const next = withSteps(parse(stored), steps);
       states.set(traceId, next);
       return JSON.stringify(next);
     }).catch((error) => console.error("A voice call was only read inside this export:", error));
   }));
   return {
-    toolOwner: (traceId, id) => states.get(traceId)?.tools[id],
+    isToolOwner: ({ traceId, spanId }, id) => states.get(traceId)?.tools[short(id)] === short(spanId),
     unanswered: (traceId) => {
       const state = states.get(traceId);
       return state && unanswered(state);

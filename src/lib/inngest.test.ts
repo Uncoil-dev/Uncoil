@@ -32,7 +32,6 @@ const EXPECTED_FUNCTION_IDS = [
   "error-came-back",
   "label-runs",
   "label-runs-sweep",
-  "match-ai-check-levels",
   "process-alert",
   "process-span",
 ];

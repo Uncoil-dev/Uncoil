@@ -42,7 +42,7 @@ function text(node: ReactNode): string {
 }
 
 describe("FirstTraceSnippet", () => {
-  it("shows the Python snippet first and switches to the TypeScript snippet", () => {
+  it("shows the Python snippet first and switches to the TypeScript init snippet", () => {
     const code = (tree: ReactElement) => text(find(tree, (el) => el.type === "code"));
     expect(code(render())).toContain("uncoil.init()");
 
@@ -51,7 +51,7 @@ describe("FirstTraceSnippet", () => {
 
     const after = code(render());
     expect(after).toContain('import { init, observe, traceAgent } from "@uncoil.dev/sdk"');
-    expect(after).toContain("await tracing.ready");
+    expect(after).toContain("await tracing.ready;");
     expect(after).not.toContain("import uncoil");
   });
 });

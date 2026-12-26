@@ -2,10 +2,9 @@ import { v } from "convex/values";
 import { internal } from "./_generated/api";
 import { ownerEmail, projectContact } from "./ownerEmail";
 import type { Id } from "./_generated/dataModel";
-import { internalAction, internalMutation, internalQuery, type ActionCtx, type MutationCtx, type QueryCtx } from "./_generated/server";
-import { mutation } from "./functions";
+import { internalAction, internalMutation, internalQuery, mutation, type ActionCtx, type MutationCtx, type QueryCtx } from "./functions";
 import { escapeHtml, sendEmail } from "./notify";
-import { enforcedSpanLimit, hasNoSpanCap, monthKey, usageLevel } from "../src/lib/plan-limits";
+import { enforcedSpanLimit, monthKey, usageLevel } from "../src/lib/plan-limits";
 import { trialDaysFor, trialLine } from "../src/lib/checkout-trial";
 import { renderDayLimitEmail } from "../src/lib/email-templates";
 import { planById } from "../src/lib/pricing-plans";
@@ -13,7 +12,6 @@ import { siteBase } from "./alertMessages";
 import { requireServer } from "./serverAuth";
 import { monthSpans, USAGE_FALLBACK_RUN_BUDGET } from "./billing";
 import { billingAccountFor, ownedProjects, projectOwner, spanPool } from "./billingAccounts";
-import { coveringPlan } from "../src/lib/past-due-grace";
 import { isInternalProject } from "../src/lib/internal-test";
 
 type Due = { projectId: Id<"projects">; name: string; ownerId: string; spans: number; tier: string; projects: number; kind: "warn" | "paused" | "reached" };
@@ -34,16 +32,16 @@ export const pageToCheck = internalQuery({
     // Projects of a limit already handled on this page, so an owner with many projects is read once.
     const seen = new Set<Id<"projects">>();
     for (const project of page.page) {
-      if (!projectOwner(project) || seen.has(project._id) || isInternalProject(project)) continue;
+      const ownerId = projectOwner(project);
+      if (!ownerId || seen.has(project._id) || isInternalProject(project)) continue;
       const { tier, projects } = await spanPool(ctx, project, now);
       for (const shared of projects) seen.add(shared._id);
-      if (hasNoSpanCap(tier) || projects.find((shared) => !isInternalProject(shared))?._id !== project._id) continue;
+      // Pages run oldest first, so the oldest project of a limit is the one that stands for it.
+      const oldest = projects.filter((shared) => !isInternalProject(shared)).sort((a, b) => a._creationTime - b._creationTime)[0];
+      if (tier === "enterprise" || oldest?._id !== project._id) continue;
       const free = tier === "free";
       const told = (field: MonthField) => projects.some((shared) => shared[field] === month);
       if (told(free ? "usagePausedMonth" : "usageReachedMonth")) continue;
-      // The person who pays for the plan is told, since only they can change it.
-      const ownerId = coveringPlan(project, now)?.ownerId ?? await projectContact(ctx, project);
-      if (!ownerId) continue;
       const { spans } = await monthSpans(ctx, projects, budget);
       const base = { projectId: project._id, name: project.name, ownerId, spans, tier, projects: projects.length };
       const level = usageLevel(spans, tier);
@@ -196,7 +194,7 @@ export const reportPaused = mutation({
   handler: async (ctx, { serverSecret, projectId }) => {
     requireServer(serverSecret);
     const project = await ctx.db.get(projectId);
-    const ownerId = project ? await projectContact(ctx, project) : undefined;
+    const ownerId = project ? projectOwner(project) : undefined;
     if (!project || !ownerId || isInternalProject(project)) return null;
     const { tier, projects } = await spanPool(ctx, project, Date.now());
     const month = monthKey(new Date());

@@ -117,6 +117,26 @@ describe("what the caller was left with", () => {
     expect(doneClaim(text)).toBeUndefined();
   });
 
+  test("a call with thousands of steps is read quickly", () => {
+    const many = <T>(step: (i: number) => T) => Array.from({ length: 2000 }, (_, i) => step(i));
+    const start = performance.now();
+    const outcome = callOutcome([...many((i) => tool("Error: closed", `cancel_${i}`)), ...many((i) => tool("ok", `send_${i}`)), tool("ok", "cancel_all"), ...many(() => says("I have cancelled that."))]);
+    expect(outcome.failed).toMatchObject({ name: "cancel_0", claimed: false });
+    expect(performance.now() - start).toBeLessThan(2000);
+  });
+
+  test.each(['{"confirmationNumber":"A1","code":482}', '{"code":450,"currency":"NOK","booking_id":"b1"}', '{"code":"512","message":"Booked"}', '{"status":"not_required","id":1}'])("%s is not a failure", (output) => {
+    expect(toolFailure(tool(output))).toBeUndefined();
+  });
+
+  test.each(['{"code":409,"message":"Slot conflict"}', '{"statusCode":500}', '{"status":"not_available"}'])("%s is a failure", (output) => {
+    expect(toolFailure(tool(output))).toBeDefined();
+  });
+
+  test("an error nested thousands of levels deep is still read", () => {
+    expect(toolFailure(tool(`${'{"error":'.repeat(20_000)}1${"}".repeat(20_000)}`))).toBeDefined();
+  });
+
   test("a very long turn or tool result is read quickly", () => {
     const start = performance.now();
     const long = " ".repeat(200_000);

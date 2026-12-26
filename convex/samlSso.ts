@@ -10,7 +10,6 @@ import { requireServer } from "./serverAuth";
 import { emailDomain } from "../src/lib/email-domains";
 import { hashLoginCode } from "../src/lib/login-code-hash";
 import { allowsCompanySignIn } from "../src/lib/plan-limits";
-import { isSelfHosted } from "../src/lib/self-hosted";
 
 const CODE_LIFETIME_MS = 2 * 60 * 1000;
 const LINK_LIFETIME_MS = 10 * 60 * 1000;
@@ -68,7 +67,7 @@ export const setSaml = mutation({
     const user = await currentUser(ctx);
     if (!user || !isOwner(await membership(ctx, args.organizationId, user.userId))) throw ownersOnly();
     if (args.enabled && !(await planAllows(ctx, args.organizationId))) {
-      throw new ConvexError({ code: "plan", message: isSelfHosted() ? "Company sign-in is not included on a self-hosted copy." : "Company sign-in comes with the Team plan. Upgrade to turn it on." });
+      throw new ConvexError({ code: "plan", message: "Company sign-in comes with the Team plan. Upgrade to turn it on." });
     }
     const row = await connectionFor(ctx, args.organizationId);
     const domain = row?.domain ?? user.companyDomain;

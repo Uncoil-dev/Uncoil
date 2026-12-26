@@ -10,9 +10,9 @@ const when = (ms: number) => new Date(ms).toLocaleString("en", { month: "short",
 export default function DemoAlertsPage() {
   const now = demoNow();
   const rules = [
-    { name: "Refund tool failing", rule: "issue_refund errors > 25% over 24 h, 20+ runs", channel: "Slack #support-ops", href: tracingLink("toolName=issue_refund&status=error&range=30d") },
-    { name: "Error rate above 30%", rule: "any agent, production, 1 h, 30+ runs", channel: "Email · on-call", href: tracingLink("status=error&environment=production&range=7d") },
-    { name: "Slow answers", rule: "p95 latency > 25 s, production, 1 h, 30+ runs", channel: "Email · on-call", href: tracingLink("range=24h&sort=latency&dir=desc") },
+    { name: "Failing steps", rule: "failed steps > 50 in 24 hours", channel: "Slack #support-ops", href: tracingLink("status=error&range=30d") },
+    { name: "Failed runs above 10", rule: "failed runs > 10 in 1 hour, production", channel: "Email · on-call", href: tracingLink("status=error&environment=production&range=7d") },
+    { name: "Slow answers", rule: "p95 latency > 25 s over 1 hour, production, 30+ runs", channel: "Email · on-call", href: tracingLink("range=24h&sort=latency&dir=desc") },
     { name: `Daily spend over $${DEMO_DAILY_BUDGET_USD}`, rule: `total cost > $${DEMO_DAILY_BUDGET_USD} per day`, channel: "Webhook · finance", href: "/demo/project/costs" },
   ];
   const history = demoAlertHistory(now);

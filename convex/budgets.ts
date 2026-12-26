@@ -1,20 +1,21 @@
-import { v, type Infer } from "convex/values";
+import { v } from "convex/values";
 import { mutation, query, internalAction, internalMutation, internalQuery } from "./functions";
-import type { ActionCtx, QueryCtx } from "./_generated/server";
+import type { QueryCtx } from "./_generated/server";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { canAccessProject } from "./alerts";
+import { ACTIVITY_STEP_MS } from "./projectActivity";
 import { roleCanChange } from "./memberRoles";
 import { recordAudit } from "./settingsAccess";
-import { catchUp, loadSpend } from "./alertStats";
-import { EMAIL_PATTERN, MAX_BUDGETS_PER_PROJECT, cleanSlackUrl, cleanWebhookUrl } from "./alertRules";
+import { EMAIL_PATTERN, cleanSlackUrl, cleanWebhookUrl } from "./alertRules";
 import { budgetSlackPayload, siteBase } from "./alertMessages";
 import { escapeHtml, postJson, sendEmail } from "./notify";
-import { budgetLevel, describeBudget, describeUnknown, periodBounds, projectSpend, spendBetween, spendInDays } from "./spendMetrics";
+import { budgetLevel, describeBudget, periodBounds, projectSpend, spendBetween } from "./spendMetrics";
 import { isInternalProject } from "../src/lib/internal-test";
 import { maskEmail } from "../src/lib/mask-address";
 
-/** Newest runs read by the weekly summary, and by a budget in its first minutes, before its spend is added up. */
+const MAX_BUDGETS_PER_PROJECT = 10;
+/** A month of very busy traffic is cut off here; the screen says "at least" when this happens. */
 export const MAX_RUNS_SCANNED = 5000;
 
 const SITE = siteBase(process.env.SITE_URL);
@@ -25,20 +26,6 @@ export async function runsSince(ctx: QueryCtx, projectId: Id<"projects">, sinceM
   const runs = await ctx.db.query("agentRuns").withIndex("by_projectId", (q) => q.eq("projectId", projectId).gte("_creationTime", sinceMs - 24 * 60 * 60_000)).order("desc").take(MAX_RUNS_SCANNED);
   return { runs, truncated: runs.length >= MAX_RUNS_SCANNED };
 }
-
-type Spend = Awaited<ReturnType<typeof loadSpend>>;
-
-/** What a budget has spent in its current period. Reads stored runs only while the project's spend is still being added up. */
-export function budgetSpend(budget: Pick<Doc<"costBudgets">, "period" | "environment">, spend: Spend, runs: Doc<"agentRuns">[], now: number) {
-  const bounds = periodBounds(budget.period, now);
-  if (spend) return spendInDays(spend.days, bounds, budget.environment);
-  const scoped = budget.environment ? runs.filter((run) => run.environment === budget.environment) : runs;
-  const inPeriod = scoped.filter((run) => { const t = Date.parse(run.startedAt); return t >= bounds.start && t < bounds.end; });
-  return { spent: spendBetween(inPeriod, bounds.start, bounds.end), unknownSteps: inPeriod.reduce((sum, run) => sum + (run.unknownCostSteps ?? 0), 0) };
-}
-
-/** The earliest moment any budget counts from: the start of the month, or of a week that began before it. */
-const earliestStart = (now: number) => Math.min(periodBounds("month", now).start, periodBounds("week", now).start);
 
 async function requireProject(ctx: QueryCtx, projectId: Id<"projects">) {
   const identity = await ctx.auth.getUserIdentity();
@@ -67,21 +54,22 @@ export const overview = query({
     if (!project || !canAccessProject(project, identity)) return null;
     const now = Date.now();
     const budgets = await ctx.db.query("costBudgets").withIndex("by_projectId", (q) => q.eq("projectId", projectId)).take(MAX_BUDGETS_PER_PROJECT);
-    const spend = await loadSpend(ctx, projectId, earliestStart(now));
-    const { runs, truncated } = spend || budgets.length === 0 ? { runs: [], truncated: false } : await runsSince(ctx, projectId, earliestStart(now));
+    const monthStart = periodBounds("month", now).start;
+    const weekStart = periodBounds("week", now).start;
+    const { runs, truncated } = await runsSince(ctx, projectId, Math.min(monthStart, weekStart));
     return {
       now,
-      truncated: spend?.truncated ?? truncated,
+      truncated,
       budgets: budgets.map(({ slackUrl, webhookUrl, ...budget }) => {
         const bounds = periodBounds(budget.period, now);
-        const { spent, unknownSteps } = budgetSpend(budget, spend, runs, now);
+        const scoped = budget.environment ? runs.filter((run) => run.environment === budget.environment) : runs;
+        const spent = spendBetween(scoped, bounds.start, bounds.end);
         return {
           ...budget,
           emailTo: roleCanChange(project, identity) ? budget.emailTo : budget.emailTo.map(maskEmail),
           hasSlack: Boolean(slackUrl),
           hasWebhook: Boolean(webhookUrl),
           spent,
-          unknownSteps,
           level: budgetLevel(spent, budget.limitUsd, budget.warnAtPercent),
           projected: projectSpend(spent, bounds, now),
           periodEnd: bounds.end,
@@ -161,221 +149,140 @@ export const remove = mutation({
   },
 });
 
-/** One page of enabled budgets; the scheduled check keeps asking until the last page so no budget is skipped. */
 export const enabledBudgetIds = internalQuery({
-  args: { cursor: v.union(v.string(), v.null()) },
-  handler: async (ctx, { cursor }) => {
-    const page = await ctx.db.query("costBudgets").withIndex("by_enabled", (q) => q.eq("enabled", true)).paginate({ cursor, numItems: 200 });
+  args: {},
+  handler: async (ctx) => {
+    const budgets = await ctx.db.query("costBudgets").withIndex("by_enabled", (q) => q.eq("enabled", true)).take(500);
     const counted = [];
-    for (const budget of page.page) if (!isInternalProject(await ctx.db.get(budget.projectId))) counted.push(budget);
-    return { budgets: counted.map((budget) => ({ budgetId: budget._id, projectId: budget.projectId })), nextCursor: page.isDone ? null : page.continueCursor };
+    for (const budget of budgets) if (!isInternalProject(await ctx.db.get(budget.projectId))) counted.push(budget);
+    return counted.map((budget) => budget._id);
   },
 });
 
-const behindValidator = v.object({
-  user: v.optional(v.object({ id: v.string(), costUsd: v.number(), url: v.string() })),
-  run: v.optional(v.object({ id: v.string(), costUsd: v.number(), url: v.string() })),
-});
-type Behind = Infer<typeof behindValidator>;
-type Notice = { message: string; messageWithoutUser: string; level: "warning" | "over"; name: string; emailTo: string[]; slackUrl?: string; webhookUrl?: string; projectId: string; spent: number; unknownSteps: number; limitUsd: number; period: "week" | "month"; periodKey: string; behind: Behind };
+type Behind = { user?: { id: string; costUsd: number; url: string }; run?: { id: string; costUsd: number; url: string } };
+type Notice = { message: string; level: "warning" | "over"; name: string; emailTo: string[]; slackUrl?: string; webhookUrl?: string; projectId: string; spent: number; limitUsd: number; period: "week" | "month"; periodKey: string; behind: Behind };
 
+const MAX_SESSION_LOOKUPS = 1000;
 const cents = (usd: number) => Math.round(usd * 100) / 100;
-
-/** Run documents are large, so a page stays far below the 16 MB read limit. */
-const RUNS_PER_PAGE = 1_000;
-const SESSIONS_PER_READ = 1_000;
-/** Beyond this many pages (200,000 runs) the message goes out without names instead of naming someone from part of the runs. */
-const MAX_RUN_PAGES = 200;
-
-/** One page of what each run cost, newest first. */
-export const runCosts = internalQuery({
-  args: { projectId: v.id("projects"), since: v.number(), cursor: v.union(v.string(), v.null()) },
-  handler: async (ctx, { projectId, since, cursor }) => {
-    const page = await ctx.db.query("agentRuns").withIndex("by_projectId", (q) => q.eq("projectId", projectId).gte("_creationTime", since - 24 * 60 * 60_000)).order("desc").paginate({ cursor, numItems: RUNS_PER_PAGE });
-    return {
-      runs: page.page.filter((run) => run.totalCostUsd > 0 && Number.isFinite(run.totalCostUsd)).map((run) => ({ runId: run.runId, sessionId: run.sessionId, environment: run.environment, costUsd: run.totalCostUsd, startedAt: Date.parse(run.startedAt) })),
-      nextCursor: page.isDone ? null : page.continueCursor,
-    };
-  },
-});
-
-/** The end user of each session, for the sessions that have one. */
-export const sessionUsers = internalQuery({
-  args: { projectId: v.id("projects"), sessionIds: v.array(v.string()) },
-  handler: async (ctx, { projectId, sessionIds }) => {
-    const sessions = await Promise.all(sessionIds.map((sessionId) => ctx.db.query("sessions").withIndex("by_projectId_and_sessionId", (q) => q.eq("projectId", projectId).eq("sessionId", sessionId)).first()));
-    return sessions.flatMap((session) => (session?.endUserId ? [{ sessionId: session.sessionId, userId: session.endUserId }] : []));
-  },
-});
-
-type Spender = { costUsd: number; top: { runId: string; costUsd: number } };
-
-function addTo(totals: Map<string, Spender>, key: string, { costUsd, top }: Spender) {
-  const total = totals.get(key);
-  if (!total) totals.set(key, { costUsd, top });
-  else {
-    total.costUsd += costUsd;
-    if (top.costUsd > total.top.costUsd) total.top = top;
-  }
-}
 
 /**
  * Who and what the spend came from: the end user who spent the most in the period, and that user's
  * costliest run (or the costliest run overall when no run names a user). Retries share their run, so
- * the run link opens every attempt behind one action. Reads every run of the period, a page at a time.
+ * the run link opens every attempt behind one action.
  */
-async function spendBehind(ctx: ActionCtx, projectId: Id<"projects">, environment: string | undefined, from: number, to: number): Promise<Behind> {
-  const bySession = new Map<string, Spender>();
-  let topRun: Spender["top"] | undefined;
-  let cursor: string | null = null;
-  for (let pages = 0; pages === 0 || cursor !== null; pages++) {
-    if (pages === MAX_RUN_PAGES) return {};
-    const page: { runs: { runId: string; sessionId?: string; environment?: string; costUsd: number; startedAt: number }[]; nextCursor: string | null } = await ctx.runQuery(internal.budgets.runCosts, { projectId, since: from, cursor });
-    for (const run of page.runs) {
-      if (!(run.startedAt >= from && run.startedAt < to) || (environment && run.environment !== environment)) continue;
-      const top = { runId: run.runId, costUsd: run.costUsd };
-      if (!topRun || top.costUsd > topRun.costUsd) topRun = top;
-      if (run.sessionId) addTo(bySession, run.sessionId, { costUsd: run.costUsd, top });
+async function spendBehind(ctx: QueryCtx, projectId: Id<"projects">, runs: Doc<"agentRuns">[], from: number, to: number): Promise<Behind> {
+  // Costliest first, and at most MAX_SESSION_LOOKUPS sessions read, so a busy month stays inside one mutation's read limits.
+  const inPeriod = runs
+    .filter((run) => { const t = Date.parse(run.startedAt); return t >= from && t < to && Number.isFinite(run.totalCostUsd); })
+    .sort((a, b) => b.totalCostUsd - a.totalCostUsd);
+  const userBySession = new Map<string, string | undefined>();
+  const byUser = new Map<string, { costUsd: number; top: Doc<"agentRuns"> }>();
+  let topRun: Doc<"agentRuns"> | undefined;
+  for (const run of inPeriod) {
+    if (!topRun || run.totalCostUsd > topRun.totalCostUsd) topRun = run;
+    const sessionId = run.sessionId;
+    if (!sessionId) continue;
+    if (!userBySession.has(sessionId)) {
+      if (userBySession.size >= MAX_SESSION_LOOKUPS) continue;
+      const session = await ctx.db.query("sessions").withIndex("by_projectId_and_sessionId", (q) => q.eq("projectId", projectId).eq("sessionId", sessionId)).first();
+      userBySession.set(sessionId, session?.endUserId || undefined);
     }
-    cursor = page.nextCursor;
-  }
-  const byUser = new Map<string, Spender>();
-  const sessionIds = [...bySession.keys()];
-  for (let i = 0; i < sessionIds.length; i += SESSIONS_PER_READ) {
-    const users: { sessionId: string; userId: string }[] = await ctx.runQuery(internal.budgets.sessionUsers, { projectId, sessionIds: sessionIds.slice(i, i + SESSIONS_PER_READ) });
-    for (const { sessionId, userId } of users) addTo(byUser, userId, bySession.get(sessionId)!);
+    const userId = userBySession.get(sessionId);
+    if (!userId) continue;
+    const row = byUser.get(userId) ?? { costUsd: 0, top: run };
+    row.costUsd += run.totalCostUsd;
+    if (run.totalCostUsd > row.top.totalCostUsd) row.top = run;
+    byUser.set(userId, row);
   }
   const leader = [...byUser.entries()].sort((a, b) => b[1].costUsd - a[1].costUsd)[0];
   const run = leader ? leader[1].top : topRun;
   const base = `${SITE}/dashboard/${projectId}`;
   return {
     ...(leader ? { user: { id: leader[0], costUsd: cents(leader[1].costUsd), url: `${base}/users/${encodeURIComponent(leader[0])}` } } : {}),
-    ...(run ? { run: { id: run.runId, costUsd: cents(run.costUsd), url: `${base}/runs/${encodeURIComponent(run.runId)}` } } : {}),
+    ...(run && run.totalCostUsd > 0 ? { run: { id: run.runId, costUsd: cents(run.totalCostUsd), url: `${base}/runs/${encodeURIComponent(run.runId)}` } } : {}),
   };
 }
 
-function describeBehind(behind: Behind, spent: number) {
-  if (behind.user) return ` ${behind.user.costUsd > spent / 2 ? "Most of it came from" : "The biggest spender was"} ${behind.user.id} ($${behind.user.costUsd.toFixed(2)})${behind.run ? `; their costliest run was $${behind.run.costUsd.toFixed(2)}` : ""}.`;
+function describeBehind(behind: Behind) {
+  if (behind.user) return ` Most of it came from ${behind.user.id} ($${behind.user.costUsd.toFixed(2)})${behind.run ? `; their costliest run was $${behind.run.costUsd.toFixed(2)}` : ""}.`;
   return behind.run ? ` The costliest run was $${behind.run.costUsd.toFixed(2)}.` : "";
 }
 
-/** Whether this level was already announced in this week or month. */
-function alreadyTold(budget: Doc<"costBudgets">, level: "warning" | "over", periodKey: string) {
-  return budget.overPeriod === periodKey || (level === "warning" && budget.warnedPeriod === periodKey);
-}
-
-/** Where a project's budgets stand right now. A query, so it never collides with arriving steps as a mutation would. */
-export const measure = internalQuery({
-  args: { projectId: v.id("projects"), budgetIds: v.array(v.id("costBudgets")) },
-  handler: async (ctx, { projectId, budgetIds }) => {
-    const now = Date.now();
-    const spend = await loadSpend(ctx, projectId, earliestStart(now));
-    if (!spend) return [];
-    if (spend.truncated) console.warn("[budgets] too many environments to read in one check; oldest days left out", projectId);
-    const budgets = (await Promise.all(budgetIds.map((budgetId) => ctx.db.get(budgetId)))).filter((budget) => budget !== null);
-    return budgets.map((budget) => {
-      const { start, end, key } = periodBounds(budget.period, now);
-      const { spent, unknownSteps } = budgetSpend(budget, spend, [], now);
-      const level = budgetLevel(spent, budget.limitUsd, budget.warnAtPercent);
-      return { budgetId: budget._id, environment: budget.environment, start, end, periodKey: key, spent, unknownSteps, due: level !== "ok" && !alreadyTold(budget, level, key) };
-    });
-  },
-});
-
-/** Records one measured budget. Each level is announced once per week or month, then stays quiet until the next period. */
+/** Checks one budget. Each level is announced once per week or month, then stays quiet until the next period. */
 export const evaluate = internalMutation({
-  args: { budgetId: v.id("costBudgets"), periodKey: v.string(), spent: v.number(), unknownSteps: v.number(), behind: behindValidator },
-  handler: async (ctx, { budgetId, periodKey, spent, unknownSteps, behind }): Promise<Notice | null> => {
+  args: { budgetId: v.id("costBudgets") },
+  handler: async (ctx, { budgetId }): Promise<Notice | null> => {
     const budget = await ctx.db.get(budgetId);
+    if (!budget || !budget.enabled) return null;
     const now = Date.now();
-    // A period that ended since the reading is not judged against the new one.
-    if (!budget || !budget.enabled || periodBounds(budget.period, now).key !== periodKey) return null;
+    const bounds = periodBounds(budget.period, now);
+    // The spend cannot have changed since the last check of this period if no step arrived after it. The activity
+    // mark moves at most once a minute, so it counts as quiet only when the check came a full minute later.
+    const mark = await ctx.db.query("projectActivity").withIndex("by_projectId", (q) => q.eq("projectId", budget.projectId)).unique();
+    const checkedAt = budget.lastCheckedAt ?? 0;
+    if (mark && checkedAt >= bounds.start && checkedAt > mark.at + ACTIVITY_STEP_MS) {
+      await ctx.db.patch(budgetId, { lastCheckedAt: now });
+      return null;
+    }
+    const { runs } = await runsSince(ctx, budget.projectId, bounds.start);
+    const scoped = budget.environment ? runs.filter((run) => run.environment === budget.environment) : runs;
+    const spent = spendBetween(scoped, bounds.start, bounds.end);
     const level = budgetLevel(spent, budget.limitUsd, budget.warnAtPercent);
     await ctx.db.patch(budgetId, { lastSpend: spent, lastCheckedAt: now });
-    if (level === "ok" || alreadyTold(budget, level, periodKey)) return null;
+    if (level === "ok") return null;
+    const alreadyTold = level === "over" ? budget.overPeriod === bounds.key : budget.warnedPeriod === bounds.key || budget.overPeriod === bounds.key;
+    if (alreadyTold) return null;
     // Jumping straight past the limit counts as both, so a late "80% warning" never follows an "over" message.
-    await ctx.db.patch(budgetId, level === "over" ? { overPeriod: periodKey, warnedPeriod: periodKey } : { warnedPeriod: periodKey });
-    const unknown = describeUnknown(unknownSteps);
-    const total = describeBudget(budget.name, level, spent, budget.limitUsd, budget.period) + (unknown && ` ${unknown}`);
-    const message = total + describeBehind(behind, spent);
-    const messageWithoutUser = total + describeBehind({ ...behind, user: behind.user && { ...behind.user, id: "one of your users" } }, spent);
-    await ctx.db.insert("alerts", { projectId: budget.projectId, runId: `budget:${budgetId}:${periodKey}:${level}`, type: "cost_budget", message, triggeredAt: new Date(now).toISOString(), state: "active" });
-    return { message, messageWithoutUser, level, name: budget.name, emailTo: budget.emailTo, slackUrl: budget.slackUrl, webhookUrl: budget.webhookUrl, projectId: budget.projectId, spent, unknownSteps, limitUsd: budget.limitUsd, period: budget.period, periodKey, behind };
+    await ctx.db.patch(budgetId, level === "over" ? { overPeriod: bounds.key, warnedPeriod: bounds.key } : { warnedPeriod: bounds.key });
+    const behind = await spendBehind(ctx, budget.projectId, scoped, bounds.start, bounds.end);
+    const message = describeBudget(budget.name, level, spent, budget.limitUsd, budget.period) + describeBehind(behind);
+    await ctx.db.insert("alerts", { projectId: budget.projectId, runId: `budget:${budgetId}:${bounds.key}:${level}`, type: "cost_budget", message, triggeredAt: new Date(now).toISOString(), state: "active" });
+    return { message, level, name: budget.name, emailTo: budget.emailTo, slackUrl: budget.slackUrl, webhookUrl: budget.webhookUrl, projectId: budget.projectId, spent, limitUsd: budget.limitUsd, period: budget.period, periodKey: bounds.key, behind };
   },
 });
-
-type Reading = { budgetId: Id<"costBudgets">; environment?: string; start: number; end: number; periodKey: string; spent: number; unknownSteps: number; due: boolean };
 
 export const checkAll = internalAction({
   args: {},
   handler: async (ctx) => {
-    const byProject = new Map<Id<"projects">, Id<"costBudgets">[]>();
-    let cursor: string | null = null;
-    do {
-      const page: { budgets: { budgetId: Id<"costBudgets">; projectId: Id<"projects"> }[]; nextCursor: string | null } = await ctx.runQuery(internal.budgets.enabledBudgetIds, { cursor });
-      for (const { budgetId, projectId } of page.budgets) byProject.set(projectId, [...(byProject.get(projectId) ?? []), budgetId]);
-      cursor = page.nextCursor;
-    } while (cursor !== null);
-    // Budgets of one project share one read of its spend.
-    for (const [projectId, budgetIds] of byProject) {
-      let readings: Reading[];
+    const ids: Id<"costBudgets">[] = await ctx.runQuery(internal.budgets.enabledBudgetIds, {});
+    for (const budgetId of ids) {
       try {
-        await catchUp(ctx, projectId);
-        readings = await ctx.runQuery(internal.budgets.measure, { projectId, budgetIds });
+        const notice: Notice | null = await ctx.runMutation(internal.budgets.evaluate, { budgetId });
+        if (!notice) continue;
+        const sends: Promise<unknown>[] = [];
+        const heading = notice.level === "over" ? "Budget passed" : "Budget warning";
+        const links = [
+          ...(notice.behind.user ? [{ label: `See ${notice.behind.user.id}'s spend`, url: notice.behind.user.url }] : []),
+          ...(notice.behind.run ? [{ label: "Open the costliest run", url: notice.behind.run.url }] : []),
+        ];
+        const fallback = "Open your Uncoil dashboard to see where the spend is coming from.";
+        if (notice.emailTo.length > 0) {
+          sends.push(sendEmail({
+            to: notice.emailTo,
+            subject: `Uncoil ${heading.toLowerCase()}: ${notice.name}`,
+            text: `${notice.message}\n\n${links.map((link) => `${link.label}: ${link.url}`).join("\n") || fallback}`,
+            html: `<p>${escapeHtml(notice.message)}</p><p>${links.map((link) => `<a href="${escapeHtml(link.url)}">${escapeHtml(link.label)}</a>`).join(" | ") || fallback}</p>`,
+            idempotencyKey: `budget-${budgetId}-${notice.periodKey}-${notice.level}`,
+          }));
+        }
+        if (notice.slackUrl) sends.push(postJson("slack", notice.slackUrl, budgetSlackPayload(notice.level, heading, notice.message, links)));
+        if (notice.webhookUrl) {
+          sends.push(postJson("webhook", notice.webhookUrl, {
+            event: notice.level === "over" ? "budget.exceeded" : "budget.warning",
+            budget: { id: budgetId, name: notice.name, period: notice.period, limitUsd: notice.limitUsd },
+            spentUsd: notice.spent,
+            message: notice.message,
+            topUser: notice.behind.user ?? null,
+            topRun: notice.behind.run ?? null,
+            projectId: notice.projectId,
+            firedAt: new Date().toISOString(),
+          }));
+        }
+        await Promise.all(sends);
+        await ctx.runAction(internal.automationRuntime.dispatch, { projectId: notice.projectId as Id<"projects">, source: "cost.threshold", title: `${heading}: ${notice.name}`, message: notice.message, data: { budgetId, level: notice.level, spentUsd: notice.spent, limitUsd: notice.limitUsd, topUser: notice.behind.user ?? null, topRun: notice.behind.run ?? null } });
       } catch (error) {
-        console.error("[budgets] could not read a project's spend", projectId, error);
-        continue;
+        console.error("[budgets] check failed", budgetId, error);
       }
-      for (const reading of readings) await act(ctx, projectId, reading);
     }
   },
 });
-
-function budgetEmail(heading: string, name: string, message: string, links: { label: string; url: string }[]) {
-  const fallback = "Open your Uncoil dashboard to see where the spend is coming from.";
-  return {
-    subject: `Uncoil ${heading.toLowerCase()}: ${name}`,
-    text: `${message}\n\n${links.map((link) => `${link.label}: ${link.url}`).join("\n") || fallback}`,
-    html: `<p>${escapeHtml(message)}</p><p>${links.map((link) => `<a href="${escapeHtml(link.url)}">${escapeHtml(link.label)}</a>`).join(" | ") || fallback}</p>`,
-  };
-}
-
-/** Records one reading and sends whatever it calls for. */
-async function act(ctx: ActionCtx, projectId: Id<"projects">, { budgetId, environment, start, end, periodKey, spent, unknownSteps, due }: Reading) {
-  try {
-    // Names are a help, not a condition: a warning goes out even when they cannot be worked out.
-    const behind = due ? await spendBehind(ctx, projectId, environment, start, end).catch((error): Behind => { console.error("[budgets] could not name the spender", budgetId, error); return {}; }) : {};
-    const notice: Notice | null = await ctx.runMutation(internal.budgets.evaluate, { budgetId, periodKey, spent, unknownSteps, behind });
-    if (!notice) return;
-    const sends: Promise<unknown>[] = [];
-    const heading = notice.level === "over" ? "Budget passed" : "Budget warning";
-    const runLinks = notice.behind.run ? [{ label: "Open the costliest run", url: notice.behind.run.url }] : [];
-    const links = [...(notice.behind.user ? [{ label: `See ${notice.behind.user.id}'s spend`, url: notice.behind.user.url }] : []), ...runLinks];
-    if (notice.emailTo.length > 0) {
-      sends.push(sendEmail({
-        to: notice.emailTo,
-        ...budgetEmail(heading, notice.name, notice.message, links),
-        ...(notice.behind.user ? { withoutRunText: budgetEmail(heading, notice.name, notice.messageWithoutUser, [{ label: "See spend by user", url: `${SITE}/dashboard/${projectId}/users` }, ...runLinks]) } : {}),
-        idempotencyKey: `budget-${budgetId}-${notice.periodKey}-${notice.level}`,
-      }));
-    }
-    if (notice.slackUrl) sends.push(postJson("slack", notice.slackUrl, budgetSlackPayload(notice.level, heading, notice.message, links)));
-    if (notice.webhookUrl) {
-      sends.push(postJson("webhook", notice.webhookUrl, {
-        event: notice.level === "over" ? "budget.exceeded" : "budget.warning",
-        budget: { id: budgetId, name: notice.name, period: notice.period, limitUsd: notice.limitUsd },
-        spentUsd: notice.spent,
-        unknownCostSteps: notice.unknownSteps,
-        message: notice.message,
-        topUser: notice.behind.user ?? null,
-        topRun: notice.behind.run ?? null,
-        projectId: notice.projectId,
-        firedAt: new Date().toISOString(),
-      }));
-    }
-    await Promise.all(sends);
-    await ctx.runAction(internal.automationRuntime.dispatch, { projectId: notice.projectId as Id<"projects">, source: "cost.threshold", title: `${heading}: ${notice.name}`, message: notice.message, data: { budgetId, level: notice.level, spentUsd: notice.spent, unknownCostSteps: notice.unknownSteps, limitUsd: notice.limitUsd, topUser: notice.behind.user ?? null, topRun: notice.behind.run ?? null } });
-  } catch (error) {
-    console.error("[budgets] check failed", budgetId, error);
-  }
-}

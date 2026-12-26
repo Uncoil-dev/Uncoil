@@ -107,6 +107,17 @@ describe("ErrorGroupsPanel", () => {
     expect(rowFor(still, "back")).toContain("Still failing · 30 of 140 runs in the checked setup");
   });
 
+  it("says the error is gone but its cause may not be, and names the tool that still comes back empty", () => {
+    const emptyStep = { toolName: "find_order", failedBefore: 8, emptyBefore: 8, runsAfter: 36, emptyAfter: 12, lastRunId: "r9" };
+    const check = { groupId: "g", since: "2026-11-26T10:00:00.000Z", runsBefore: 24, failedBefore: 8, runsAfter: 24, failedAfter: 0, status: "error_gone" as const, emptyStep, runsNeeded: 0, latestRunFailed: false, lastFailedRunId: null, lastFailedAt: null };
+    const cohort = { environment: "", traceName: "agent", toolName: "issue_refund", modelId: "", others: 0 };
+    const line = fixCheckLine({ ...check, cohort }, clock);
+    expect(line).toContain("Error gone, check the cause · none of 24 runs since resolution 2h ago failed the same way, previously 8 of 24.");
+    expect(line).toContain("find_order still came back empty in 12 of 36 runs where the step that failed did not go through, as it did in 8 of the 8 that failed.");
+    const model = fixCheckLine({ ...check, cohort: { ...cohort, toolName: "", modelId: "model-a" } }, clock);
+    expect(model).toContain("find_order still came back empty in 12 of 36 runs, as it did in 8 of the 8 that failed.");
+  });
+
   it("names the setup a fix check compared", () => {
     const fixCheck = { groupId: "g", since: "2026-11-26T10:00:00.000Z", runsBefore: 120, failedBefore: 9, runsAfter: 140, failedAfter: 0, status: "fixed" as const, runsNeeded: null, latestRunFailed: false, lastFailedRunId: null, lastFailedAt: null, cohort: { environment: "", traceName: "agent", toolName: "search", modelId: "", others: 1 } };
     expect(fixCheckLine(fixCheck, clock)).toContain("previously 9 of 120. Checked no environment · agent");
@@ -126,8 +137,6 @@ describe("ErrorGroupsPanel", () => {
     expect(fixCheckLine(base, clock)).toContain("Lower error rate");
     expect(fixCheckLine(base, clock)).toContain("The latest run failed this way.");
     expect(fixCheckLine({ ...base, latestRunFailed: false }, clock)).not.toContain("latest run");
-    expect(fixCheckLine({ ...base, status: "too_early", failedAfter: 0, latestRunFailed: false, runningAfter: 1 }, clock)).toContain("1 run that hit it is still running.");
-    expect(fixCheckLine({ ...base, status: "too_early", runsBefore: 0, failedAfter: 0, latestRunFailed: false, runningAfter: 2 }, clock)).toMatch(/^Error seen again .* 2 runs that hit it are still running\./);
     expect(fixCheckLine({ ...base, status: "weak_baseline", runsBefore: 4, failedBefore: 1 }, clock)).toContain("The latest run failed this way.");
     expect(fixCheckLine({ ...base, status: "still_failing" }, clock)).not.toContain("The latest run failed this way.");
   });
@@ -241,9 +250,6 @@ it("distinguishes recovered errors from failures even with cached AI advice", ()
   expect(topFailure([retry])).toBeUndefined();
   expect(topFailure([retry, mixed])).toBe(mixed);
   expect(whyFailingAnswer(mixed, 2)).toContain("1 recovered");
-  const live = { ...group("live", "2026-11-26", "l"), runningTraces: 2 };
-  expect(topFailure([live])).toBeUndefined();
-  expect(whyFailingAnswer({ ...live, runningTraces: 1 }, 2)).toContain("1 still running");
   expect(fixQuestion(retry)).toContain("How did it recover");
   const html = renderToStaticMarkup(createElement(ErrorGroupsPanel, {
     data: { total: 1, groups: [retry] }, open: true, loading: false, clock,

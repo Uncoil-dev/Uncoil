@@ -5,11 +5,8 @@ import { denyWithoutEditAccess } from "@/lib/edit-access";
 import { openOwnConnection } from "@/lib/own-connection";
 import { chatUrl } from "@/lib/project-llm";
 import { openAiUsage, tracedJsonRequest } from "@/lib/llm-trace";
-import { DEFAULT_SMALL_MODEL, liveModel, ownChatBody, ownConnectionModel, ownKeyErrorMessage, type ChatMessage } from "@/lib/llm-providers";
-import { JUDGE_MAX_OUTPUT_TOKENS } from "@/lib/ai-cost";
-import { AI_DOWN_MESSAGE, hasVerdict, hostedProblem, noReply, readGrade } from "@/lib/ai-answer";
-import { startAi } from "@/lib/free-ai";
-import { hostedKey } from "@/lib/hosted-keys";
+import { DEFAULT_SMALL_MODEL, jsonAnswer, liveModel, ownChatBody, ownConnectionModel, ownKeyErrorMessage } from "@/lib/llm-providers";
+import { AI_CHECK_LIMIT_MESSAGE } from "@/lib/plan-limits";
 import { MAX_AGREEMENT_RUNS, summariseAgreement, type AgreementPair } from "@/lib/judge-agreement";
 
 type Item = { traceId?: unknown; input?: unknown; output?: unknown };
@@ -42,27 +39,24 @@ export async function POST(request: NextRequest) {
   if (!items.length) return Response.json({ error: "None of those runs have a Good or Bad label" }, { status: 422 });
   const { own, stop } = await openOwnConnection(convex, body.projectId);
   if (stop) return stop;
-  const key = own?.apiKey ?? hostedKey("OPENAI_API_KEY");
-  if (!key) return Response.json({ error: AI_DOWN_MESSAGE }, { status: 503 });
+  const key = own?.apiKey ?? process.env.OPENAI_API_KEY;
+  if (!key) return Response.json({ error: "Add a model connection in Project settings to compare an AI check with your labels" }, { status: 503 });
   const configured = liveModel(setup.config?.model || DEFAULT_SMALL_MODEL);
   const model = own ? ownConnectionModel(own.provider, own.model, configured) : configured;
   const prompt = setup.config?.prompt || setup.evaluator.criteria;
   const pairs: AgreementPair[] = [];
-  let stopped: { error: string; status: number } | null = null;
+  let stoppedByLimit = false;
   for (const item of items) {
     const traceId = item.traceId as string;
-    const messages: ChatMessage[] = [{ role: "system", content: `${prompt}\nReturn only JSON with score, passed, and explanation. score must be between 0 and 1.` }, { role: "user", content: JSON.stringify({ input: clip(item.input), output: clip(item.output) }) }];
-    const ai = await startAi({ convex, projectId: body.projectId, own, check: true, calls: [{ model, input: messages.map((message) => message.content), maxOutputTokens: JUDGE_MAX_OUTPUT_TOKENS }] });
-    if (!ai.ok) { stopped = ai; break; }
-    const reply = await ai.run(() => tracedJsonRequest<{ choices?: Array<{ message?: { content?: string } }>; error?: { message?: string } }>({ provider: own?.provider ?? "openai", model, operation: "AI judge agreement check", keySource: own ? "project" : "server", usage: openAiUsage }, () => fetch(own ? chatUrl(own.baseUrl) : "https://api.openai.com/v1/chat/completions", { method: "POST", redirect: "error", signal: AbortSignal.timeout(15_000), headers: { "content-type": "application/json", authorization: "Bearer " + key }, body: JSON.stringify({ ...ownChatBody(model, messages, { temperature: 0, json: true }), ...ai.judgeLimit(model) }) })), hasVerdict).catch(noReply(own));
-    const problem = own ? null : hostedProblem(reply);
-    if (problem || !reply) return Response.json({ error: problem }, { status: 503 });
-    const { response } = reply;
-    if (!response.ok) return Response.json({ error: ownKeyErrorMessage(response.status) }, { status: response.status });
-    const grade = readGrade(reply);
-    if (!grade) return Response.json({ error: "The judge's answer had no verdict that could be read." }, { status: 502 });
-    pairs.push({ traceId, human: verdicts.get(traceId) as boolean, judge: grade.passed ?? grade.score! >= 0.5 });
+    if (!own && (await convex.mutation(api.evaluators.useAiCheck, { projectId: body.projectId as never })) !== true) { stoppedByLimit = true; break; }
+    const { response, data } = await tracedJsonRequest<{ choices?: Array<{ message?: { content?: string } }>; error?: { message?: string } }>({ provider: own?.provider ?? "openai", model, operation: "AI judge agreement check", keySource: own ? "project" : "server", usage: openAiUsage }, () => fetch(own ? chatUrl(own.baseUrl) : "https://api.openai.com/v1/chat/completions", { method: "POST", redirect: "error", signal: AbortSignal.timeout(15_000), headers: { "content-type": "application/json", authorization: "Bearer " + key }, body: JSON.stringify(ownChatBody(model, [{ role: "system", content: `${prompt}\nReturn only JSON with score, passed, and explanation. score must be between 0 and 1.` }, { role: "user", content: JSON.stringify({ input: clip(item.input), output: clip(item.output) }) }], { temperature: 0, json: true })) }));
+    if (!response.ok) return Response.json({ error: own ? ownKeyErrorMessage(response.status) : data.error?.message || "Judge request failed" }, { status: response.status });
+    try {
+      const parsed = jsonAnswer(data.choices?.[0]?.message?.content) as { score?: number; passed?: boolean };
+      const score = Number(parsed.score);
+      pairs.push({ traceId, human: verdicts.get(traceId) as boolean, judge: typeof parsed.passed === "boolean" ? parsed.passed : score >= 0.5 });
+    } catch { return Response.json({ error: "Judge returned invalid JSON" }, { status: 502 }); }
   }
-  if (stopped && !pairs.length) return Response.json({ error: stopped.error }, { status: stopped.status });
-  return Response.json({ ...summariseAgreement(pairs), stoppedByLimit: stopped !== null });
+  if (!pairs.length) return Response.json({ error: AI_CHECK_LIMIT_MESSAGE }, { status: 429 });
+  return Response.json({ ...summariseAgreement(pairs), stoppedByLimit });
 }

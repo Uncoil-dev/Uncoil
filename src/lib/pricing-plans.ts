@@ -1,5 +1,4 @@
 import type { BillingInterval, PaidPlan } from "./billing-links.ts";
-import { AI_CHECKS_ON_SALE } from "./ai-check-packs.ts";
 
 // Single source of truth for the landing, pricing and checkout pages.
 export type PlanId = "free" | PaidPlan;
@@ -17,12 +16,10 @@ export type Plan = {
   features: readonly string[];
 };
 
-const MORE_CHECKS = AI_CHECKS_ON_SALE ? ", more prepaid" : "";
-
 export const plans: readonly Plan[] = [
   { id: "free", name: "Free", monthly: 0, spanLimit: 50_000, spans: "50k", retention: "30 days", members: "2", projects: "2", line: "Try it on a real agent.", features: ["Trace viewer", "Cost visibility", "Ask AI, any question", "50 AI checks a day", "Community support"] },
-  { id: "pro", name: "Pro", monthly: 19, spanLimit: 200_000, spans: "200k", retention: "90 days", members: "3", projects: "3", line: "For a builder shipping agents.", features: ["Alerts (email + Slack)", "Remote kill switch", `2,000 AI checks a month per project${MORE_CHECKS}`] },
-  { id: "team", name: "Team", monthly: 39, spanLimit: 1_000_000, spans: "1m", retention: "90 days", members: "10", projects: "10", line: "For teams running agents in prod.", features: ["Company sign-in (SAML SSO)", `5,000 AI checks a month per project${MORE_CHECKS}`, "Priority support"] },
+  { id: "pro", name: "Pro", monthly: 19, spanLimit: 200_000, spans: "200k", retention: "90 days", members: "3", projects: "3", line: "For a builder shipping agents.", features: ["Alerts (email + Slack)", "2,000 AI checks a month per project, more prepaid", "Remote kill switch"] },
+  { id: "team", name: "Team", monthly: 39, spanLimit: 1_000_000, spans: "1m", retention: "90 days", members: "10", projects: "10", line: "For teams running agents in prod.", features: ["Company sign-in (SAML SSO)", "5,000 AI checks a month per project, more prepaid", "Priority support"] },
 ];
 
 /** "3 projects": one plan covers this many projects on the account, all sharing its monthly spans. */

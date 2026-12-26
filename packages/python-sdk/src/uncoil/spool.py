@@ -18,11 +18,13 @@ from typing import Any, Callable, Dict, List, Optional, Tuple, Union
 MAX_SPOOL_FILE_BYTES = 10 * 1024 * 1024
 # A full spool file is rewritten only when that frees at least this much.
 MIN_COMPACT_BYTES = MAX_SPOOL_FILE_BYTES // 4
-# Spool files older than this are deleted unread on the next start.
+# Spool files older than this are deleted unread on the next start, whatever key wrote them.
 MAX_SPOOL_AGE_SECONDS = 7 * 24 * 60 * 60
+_ON = ("1", "true", "yes", "on")
 _IMPORTED_AT = time.time()
 _COUNTER = itertools.count()
-_NAME = re.compile(r"^([0-9a-f]{12})\.(\d+)\.[\w-]+\.jsonl$")
+# A crash during a replay or a rewrite leaves a .claim or .tmp file, which is only cleaned up.
+_NAME = re.compile(r"^([0-9a-f]{12})\.(\d+)\.[\w-]+\.jsonl(\.claim-\d+|\.tmp)?$")
 
 
 def _process_alive(pid: int) -> bool:
@@ -67,13 +69,14 @@ class Spool:
 
     @classmethod
     def create(cls, api_key: str, option: Union[bool, str, None]) -> Optional["Spool"]:
-        """``option`` False turns the spool off, a string picks the folder. UNCOIL_SPOOL=off and UNCOIL_SPOOL_DIR do the same."""
+        """Off unless the app asks for it: ``option`` True, "on" or a folder path, or UNCOIL_SPOOL=on. UNCOIL_SPOOL_DIR only picks the folder."""
         try:
-            if not api_key or option is False:
+            if option is None:
+                option = (os.environ.get("UNCOIL_SPOOL") or "").strip().lower() in _ON
+            text = option.strip() if isinstance(option, str) else ""
+            if not api_key or not (option is True or text) or text.lower() in ("0", "false", "no", "off"):
                 return None
-            if not isinstance(option, str) and (os.environ.get("UNCOIL_SPOOL") or "").strip().lower() in ("0", "false", "no", "off"):
-                return None
-            directory = option if isinstance(option, str) and option else (os.environ.get("UNCOIL_SPOOL_DIR") or "").strip() or os.path.join(os.path.expanduser("~"), ".uncoil", "spool")
+            directory = text if text and text.lower() not in _ON else (os.environ.get("UNCOIL_SPOOL_DIR") or "").strip() or os.path.join(os.path.expanduser("~"), ".uncoil", "spool")
             # Files are grouped by key without writing the key to disk; the TypeScript SDK derives the same prefix.
             return cls(directory, hashlib.pbkdf2_hmac("sha256", api_key.encode(), b"uncoil-spool", 10_000, dklen=6).hex())
         except Exception:
@@ -162,8 +165,8 @@ class Spool:
     def take_abandoned(self) -> Tuple[List[Dict[str, Any]], Callable[[], None]]:
         """Claim the files of processes with this key that are gone and return their unanswered spans.
 
-        Call the returned ``release`` once those spans are in this spool, so a crash during replay loses
-        nothing. At most half a file's worth is claimed per start; the rest waits for the next one.
+        Call the returned ``release`` once those spans are in this spool, so they stay on disk while they are
+        sent again. At most half a file's worth is claimed per start; the rest waits for the next one.
         """
         spans: List[Dict[str, Any]] = []
         claimed: List[str] = []
@@ -183,12 +186,14 @@ class Spool:
         for name in names:
             match = _NAME.match(name)
             full = os.path.join(self.dir, name)
-            if budget <= 0 or not match or match.group(1) != self.prefix or full == self.file:
+            if budget <= 0 or not match or full == self.file:
                 continue
             try:
                 mtime = os.stat(full).st_mtime
                 if time.time() - mtime > MAX_SPOOL_AGE_SECONDS:
                     os.remove(full)
+                    continue
+                if match.group(1) != self.prefix or match.group(3):
                     continue
                 # Our own pid on a file older than this process means an earlier run (a restarted container) left it.
                 pid = int(match.group(2))

@@ -17,6 +17,12 @@ from llama_index.core.base.llms.types import ChatResponse
 from llama_index.llms.openai import OpenAI as RealOpenAI
 
 
+@pytest.fixture(autouse=True)
+def all_text(monkeypatch):
+    """These tests look at text that is only sent with this setting on. test_all_text.py covers the default."""
+    monkeypatch.setenv("UNCOIL_CAPTURE_ALL_TEXT", "true")
+
+
 class UsageLLM(CustomLLM):
     boom: bool = False
     usage: dict = {"prompt_tokens": 5, "completion_tokens": 2}

@@ -86,7 +86,7 @@ export function ShareTraceButton({ projectId, runId, variant = "light", label = 
     setBusy(true);
     setError("");
     try {
-      const made = await create({ ...args, ...(expiry ? { expiresInDays: Number(expiry) } : {}), ...(hideContent ? { hideContent: true } : {}), ...(hideCost ? { hideCost: true } : {}) });
+      const made = await create({ ...args, showNames: true, ...(expiry ? { expiresInDays: Number(expiry) } : {}), ...(hideContent ? { hideContent: true } : {}), ...(hideCost ? { hideCost: true } : {}) });
       if (made.showsMore) setError("This run already has a link that shows more than you chose. Turn it off first, then make a new one.");
       else await copy(`${window.location.origin}/share/${made.token}`);
     } catch (err) { fail(err); }
@@ -106,7 +106,7 @@ export function ShareTraceButton({ projectId, runId, variant = "light", label = 
         <Share2 className="size-3" />{label}{link ? <span aria-label="Public link is on" className="size-1.5 rounded-full bg-current opacity-70" /> : null}
       </button>
       {open ? (
-        <div role="dialog" aria-label="Share this run" className={`absolute right-0 z-50 mt-2 w-[min(22rem,calc(100vw-2rem))] space-y-4 p-4 ${s.pop}`}>
+        <div role="dialog" aria-label="Share this run" className={`absolute right-0 z-50 mt-2 w-[min(22rem,calc(100vw-2rem))] space-y-4 max-sm:fixed max-sm:inset-x-4 max-sm:w-auto p-4 ${s.pop}`}>
           <div>
             <p className={`font-mono text-[10px] uppercase tracking-widest ${s.label}`}>Share this run</p>
             <p className={`mt-1 text-[12px] leading-relaxed ${s.body}`}>{canManage === false ? "Your role can't see or create public links. Ask a developer or an admin in your workspace." : <>Anyone with the link can read the steps, inputs, outputs and cost, unless you hide them. No account needed. They can&apos;t see your other data or change anything.</>}</p>

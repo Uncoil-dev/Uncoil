@@ -89,7 +89,7 @@ def answer(question):
   },
   "cost-dashboard": {
     title: "Put a price on every call.",
-    lede: "Record cost where the call happens. Spend then rolls up by day, run, model and tool, with retries counted on their own.",
+    lede: "Record cost where the call happens. Spend then adds up by day, model, tool, agent and user.",
     ts: `import { traceAgent, llmCall } from "@uncoil.dev/sdk";
 
 export const answer = traceAgent(async (question: string) => {
@@ -200,7 +200,7 @@ def run_order(order):
   },
   "evaluation-engine": {
     title: "Score a trace in one line.",
-    lede: "Attach a typed score or end-user feedback to any run. The same score shows up in suites, monitors and the review queue.",
+    lede: "Attach a typed score or end-user feedback to any run. It shows on the run and on the Scores page.",
     ts: `import { UncoilClient } from "@uncoil.dev/sdk";
 
 const client = new UncoilClient({ apiKey: process.env.UNCOIL_API_KEY, projectId: "your-project-id" });
@@ -216,7 +216,7 @@ client.feedback(run_id, True, kind="thumb", comment="Helpful answer")`,
   },
   "runtime-control": {
     title: "Run the model call through a policy.",
-    lede: "orchestrate wraps a call with your fallback chain, retry policy and ceilings. Start in observe mode and switch to enforce when the numbers look right.",
+    lede: "orchestrate wraps a call with your fallback chain, retry policy and time budget. Start in observe mode and switch to enforce when the numbers look right. To cap what a run spends, use Spend Guard: the cost ceilings in orchestrate do not follow real spend in SDK 0.8.1, the current version.",
     ts: `import { UncoilClient } from "@uncoil.dev/sdk";
 
 const client = new UncoilClient({ apiKey: process.env.UNCOIL_API_KEY, projectId: "your-project-id" });
@@ -225,10 +225,8 @@ const reply = await client.orchestrate({
   model: "large-model",
   input: question,
   call: (model, signal) => callModel(model, question, { signal }),
-  calculateCost: (result, model) => costOf(result, model), // your prices; the ceiling counts this
   policy: {
     enforcementMode: "observe",
-    maxCostPerRun: 0.25,
     fallbackChain: ["fast-model"],
     retryPolicy: { maxAttempts: 2, backoffMs: 1000, backoffMultiplier: 2, retryableErrors: ["timeout", "rate_limit"] },
     latencyBudgetMs: 8000,
@@ -242,10 +240,8 @@ reply = client.orchestrate(
     model="large-model",
     input_data=question,
     call=lambda model, token: call_model(model, question),
-    calculate_cost=lambda result, model: cost_of(result, model),  # your prices; the ceiling counts this
     policy=RuntimePolicy(
         enforcement_mode="observe",
-        max_cost_per_run=0.25,
         fallback_chain=["fast-model"],
         max_attempts=2,
         backoff_ms=1000,

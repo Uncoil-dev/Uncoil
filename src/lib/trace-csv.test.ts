@@ -54,6 +54,6 @@ describe("status export", () => {
   it("keeps the cost a number, empty when nothing is known, and counts the unknown steps last", () => {
     const rows = [{ totalCostUsd: 0.25, unknownCostSteps: 2 }, { totalCostUsd: 0, unknownCostSteps: 1 }] as ExportTrace[];
     expect(traceCsv(["cost"], rows)).toBe('"Cost (USD)","Steps with unknown cost"\r\n"0.25","2"\r\n"","1"');
-    expect(JSON.parse(traceJson(["cost"], rows))).toEqual([{ cost: 0.25, unknownCostSteps: 2 }, { cost: "", unknownCostSteps: 1 }]);
+    expect(JSON.parse(traceJson(["cost"], rows))).toEqual([{ cost: 0.25, unknownCostSteps: 2 }, { cost: null, unknownCostSteps: 1 }]);
   });
 });

@@ -6,9 +6,9 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { alignSteps, bundleErrors, describeDivergence, pathLine, isFailed, MIN_SAMPLE, pickWinners, stepName, stepType, totals, type AlignedRow, type DiffSpan, type GroupRow, type RunTotals } from "@/lib/trace-diff";
 import { RANGES } from "../tracing/time-range-picker";
-import { compactNumber, comparePair, costNote, costText, formatDuration, relativeTime, runOutcome, unpriced } from "../tracing/format";
+import { compactNumber, comparePair, costNote, costText, formatDuration, relativeTime, runEndedFailed, unknownCostStep } from "../tracing/format";
 
-type RunOption = { runId: string; traceName: string; startedAt: string; durationMs: number; errorCount: number; recovered?: number; running?: number | boolean; totalCostUsd: number; unknownCostSteps?: number; modelId: string };
+type RunOption = { runId: string; traceName: string; startedAt: string; durationMs: number; errorCount: number; recovered?: number; totalCostUsd: number; unknownCostSteps?: number; modelId: string };
 type Tab = "runs" | "groups";
 
 const field = "h-8 rounded border border-[#262C35] bg-[#0E1115] px-2 text-[13px] text-[#E6E9EE] outline-none focus:border-[#F4D44D]";
@@ -152,7 +152,7 @@ function RunPicker({ label, hint, value, runs, onChange, clock }: { label: strin
         {runs && runs.length > 0 && !value ? <option value="">Pick a run</option> : null}
         {!runs ? <option value="">Loading runs…</option> : null}
         {value && !known ? <option value={value}>{value}</option> : null}
-        {runs?.map((run) => <option key={run.runId} value={run.runId}>{{ running: "Running", failed: "Failed", recovered: "Recovered", ok: "OK" }[runOutcome(run)]} · {run.traceName || run.runId.slice(0, 8)} · {formatDuration(run.durationMs)} · {costText(run.totalCostUsd, run.unknownCostSteps)} · {relativeTime(run.startedAt, clock)}</option>)}
+        {runs?.map((run) => <option key={run.runId} value={run.runId}>{runEndedFailed(run) ? "Failed" : run.errorCount > 0 ? "Failed steps" : "OK"} · {run.traceName || run.runId.slice(0, 8)} · {formatDuration(run.durationMs)} · {costText(run.totalCostUsd, run.unknownCostSteps)} · {relativeTime(run.startedAt, clock)}</option>)}
       </select>
       <input type="text" aria-label={`Paste a run ID for ${label}`} placeholder="or paste a run ID and press Enter" maxLength={200}
         onKeyDown={(event) => { if (event.key === "Enter") { const id = event.currentTarget.value.trim(); if (id) { onChange(id); event.currentTarget.value = ""; } } }}
@@ -161,7 +161,7 @@ function RunPicker({ label, hint, value, runs, onChange, clock }: { label: strin
   );
 }
 
-const runTotals = (spans: DiffSpan[]): RunTotals => ({ ...totals(spans), unknownCostSteps: spans.filter((span) => unpriced(span.metadata)).length });
+const runTotals = (spans: DiffSpan[]): RunTotals => ({ ...totals(spans), unknownCostSteps: spans.filter(unknownCostStep).length });
 
 function Totals({ a, b }: { a: RunTotals; b: RunTotals }) {
   const items: Array<{ label: string; a: number; b: number; show: (value: number, side: RunTotals) => string; unknown?: boolean }> = [
@@ -224,7 +224,7 @@ function StepRow({ row }: { row: AlignedRow }) {
 function Cell({ span, missing, other }: { span?: DiffSpan; missing: boolean; other?: DiffSpan }) {
   if (!span) return <div className="px-3 py-1.5 text-[11px] text-[#4A5260]">{missing ? "— not in this run" : ""}</div>;
   const failed = isFailed(span);
-  const unknownCost = Number(unpriced(span.metadata));
+  const unknownCost = Number(unknownCostStep(span));
   const slower = other && span.latencyMs > Math.max(200, other.latencyMs * 1.5);
   return (
     <div className="min-w-0 border-r border-[#171B21] px-3 py-1.5 last:border-r-0">

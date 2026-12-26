@@ -91,8 +91,10 @@ test("reads the reasoning and the reply from half-written output", () => {
 });
 
 test("failure replies say plainly why the assistant could not answer", () => {
-  assert.equal(failureReply(true), "Your AI connection didn't answer. Try again in a moment.");
-  assert.match(failureReply(false), /problem on our side, not your limit/);
+  assert.equal(failureReply(true, true), "I'm busy right now. Try again in a minute.");
+  assert.equal(failureReply(true, false), "I'm busy right now. Try again in a minute.");
+  assert.equal(failureReply(false, true), "I couldn't reach the AI just now. Try again in a moment.");
+  assert.equal(failureReply(false, false), "The assistant isn't switched on for this workspace yet.");
 });
 
 test("every alert metric has its own plain label", () => {

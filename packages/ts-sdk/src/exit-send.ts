@@ -49,7 +49,7 @@ Promise.all(Array.from({ length: 8 }, lane)).finally(() => { Atomics.store(slots
  * this thread waits. Uncoil ignores a span it already has, so repeating one that did arrive is safe.
  */
 export function sendUnsentSpans(waitMs = EXIT_WAIT_MS) {
-  // A pause Uncoil asked for that outlasts the wait would only end in refusals; those spans stay on disk for the next start.
+  // A pause Uncoil asked for that outlasts the wait would only end in refusals; with `spool` on those spans stay on disk for the next start.
   const spans = [...unsentSpans].filter((span) => span.heldUntil() <= Date.now() + waitMs);
   unsentSpans.clear();
   if (spans.length === 0) return;
@@ -71,6 +71,6 @@ export function sendUnsentSpans(waitMs = EXIT_WAIT_MS) {
     // Compacting rewrites the whole file, so it happens once per file and not once per span.
     for (const spool of spools) spool.compact();
   } catch {
-    // No worker threads here (an older Node.js, a locked-down runtime): the disk copy is sent on the next start.
+    // No worker threads here (an older Node.js, a locked-down runtime): a disk copy, with `spool` on, is sent on the next start.
   }
 }

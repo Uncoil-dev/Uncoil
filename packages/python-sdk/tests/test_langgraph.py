@@ -194,7 +194,7 @@ def test_real_retriever_run_emits_one_retrieval_span():
     retrieval, = spans(recorder, "retrieval")
     assert retrieval["toolName"] == "Docs"
     assert "refunds" in retrieval["input"] and "about refunds" in retrieval["output"]
-    assert retrieval["parentSpanId"] == spans(recorder, "agent")[0]["spanId"]
+    assert retrieval["parentSpanId"] == spans(recorder, "run_end")[0]["spanId"]
 
 
 def test_interrupt_raised_inside_a_tool_pauses_the_step_instead_of_failing(module):

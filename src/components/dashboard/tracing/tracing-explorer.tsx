@@ -4,7 +4,6 @@ import { EXPORT_PAGE_SIZE, collectExportRows } from "./export-pages";
 import { PageTitle } from "@/components/dashboard/page-title";
 import { useStarred } from "./starred";
 import { SavedViews } from "./saved-views";
-import { MEANING_SEARCH_ON } from "@/lib/hosted-ai";
 import { DEMO_BASE_PATH, DEMO_PROJECT_ID } from "@/lib/demo/demo-config";
 import { columnsFromUrl } from "@/lib/saved-view-state";
 
@@ -42,8 +41,8 @@ import { LiveToggle, useTracingLive } from "./live-toggle";
 import { TraceMoreMenu } from "./trace-more-menu";
 import { TRACE_VIEWS, TracePanel, type TraceView } from "./trace-panel";
 import { neighbourRunIds, prefetchSpans } from "./span-prefetch";
-import { compactNumber, costNote, costOutlier, costText, quickFilterThresholds, downloadFile, emptyTracesState, errorRateHint, errorRateShare, formatCost, formatDuration, fullTimestamp, parseTime, previewText, relativeTime, runEndedFailed, startingQuery, traceRowLabel, traceTotals } from "./format";
-import { StatusCell } from "./status-cell";
+import { compactNumber, costNote, costOutlier, costText, quickFilterThresholds, downloadFile, emptyTracesState, errorRateHint, errorRateShare, formatCost, formatDuration, fullTimestamp, parseTime, previewText, relativeTime, runRecovered, startingQuery, traceRowLabel, traceTotals } from "./format";
+import { STATUS_LABELS, StatusCell } from "./status-cell";
 import { PHONE_BOX_CLASS, PHONE_IDS, PhoneListBar, phoneCellClass, phoneRowClass } from "./phone-trace-row";
 import { OLDER_CHECKS_NOT_READ } from "@/lib/run-verdict";
 import { EmptyNotice } from "../empty/empty-notice";
@@ -61,7 +60,7 @@ import { SkipToTraces, focusFirstTrace } from "./skip-to-traces";
 import { earlyTracesNow, takeEarlyTraces, writeLastList } from "./early-traces";
 
 type TraceRow = TraceRowExtras & {
-  runId: string; traceName: string; startedAt: string; durationMs: number; spanCount: number; errorCount: number; recovered?: number | boolean; running?: number | boolean;
+  runId: string; traceName: string; startedAt: string; durationMs: number; spanCount: number; errorCount: number; recovered?: number | boolean;
   totalCostUsd: number; unknownCostSteps?: number; inputTokens: number; outputTokens: number; modelId: string; endUserId: string;
   sessionId: string; environment: string; release: string; tags: string[]; inputPreview: string; outputPreview: string;
 };
@@ -209,20 +208,6 @@ export function PanelActions({ onCollapseAll, onJump = () => { focusFirstTrace()
   );
 }
 
-/** Only runs that ended failed. The status filter is cleared, because "healthy" with it would match nothing. */
-const FAILED_RUNS: TraceQuery = { failedOnly: "1", status: "" };
-/** What the error rate opens: the failed runs it counts, or, when every run recovered, the runs with errors. */
-export function errorRateFilter(stats?: Pick<Stats, "errors">): TraceQuery {
-  return stats?.errors ? FAILED_RUNS : { failedOnly: "", status: "error" };
-}
-
-/** The filters after a change. Picking a status ends "Failed", because failed runs that are healthy do not exist and an error status adds nothing to it. */
-export function patchFilters(current: TraceQuery, patch: TraceQuery): TraceQuery {
-  const next: TraceQuery = { ...current, ...(patch.status ? { failedOnly: "" } : {}), ...patch };
-  for (const key of Object.keys(next)) if (next[key] === "") delete next[key];
-  return next;
-}
-
 /** "Showing failed and slow traces" for the quick filters that are on, or an empty string when none is. */
 export function quickSummary(labels: string[]): string {
   if (!labels.length) return "";
@@ -344,8 +329,9 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
   const update = useCallback((patch: TraceQuery, resetPage = true, how: "push" | "replace" = "push") => {
     if (patch.trace && how === "push") pushIntent.mark();
     setQuery((current) => {
-      const next = patchFilters(current, patch);
+      const next: TraceQuery = { ...current, ...patch };
       if (resetPage && !("page" in patch)) delete next.page;
+      for (const key of Object.keys(next)) if (next[key] === "") delete next[key];
       return next;
     });
   }, [pushIntent]);
@@ -574,6 +560,7 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
 
   const rows = useMemo(() => (data?.rows ?? []).filter((row) => !starredOnly || starredIds.includes(row.runId)), [data, starredOnly, starredIds]);
   const totals = useMemo(() => traceTotals(rows), [rows]);
+  const totalErrors = [totals.errors || !totals.failedSteps ? STATUS_LABELS.errors(totals.errors) : "", totals.failedSteps ? STATUS_LABELS.failedSteps(totals.failedSteps) : ""].filter(Boolean).join(", ");
   useEffect(() => { if (rows.length) markColdLoad("first-rows-committed"); }, [rows.length]);
   const feedback = useFeedback(projectId, useMemo(() => rows.map((row) => row.runId), [rows]), projectId !== DEMO_PROJECT_ID && (columns.includes("feedback") || columns.includes("status")));
   const stats = data?.stats;
@@ -660,7 +647,7 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
         if (!current.includes(filter.value)) patch[add] = encodeValues([...current, filter.value]);
         const other = decodeValues(patch[drop] ?? query[drop]).filter((value) => value !== filter.value);
         patch[drop] = encodeValues(other);
-      } else if (filter.kind === "status") Object.assign(patch, filter.value === "all" ? { status: "", failedOnly: "" } : { status: filter.value });
+      } else if (filter.kind === "status") patch.status = filter.value === "all" ? "" : filter.value;
       else {
         if (filter.bound !== "max") patch[filter.field.key] = String(filter.value);
         if (filter.bound !== "min") patch[filter.field.maxKey!] = String(filter.value);
@@ -795,7 +782,7 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
 
   const stepsHref = `/dashboard/${encodeURIComponent(projectId)}/steps?${new URLSearchParams(Object.fromEntries(Object.entries(query).filter(([key]) => !["trace", "view", "mode", "page"].includes(key))))}`;
   const quickChips = [
-    { label: "Failed", active: query.failedOnly === "1", patch: FAILED_RUNS, off: { failedOnly: "" }, ready: true, hint: "Runs that ended failed. Runs that recovered or are still running are not included, and neither is a completed run with a failed check" },
+    { label: "Failed", active: query.status === "error", patch: { status: "error" }, off: { status: "" }, ready: true, hint: "Runs with execution errors. A completed run with a failed check is not included" },
     { label: "Slow", active: Boolean(query.minLatencyMs), patch: { minLatencyMs: quick.slow ?? "" }, off: { minLatencyMs: "" }, ready: Boolean(quick.slow), hint: "Runs as slow as the slowest 5%" },
     { label: "Costly", active: Boolean(query.minCostUsd), patch: { minCostUsd: quick.costly ?? "" }, off: { minCostUsd: "" }, ready: Boolean(quick.costly), hint: "Runs that cost 3× the typical run or more" },
   ] as { label: string; active: boolean; patch: TraceQuery; off: TraceQuery; ready: boolean; hint?: string }[];
@@ -824,7 +811,7 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
           <svg aria-hidden="true" viewBox="0 0 24 24" className="size-4 text-[#8B93A1]" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" /></svg>
           <label htmlFor="trace-search" className="sr-only">Search traces</label>
           <SearchBox id="trace-search" inputRef={searchRef} value={searchDraft} onChange={(value) => { setSearchDraft(value); setSearchError(""); }}
-            onApply={(patch) => update(patch)} onMeaning={!MEANING_SEARCH_ON || projectId === DEMO_PROJECT_ID ? undefined : (text) => setMeaning({ text, params: apiParams.toString() })} facets={facets} query={query} error={searchError}
+            onApply={(patch) => update(patch)} onMeaning={projectId === DEMO_PROJECT_ID ? undefined : (text) => setMeaning({ text, params: apiParams.toString() })} facets={facets} query={query} error={searchError}
             placeholder="Search text, errors or stack traces, or filter: model:sonnet  status:error  latency:>2s" />
           {looksLikeSentence(searchDraft) ? <button type="button" disabled={wordsBusy} onClick={() => void askPlainWords()} title="Turn this sentence into filters. Uses one AI check on Uncoil's model; your own model key is not limited." className="shrink-0 rounded border border-[#4A5260] px-1.5 py-0.5 text-xs text-[#E6E9EE] hover:border-[#F4D44D] disabled:opacity-50">{wordsBusy ? "Working…" : "Words to filters"}</button> : null}
           {query.q ? <button type="button" className="text-xs text-[#8B93A1] hover:text-white" onClick={() => { setSearchDraft(""); update({ q: "" }); }}>Clear</button> : <kbd className="hidden rounded border border-[#262C35] px-1.5 font-mono text-[10px] text-[#6B7380] sm:block" aria-hidden="true">/</kbd>}
@@ -851,8 +838,8 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
             </div>
             <div role="group" aria-label="Status" className="mb-2 flex rounded-md border border-[#262C35] p-0.5 text-xs">
               {([["all", "All"], ["error", "Errors"], ["healthy", "Healthy"]] as const).map(([value, label]) => {
-                const active = query.failedOnly === "1" ? false : (query.status ?? "all") === value;
-                return <button key={value} type="button" aria-pressed={active} onClick={() => update(value === "all" ? { status: "", failedOnly: "" } : { status: value })}
+                const active = (query.status ?? "all") === value;
+                return <button key={value} type="button" aria-pressed={active} onClick={() => update({ status: value === "all" ? "" : value })}
                   className={`h-6 flex-1 rounded px-1.5 ${active ? "bg-[#232A34] text-white" : "text-[#8B93A1] hover:text-white"}`}>{label}</button>;
               })}
             </div>
@@ -912,7 +899,7 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
             </TraceMoreMenu>
           </div>
 
-          <StatsStrip stats={stats} loading={!data} onErrors={() => update(errorRateFilter(stats))} />
+          <StatsStrip stats={stats} loading={!data} onErrors={() => update({ status: "error" })} />
           {stats?.unknownCostSteps && projectId !== DEMO_PROJECT_ID ? <div className="mx-4 mt-2 max-sm:mx-2"><UnpricedNote projectId={projectId} unknownSteps={stats.unknownCostSteps} /></div> : null}
 
           {/* Phones keep the chart behind the Chart toggle so the first screen shows traces. */}
@@ -951,17 +938,17 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
               <FirstTraceEmpty projectId={projectId} onSampleLoaded={() => setRefreshKey((key) => key + 1)} title="Every run of your agent will land here" description="Each trace shows the steps, the model calls, what it cost and where it failed. Send one and this page fills in within seconds." />
             ) : !loading && rows.length === 0 && emptyState.kind === "range" ? (
               <div className="my-10"><EmptyNotice art="filtered" title={emptyState.title} description="Older traces may still be in this project. Widen the time range to see them."
-                action="Show 90 days" onClick={() => { setNow(Date.now()); update({ range: "90d", from: "", to: "" }); }} /></div>
+                action="Show 90 days" onClick={() => { setNow(Date.now()); writeTimeRange(projectId, { range: "90d" }); update({ range: "90d", from: "", to: "" }); }} /></div>
             ) : !loading && rows.length === 0 ? (
               <div className="my-10"><EmptyNotice art="filtered" title="No traces in this range" description={activeFilters.length || query.q ? "Try removing a filter or widening the time range." : "Send traces with the Uncoil SDK and they appear here within seconds."}
                 {...(activeFilters.length || query.q
-                  ? { action: "Clear filters and show 30 days", onClick: () => { setSearchDraft(""); update({ ...Object.fromEntries(activeFilters.map((f) => [f.key, ""])), q: "", range: "30d" }); } }
+                  ? { action: "Clear filters and show 30 days", onClick: () => { setSearchDraft(""); writeTimeRange(projectId, { range: "30d" }); update({ ...Object.fromEntries(activeFilters.map((f) => [f.key, ""])), q: "", range: "30d" }); } }
                   : { action: projectId === DEMO_PROJECT_ID ? "Back to the overview" : "Open quickstart", href: projectId === DEMO_PROJECT_ID ? `${DEMO_BASE_PATH}` : `/dashboard/${projectId}/quickstart` })} /></div>
             ) : (
               <>
               {feedback.failed ? <p role="alert" className="mt-3 text-xs text-[#FF8A8A]">{feedback.failed}</p> : null}
               {projectId !== DEMO_PROJECT_ID && ticked.length > 0 ? <BatchBar projectId={projectId} runIds={ticked} onClear={() => setPicked([])} /> : null}
-              <PhoneListBar totals={`${totals.errors} error${totals.errors === 1 ? "" : "s"}, p50 ${formatDuration(totals.p50Ms)}`} columns={columns}
+              <PhoneListBar totals={`${totalErrors}, p50 ${formatDuration(totals.p50Ms)}`} columns={columns}
                 sort={query.sort ?? "startedAt"} dir={(query.dir ?? "desc") === "asc" ? "asc" : "desc"} onSort={sortBy} />
               <table className="mt-3 w-full min-w-[900px] border-separate border-spacing-0 text-[13px] max-sm:mt-0 max-sm:block max-sm:min-w-0">
                 <thead className="sticky top-0 z-10 bg-[#0B0D10] max-sm:hidden">
@@ -982,7 +969,7 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
                     {columns.map((id, index) => (
                       <td key={id} className="whitespace-nowrap border-b border-[#1F242C] bg-[#10141A] px-2.5 py-1.5">
                         {index === 0 ? <span className="whitespace-nowrap" title={`Totals for the ${totals.count} traces listed on this page, after filters`}>Totals</span>
-                          : id === "status" ? `${totals.errors} error${totals.errors === 1 ? "" : "s"}`
+                          : id === "status" ? totalErrors
                           : id === "cost" ? costText(totals.costUsd, totals.unknownCostSteps)
                           : id === "latency" ? `p50 ${formatDuration(totals.p50Ms)}` : null}
                       </td>
@@ -999,7 +986,7 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
                   )) : null}
                   {rows.map((row) => (
                     <tr key={row.runId} data-run-id={row.runId} aria-selected={selected === row.runId} tabIndex={0} aria-label={`${traceRowLabel(row, failedCheckLabel(failedChecksFor(feedback, row.runId)))}${feedback.checksIncomplete?.[row.runId] ? `. ${OLDER_CHECKS_NOT_READ}` : ""}`}
-                      className={`cursor-pointer transition-colors duration-700 ${phoneRowClass(projectId !== DEMO_PROJECT_ID)} ${selected === row.runId ? "bg-[#161B22] shadow-[inset_3px_0_0_#F4D44D]" : fresh.has(row.runId) ? "bg-[#1F2A1F]" : runEndedFailed(row) ? "bg-[#1A1012] shadow-[inset_3px_0_0_#FF8A8A] hover:bg-[#241518]" : "hover:bg-[#12161C]"}`}
+                      className={`cursor-pointer transition-colors duration-700 ${phoneRowClass(projectId !== DEMO_PROJECT_ID)} ${selected === row.runId ? "bg-[#161B22] shadow-[inset_3px_0_0_#F4D44D]" : fresh.has(row.runId) ? "bg-[#1F2A1F]" : Number(row.errorCount) > 0 && !runRecovered(row) ? "bg-[#1A1012] shadow-[inset_3px_0_0_#FF8A8A] hover:bg-[#241518]" : "hover:bg-[#12161C]"}`}
                       onClick={() => update({ trace: row.runId }, false)}
                       onPointerEnter={() => hoverRow(row.runId)} onPointerDown={() => void prefetchSpans(projectId, row.runId).catch(() => undefined)} onPointerLeave={() => hoverRow(null)} onFocus={() => hoverRow(row.runId)}
                       onKeyDown={(event) => {
@@ -1101,9 +1088,9 @@ function FilterNumber({ label, value, step = "1", onChange }: { label: string; v
 
 function StatsStrip({ stats, loading, onErrors }: { stats?: Stats; loading: boolean; onErrors: () => void }) {
   const errorRate = stats ? errorRateShare(stats) : 0;
-  const tiles: Array<{ label: string; value: string; hint?: string; tone?: string; onClick?: () => void; title?: string }> = [
+  const tiles: Array<{ label: string; value: string; hint?: string; tone?: string; onClick?: () => void }> = [
     { label: "Traces", value: stats ? compactNumber(stats.traces) : "—" },
-    { label: "Error rate", value: stats ? `${(errorRate * 100).toFixed(errorRate && errorRate < 0.1 ? 1 : 0)}%` : "—", hint: stats ? errorRateHint(stats) : undefined, tone: errorRate > 0 ? "text-[#FF8A8A]" : undefined, onClick: stats?.errors || stats?.recovered ? onErrors : undefined, title: stats?.errors ? "Show only the runs that ended failed" : "Show the runs that hit an error" },
+    { label: "Error rate", value: stats ? `${(errorRate * 100).toFixed(errorRate && errorRate < 0.1 ? 1 : 0)}%` : "—", hint: stats ? errorRateHint(stats) : undefined, tone: errorRate > 0 ? "text-[#FF8A8A]" : undefined, onClick: stats?.errors || stats?.recovered ? onErrors : undefined },
     { label: "Latency p50", value: stats && stats.traces > stats.runningTraces ? formatDuration(stats.p50DurationMs) : "—", hint: stats?.runningTraces ? `${compactNumber(stats.runningTraces)} running` : undefined },
     { label: "Latency p95", value: stats && stats.traces > stats.runningTraces ? formatDuration(stats.p95DurationMs) : "—", hint: stats?.runningTraces ? `${compactNumber(stats.runningTraces)} running` : undefined },
     { label: "Latency p99", value: stats && stats.traces > stats.runningTraces ? formatDuration(stats.p99DurationMs) : "—", hint: stats?.runningTraces ? `${compactNumber(stats.runningTraces)} running` : undefined },
@@ -1122,7 +1109,7 @@ function StatsStrip({ stats, loading, onErrors }: { stats?: Stats; loading: bool
           </>
         );
         return tile.onClick ? (
-          <button key={tile.label} type="button" onClick={tile.onClick} title={tile.title} className="min-w-0 bg-[#0E1115] px-3 py-2 text-left hover:bg-[#12161C] max-sm:py-1.5 max-sm:min-h-10 max-sm:w-28 max-sm:shrink-0">{body}</button>
+          <button key={tile.label} type="button" onClick={tile.onClick} title="Show only traces with errors, including recovered ones" className="min-w-0 bg-[#0E1115] px-3 py-2 text-left hover:bg-[#12161C] max-sm:py-1.5 max-sm:min-h-10 max-sm:w-28 max-sm:shrink-0">{body}</button>
         ) : (
           <div key={tile.label} className="min-w-0 bg-[#0E1115] px-3 py-2 max-sm:w-28 max-sm:shrink-0 max-sm:py-1.5">{body}</div>
         );

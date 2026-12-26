@@ -5,7 +5,7 @@ import { DEVICE_LOGIN_TTL_MS } from "../../../convex/deviceLogins";
 import AuthErrorPage from "@/app/(frontend)/auth/error/page";
 import { CliLoginConfirm, TERMINAL_SAFETY } from "./cli-login-confirm";
 import { signedInDestination } from "./better-auth-form";
-import { CHECK_EMAIL_PATH } from "./confirm-email";
+import { CHECK_EMAIL_PATH, checkEmailPath } from "./confirm-email";
 
 const session = vi.hoisted(() => ({ current: { data: null as unknown, isPending: false } }));
 vi.mock("@/lib/auth-client", () => ({ authClient: { useSession: () => session.current } }));
@@ -52,6 +52,12 @@ describe("small auth pages in the shared frame", () => {
     expect(onHold.searchParams.get("redirect_url")).toBe("/pricing/checkout?plan=pro&interval=annual");
     expect(signedInDestination({ emailVerified: true }, "/onboarding", "sign-up")).toBe("/onboarding");
     expect(signedInDestination({ emailVerified: false }, "/dashboard", "sign-in")).toBe("/dashboard");
+  });
+
+  it("keeps a picked paid plan in the check-email address, and adds nothing else to it", () => {
+    const picked = "/pricing/checkout?plan=pro&interval=annual";
+    expect(new URL(checkEmailPath(picked), "https://uncoil.dev").searchParams.get("redirect_url")).toBe(picked);
+    expect(checkEmailPath("/onboarding")).toBe(CHECK_EMAIL_PATH);
   });
 });
 

@@ -1,4 +1,3 @@
-import { HELD_HISTORY_DAYS } from "./held-history.ts";
 import { PAST_DUE_GRACE_DAYS } from "./past-due-grace.ts";
 import { planById } from "./pricing-plans.ts";
 import { PLAN_RETENTION_DAYS } from "./retention.ts";
@@ -30,12 +29,12 @@ export function freeDay(freeAt: number) {
 
 /** What the move to Free means for old runs, without the full stop so the email can add to it. */
 export function oldRunsDeleted() {
-  return `Runs older than ${PLAN_RETENTION_DAYS.free} days are deleted ${HELD_HISTORY_DAYS} days after that`;
+  return `Runs older than ${PLAN_RETENTION_DAYS.free} days are deleted then`;
 }
 
 /** The two sentences the dashboard notice shows, and the email builds on. */
 export function latePaymentText(late: LatePayment) {
   const failed = late.plan ? `Your last payment for ${late.plan} failed.` : "Your last payment failed.";
   if (late.freeAt === null) return { failed, next: `Your account is on Free now. Pay the open invoice to get ${late.plan ?? "your plan"} back.` };
-  return { failed, next: `On ${freeDay(late.freeAt)} your account moves to Free. ${oldRunsDeleted()}.` };
+  return { failed, next: `On ${freeDay(late.freeAt)} your account moves to Free. ${oldRunsDeleted()}, except the ones you kept.` };
 }

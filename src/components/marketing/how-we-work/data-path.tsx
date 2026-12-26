@@ -13,7 +13,7 @@ const where = sections.find((s) => s.title === "Where data is stored")?.items ??
 
 /** The stops one span makes in the EU region. Every stop after your own servers is in the EU. */
 const STOPS = [
-  { step: "Your agent", place: "Your servers", note: "The SDK masks emails, card numbers and common phone and API-key formats first. Our server adds SSNs and more formats before anything is stored." },
+  { step: "Your agent", place: "Your servers", note: "In prompts and answers, the SDK masks emails, card numbers and common phone and API-key formats first. Our server adds SSNs and more formats before they are stored." },
   { step: "Event queue", place: TRACE_STORE_LOCATION ?? "A server we run", note: "Spans wait here on the way in, on our own server." },
   { step: "Traces", place: TRACE_STORE_LOCATION ?? "A server we run", note: "Every run and step, on a server we run." },
   { step: "Account data", place: "Ireland", note: "Projects, API-key hashes, alerts and settings." },

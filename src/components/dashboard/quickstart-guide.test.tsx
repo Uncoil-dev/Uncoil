@@ -14,55 +14,36 @@ vi.mock("convex/react", async () => {
   };
 });
 
-const { AgentPrompt, KeyStep, METHODS, QuickstartGuide, STEP_INFO, copyOutcome, quickstartSteps } = await import("./quickstart-guide");
+const { AgentPrompt, asksForAgentPrompt, KeyStep, METHODS, QuickstartGuide, STEP_INFO, copyOutcome, quickstartSteps } = await import("./quickstart-guide");
 
 const env = keyEnvLines("uncoil_sk_live_eu_••••••••abcd", "eu");
 
 describe("quickstart key step", () => {
-  it("leaves the key step out of coding agent setup, because the agent's sign-in makes the project a new key", () => {
+  it("leaves the key step out of coding agent setup, because the prompt brings the key itself", () => {
     expect(quickstartSteps("agent")).toEqual(["method", "verify"]);
     expect(quickstartSteps("manual")).toContain("key");
   });
 
-  it("starts on the coding agent setup, which records the whole run, and keeps the one-line gateway last", () => {
+  it("starts on the coding agent setup and offers only ways that record the whole run, with the one-line gateway as a link", () => {
     runIds.current = [];
     const html = renderToStaticMarkup(createElement(QuickstartGuide, { projectId: "p1" }));
     const pressed = html.match(/<button[^>]*aria-pressed="true"[\s\S]*?<\/button>/g) ?? [];
     expect(pressed).toHaveLength(1);
     expect(pressed[0]).toContain("Use my coding agent");
     expect(html).toContain("Prompt for your coding agent");
-    expect(METHODS.map((method) => method.id)).toEqual(["agent", "manual", "voice", "gateway"]);
-  });
-
-  it("shows no sign-in prompt to someone who starts on the steps for the key they copied", () => {
-    runIds.current = [];
-    const html = renderToStaticMarkup(createElement(QuickstartGuide, { projectId: "p1", apiKey: "k", startOn: "manual" }));
-    expect(html.match(/<button[^>]*aria-pressed="true"[\s\S]*?<\/button>/)?.[0]).toContain("Do it step by step");
-    expect(html).not.toContain("Prompt for your coding agent");
-  });
-
-  it("says before the choice is made that the gateway leaves tools out", () => {
-    runIds.current = [];
-    const html = renderToStaticMarkup(createElement(QuickstartGuide, { projectId: "p1" }));
-    const gateway = html.match(/<button(?:(?!<button)[\s\S])*Change one line[\s\S]*?<\/button>/)?.[0];
-    expect(gateway).toContain("Not your tools, so a broken tool won&#x27;t show.");
+    expect(METHODS.map((method) => method.id)).toEqual(["agent", "manual"]);
+    expect(html).toContain("without tools? <button");
     expect(quickstartSteps("gateway")).toEqual(["method", "gateway", "verify"]);
   });
 
-  it("shows on the gateway choice which address the one line changes, from the provider to Uncoil", () => {
+  it("puts the one-time key in the copied prompt but not on the screen or in a link", () => {
     runIds.current = [];
-    const html = renderToStaticMarkup(createElement(QuickstartGuide, { projectId: "p1" }));
-    expect(html).toContain("https://api.openai.com/v1");
-    expect(html).toMatch(/cloud\.uncoil\.dev\/api\/gateway\/openai\/v1/);
-  });
-
-  it("sets up Retell and Vapi with an address and a test call, without code or a language", () => {
-    runIds.current = [];
-    expect(quickstartSteps("voice")).toEqual(["method", "voice", "verify"]);
-    const html = renderToStaticMarkup(createElement(QuickstartGuide, { projectId: "p1", startOn: "voice" }));
-    expect(html).toContain("Step 3: First call");
-    expect(html).not.toContain('aria-label="Language"');
-    expect(html).not.toContain("Prompt for your coding agent");
+    const hidden = "x".repeat(24);
+    const apiKey = `uncoil_sk_live_eu_${hidden}`;
+    const html = renderToStaticMarkup(createElement(QuickstartGuide, { projectId: "p1", apiKey }));
+    expect(html).toContain("UNCOIL_API_KEY=uncoil_sk_live_eu_••••");
+    expect(html).not.toContain(hidden);
+    expect(html).toMatch(/href="claude-cli:[^"]*uncoil%20login/);
   });
 
   it("offers to copy the key while the one-time key is still available", () => {
@@ -86,6 +67,17 @@ describe("quickstart coding agent prompt", () => {
     expect(html).toContain("Copy for Claude Code");
     expect(html).toContain("Copy as Markdown");
     for (const agent of ["Codex", "Cursor", "Grok"]) expect(html).toContain(`>${agent}</button>`);
+  });
+
+  it("puts the copy button before the long prompt text, so it is not below the screen", () => {
+    const html = renderToStaticMarkup(createElement(AgentPrompt, { prompt: "Set up Uncoil tracing in this project.", done: null, failed: null, onCopy: () => {} }));
+    expect(html.indexOf("Copy for Claude Code")).toBeLessThan(html.indexOf("Set up Uncoil tracing in this project.</pre>"));
+  });
+
+  it("brings the prompt up only for a link that asked for the coding agent", () => {
+    expect(asksForAgentPrompt("?with=agent")).toBe(true);
+    expect(asksForAgentPrompt("")).toBe(false);
+    expect(asksForAgentPrompt("?with=other")).toBe(false);
   });
 });
 

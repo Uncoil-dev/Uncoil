@@ -1,4 +1,3 @@
-import { uncoilOnly } from "@/lib/self-hosted";
 import { api } from "convex/_generated/api";
 import type { Id } from "convex/_generated/dataModel";
 import { getConvexClient } from "@/lib/convex";
@@ -136,6 +135,7 @@ export async function recordRateLimitStrike(project: { _id: unknown; planTier?: 
       projectId: project._id as Id<"projects">,
       apiKeyHash,
       reason: "Repeated rate-limit refusals on the Free plan",
+      notifyOwner: true,
     });
     // A key that is turned back on starts from zero.
     await returnRateLimit(badMinutesKey, badMinutes.used);
@@ -150,8 +150,7 @@ async function alertUncoilOnce(project: { _id: unknown; name?: string }, event: 
   try {
     const first = await consumeRateLimit(`abuse-alert:${String(project._id)}:${event}`, 1, 1, 2 * 24 * 3600);
     if (!first.allowed) return;
-    const to = (process.env.UNCOIL_ABUSE_ALERT_EMAIL ?? process.env.TRACIFY_ABUSE_ALERT_EMAIL) || uncoilOnly("kb@uncoil.dev");
-    if (!to) return;
+    const to = (process.env.UNCOIL_ABUSE_ALERT_EMAIL ?? process.env.TRACIFY_ABUSE_ALERT_EMAIL) || "kb@uncoil.dev";
     const label = project.name ? `${project.name} (${String(project._id)})` : String(project._id);
     await sendTransactionalEmail({
       to,

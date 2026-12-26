@@ -10,7 +10,7 @@ import { DarkField } from "./dark-field";
 
 /** One failure in production, from the first broken run to the all-clear, in the product's own words. */
 const STAGES = [
-  { name: "Runs fail", tags: ["search_kb", "ConnectionError", "835 runs"] },
+  { name: "Runs fail", tags: ["search_kb", "ConnectionError", "834 runs"] },
   { name: "Grouped", tags: ["one line per error", "ids ignored", "biggest first"] },
   { name: "Alert", tags: ["Slack, email", "or a webhook", "sent once"] },
   { name: "You fix it", tags: ["open the run", "ask why", "change one step"] },
@@ -27,8 +27,8 @@ function Slack({ clear = false }: { clear?: boolean }) {
   return (
     <div className="w-[min(100%,22rem)] border-2 border-[#090909] bg-[#eceae3] p-4 text-[#090909] shadow-[8px_8px_0_0_#f4d44d]">
       <p className="font-mono text-[12px] text-black/55">#support-ops · Uncoil</p>
-      <p className="mt-1.5 font-medium">{clear ? "Back to normal: Error rate above 30%" : "Alert: Error rate above 30%"}</p>
-      <p className="mt-0.5 text-[14px] text-black/70">{clear ? "1.2% of runs failed in the last hour." : "36% of runs failed in the last hour."}</p>
+      <p className="mt-1.5 font-medium">{clear ? "Back to normal: Failed runs above 10" : "Alert: Failed runs above 10"}</p>
+      <p className="mt-0.5 text-[14px] text-black/70">{clear ? "1 failed run in the last hour." : "34 failed runs in the last hour."}</p>
     </div>
   );
 }
@@ -39,11 +39,11 @@ const VIEWS: readonly { at: string; title: string; text: string; body: ReactNode
     at: "02:14",
     title: "Runs start failing",
     text: "The error rate climbs and the failed runs stack up red on the chart.",
-    body: <Shot src={TRACING} w={2000} h={985} crop={{ x: 398, y: 175, w: 1575, h: 350 }} mark={{ x: 623, y: 175, w: 225, h: 122 }} alt="Tracing: 42.1K traces, a 6.2% error rate, and runs over time with the failed ones stacked on top." />,
+    body: <Shot src={TRACING} w={2000} h={985} crop={{ x: 398, y: 175, w: 1575, h: 350 }} mark={{ x: 623, y: 175, w: 225, h: 122 }} alt="Tracing: 42.1K traces, a 6.3% error rate, and runs over time with the failed ones stacked on top." />,
   },
   {
     at: "02:15",
-    title: "835 failures, one line",
+    title: "834 failures, one line",
     text: "Ids and values are ignored, so every run that broke the same way lands in one group, biggest first.",
     body: <Shot src={GROUPS} w={1488} h={824} crop={{ x: 0, y: 0, w: 1488, h: 500 }} mark={{ x: 6, y: 142, w: 1476, h: 354 }} alt="Error groups: one row per error with how many traces hit it and the release it started in." />,
   },

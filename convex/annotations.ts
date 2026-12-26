@@ -65,7 +65,7 @@ export const update = mutation({
     if (!annotation || annotation.projectId !== args.projectId) throw new Error("Annotation not found");
     if (belongsToSomeoneElse(annotation, project, identity)) throw new Error("This item is being reviewed by someone else");
     if (args.confidence !== undefined && (args.confidence < 0 || args.confidence > 1)) throw new Error("Confidence must be between 0 and 1");
-    await ctx.db.patch(args.annotationId, { status: args.status, label: args.label?.trim() || annotation.label, labels: args.labels ?? annotation.labels, notes: args.notes?.trim() || annotation.notes, confidence: args.confidence ?? annotation.confidence, completedAt: args.status === "completed" ? Date.now() : undefined, queuedAt: args.status === "queued" && annotation.status !== "queued" ? Date.now() : annotation.queuedAt, updatedBy: identity.subject });
+    await ctx.db.patch(args.annotationId, { status: args.status, label: args.label?.trim() || annotation.label, labels: args.labels ?? annotation.labels, notes: args.notes?.trim() || annotation.notes, confidence: args.confidence ?? annotation.confidence, completedAt: args.status === "completed" ? Date.now() : undefined, queuedAt: args.status === "queued" && annotation.status !== "queued" ? Date.now() : annotation.queuedAt });
   },
 });
 

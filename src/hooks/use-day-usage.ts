@@ -5,6 +5,13 @@ import { useLiveRefresh } from "@/hooks/use-live-refresh";
 import { dayUsageLevel, type DayUsage } from "@/lib/plan-limits";
 import { pollWhileVisible } from "@/lib/poll-while-visible";
 
+export type DayQuota = { day?: DayUsage | null; available?: boolean };
+
+/** False when the counter could not be read. The last known count then stays, so a short outage does not hide the notice. */
+export function dayIsKnown(quota: DayQuota | null): quota is DayQuota {
+  return quota !== null && quota.available !== false;
+}
+
 /**
  * A Free account's spans today, read from the counter that ingest enforces. Null for paid plans, which have no daily
  * cap and make no request, and while it is loading or unknown.
@@ -22,7 +29,7 @@ export function useDayUsage(projectId: string | null | undefined, planTier: stri
     let cancelled = false;
     fetch(`/api/projects/${active}/ingest-quota`, { cache: "no-store" })
       .then((res) => (res.ok ? res.json() : null))
-      .then((quota: { day?: DayUsage | null } | null) => { if (!cancelled && quota) setRead({ projectId: active, day: quota.day ?? null }); })
+      .then((quota: DayQuota | null) => { if (!cancelled && dayIsKnown(quota)) setRead({ projectId: active, day: quota.day ?? null }); })
       .catch(() => {});
     return () => { cancelled = true; };
   }, [active, tick]);

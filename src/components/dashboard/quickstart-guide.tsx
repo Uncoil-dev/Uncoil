@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery } from "convex/react";
 import { motion, useReducedMotion } from "framer-motion";
 import { ArrowRight, BookOpen, Check, Copy, ExternalLink } from "lucide-react";
@@ -12,31 +12,24 @@ import { copyText } from "@/lib/clipboard";
 import { rememberSetupProject } from "@/lib/setup-project";
 import { AGENT_TARGETS, agentLinks, agentPromptMarkdown, buildAgentPrompt, type AgentTarget } from "@/lib/quickstart-agent-prompt";
 import { keyEnvLines } from "@/lib/quickstart-env";
-import { GATEWAY_PROVIDERS, GATEWAY_PROVIDER_LABELS, gatewayBaseUrl, gatewaySnippet, type GatewayProviderId } from "@/lib/gateway-setup";
+import { GATEWAY_PROVIDERS, GATEWAY_PROVIDER_LABELS, gatewaySnippet, type GatewayProviderId } from "@/lib/gateway-setup";
 import { scoreSnippet } from "@/lib/score-snippets";
+import { LIBRARY_SETUPS, SETUP_SNIPPETS } from "@/lib/setup-snippets";
 import { getDeploymentRegion, getUncoilRegion } from "@/lib/regions";
-import { VOICE_PLATFORMS, type VoicePlatform } from "@/lib/voice-setup";
-import { VoiceSetup } from "@/components/dashboard/voice-setup";
-import { useProjectAccess } from "@/components/dashboard/project-access";
 import { latestAgentRun } from "@/lib/onboarding-runs";
-import { SETUP_HINT, SETUP_SNIPPETS } from "@/lib/setup-snippets";
 
 type Lang = "python" | "typescript";
 
-type StepId = "method" | "gateway" | "voice" | "install" | "instrument" | "key" | "verify";
+type StepId = "method" | "gateway" | "install" | "instrument" | "key" | "verify";
 
 export const STEP_INFO: Record<StepId, { label: string; title: string; hint: string }> = {
   method: { label: "Start", title: "How do you want to connect?", hint: "Pick what suits you." },
-  gateway: { label: "Edit your client", title: "Point your AI client at Uncoil", hint: "Your OpenAI or Anthropic client gets Uncoil's address instead of the provider's, plus one header with your Uncoil key. Uncoil passes each call straight on to the provider, so your app works the same. Every call shows up here as its own run, with its model, tokens and cost. Tool calls do not." },
-  voice: { label: "Paste the address", title: "Send your calls to Uncoil", hint: "Set this up once per agent. Every finished call then shows up here as a run." },
+  gateway: { label: "Edit your client", title: "Point your AI client at Uncoil", hint: "Your OpenAI or Anthropic client gets Uncoil's address instead of the provider's, plus one header with your Uncoil key. Uncoil passes each call straight on to the provider, so your app works the same, and every call shows up here with its model, tokens and cost." },
   install: { label: "Install", title: "Install the library", hint: "One package, no config files." },
-  instrument: { label: "Instrument", title: "Instrument your agent", hint: SETUP_HINT },
+  instrument: { label: "Instrument", title: "Mark your agent and its tools", hint: "Pick what your agent uses. With these lines, one question becomes one run with every step in it." },
   key: { label: "Add your key", title: "Add your key", hint: "Put it in your agent's environment. It is shown in full only once, at creation." },
   verify: { label: "First trace", title: "Run your agent once", hint: "Start your agent. This page updates by itself when the trace lands." },
 };
-
-/** Shown instead of "Run your agent once", since a voice agent runs when someone calls it. */
-const VOICE_VERIFY = { label: "First call", title: "Make a test call", hint: "Call your agent and hang up. This page updates by itself when the call lands." };
 
 const BARS = [
   { name: "your-agent", left: 0, width: 100 },
@@ -44,7 +37,6 @@ const BARS = [
   { name: "tool.call", left: 40, width: 18 },
   { name: "llm.chat", left: 60, width: 38 },
 ] as const;
-const VOICE_BARS = ["your-agent", "caller", "tool", "reply"] as const;
 
 export const SNIPPETS: Record<Lang, { install: string; doctor: string; code: string; file: string }> = {
   python: { ...SETUP_SNIPPETS.python, doctor: "uncoil doctor", file: "agent.py" },
@@ -55,25 +47,22 @@ const NO_KEY_HINT = "Your full key was shown only once, when it was made. Create
 
 /**
  * Agent setup shows its prompt right under the choice, so it has no step of its own, and no key step:
- * the agent's `login` gives it a key of its own.
+ * the prompt carries the key, or signs in for a new one when the key is no longer shown.
  */
-export function quickstartSteps(mode: Method): StepId[] {
-  if (mode === "voice") return ["method", "voice", "verify"];
+export function quickstartSteps(mode: "gateway" | "agent" | "manual"): StepId[] {
   if (mode === "gateway") return ["method", "gateway", "verify"];
   return mode === "agent" ? ["method", "verify"] : ["method", "install", "instrument", "key", "verify"];
 }
 
-export type Method = "gateway" | "agent" | "manual" | "voice";
+type Method = "gateway" | "agent" | "manual";
 
 /**
- * The ways to connect: what the person does, and what they will see afterwards. The gateway comes last
- * because it only sees model calls, each as its own run, so a broken tool never shows up there.
+ * The two ways to connect that record a whole run, tools included. The gateway is a link below them, because it
+ * only sees model calls, each as its own run, so a broken tool never shows up there.
  */
-export const METHODS: readonly { id: Method; label: string; does: string; shows: string }[] = [
-  { id: "agent", label: "Use my coding agent", does: "Paste one prompt into Claude Code, Codex, Cursor or Grok. It installs Uncoil, signs you in and sends the first trace.", shows: "The whole run: each model call, each tool and the step that broke." },
-  { id: "manual", label: "Do it step by step", does: "Install the library, mark your agent and its tools, add your key.", shows: "The whole run: each model call, each tool and the step that broke." },
-  { id: "voice", label: "Connect Retell or Vapi", does: "Paste a web address in your voice platform, and for Vapi a key too. No code.", shows: "Every finished call: what was said, each tool, the cost, and bookings that failed." },
-  { id: "gateway", label: "Change one line", does: "Swap the address in your OpenAI or Anthropic client for Uncoil's. Nothing to install.", shows: "Each model call on its own, with its cost. Not your tools, so a broken tool won't show." },
+export const METHODS: readonly { id: Method; label: string; does: string }[] = [
+  { id: "agent", label: "Use my coding agent", does: "Paste one prompt into Claude Code, Codex, Cursor or Grok. It installs Uncoil and sends the first trace." },
+  { id: "manual", label: "Do it step by step", does: "Install the library, mark your agent and its tools, add your key." },
 ];
 
 /** Copies text; resolves to the id on success and null when the browser blocks the clipboard. */
@@ -101,13 +90,18 @@ export function traceReceipt(run: { _creationTime: number } | null | undefined, 
   return run._creationTime < openedAt ? "Previous trace" : "Trace received";
 }
 
+/** True when a link to this page asked for the coding agent prompt, such as the button on the key page. */
+export function asksForAgentPrompt(search: string) {
+  return new URLSearchParams(search).get("with") === "agent";
+}
+
 /** Where the last setup step leads: the run that just arrived, or the tracing list while waiting. */
 export function lastStepHref(projectId: string, runId?: string) {
   return runId ? `/dashboard/${projectId}/tracing/${encodeURIComponent(runId)}` : `/dashboard/${projectId}/tracing`;
 }
 
 /** The setup guide as a full page body: a step rail, the current step, and a side column for status and help. */
-export function QuickstartGuide({ projectId, apiKey, startOn = "agent", onMethod, aside }: { projectId: string; apiKey?: string; startOn?: Method; /** Called when another way to connect is picked, so the page around the guide can follow. */ onMethod?: (method: Method) => void; aside?: React.ReactNode }) {
+export function QuickstartGuide({ projectId, apiKey, aside }: { projectId: string; apiKey?: string; aside?: React.ReactNode }) {
   const reduce = useReducedMotion();
   const region = getUncoilRegion(getDeploymentRegion());
   const project = useQuery(api.projects.getProjectById, projectId ? { projectId: projectId as Id<"projects"> } : "skip");
@@ -120,21 +114,18 @@ export function QuickstartGuide({ projectId, apiKey, startOn = "agent", onMethod
   const updateProgress = useMutation(api.projects.updateOnboardingProgress);
   const [pickedLang, setPickedLang] = useState<Lang | null>(null);
   const lang: Lang = pickedLang ?? project?.onboardingSdk ?? "python";
-  const [mode, setMode] = useState<Method>(startOn);
-  const [platform, setPlatform] = useState<VoicePlatform>("retell");
-  const [voiceKey, setVoiceKey] = useState("");
-  const [voiceClient, setVoiceClient] = useState("");
-  const access = useProjectAccess(projectId);
+  const [mode, setMode] = useState<Method>("agent");
   const [provider, setProvider] = useState<GatewayProviderId>("openai");
+  const [library, setLibrary] = useState("openai");
   const [step, setStep] = useState(0);
   const [elapsed, setElapsed] = useState(0);
   const { done, failed, copy } = useCopy();
   const snippet = SNIPPETS[lang];
+  const setup = LIBRARY_SETUPS[lang].find((item) => item.id === library) ?? LIBRARY_SETUPS[lang][0];
 
   const steps = quickstartSteps(mode);
   const current = steps[Math.min(step, steps.length - 1)];
-  const infoOf = (id: StepId) => (id === "verify" && mode === "voice" ? VOICE_VERIFY : STEP_INFO[id]);
-  const info = infoOf(current);
+  const info = STEP_INFO[current];
   const isLast = step >= steps.length - 1;
 
   useEffect(() => {
@@ -146,7 +137,20 @@ export function QuickstartGuide({ projectId, apiKey, startOn = "agent", onMethod
   const shownEnv = keyEnvLines(`${project?.apiKeyPrefix || `uncoil_sk_live_${region.id}_`}••••••••${project?.apiKeyLast4 || "••••"}`, region.id, projectId);
   const copyEnv = keyEnvLines(apiKey || "YOUR_API_KEY", region.id, projectId);
   const gatewayCode = (key: string) => gatewaySnippet(provider, lang === "python" ? "py" : "ts", region.origin, key);
-  const agentPrompt = buildAgentPrompt({ lang, region: region.id, projectId, projectName: project?.name });
+  const agentPrompt = buildAgentPrompt({ lang, region: region.id, projectId, apiKey, projectName: project?.name });
+  // The links that open a coding agent put the prompt in a web address, so they never get the key.
+  const linkPrompt = buildAgentPrompt({ lang, region: region.id, projectId, projectName: project?.name });
+  const promptTop = useRef<HTMLDivElement>(null);
+  // The prompt sits below the three choices, off the screen on most laptops. Bring it up for someone who asked for it.
+  const showPrompt = useCallback(() => promptTop.current?.scrollIntoView({ block: "start", behavior: reduce ? "auto" : "smooth" }), [reduce]);
+  // Not on a phone: there the offer to email the steps is at the top, and that is the useful one.
+  useEffect(() => {
+    if (asksForAgentPrompt(window.location.search) && window.matchMedia("(min-width: 768px)").matches) showPrompt();
+  }, [showPrompt]);
+  function pickMethod(value: Method) {
+    setMode(value);
+    if (value === "agent") window.requestAnimationFrame(showPrompt);
+  }
   useEffect(() => { if (projectId) rememberSetupProject(projectId); }, [projectId]);
   function pickLang(value: Lang) {
     setPickedLang(value);
@@ -161,9 +165,9 @@ export function QuickstartGuide({ projectId, apiKey, startOn = "agent", onMethod
         <ol className="flex gap-1.5 lg:flex-col" aria-label="Guide steps">
           {steps.map((id, i) => (
             <li key={id} className="min-w-0 flex-1 lg:flex-none">
-              <button type="button" onClick={() => setStep(i)} aria-label={`Step ${i + 1}: ${infoOf(id).label}`} aria-current={i === step ? "step" : undefined} className={`group flex w-full flex-col gap-2 border-t-2 pt-2 text-left lg:flex-row lg:items-center lg:gap-3 lg:border-l-2 lg:border-t-0 lg:py-2 lg:pl-3 lg:pt-2 ${i === step ? "border-[#f4d44d]" : i < step || arrived ? "border-[#5BE3A0]/60" : "border-[#262C35]"}`}>
+              <button type="button" onClick={() => setStep(i)} aria-label={`Step ${i + 1}: ${STEP_INFO[id].label}`} aria-current={i === step ? "step" : undefined} className={`group flex w-full flex-col gap-2 border-t-2 pt-2 text-left lg:flex-row lg:items-center lg:gap-3 lg:border-l-2 lg:border-t-0 lg:py-2 lg:pl-3 lg:pt-2 ${i === step ? "border-[#f4d44d]" : i < step || arrived ? "border-[#5BE3A0]/60" : "border-[#262C35]"}`}>
                 <span className={`font-mono text-[11px] ${i === step ? "text-[#f4d44d]" : "text-[#6B7380]"}`}>{String(i + 1).padStart(2, "0")}</span>
-                <span className={`hidden font-mono text-[11px] uppercase tracking-[0.12em] sm:block ${i === step ? "text-[#E6E9EE]" : "text-[#8B93A1] group-hover:text-[#E6E9EE]"}`}>{infoOf(id).label}</span>
+                <span className={`hidden font-mono text-[11px] uppercase tracking-[0.12em] sm:block ${i === step ? "text-[#E6E9EE]" : "text-[#8B93A1] group-hover:text-[#E6E9EE]"}`}>{STEP_INFO[id].label}</span>
               </button>
             </li>
           ))}
@@ -181,26 +185,20 @@ export function QuickstartGuide({ projectId, apiKey, startOn = "agent", onMethod
             {current === "method" ? (
               <div className="space-y-5">
                 <div className="grid gap-3 sm:grid-cols-2">
-                  {METHODS.map(({ id: value, label, does, shows }) => (
-                    <button key={value} type="button" onClick={() => { setMode(value); onMethod?.(value); }} aria-pressed={mode === value} className={`flex flex-col border p-4 text-left transition-colors ${mode === value ? "border-[#f4d44d] bg-[#14120a]" : "border-[#262C35] bg-[#0E1115] hover:border-[#6B7380]"}`}>
+                  {METHODS.map(({ id: value, label, does }) => (
+                    <button key={value} type="button" onClick={() => pickMethod(value)} aria-pressed={mode === value} className={`flex flex-col border p-4 text-left transition-colors ${mode === value ? "border-[#f4d44d] bg-[#14120a]" : "border-[#262C35] bg-[#0E1115] hover:border-[#6B7380]"}`}>
                       <span className="block font-mono text-[12px] uppercase tracking-[0.14em] text-[#E6E9EE]">{label}</span>
                       <span className="mt-1 block font-sans text-[13px] leading-5 text-[#8B93A1]">{does}</span>
-                      <span className="mt-3 block font-sans text-[13px] leading-5 text-[#E6E9EE]"><span className="block text-[#8B93A1]">You will see</span>{shows}</span>
-                      {value === "gateway" ? (
-                        <span aria-label={`The line that changes: the address goes from ${new URL(GATEWAY_FROM[provider]).host} to ${region.hostname}`} className="mt-3 block border border-[#1F242C] bg-[#0B0D10] px-2.5 py-2 font-mono text-[11px] leading-5">
-                          <span className="block break-all text-[#6B7380] line-through decoration-[#6B7380]/60">{GATEWAY_FROM[provider]}</span>
-                          <span className="block break-all text-[#E6E9EE]"><span className="text-[#f4d44d]">→ </span>{gatewayBaseUrl(provider, region.origin)}</span>
-                        </span>
-                      ) : null}
                     </button>
                   ))}
                 </div>
-                {mode === "voice" ? null : <div role="tablist" aria-label="Language" className="inline-flex gap-1 border border-[#262C35] bg-[#0E1115] p-1">
+                <div ref={promptTop} role="tablist" aria-label="Language" className="scroll-mt-6 inline-flex gap-1 border border-[#262C35] bg-[#0E1115] p-1">
                   {(["python", "typescript"] as const).map((value) => (
                     <button key={value} type="button" role="tab" aria-selected={lang === value} onClick={() => pickLang(value)} className={`h-8 px-5 font-mono text-[11px] uppercase tracking-widest transition-colors ${lang === value ? "bg-[#E6E9EE] !text-[#090909]" : "text-[#8B93A1] hover:text-[#E6E9EE]"}`}>{value}</button>
                   ))}
-                </div>}
-                {mode === "agent" ? <AgentPrompt prompt={agentPrompt} done={done} failed={failed} onCopy={copy} /> : null}
+                </div>
+                {mode === "agent" ? <AgentPrompt prompt={agentPrompt} linkPrompt={linkPrompt} apiKey={apiKey} done={done} failed={failed} onCopy={copy} /> : null}
+                <p className="font-sans text-[12px] leading-5 text-[#8B93A1]">Only need the cost of your OpenAI or Anthropic calls, without tools? <button type="button" onClick={() => { setMode("gateway"); setStep(1); }} className="underline hover:text-[#f4d44d]">Change one line instead</button>.</p>
               </div>
             ) : null}
             {current === "gateway" ? (
@@ -217,9 +215,17 @@ export function QuickstartGuide({ projectId, apiKey, startOn = "agent", onMethod
                 </p>
               </div>
             ) : null}
-            {current === "voice" ? <VoiceSetup projectId={projectId} apiKey={voiceKey} onKey={setVoiceKey} client={voiceClient} onClient={setVoiceClient} origin={region.origin} platform={platform} onPlatform={setPlatform} project={project} canAdmin={access.known ? access.canAdmin : undefined} done={done} failed={failed} onCopy={copy} /> : null}
             {current === "install" ? <Code code={snippet.install} id="install" file="terminal" copied={done === "install"} failed={failed === "install"} onCopy={() => copy("install", snippet.install)} /> : null}
-            {current === "instrument" ? <Code code={snippet.code} id="code" file={snippet.file} copied={done === "code"} failed={failed === "code"} onCopy={() => copy("code", snippet.code)} /> : null}
+            {current === "instrument" ? (
+              <div className="space-y-4">
+                <div role="tablist" aria-label="Model library" className="inline-flex flex-wrap gap-1 border border-[#262C35] bg-[#0E1115] p-1">
+                  {LIBRARY_SETUPS[lang].map((item) => (
+                    <button key={item.id} type="button" role="tab" aria-selected={setup.id === item.id} onClick={() => setLibrary(item.id)} className={`h-8 px-3 font-mono text-[11px] uppercase tracking-[0.1em] transition-colors ${setup.id === item.id ? "bg-[#E6E9EE] !text-[#090909]" : "text-[#8B93A1] hover:text-[#E6E9EE]"}`}>{item.label}</button>
+                  ))}
+                </div>
+                <Code code={setup.code} id="code" file={snippet.file} copied={done === "code"} failed={failed === "code"} onCopy={() => copy("code", setup.code)} />
+              </div>
+            ) : null}
             {current === "key" ? <KeyStep projectId={projectId} shown={shownEnv} hasKey={Boolean(apiKey)} done={done} failed={failed} onCopy={(id, text) => copy(id, text)} copyEnv={copyEnv} /> : null}
             {current === "verify" ? (
               <div className="max-w-[560px] border border-[#1F242C] bg-[#0E1115] font-mono" role="status" aria-live="polite">
@@ -233,7 +239,7 @@ export function QuickstartGuide({ projectId, apiKey, startOn = "agent", onMethod
                 <div className="space-y-2.5 px-4 py-5">
                   {BARS.map((bar, i) => (
                     <div key={i} className="grid grid-cols-[80px_1fr] items-center gap-3">
-                      <span className="truncate text-[10px] text-[#8B93A1]">{mode === "voice" ? VOICE_BARS[i] : bar.name}</span>
+                      <span className="truncate text-[10px] text-[#8B93A1]">{bar.name}</span>
                       <div className="relative h-3 bg-[#ffffff0d]">
                         <motion.div
                           className="absolute inset-y-0 origin-left bg-[#f4d44d]"
@@ -246,7 +252,7 @@ export function QuickstartGuide({ projectId, apiKey, startOn = "agent", onMethod
                     </div>
                   ))}
                 </div>
-                <div className="border-t border-[#1F242C] px-4 py-3 text-[11px] text-[#8B93A1]">{firstRun ? <span title={firstRun.runId}>Run {firstRun.runId.slice(0, 8)} · {new Date(firstRun._creationTime).toLocaleString()}</span> : mode === "voice" ? <>{VOICE_PLATFORMS.find((item) => item.id === platform)?.wait} Still nothing? See <a href={`${VOICE_PLATFORMS.find((item) => item.id === platform)?.guide}`} target="_blank" rel="noopener noreferrer" className="underline hover:text-[#f4d44d]">the guide</a>.</> : <>Nothing yet? Run <code className="font-mono text-[#E6E9EE]">{snippet.doctor}</code> to check your setup.</>}</div>
+                <div className="border-t border-[#1F242C] px-4 py-3 text-[11px] text-[#8B93A1]">{firstRun ? <span title={firstRun.runId}>Run {firstRun.runId.slice(0, 8)} · {new Date(firstRun._creationTime).toLocaleString()}</span> : <>Nothing yet? Run <code className="font-mono text-[#E6E9EE]">{snippet.doctor}</code> to check your setup.</>}</div>
               </div>
             ) : null}
           </div>
@@ -282,13 +288,11 @@ export function QuickstartGuide({ projectId, apiKey, startOn = "agent", onMethod
   );
 }
 
-const GATEWAY_FROM: Record<GatewayProviderId, string> = { openai: "https://api.openai.com/v1", anthropic: "https://api.anthropic.com" };
-
-/** The coding agent prompt, shown in full under the choice, with a copy for each agent and a Markdown copy. */
-export function AgentPrompt({ prompt, done, failed, onCopy }: { prompt: string; done: string | null; failed: string | null; onCopy: (id: string, text: string) => void }) {
+/** The coding agent prompt: the copy buttons first, so they are on screen, then the whole text with a Markdown copy. */
+export function AgentPrompt({ prompt, linkPrompt = prompt, apiKey, done, failed, onCopy }: { prompt: string; linkPrompt?: string; apiKey?: string; done: string | null; failed: string | null; onCopy: (id: string, text: string) => void }) {
   const [target, setTarget] = useState<AgentTarget["id"]>("claude-code");
   const picked = AGENT_TARGETS.find((agent) => agent.id === target) ?? AGENT_TARGETS[0];
-  const open = agentLinks(prompt).find((link) => link.id === target);
+  const open = agentLinks(linkPrompt).find((link) => link.id === target);
   const copyId = `prompt-${target}`;
   return (
     <section aria-label="Prompt for your coding agent" className="space-y-3 border-t border-[#1F242C] pt-5">
@@ -300,21 +304,11 @@ export function AgentPrompt({ prompt, done, failed, onCopy }: { prompt: string; 
           ))}
         </div>
       </div>
-      <p className="font-sans text-[13px] leading-5 text-[#8B93A1]">{picked.where} It installs Uncoil, asks you to approve a sign-in in your browser, and sends a first trace. This page updates when it lands.</p>
-      <div className="overflow-hidden border border-[#1F242C] bg-[#0B0D10]">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#1F242C] bg-[#0E1115] px-3 py-2">
-          <span className="flex items-center gap-2 font-mono text-[10px] uppercase tracking-[0.16em] text-[#8a8a84]"><span className="size-1.5 bg-[#f4d44d]" /> Prompt</span>
-          <button type="button" onClick={() => onCopy("prompt-md", agentPromptMarkdown(prompt))} className="flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-[0.14em] !text-[#c9c9c2] hover:!text-[#f4d44d]">
-            {done === "prompt-md" ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
-            {done === "prompt-md" ? "Copied" : failed === "prompt-md" ? "Copy failed" : "Copy as Markdown"}
-          </button>
-        </div>
-        <pre className={`max-h-72 overflow-auto whitespace-pre-wrap p-4 font-mono text-[12px] leading-relaxed text-[#E6E9EE] ${failed?.startsWith("prompt") ? "select-all" : ""}`}>{prompt}</pre>
-      </div>
+      <p className="font-sans text-[13px] leading-5 text-[#8B93A1]">{picked.where} {apiKey ? "It has your key in it, so paste it nowhere else." : "It asks you to approve a sign-in in your browser."}</p>
       <div className="flex flex-wrap gap-2">
         <button type="button" onClick={() => onCopy(copyId, prompt)} className="inline-flex h-10 items-center gap-2 bg-[#f4d44d] px-5 font-mono text-[11px] uppercase tracking-[0.14em] !text-[#090909] transition-colors hover:bg-[#fff4b5]">
           {done === copyId ? <Check className="size-4" /> : <Copy className="size-4" />}
-          {done === copyId ? "Copied" : failed === copyId ? "Copy failed, select the text above" : target === "other" ? "Copy prompt" : `Copy for ${picked.label}`}
+          {done === copyId ? "Copied" : failed === copyId ? "Copy failed, select the text below" : target === "other" ? "Copy prompt" : `Copy for ${picked.label}`}
         </button>
         {open ? (
           <a href={open.href} {...(open.id === "cursor" ? { target: "_blank", rel: "noopener noreferrer" } : {})} className="inline-flex h-10 items-center gap-2 border border-[#262C35] px-4 font-mono text-[11px] uppercase tracking-[0.1em] !text-[#E6E9EE] transition-colors hover:border-[#f4d44d]">
@@ -323,7 +317,17 @@ export function AgentPrompt({ prompt, done, failed, onCopy }: { prompt: string; 
           </a>
         ) : null}
       </div>
-      {open ? <p className="font-sans text-[12px] leading-5 text-[#6B7380]">The open button types the prompt in for you; press Enter there to start.{open.id === "claude-code" ? " It opens in your home folder, so tell it which project to set up." : ""}</p> : null}
+      {open ? <p className="font-sans text-[12px] leading-5 text-[#6B7380]">The open button types the prompt in for you; press Enter there to start.{apiKey ? " It leaves your key out and asks you to sign in instead." : ""}{open.id === "claude-code" ? " It opens in your home folder, so tell it which project to set up." : ""}</p> : null}
+      <div className="overflow-hidden border border-[#1F242C] bg-[#0B0D10]">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#1F242C] bg-[#0E1115] px-3 py-2">
+          <span className="flex items-center gap-2 font-mono text-[10px] uppercase tracking-[0.16em] text-[#8a8a84]"><span className="size-1.5 bg-[#f4d44d]" /> Prompt</span>
+          <button type="button" onClick={() => onCopy("prompt-md", agentPromptMarkdown(prompt))} className="flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-[0.14em] !text-[#c9c9c2] hover:!text-[#f4d44d]">
+            {done === "prompt-md" ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
+            {done === "prompt-md" ? "Copied" : failed === "prompt-md" ? "Copy failed" : "Copy as Markdown"}
+          </button>
+        </div>
+        <pre className={`max-h-72 overflow-auto whitespace-pre-wrap p-4 font-mono text-[12px] leading-relaxed text-[#E6E9EE] ${failed?.startsWith("prompt") ? "select-all" : ""}`}>{apiKey && !failed?.startsWith("prompt") ? prompt.replace(apiKey, `${apiKey.slice(0, 18)}••••••••`) : prompt}</pre>
+      </div>
     </section>
   );
 }

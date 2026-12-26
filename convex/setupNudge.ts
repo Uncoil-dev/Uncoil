@@ -1,5 +1,5 @@
 import { internal } from "./_generated/api";
-import { ownerEmail, projectContact } from "./ownerEmail";
+import { ownerEmail } from "./ownerEmail";
 import type { Id } from "./_generated/dataModel";
 import { internalAction, internalMutation, internalQuery } from "./_generated/server";
 import { v } from "convex/values";
@@ -58,7 +58,7 @@ export function setupNudgeEmail(projects: readonly { name: string; projectId: st
   ];
   const detail = steps.join("\n");
   const htmlDetail = steps.map((step) => `<p>${escapeHtml(step).replace(/`([^`]+)`/g, "<code>$1</code>")}</p>`).join("");
-  const tail = `This is the only reminder we send about ${one ? "this project" : "these projects"}. Reply to this email if you are stuck.`;
+  const tail = "This is the only reminder we send. Reply to this email if you are stuck.";
   const stop = unsubscribeLink ? `Stop setup reminders: ${unsubscribeLink}` : "";
   const textProjects = one ? `Your project: ${lines[0].url}` : lines.map((l) => `- ${l.name}: ${l.url}`).join("\n");
   const htmlProjects = one
@@ -100,14 +100,11 @@ export const due = internalQuery({
       if (now - project._creationTime > NUDGE_MAX_AGE_MS + HOUR) break;
       const createdAt = project.createdAt ?? project._creationTime;
       if (now - createdAt > NUDGE_MAX_AGE_MS) continue;
-      const ownerId = await projectContact(ctx, project);
+      const ownerId = project.ownerId ?? project.clerkUserId;
       if (!ownerId || isInternalProject(project)) continue;
-      let hasAgentRun = false;
-      for await (const run of ctx.db.query("agentRuns").withIndex("by_projectId_createdAt", (q) => q.eq("projectId", project._id))) {
-        if (isSetupCheckRun(run.runId)) continue;
-        hasAgentRun = true;
-        break;
-      }
+      // A few setup checks are normal. Twenty in a row are read as a run, so one project can never make this job read without end.
+      const runs = await ctx.db.query("agentRuns").withIndex("by_projectId_createdAt", (q) => q.eq("projectId", project._id)).take(20);
+      const hasAgentRun = runs.length === 20 || runs.some((run) => !isSetupCheckRun(run.runId));
       const optedOut = await ctx.db.query("emailOptOuts").withIndex("by_ownerId_scope", (q) => q.eq("ownerId", ownerId).eq("scope", "setup")).first();
       candidates.push({ createdAt, firstRunAt: hasAgentRun ? createdAt : undefined, ownerEmailOptIn: !optedOut, nudgedAt: project.nudgedAt, projectId: project._id, name: project.name, ownerId });
     }

@@ -5,7 +5,7 @@ import { fingerprintOfFailure, summarizeFailure } from "@/lib/run-failure";
 import { reportHandledError } from "@/lib/crash-report";
 import { projectForApiKeyRequest } from "@/lib/api-key-auth";
 import { frameUntrusted } from "@/lib/mcp-untrusted";
-import { redactErrorText, redactString } from "@/lib/redaction";
+import { redactString } from "@/lib/redaction";
 import { toRunSummary } from "@/lib/run-summary";
 import { fixCheckFor } from "@/lib/fix-check";
 import { listSteps, oneRowPerStep } from "@/lib/run-steps";
@@ -16,7 +16,6 @@ export const runtime = "nodejs";
 
 const protocolVersion = "2025-03-26";
 const MAX_LIMIT = 20;
-const MAX_DAYS = 30;
 const MAX_TEXT = 300;
 const MAX_PAYLOAD_BYTES = 8192;
 const MAX_BODY_BYTES = 16_384;
@@ -29,16 +28,11 @@ const rpc = (id: unknown, result: unknown) => Response.json({ jsonrpc: "2.0", id
 const rpcError = (id: unknown, code: number, message: string) => Response.json({ jsonrpc: "2.0", id, error: { code, message } });
 const text = (id: unknown, value: string, isError = false) => rpc(id, { ...(isError ? { isError: true } : {}), content: [{ type: "text", text: value }] });
 
-/** The key alone decides which project is graded, so the caller has to say which one it means. */
-const PROJECT_ID = { type: "string", description: "The id of the project the person asked you to grade, from the grading prompt they copied. If you were not given one, ask them. Never guess it." };
-const WRONG_PROJECT = "This connection belongs to another Uncoil project, so nothing was read or saved. Stop and tell the person. To connect the right project, they follow step 1 under Settings > LLM Connections in that project.";
-const NO_PROJECT = "projectId is missing. Ask the person for the grading prompt under Settings > LLM Connections in their project. It names the project to grade.";
-
 const TOOLS = [
   {
     name: "list_runs",
-    description: "List this project's agent runs, newest first. Looks back 1 day unless you give days. One line per run with its outcome: running, failed, recovered (a step failed and the run got past it) or succeeded. status failed lists runs that ended failed, succeeded lists runs where no step failed, and any also shows recovered and running ones.",
-    inputSchema: { type: "object", properties: { status: { type: "string", enum: ["any", "failed", "succeeded"] }, limit: { type: "number", minimum: 1, maximum: MAX_LIMIT }, days: { type: "number", minimum: 1, maximum: MAX_DAYS } } },
+    description: "List recent agent runs for this project, newest first. One line per run.",
+    inputSchema: { type: "object", properties: { status: { type: "string", enum: ["any", "failed", "succeeded"] }, limit: { type: "number", minimum: 1, maximum: MAX_LIMIT } } },
   },
   {
     name: "get_run",
@@ -47,7 +41,7 @@ const TOOLS = [
   },
   {
     name: "find_failed_runs",
-    description: "Find runs that ended failed in the last 24 hours. Runs that hit an error and recovered, or are still running, are not listed; list_runs shows them.",
+    description: "Find runs that failed in the last 24 hours.",
     inputSchema: { type: "object", properties: { limit: { type: "number", minimum: 1, maximum: MAX_LIMIT } } },
   },
   {
@@ -57,22 +51,22 @@ const TOOLS = [
   },
   {
     name: "check_fix",
-    description: "Check whether a fix worked: compares how many runs failed the same way before and after the fix. Give a failed runId (the check starts at its newest saved fix note) or an error group id with since. Returns fixed, better, still_failing, too_early, no_baseline, came_back (failing again in the last day, or after a clean stretch since the fix, with returned true), weak_baseline (too little seen before the fix to judge), not_comparable or recovered (it still happens, but every run since got past it, for example through a retry), latestRunFailed (the newest run failed this way, whatever the status) and runsNeeded (more clean runs that would show it is fixed; null when it failed again or more runs cannot show it). failedElsewhere counts runs since that failed this way outside the compared setup. Only fixed means fixed: with too_early or weak_baseline, report the counts. runningAfter counts runs since the fix that hit the error and are still running: with any of them the answer is too_early instead of fixed, so check again when they end. Except for not_comparable, runsAfter 0 means the failing step has not run since.",
+    description: "Check whether a fix worked: compares how many runs failed the same way before and after the fix. Give a failed runId (the check starts at its newest saved fix note) or an error group id with since. Returns fixed, better, still_failing, too_early, no_baseline, came_back (failing again in the last day, or after a clean stretch since the fix, with returned true), weak_baseline (too little seen before the fix to judge), not_comparable, error_gone (no failure since, but the tool in emptyStep still comes back empty as it did in the runs that failed: read lastRunId with get_run and see whether it did what was asked) or recovered (it still happens, but a retry saved every run since), latestRunFailed (the newest run failed this way, whatever the status) and runsNeeded (more clean runs that would show it is fixed; null when it failed again or more runs cannot show it). failedElsewhere counts runs since that failed this way outside the compared setup. Only fixed means fixed: with too_early or weak_baseline, report the counts. Except for not_comparable, runsAfter 0 means the failing step has not run since.",
     inputSchema: { type: "object", properties: { runId: { type: "string" }, group: { type: "string" }, since: { type: "string", description: "2h, 7d, a date, or a release name" } } },
   },
   {
     name: "list_ai_checks",
     description: "List this project's AI checks with the rubric for each. Grade runs yourself with these rubrics (read them with get_run and get_span), then save each grade with save_ai_check_grade. Grades you save run on your own model plan and never use the project's AI check limit.",
-    inputSchema: { type: "object", properties: { projectId: PROJECT_ID }, required: ["projectId"] },
+    inputSchema: { type: "object", properties: {} },
   },
   {
     name: "save_ai_check_grade",
     description: "Save your grade for one AI check on one run (or one step of it). Leave spanId out to grade the whole run. score is 0 to 1 by the check's rubric; explanation is one or two plain sentences on why. A step already graded at this check version keeps its first grade.",
-    inputSchema: { type: "object", properties: { projectId: PROJECT_ID, checkId: { type: "string" }, runId: { type: "string" }, spanId: { type: "string" }, score: { type: "number", minimum: 0, maximum: 1 }, explanation: { type: "string", maxLength: 2000 } }, required: ["projectId", "checkId", "runId", "score", "explanation"] },
+    inputSchema: { type: "object", properties: { checkId: { type: "string" }, runId: { type: "string" }, spanId: { type: "string" }, score: { type: "number", minimum: 0, maximum: 1 }, explanation: { type: "string", maxLength: 2000 } }, required: ["checkId", "runId", "score", "explanation"] },
   },
 ];
 
-const clip = (value: unknown, rules: Rules, redact = redactString) => redact(String(value ?? ""), rules?.length ? rules : undefined).replace(/\s+/g, " ").slice(0, MAX_TEXT);
+const clip = (value: unknown, rules: Rules) => redactString(String(value ?? ""), rules?.length ? rules : undefined).replace(/\s+/g, " ").slice(0, MAX_TEXT);
 
 /** Redacts first, then trims to a byte budget so a secret cut in half can never slip through. */
 function payload(value: unknown, rules: Rules) {
@@ -95,16 +89,14 @@ function limitArg(value: unknown) {
 
 function runLine(run: ReturnType<typeof toRunSummary>) {
   const error = run.firstError ? ` | error: ${run.firstError.replace(/\s+/g, " ").slice(0, MAX_TEXT)}` : "";
-  return `${run.runId} | ${run.name.replace(/\s+/g, " ").slice(0, MAX_TEXT)} | ${run.outcome} | ${run.startedAt} | ${run.durationMs}ms | $${run.totalCostUsd.toFixed(4)}${error}`;
+  return `${run.runId} | ${run.name.replace(/\s+/g, " ").slice(0, MAX_TEXT)} | ${run.status} | ${run.startedAt} | ${run.durationMs}ms | $${run.totalCostUsd.toFixed(4)}${error}`;
 }
 
-async function recentRuns(projectId: string, rules: Rules, status: "all" | "failed" | "healthy", limit: number, days = 1) {
+async function recentRuns(projectId: string, rules: Rules, status: "all" | "error" | "healthy", limit: number) {
   const toMs = Date.now();
-  const { rows } = await listTraces(projectId, { fromMs: toMs - days * 86_400_000, toMs, status: status === "failed" ? "all" : status, failedOnly: status === "failed" || undefined, sort: "startedAt", direction: "desc", pageSize: 20, page: 0 }, { extras: ["firstErrorMessage"] });
+  const { rows } = await listTraces(projectId, { fromMs: toMs - 86_400_000, toMs, status, sort: "startedAt", direction: "desc", pageSize: 20, page: 0 }, { extras: ["firstErrorMessage"] });
   const lines = rows.slice(0, limit).map((row) => runLine(toRunSummary(row, rules)));
-  if (lines.length) return lines.join("\n");
-  const period = days === 1 ? "24 hours" : `${days} days`;
-  return status === "failed" ? `No run ended failed in the last ${period}. list_runs also shows runs that recovered or are still running.` : `No runs found in the last ${period}.`;
+  return lines.length ? lines.join("\n") : "No runs found in the last 24 hours.";
 }
 
 /** The newest fix note saved for this failure, as one line. A lookup problem never fails the run request. */
@@ -145,10 +137,10 @@ async function callTool(request: Request, projectId: string, rules: Rules, name:
     }
   }
   if (name === "list_runs") {
-    const status = args.status === "failed" ? "failed" : args.status === "succeeded" ? "healthy" : "all";
-    return recentRuns(projectId, rules, status, limitArg(args.limit), Math.min(MAX_DAYS, Math.max(1, Number(args.days) || 1)));
+    const status = args.status === "failed" ? "error" : args.status === "succeeded" ? "healthy" : "all";
+    return recentRuns(projectId, rules, status, limitArg(args.limit));
   }
-  if (name === "find_failed_runs") return recentRuns(projectId, rules, "failed", limitArg(args.limit));
+  if (name === "find_failed_runs") return recentRuns(projectId, rules, "error", limitArg(args.limit));
   if (name === "check_fix") {
     const runId = typeof args.runId === "string" ? args.runId.trim() : undefined;
     const group = typeof args.group === "string" ? args.group.trim() : undefined;
@@ -165,15 +157,15 @@ async function callTool(request: Request, projectId: string, rules: Rules, name:
     const lines = [runLine(toRunSummary(row, rules)), `steps: ${Number(row.spanCount)}, errors: ${Number(row.errorCount)}`];
     const spans = oneRowPerStep(await getStepsForRun(runId, projectId));
     if (Number(row.errorCount) > 0) {
-      for (const span of spans.filter(isFailed).slice(0, 5)) lines.push(`failed step: ${clip(span.toolName || span.modelId || span.spanType, rules)} | ${clip(span.errorType, rules, redactErrorText)} | ${clip(span.errorMessage, rules, redactErrorText)}`);
+      for (const span of spans.filter(isFailed).slice(0, 5)) lines.push(`failed step: ${clip(span.toolName || span.modelId || span.spanType, rules)} | ${clip(span.errorType, rules)} | ${clip(span.errorMessage, rules)}`);
       const failure = summarizeFailure(spans, rules);
       if (failure) {
-        lines.push(`first failure: step ${failure.stepIndex + 1} ${clip(failure.stepName, rules)}${failure.parentChain.length ? ` (inside ${clip(failure.parentChain.join(" > "), rules)})` : ""}`);
+        lines.push(`failure to fix: step ${failure.stepIndex + 1} ${clip(failure.stepName, rules)}${failure.parentChain.length ? ` (inside ${clip(failure.parentChain.join(" > "), rules)})` : ""}`);
         const fix = await knownFixLine(request, fingerprintOfFailure(failure), rules);
         if (fix) lines.push(fix);
       }
     }
-    const steps = listSteps(spans, { text: (value) => clip(value, rules), error: (value) => clip(value, rules, redactErrorText) }, args.fromStep as number | undefined);
+    const steps = listSteps(spans, { text: (value) => clip(value, rules), error: (value) => clip(value, rules) }, args.fromStep as number | undefined);
     if (steps) lines.push(steps);
     return lines.join("\n");
   }
@@ -201,7 +193,7 @@ async function callTool(request: Request, projectId: string, rules: Rules, name:
       latencyMs: Number(span.latencyMs),
       createdAt: span.createdAt,
       parents,
-      error: span.errorMessage || span.errorType ? { type: clip(span.errorType, rules, redactErrorText), message: clip(span.errorMessage, rules, redactErrorText) } : null,
+      error: span.errorMessage || span.errorType ? { type: clip(span.errorType, rules), message: clip(span.errorMessage, rules) } : null,
       input: input.text,
       output: output.text,
       truncated: input.truncated || output.truncated,
@@ -237,15 +229,10 @@ export async function POST(request: Request) {
       try {
         const args = (message.params?.arguments ?? {}) as Record<string, unknown>;
         if (args.limit !== undefined && !Number.isFinite(Number(args.limit))) return rpcError(id, -32602, `limit must be a number between 1 and ${MAX_LIMIT}`);
-        if (args.days !== undefined && !Number.isFinite(Number(args.days))) return rpcError(id, -32602, `days must be a number between 1 and ${MAX_DAYS}`);
         if ((name === "get_run" || name === "get_span") && typeof args.runId !== "string") return rpcError(id, -32602, "runId must be a string");
         if (name === "get_run" && args.fromStep !== undefined && !(Number.isInteger(args.fromStep) && Number(args.fromStep) >= 1)) return rpcError(id, -32602, "fromStep must be a step number, 1 or higher");
         if (name === "get_span" && typeof args.spanId !== "string") return rpcError(id, -32602, "spanId must be a string");
         for (const key of ["runId", "group", "since"]) if (name === "check_fix" && args[key] !== undefined && typeof args[key] !== "string") return rpcError(id, -32602, `${key} must be a string`);
-        if (name === "list_ai_checks" || name === "save_ai_check_grade") {
-          if (typeof args.projectId !== "string" || !args.projectId.trim()) return text(id, NO_PROJECT, true);
-          if (args.projectId.trim() !== auth.projectId) return text(id, WRONG_PROJECT, true);
-        }
         if (name === "save_ai_check_grade") {
           if (["checkId", "runId", "explanation"].some((key) => typeof args[key] !== "string") || (args.spanId !== undefined && typeof args.spanId !== "string")) return rpcError(id, -32602, "checkId, runId and explanation must be strings");
           if (typeof args.score !== "number") return rpcError(id, -32602, "score must be a number from 0 to 1");

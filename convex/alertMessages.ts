@@ -1,12 +1,11 @@
 /** What we send to Slack and to webhooks. Pure, so the exact shape is tested. */
-import { spendText } from "./spendMetrics.ts";
 
 export type AlertEvent = "alert.fired" | "alert.resolved" | "alert.test";
 
 type Info = { event: AlertEvent; ruleId?: string; ruleName: string; metric: string; threshold: number; value?: number; message: string; projectId: string; projectName?: string; dashboardUrl: string; at: string; runs?: AlertRun[] };
 
 /** A run behind a fired alert, with a link to its trace. */
-export type AlertRun = { runId: string; costUsd: number; unknownCostSteps?: number; status: string; error?: string; url: string };
+export type AlertRun = { runId: string; costUsd: number; status: string; url: string };
 
 const HEADINGS: Record<AlertEvent, { emoji: string; title: string }> = {
   "alert.fired": { emoji: ":rotating_light:", title: "Alert" },
@@ -38,18 +37,12 @@ function slackEscapeTrimmed(value: string, max: number) {
 /** The line that says which project a Slack message is about. */
 export const slackProjectLine = (projectName: string | undefined) => (projectName ? `Project: ${slackEscapeTrimmed(projectName, 100)}\n` : "");
 
-const SLACK_LINE_LIMIT = 500;
-
-export const runCostText = (run: Pick<AlertRun, "costUsd" | "unknownCostSteps">) => spendText(run.costUsd, run.unknownCostSteps);
-
-/** Slack lines linking each run's trace, with its error when it has one. `|` would end a link label early, so it is dropped from the run id; a line with an oversized link is left out so the list stays short. */
-export function slackRunList(runs: AlertRun[] = []) {
-  const lines = runs.flatMap((run) => {
-    const line = `• <${run.url}|${slackEscapeTrimmed(run.runId.replace(/\|/g, ""), 80)}> · ${runCostText(run)} · ${slackEscape(run.status)}`;
-    if (line.length > SLACK_LINE_LIMIT) return [];
-    const room = Math.min(200, SLACK_LINE_LIMIT - line.length - 3);
-    return [run.error && room > 20 ? `${line} · ${slackEscapeTrimmed(run.error, room)}` : line];
-  });
+/** Slack lines linking each run's trace. `|` would end a link label early, so it is dropped from the run id; a line with an oversized link is left out so the list stays short. */
+function slackRunList(runs: AlertRun[] = []) {
+  if (runs.length === 0) return "";
+  const lines = runs
+    .map((run) => `• <${run.url}|${slackEscapeTrimmed(run.runId.replace(/\|/g, ""), 80)}> · $${run.costUsd.toFixed(2)} · ${slackEscape(run.status)}`)
+    .filter((line) => line.length <= 500);
   return lines.length ? `\nRuns behind it:\n${lines.join("\n")}` : "";
 }
 

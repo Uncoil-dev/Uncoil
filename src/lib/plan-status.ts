@@ -5,7 +5,7 @@ export function planEnded(status: string | null | undefined) {
   return ENDED.includes(status ?? "");
 }
 
-/** Whether a subscription goes on charging. An unfinished first payment does not, nor does a plan Stripe gave up collecting for. */
-export function planCharges(status: string | null | undefined) {
-  return ["active", "trialing", "past_due"].includes(status ?? "");
+/** Whether a subscription is a plan the person has, also a late or paused one. An unfinished first payment bought nothing yet. */
+export function planHeld(status: string | null | undefined) {
+  return !planEnded(status) && status !== "incomplete";
 }

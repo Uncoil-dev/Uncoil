@@ -1,6 +1,9 @@
 import { describe, it, expect, afterEach, vi } from "vitest";
 import { currentRunId, flush, span, traceAgent, llmCall, GuardStopError } from "../src/index";
 
+// These tests look at text that is only sent with this setting on. all-text.test.ts covers the default.
+process.env.UNCOIL_CAPTURE_ALL_TEXT = "true";
+
 const apiKey = "uncoil_sk_live_eu_test";
 
 afterEach(() => { vi.unstubAllGlobals(); });

@@ -154,6 +154,14 @@ test("a Free account paused by two projects together gets one paused email", asy
   expect(mails()[0].text).toContain("Your 2 projects together have reached the limit of 50k free spans");
 });
 
+test("an account is told when its oldest project only names the person who made it", async () => {
+  const t = convexTest(schema, modules);
+  await t.run((ctx) => ctx.db.insert("projects", { name: "old", clerkUserId: "owner-new", planTier: "free" }));
+  await addProject(t, "new", "free", 60_000);
+  const { due } = await t.query(internal.usageNotices.pageToCheck, { cursor: null });
+  expect(due.map(({ kind, projects }) => [kind, projects])).toEqual([["paused", 2]]);
+});
+
 test("the account's plan limits all its projects; a paid project without an account row counts alone", async () => {
   const { t } = withMail();
   const paid = await addOwner(t, "paid@example.com", [{ spans: 90_000 }, { spans: 80_000 }]);
@@ -241,6 +249,15 @@ test("the daily limit email never goes to someone with a plan, a trial or a late
   const internalTest = await addOwner(t, "internal@example.com", [{ spans: 1 }]);
   await t.run((ctx) => ctx.db.patch(internalTest.ids[0], { isInternalTest: true }));
   await hitDayLimit(t, [paid, trial, unsynced, late, unknownPrice, unknownLate, justPaid, mixed, off, paused, internalTest].map((owner) => owner.ids[0]));
+  expect(mails()).toEqual([]);
+
+  // Left the workspace the project belongs to.
+  const gone = await addOwner(t, "gone@example.com", [{ spans: 1 }]);
+  await t.run(async (ctx) => {
+    await ctx.db.patch(gone.ids[0], { clerkOrgId: "org_1" });
+    await ctx.db.insert("endedMemberships", { organizationId: "org_1", userId: gone.ownerId, endedAt: HIT });
+  });
+  await hitDayLimit(t, gone.ids);
   expect(mails()).toEqual([]);
 
   // Upgraded after the refusal, before the email left.

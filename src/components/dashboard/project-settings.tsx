@@ -64,7 +64,7 @@ export function ProjectSettings({ projectId }: ProjectSettingsProps) {
       setTeams(undefined);
       setRedactionEnabled(project.redactionEnabled !== false);
       setRedactionRules(project.redactionRules?.length ? project.redactionRules : [...DEFAULT_REDACTION_RULES]);
-      setRetentionDays(String(effectiveRetentionDays(project.historyPlanTier, project.retentionDays) ?? 365));
+      setRetentionDays(String(effectiveRetentionDays(project.planTier, project.retentionDays) ?? 365));
     }
   }, [project]);
   /* eslint-enable react-hooks/set-state-in-effect */
@@ -87,7 +87,7 @@ export function ProjectSettings({ projectId }: ProjectSettingsProps) {
       redactionEnabled,
       redactionRules,
       retentionDays,
-      planTier: project?.historyPlanTier,
+      planTier: project?.planTier,
     });
     if (!parsed.ok) {
       setNotice(null);
@@ -169,9 +169,9 @@ export function ProjectSettings({ projectId }: ProjectSettingsProps) {
     );
   }
 
-  const retentionHint = planRetentionDays(project?.historyPlanTier) === null
+  const retentionHint = planRetentionDays(project?.planTier) === null
     ? "Your plan sets no limit; older data is removed after this many days."
-    : `Your plan keeps data for ${planRetentionDays(project?.historyPlanTier)} days at most. Older data is removed every day.`;
+    : `Your plan keeps data for ${planRetentionDays(project?.planTier)} days at most. Older data is removed every day.`;
 
   return (
     <div className="relative max-w-3xl space-y-6 text-[#E6E9EE]">
@@ -200,7 +200,7 @@ export function ProjectSettings({ projectId }: ProjectSettingsProps) {
       </section>
 
       <section aria-labelledby="settings-privacy" className={`${card} space-y-5 p-5`}>
-        <SectionHeading id="settings-privacy" title="Privacy & retention">Sensitive payloads are scrubbed before they leave the ingest boundary.</SectionHeading>
+        <SectionHeading id="settings-privacy" title="Privacy & retention">Sensitive values in inputs and outputs are masked before they are stored.</SectionHeading>
         <label className="flex items-center gap-3 font-mono text-[11px] uppercase text-[#E6E9EE]">
           <input type="checkbox" checked={redactionEnabled} onChange={(e) => setRedactionEnabled(e.target.checked)} className="size-4 accent-[#F4D44D] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#F4D44D]" />
           Redact sensitive values on ingest
@@ -224,7 +224,7 @@ export function ProjectSettings({ projectId }: ProjectSettingsProps) {
         <label className={`${label} max-w-xs`}>
           Retention (days)
           <span className="text-[11px] normal-case tracking-normal text-[#8B93A1]">{retentionHint}</span>
-          <input type="number" min="1" max={planRetentionDays(project?.historyPlanTier) ?? 3650} value={retentionDays} onChange={(e) => setRetentionDays(e.target.value)} className={fieldClass} />
+          <input type="number" min="1" max={planRetentionDays(project?.planTier) ?? 3650} value={retentionDays} onChange={(e) => setRetentionDays(e.target.value)} className={fieldClass} />
         </label>
         <SharedLinksPanel projectId={projectId} />
       </section>

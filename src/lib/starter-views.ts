@@ -7,11 +7,11 @@ export type StarterView = { id: string; name: string; hint: string; query: Recor
 
 /** Ready-made Tracing filters shown above the user's own saved views. They are plain filters, nothing is stored. */
 export const STARTER_VIEWS: StarterView[] = [
-  { id: "errors", name: "Errors", hint: "Every run with an error", query: { status: "error" } },
+  { id: "errors", name: "Errors", hint: "Runs that failed", query: { status: "error" } },
   {
     id: "llm-errors",
     name: "LLM errors",
-    hint: "Runs with an error and a model call",
+    hint: "Failed runs with a model call",
     query: { status: "error", spanType: encodeValues(LLM_STEP_TYPES) },
   },
 ];

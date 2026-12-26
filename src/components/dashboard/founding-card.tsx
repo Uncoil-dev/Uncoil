@@ -1,14 +1,14 @@
 "use client";
 
 import { useQuery } from "convex/react";
-import { useProjectAccess } from "@/components/dashboard/project-access";
 
+import { useProjectAccess } from "@/components/dashboard/project-access";
 import { api } from "convex/_generated/api";
 import type { Id } from "convex/_generated/dataModel";
 
 /**
- * Billing-page reminder of the founding-member deal; rendered only while the coupon is live. The code works in checkout,
- * and only the person who pays for this project, without a running subscription, goes through checkout, so everyone else does not see the offer.
+ * Billing-page reminder of the founding-member deal; rendered only while the coupon is live, for the person who can use
+ * the code. It works in checkout, and only people without a running subscription go through checkout.
  */
 export function FoundingCard({ projectId }: { projectId: string }) {
   const project = useQuery(api.projects.getProjectById, { projectId: projectId as Id<"projects"> });

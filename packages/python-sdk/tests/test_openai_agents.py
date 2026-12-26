@@ -1,3 +1,4 @@
+import io
 import asyncio
 import importlib
 import json
@@ -9,6 +10,12 @@ import uncoil
 from test_steps import Recorder
 
 agents_tracing = pytest.importorskip("agents.tracing")
+
+
+@pytest.fixture(autouse=True)
+def all_text(monkeypatch):
+    """These tests look at text that is only sent with this setting on. test_all_text.py covers the default."""
+    monkeypatch.setenv("UNCOIL_CAPTURE_ALL_TEXT", "true")
 
 
 @pytest.fixture
@@ -285,10 +292,16 @@ def test_loop_stop_sees_repeats_across_model_turns_and_hooks_can_end_the_run(run
     assert len([s for s in by_type(recorder, "tool_call") if s["toolName"] == "lookup"]) == 5
 
 
-def test_an_endless_repeat_stops_after_ten_calls_by_default(run):
+def test_an_endless_repeat_is_named_once_and_stops_the_run_only_with_a_limit(run, capsys, monkeypatch):
     recorder, _ = run
+    assert len(guarded_run(recorder, [("x", "none", None)] * 30, hooks=True)) == 30
+    assert capsys.readouterr().err.count("max_tool_repeats") == 1
+    monkeypatch.setattr(sys, "stderr", io.StringIO())
+    sys.stderr.close()
+    assert len(guarded_run(recorder, [("x", "none", None)] * 30, hooks=True)) == 30
+    monkeypatch.undo()
     with pytest.raises(uncoil.GuardStopError) as stop:
-        guarded_run(recorder, [("x", "none", None)] * 30, hooks=True)
+        guarded_run(recorder, [("x", "none", None)] * 30, hooks=True, loop={"max_tool_repeats": 10})
     assert (stop.value.reason, stop.value.limit) == ("repeated_action", 10)
 
 

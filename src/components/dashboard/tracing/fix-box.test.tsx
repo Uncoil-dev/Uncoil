@@ -81,22 +81,3 @@ test("a DEADLINE_EXCEEDED error gets the same timeout cause in the box and the p
   expect(prompt).toContain("## Likely cause and fix");
   expect(prompt).toContain(`${fix.cause} ${fix.fix}`);
 });
-
-const { LikelyCauseView } = await import("./likely-cause");
-const causeHtml = (answer: Parameters<typeof LikelyCauseView>[0]["answer"]) =>
-  renderToStaticMarkup(createElement(FixBox, { step: { toolName: "issue_refund", errorType: "ValueError", errorMessage: "too much" }, recovered: false, likelyCause: createElement(LikelyCauseView, { answer, onAsk: () => {}, onOpenStep: () => {} }) }));
-
-test("the fix box shows the likely cause with the step it comes from, worded as likely", () => {
-  const html = causeHtml({ stepId: "s", stepName: "lookup_order", quote: "total 4200", cause: "The total is in cents." });
-  expect(html).toContain("Likely cause, from an earlier step");
-  expect(html).toContain("lookup_order: total 4200");
-  expect(html).toContain("Open that step");
-  expect(html).not.toContain("No known cause");
-});
-
-test("the fix box says when the evidence is not enough, and offers a button when it has not looked yet", () => {
-  expect(causeHtml({ stepId: null })).toContain("Not enough evidence in the earlier steps to name a cause.");
-  expect(causeHtml({ ask: true })).toContain("Find the likely cause");
-  expect(causeHtml({ off: true })).not.toContain("likely cause");
-  expect(causeHtml({ error: "No checks left." })).toContain("Try again");
-});

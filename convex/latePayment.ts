@@ -72,9 +72,9 @@ export const emailAll = internalAction({
     for (const { ownerId, since } of await ctx.runQuery(internal.latePayment.due, {})) {
       try {
         const to = await ownerEmail(ctx, ownerId);
-        if (!to) continue;
+        // Taken also without an address, so accounts nobody can reach never hold up the others.
         const state = await ctx.runMutation(internal.latePayment.claim, { ownerId, since });
-        if (!state) continue;
+        if (!state || !to) continue;
         const result = await sendEmail({
           to: [to],
           ...renderLatePaymentEmail({ state, now: Date.now(), origin: siteBase(process.env.SITE_URL || "https://eu.cloud.uncoil.dev") }),

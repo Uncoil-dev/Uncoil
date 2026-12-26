@@ -5,12 +5,13 @@ import { PageTitle } from "@/components/dashboard/page-title";
 import { RANGES, TimeRangePicker } from "@/components/dashboard/tracing/time-range-picker";
 import { clearTimeWindow, withRememberedTimeRange, writeTimeRange } from "@/lib/dashboard-time-range";
 import { compactNumber, formatCost, formatDuration } from "@/components/dashboard/tracing/format";
+import { FailureRuns } from "./failure-runs";
 import { FailuresError } from "./failures-error";
 import { failureChart, failureImpactView, pendingNotice, type FailureSort } from "@/lib/failure-impact-view";
-import type { FailureImpactRow, PendingLabels } from "@/lib/tinybird";
+import type { FailureImpactRow, FailureRun, PendingLabels } from "@/lib/tinybird";
 import { bucketStart } from "@/lib/time-series";
 
-type Body = { from: number; to: number; types: FailureImpactRow[]; series: { bucket: string; failureType: string; runs: number }[]; pending?: PendingLabels; error?: string };
+type Body = { from: number; to: number; types: FailureImpactRow[]; series: { bucket: string; failureType: string; runs: number }[]; runs?: FailureRun[]; pending?: PendingLabels; error?: string };
 const LIVE_STORAGE = "uncoil.tracing.live";
 const BASE_POLL_MS = 5_000, MAX_POLL_MS = 60_000, WAITING_POLL_MS = 10_000;
 /** The date under each end of the chart, with the time when the columns are hours. Buckets are UTC. */
@@ -79,9 +80,11 @@ export function FailuresExplorer({ projectId }: { projectId: string }) {
       const next = (await response.json()) as Body;
       if (id !== latest.current) return false;
       if (!response.ok) throw new Error(next.error ?? `Request failed (${response.status})`);
-      const text = JSON.stringify(next);
+      // The window moves on every poll, so it does not count as a change: polling slows down while no run is added.
+      const text = JSON.stringify({ ...next, from: 0, to: 0 });
       const changed = text !== last.current;
-      if (changed) { last.current = text; setBody(next); }
+      last.current = text;
+      setBody(next);
       waiting.current = Boolean(next.pending?.runs);
       setError(null);
       return changed;
@@ -140,9 +143,9 @@ export function FailuresExplorer({ projectId }: { projectId: string }) {
 
         {body && (view.allRuns || !notice) ? (
           <dl className="flex flex-wrap gap-x-8 gap-y-2 border-b border-[#1F242C] pb-3 font-mono text-xs">
-            <div><dt className="text-[#6B7380]">Error rate</dt><dd className="text-sm">{pct(view.errorRate)} <span className="text-[#8B93A1]">({compactNumber(view.erroredRuns)} of {compactNumber(view.allRuns)} finished runs; runs saved by a retry are not counted)</span></dd></div>
+            <div><dt className="text-[#6B7380]">Error rate</dt><dd className="text-sm">{pct(view.errorRate)} <span className="text-[#8B93A1]">({compactNumber(view.erroredRuns)} of {compactNumber(view.allRuns)} finished runs; runs that finished although a step failed are not counted)</span></dd></div>
             <div><dt className="text-[#6B7380]">Runs with a failure type</dt><dd className="text-sm">{compactNumber(view.failedRuns)} <span className="text-[#8B93A1]">({pct(view.failedShare)} of {compactNumber(view.allRuns)})</span></dd></div>
-            <div><dt className="text-[#6B7380]">Recovered after a retry</dt><dd className="text-sm">{compactNumber(view.recoveredRuns)}</dd></div>
+            <div><dt className="text-[#6B7380]">Finished although a step failed</dt><dd className="text-sm">{compactNumber(view.recoveredRuns)}</dd></div>
             <div><dt className="text-[#6B7380]">Spent on these runs</dt><dd className="text-sm">{formatCost(view.costUsd)} <span className="text-[#8B93A1]">({formatCost(view.wastedAfterFailureUsd)} after the failing step)</span></dd></div>
             <div><dt className="text-[#6B7380]">Against the period before</dt><dd className={`text-sm ${view.trend !== null && view.trend > 0 ? "text-[#FF8A8A]" : "text-[#5BE3A0]"}`}>{view.failedRuns || view.trend !== null ? trendLabel(view.trend, view.trendSparse, view.failedRuns, view.previousFailed) : "–"}</dd></div>
           </dl>
@@ -154,8 +157,8 @@ export function FailuresExplorer({ projectId }: { projectId: string }) {
 
         {body && !view.types.length ? (
           <div role="status" className="flex flex-col items-center gap-2 border border-dashed border-[#262C35] py-16 text-center">
-            <p className="text-sm">{notice?.title ?? "No failed runs in this window"}</p>
-            <p className="max-w-sm text-[#8B93A1]">{notice?.text ?? "Every run that has finished in this window is checked. Try a longer range."}</p>
+            <p className="text-sm">{notice?.title ?? (view.allRuns ? "No failed runs in this window" : "No finished runs in this window")}</p>
+            <p className="max-w-sm text-[#8B93A1]">{notice?.text ?? (view.allRuns ? "Every run that has finished in this window is checked. Try a longer range." : "A run shows here a few minutes after it ends. Until then, find it on the Tracing page.")}</p>
           </div>
         ) : null}
 
@@ -198,12 +201,12 @@ export function FailuresExplorer({ projectId }: { projectId: string }) {
               </section>
 
               {focus ? (
-                <section aria-live="polite" aria-label={`${focus.name} impact`} className="border border-[#1F242C] bg-[#0E1115] p-4">
-                  <h2 className="font-[family-name:var(--font-geist-pixel)] text-xl uppercase tracking-tight text-[#F4D44D]">{focus.name}</h2>
+                <section aria-label={`${focus.name} impact`} className="min-w-0 border border-[#1F242C] bg-[#0E1115] p-4">
+                  <h2 aria-live="polite" className="font-[family-name:var(--font-geist-pixel)] text-xl uppercase tracking-tight text-[#F4D44D]">{focus.name}</h2>
                   <p className="mt-1 text-[#8B93A1]">{focus.definition}</p>
                   <dl className="mt-4 grid grid-cols-2 gap-px bg-[#1F242C] font-mono text-xs sm:grid-cols-3">
                     {[
-                      ["Runs", `${compactNumber(focus.runs)}`, `${pct(focus.share)} of failed runs${focus.recovered ? `, ${focus.recovered} recovered` : ""}`],
+                      ["Runs", `${compactNumber(focus.runs)}`, `${pct(focus.share)} of failed runs${focus.recovered ? `, ${focus.recovered} finished` : ""}`],
                       ["Users affected", focus.users ? compactNumber(focus.users) : "–", focus.users ? "distinct end users" : "no user ids sent"],
                       ["Frustrated", focus.replied ? `${focus.frustrated} of ${focus.replied}` : "–", focus.replied ? "runs where the user wrote again" : "no follow-up messages"],
                       ["Cost", formatCost(focus.costUsd), `${formatCost(focus.wastedAfterFailureUsd)} after the failing step`],
@@ -217,6 +220,7 @@ export function FailuresExplorer({ projectId }: { projectId: string }) {
                       </div>
                     ))}
                   </dl>
+                  <FailureRuns key={focus.id} projectId={projectId} name={focus.name} total={focus.runs} now={body?.to ?? now} runs={(body?.runs ?? []).filter((run) => run.failureType === focus.id)} />
                   <p className="mt-4 text-[11px] text-[#6B7380]">Counts include classified runs, even when a retry succeeded. Recent traces can take a few minutes to appear.</p>
                 </section>
               ) : null}

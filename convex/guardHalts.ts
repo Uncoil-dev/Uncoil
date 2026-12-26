@@ -1,7 +1,7 @@
 import { v } from "convex/values";
 import { mutation, query, type MutationCtx, type QueryCtx } from "./functions";
 import { keyAllows, type ApiKeyAction } from "./apiKeyAccess";
-import { projectForKeyHash } from "./projectApiKeys";
+import { redactComment } from "../src/lib/comment-redaction";
 import { projectPlanTier } from "../src/lib/past-due-grace";
 import type { Doc, Id } from "./_generated/dataModel";
 import { canAccessProject } from "./alerts";
@@ -18,7 +18,7 @@ const MAX_TARGET = 200;
 const MAX_REASON = 500;
 
 async function projectFor(ctx: QueryCtx, apiKeyHash: string, action: ApiKeyAction) {
-  const project = await projectForKeyHash(ctx, apiKeyHash);
+  const project = await ctx.db.query("projects").withIndex("by_apiKeyHash", (q) => q.eq("apiKeyHash", apiKeyHash)).unique();
   return project && keyAllows(project, action, Date.now()) ? project : null;
 }
 
@@ -79,7 +79,7 @@ export const set = mutation({
     if (!project) return null;
     if (projectPlanTier(project, Date.now()) === "free") return { upgradeRequired: true as const };
     const target = targetFor(args.scope, args.target);
-    const reason = (args.reason ?? "").trim().slice(0, MAX_REASON) || "Stopped by kill switch.";
+    const reason = redactComment((args.reason ?? "").trim(), project).slice(0, MAX_REASON) || "Stopped by kill switch.";
     const existing = await ctx.db.query("guardHalts")
       .withIndex("by_projectId_and_scope_and_target", (q) => q.eq("projectId", project._id).eq("scope", args.scope).eq("target", target))
       .first();
@@ -122,7 +122,7 @@ export const setCap = mutation({
       return { maxCostUsd: null };
     }
     if (!(Number.isFinite(maxCostUsd) && maxCostUsd > 0)) throw new Error("The cap must be a number above 0.");
-    if (projectPlanTier(project, Date.now()) === "free") return { upgradeRequired: true as const };
+    if ((project.planTier ?? "free") === "free") return { upgradeRequired: true as const };
     await saveCap(ctx, project, API_KEY, maxCostUsd);
     return { maxCostUsd };
   },

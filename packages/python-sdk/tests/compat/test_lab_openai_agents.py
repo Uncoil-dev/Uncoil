@@ -13,6 +13,12 @@ from agents.tracing import set_trace_processors
 import openai
 
 
+@pytest.fixture(autouse=True)
+def all_text(monkeypatch):
+    """These tests look at text that is only sent with this setting on. test_all_text.py covers the default."""
+    monkeypatch.setenv("UNCOIL_CAPTURE_ALL_TEXT", "true")
+
+
 @pytest.fixture
 def sdk(provider, ingest, client):
     set_default_openai_client(openai.AsyncOpenAI(base_url=provider.url + "/v1", api_key="k", max_retries=0), use_for_tracing=False)

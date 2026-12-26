@@ -1,6 +1,6 @@
-/** Auto-scoring rules: which incoming steps an evaluator grades, and what an AI grade costs. Pure, so it is easy to test. */
-
 import { modelReplacement } from "../src/lib/llm-providers.ts";
+
+/** Auto-scoring rules: which incoming steps an evaluator grades, and what an AI grade costs. Pure, so it is easy to test. */
 
 export const JUDGE_MODELS = [
   { id: "gpt-6-luna", label: "GPT-6 Luna", inputPerToken: 0.0000001, outputPerToken: 0.0000005 },
@@ -43,9 +43,6 @@ export const WHEN_LABELS: Record<RuleWhen, string> = {
   failed: "Only failed steps",
   run_end: "Only the end of a run",
 };
-
-/** Longest rule or rubric. It is sent with every call, so its length is part of what a check costs. */
-export const MAX_CRITERIA_LENGTH = 20_000;
 
 export function judgeModel(id: string | undefined) {
   return [...JUDGE_MODELS, ...OLD_JUDGE_MODELS].find((model) => model.id === id?.trim());
@@ -124,14 +121,6 @@ export class JudgeKeyMissingError extends Error {
   }
 }
 
-/** Raised when Uncoil's own AI gave no grade. That says nothing about the run, so it must not count as a failed one. */
-export class JudgeNoAnswerError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = "JudgeNoAnswerError";
-  }
-}
-
 /** The project has its own model connection and it can't be used, so the step's text goes nowhere. */
 export class OwnConnectionUnusableError extends Error {
   constructor() {
@@ -140,9 +129,9 @@ export class OwnConnectionUnusableError extends Error {
   }
 }
 
-/** A grade that never ran, for lack of a key, of a usable connection or of an answer from Uncoil's AI, is recorded as skipped; any other failure is an error. */
+/** A grade that never ran for lack of a key or of a usable connection is recorded as skipped; any other failure is an error. */
 export function gradeFailureStatus(error: unknown): "skipped" | "error" {
-  return error instanceof JudgeKeyMissingError || error instanceof JudgeNoAnswerError || error instanceof OwnConnectionUnusableError ? "skipped" : "error";
+  return error instanceof JudgeKeyMissingError || error instanceof OwnConnectionUnusableError ? "skipped" : "error";
 }
 
 /** The judge instructions for a built-in check template. */

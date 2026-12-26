@@ -1,6 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { UncoilClient, UncoilTracingProcessor } from "../src/index";
 
+// These tests look at text that is only sent with this setting on. all-text.test.ts covers the default.
+process.env.UNCOIL_CAPTURE_ALL_TEXT = "true";
+
 const records: any[] = [];
 const telemetry = new UncoilClient({ apiKey: "test-key" });
 telemetry.ingest = vi.fn(async (data: any) => {

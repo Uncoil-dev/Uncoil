@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { failedStepIds } from "../../../lib/failed-steps.ts";
-import { redactPayload } from "../../../lib/redaction.ts";
 
 import {
   imageDataUrl,
@@ -25,7 +24,7 @@ import {
   costShareLabel,
   contentNotRecorded,
   listPriced,
-  unpriced,
+  unpriced, unknownCostStep,
   hiddenErrorReason,
   agentPrefixedName,
   downloadBody,
@@ -241,6 +240,15 @@ test("chatMessages: recognises message arrays and rejects other shapes", () => {
   assert.deepEqual(chatMessages({ messages: [{ role: "assistant", content: [{ text: "a" }, { text: "b" }] }] }), [{ role: "assistant", content: "a\nb" }]);
   assert.deepEqual(chatMessages([{ role: "user" }]), [{ role: "user", content: "" }]);
   assert.equal(chatMessages([]), null);
+  // The Vercel AI SDK keeps the messages under "prompt", after the tools.
+  assert.deepEqual(chatMessages({ tools: [{ type: "function", name: "lookupOrder" }], prompt: [
+    { role: "user", content: [{ type: "text", text: "Where is A1?" }] },
+    { role: "assistant", content: [{ type: "tool-call", toolCallId: "c1", toolName: "lookupOrder", input: { id: "A1" } }] },
+    { role: "tool", content: [{ type: "tool-result", toolCallId: "c1", toolName: "lookupOrder", output: { type: "text", value: "shipped" } }] },
+  ] }), [
+    { role: "user", content: "Where is A1?" }, { role: "assistant", content: 'tool_call lookupOrder({"id":"A1"})' }, { role: "tool", content: "tool_result lookupOrder: shipped" },
+  ]);
+  assert.equal(chatMessages({ prompt: "text" }), null);
   assert.equal(chatMessages([{ content: "no role" }]), null);
   assert.equal(chatMessages("text"), null);
   assert.equal(chatMessages(null), null);
@@ -358,6 +366,11 @@ test("unpriced: only steps ingest marked as having no known price", () => {
   assert.equal(unpriced({ costSource: "list" }), false);
   assert.equal(unpriced("not json"), false);
   assert.equal(unpriced(undefined), false);
+  const metadata = { costSource: "none" };
+  assert.equal(unknownCostStep({ spanType: "llm_call", inputTokens: 10, costUsd: 0, metadata }), true);
+  assert.equal(unknownCostStep({ spanType: "tool_call", costUsd: 0, metadata }), true);
+  assert.equal(unknownCostStep({ spanType: "span", inputTokens: 10, costUsd: 0, metadata }), false, "a wrapper's token totals repeat its child calls");
+  assert.equal(unknownCostStep({ spanType: "llm_call", modelId: "x", costUsd: 0.5, metadata }), false);
 });
 
 test("contentNotRecorded: only spans the SDK marked with contentRecorded false", () => {
@@ -488,9 +501,6 @@ test("firstProblemSpan: finds the earliest step with an error or an error-shaped
   assert.deepEqual(firstProblemSpan(spans), { spanId: "empty", reason: "empty-output" });
   assert.deepEqual(firstProblemSpan([span("bad", "2026-01-01 10:00:00", { output: '{"a":' })]), { spanId: "bad", reason: "invalid-json" });
   assert.deepEqual(firstProblemSpan([span("e", "2026-01-01 10:00:00", { spanType: "error" })]), { spanId: "e", reason: "error" });
-  // A healthy result is not flagged after its private values were hidden on the way in.
-  const stored = redactPayload({ order_id: 1766412345, phone: 4155550132, eta: "2026-12-22 14:05", note: "hi\njane@example.com", total: 12.5 });
-  assert.equal(firstProblemSpan([span("order", "2026-01-01 10:00:00", { output: stored })]), null);
   // Plain text is fine, LLM steps may be empty, and withheld content is not a problem.
   assert.equal(firstProblemSpan([span("t", "2026-01-01 10:00:00", { output: "plain text" })]), null);
   assert.equal(firstProblemSpan([span("l", "2026-01-01 10:00:00", { spanType: "llm", output: "" })]), null);
@@ -623,8 +633,9 @@ test("a run saved by a retry reads as recovered, and the error rate hint keeps i
   assert.equal(runRecovered({ recovered: "1" }), true);
   assert.equal(runRecovered({ recovered: 0 }), false);
   assert.equal(runRecovered({}), false);
-  assert.equal(errorRateHint({ errors: 3, recovered: 2 }), "3 failed · 2 recovered");
+  assert.equal(errorRateHint({ errors: 3, recovered: 2 }), "3 failed · 2 partly");
   assert.equal(errorRateHint({ errors: 0 }), "0 failed");
+  assert.equal(errorRateHint({ errors: 0, recovered: 1 }), "1 partly failed");
   assert.equal(errorRateShare({ traces: 19, errors: 0 }), 0);
   assert.equal(errorRateShare({ traces: 10, errors: 1 }), 0.1);
   assert.equal(errorRateShare({ traces: 0, errors: 0 }), 0);
@@ -655,6 +666,9 @@ test("traceTotals sums errors and cost and takes the median latency of the liste
     { errorCount: 0, totalCostUsd: 0.01, durationMs: 500 },
   ]);
   assert.equal(totals.errors, 3);
+  // A run that finished is not an error in the list, so its failed steps are counted apart.
+  const finished = traceTotals([{ errorCount: 2, recovered: 1 }, { errorCount: 1, recovered: 0 }]);
+  assert.deepEqual([finished.errors, finished.failedSteps], [1, 2]);
   assert.ok(Math.abs(totals.costUsd - 0.16) < 1e-9);
   assert.equal(totals.p50Ms, 400);
   assert.equal(traceTotals([]).p50Ms, null);

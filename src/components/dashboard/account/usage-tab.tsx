@@ -9,11 +9,9 @@ import { api } from "convex/_generated/api";
 import { RoleNote, useProjectAccess } from "@/components/dashboard/project-access";
 import { UsageBar } from "@/components/dashboard/usage-bar";
 import { pricingCheckoutHref } from "@/lib/billing-links";
-import { dayBlockedLabel, dayLimitComesFirst, dayUsageLevel, dayUsageSentence, hasNoSpanCap, usageLevel, usageSentence } from "@/lib/plan-limits";
-import { SELF_HOSTED_TIER } from "@/lib/self-hosted";
+import { dayBlockedLabel, dayLimitComesFirst, dayUsageLevel, dayUsageSentence, usageLevel } from "@/lib/plan-limits";
 import { planById, type PlanId } from "@/lib/pricing-plans";
 import { useDayUsage } from "@/hooks/use-day-usage";
-import { useUpgradePlan } from "@/hooks/use-upgrade-plan";
 import { useMonthlyUsage } from "@/hooks/use-monthly-usage";
 
 const LABEL = { ok: "On track", warn: "Getting close", over: "Over your plan", blocked: "New data paused" } as const;
@@ -25,29 +23,29 @@ function resetDate() {
 
 export function ProjectUsage({ projectId, name, tier }: { projectId: string; name: string; tier: string }) {
   const usage = useMonthlyUsage(projectId);
-  const { canPay, known } = useProjectAccess(projectId);
   const day = useDayUsage(projectId, usage ? tier : undefined);
+  const { canPay, known } = useProjectAccess(projectId);
   const plan = planById(tier as PlanId);
-  const next = useUpgradePlan(projectId, tier);
+  const next = tier === "free" ? "pro" : tier === "pro" ? "team" : null;
   const monthLevel = usage ? usageLevel(usage.spans, tier) : "ok";
   const dayFirst = dayLimitComesFirst(monthLevel, day);
   const level = dayFirst ? dayUsageLevel(day) : monthLevel;
-  const daySentence = dayUsageSentence(day, new Date());
+  const daySentence = monthLevel === "blocked" ? null : dayUsageSentence(day, new Date());
   return (
     <div className="border border-[#1F242C] bg-[#0E1115] px-6 py-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="min-w-0">
           <div className="truncate text-sm">{name}</div>
-          <div className="mt-0.5 text-[11px] uppercase tracking-widest text-[#6B7380]">{tier === SELF_HOSTED_TIER ? "Self-hosted" : `${plan.name} plan`}</div>
+          <div className="mt-0.5 text-[11px] uppercase tracking-widest text-[#6B7380]">{plan.name} plan</div>
         </div>
-        {usage && !hasNoSpanCap(tier) ? (
+        {usage && tier !== "enterprise" ? (
           <span className={`px-2 py-1 text-[10px] uppercase tracking-widest ${level === "ok" ? "border border-[#262C35] text-[#8B93A1]" : "bg-[#F4D44D] !text-[#090909]"}`}>{day && dayFirst && level === "blocked" ? dayBlockedLabel(day) : LABEL[level]}</span>
         ) : null}
       </div>
       {!usage ? (
         <div className="mt-4 h-8 animate-pulse bg-[#111418]" />
-      ) : hasNoSpanCap(tier) ? (
-        <p className="mt-4 text-[12px] text-[#8B93A1]">{usageSentence(usage.spans, tier, new Date())}</p>
+      ) : tier === "enterprise" ? (
+        <p className="mt-4 text-[12px] text-[#8B93A1]">{usage.spans.toLocaleString()} spans this month. Enterprise has no monthly cap.</p>
       ) : (
         <>
           <div className="mt-4 flex items-baseline justify-between text-[12px]">

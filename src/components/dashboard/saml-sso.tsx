@@ -3,7 +3,6 @@
 import { useState } from "react";
 import { useAction, useMutation, useQuery } from "convex/react";
 import { hashLoginCode } from "@/lib/login-code-hash";
-import { ownOrigin } from "@/lib/regions";
 import { api } from "../../../convex/_generated/api";
 import { Button, Notice, card, cleanError, eyebrow, field, label } from "./settings-kit";
 
@@ -105,7 +104,7 @@ export function SamlSetting({ organizationId }: { organizationId: string }) {
     <p className="mt-3 max-w-2xl text-[13px] leading-6 text-[#8B93A1]">
       {current.domain ? <>People with an <strong className="font-mono text-[#E6E9EE]">@{current.domain}</strong> email sign in through your identity provider (Okta, Microsoft Entra, Google Workspace and others). New people get a member seat on first sign-in, while you have free seats.</> : current.reason}
     </p>
-    {current.domain && !current.planAllows && !connection?.enabled ? <p className="mt-3 border border-[#262C35] bg-[#0B0D10] px-3 py-2 font-mono text-[11px] text-[#E6E9EE]">{ownOrigin() ? "Not included on a self-hosted copy." : "Comes with the Team plan. You can fill it in now and turn it on after upgrading."}</p> : null}
+    {current.domain && !current.planAllows && !connection?.enabled ? <p className="mt-3 border border-[#262C35] bg-[#0B0D10] px-3 py-2 font-mono text-[11px] text-[#E6E9EE]">Comes with the Team plan. You can fill it in now and turn it on after upgrading.</p> : null}
     {current.domain ? <div className="mt-5 grid gap-5 lg:grid-cols-2">
       <div className="grid content-start gap-3">
         <p className="font-mono text-[11px] uppercase tracking-widest text-[#E6E9EE]">1. Give your provider these</p>

@@ -2,8 +2,8 @@ import { v } from "convex/values";
 import { mutation, query, type QueryCtx } from "./functions";
 import type { Doc, Id } from "./_generated/dataModel";
 import { roleCanChange } from "./memberRoles";
-import { unknownCostSteps } from "../src/lib/hub-summary";
 import { recordAudit } from "./settingsAccess";
+import { unknownCostSteps } from "../src/lib/hub-summary";
 
 function orgField(identity: unknown, camel: "orgId" | "orgRole", snake: "org_id" | "org_role") {
   const value = (identity as Record<string, unknown>)[camel] ?? (identity as Record<string, unknown>)[snake];
@@ -81,8 +81,9 @@ export const create = mutation({
     expiresInDays: v.optional(v.number()),
     hideContent: v.optional(v.boolean()),
     hideCost: v.optional(v.boolean()),
+    showNames: v.optional(v.boolean()),
   },
-  handler: async (ctx, { projectId, runId, expiresInDays, hideContent, hideCost }) => {
+  handler: async (ctx, { projectId, runId, expiresInDays, hideContent, hideCost, showNames }) => {
     const identity = await ctx.auth.getUserIdentity();
     if (!identity) throw new Error("Unauthorized");
     const project = await ctx.db.get(projectId);
@@ -117,6 +118,7 @@ export const create = mutation({
       ...(expiresInDays !== undefined ? { expiresAt: now + expiresInDays * DAY_MS } : {}),
       ...(hideContent ? { hideContent: true } : {}),
       ...(hideCost ? { hideCost: true } : {}),
+      ...(showNames ? { showNames: true } : {}),
     });
     await ctx.db.insert("auditLogs", {
       projectId,
@@ -142,6 +144,7 @@ export const revoke = mutation({
     const links = await ctx.db
       .query("sharedTraces")
       .withIndex("by_projectId_and_runId", (q) => q.eq("projectId", projectId).eq("runId", runId))
+      .order("desc")
       .take(50);
     const now = Date.now();
     const wasLive = links.some((link) => isActive(link, now));
@@ -213,6 +216,7 @@ export const resolve = query({
       status: run.status,
       spanCount: run.spanCount,
       totalCostUsd: hideCost ? null : run.totalCostUsd,
+      // Unpriced steps say something about the cost too, so a link without cost gets none, whatever the run had.
       unknownCostSteps: hideCost ? 0 : unknownCostSteps([run]),
       startedAt: run.startedAt,
       finishedAt: run.finishedAt,
@@ -221,6 +225,7 @@ export const resolve = query({
       expiresAt: link.expiresAt ?? null,
       hideContent: link.hideContent === true,
       hideCost,
+      showNames: link.showNames === true,
     };
   },
 });

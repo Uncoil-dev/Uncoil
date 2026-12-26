@@ -1,6 +1,7 @@
+import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import test from "node:test";
-import { renderAlertEmail, renderDayLimitEmail, renderFailureEmail, renderFirstTraceEmail, renderInviteEmail, renderKeyAddedEmail, renderLatePaymentEmail, renderKeyPausedEmail, renderSetupEmail, renderWelcomeEmail } from "./email-templates.ts";
+import { renderAlertEmail, renderDayLimitEmail, renderFailureEmail, renderFirstTraceEmail, renderInviteEmail, renderKeyPausedEmail, renderLatePaymentEmail, renderSetupEmail, renderWelcomeEmail } from "./email-templates.ts";
 
 const origin = "https://www.uncoil.dev";
 
@@ -12,12 +13,17 @@ test("welcome email escapes names and stays in the palette", () => {
   assert.ok(email.text.includes(`${origin}/onboarding`));
 });
 
-test("welcome email sends people to the setup page and carries no code", () => {
+test("welcome email sends people to the setup page instead of showing init() alone", () => {
   const email = renderWelcomeEmail({ origin });
   for (const body of [email.html, email.text]) {
     assert.ok(body.includes(`${origin}/onboarding`), "links the setup page");
-    assert.ok(body.includes("tool call"), "says what they will see");
-    assert.ok(!/pip install|npm install|init\(\)/.test(body), "no setup code");
+    assert.ok(body.includes("Mark your agent and its tools"), "says what keeps one question in one run");
+    assert.ok(!body.includes("init("), "init() alone splits one question into several runs");
+  }
+  const guide = readFileSync(new URL("../components/dashboard/quickstart-guide.tsx", import.meta.url), "utf8");
+  for (const choice of ["Use my coding agent", "Do it step by step"]) {
+    assert.ok(email.html.includes(choice) && email.text.includes(choice), `names the choice ${choice}`);
+    assert.ok(guide.includes(`label: "${choice}"`), `the setup page still has ${choice}`);
   }
 });
 
@@ -94,51 +100,6 @@ test("failure email carries the likely cause and fix when the error matches a kn
   assert.ok(!plain.html.includes("Why it failed") && !plain.text.includes("Fix:"));
 });
 
-test("key paused email says why, links the API keys page and escapes the project name", () => {
-  const email = renderKeyPausedEmail({ projectName: "<b>Bot</b>", projectId: "p 1", pausedKey: 'the extra key "<b>Laptop" (ending ab12)', origin });
-  const keys = `${origin}/dashboard/p%201/settings?tab=API+Keys`;
-  assert.ok(email.html.includes(keys) && email.text.includes(keys));
-  assert.ok(!email.html.includes("<b>Bot</b>"));
-  assert.match(email.text, /came from the extra key "<b>Laptop" \(ending ab12\)/);
-  assert.ok(!email.html.includes("<b>Laptop"));
-  assert.match(email.text, /300 calls a minute/);
-  assert.match(email.text, /turn the same key back on/);
-  assert.match(email.text, /gateway are refused/);
-});
-
-test("new-key email names the key and who approved it, links the keys page and escapes", () => {
-  const email = renderKeyAddedEmail({ projectName: "<b>Bot</b>", projectId: "p 1", keyName: "<i>Laptop</i>", last4: "ab12", addedBy: "sam@example.com", origin });
-  const keys = `${origin}/dashboard/p%201/settings?tab=API+Keys`;
-  assert.ok(email.html.includes(keys) && email.text.includes(keys));
-  assert.ok(!/<b>Bot|<i>/.test(email.html));
-  for (const part of ["<i>Laptop</i>", "ending ab12", "sam@example.com approved it", "revoke the key"]) assert.ok(email.text.includes(part), part);
-});
-
-const alertEmail = (runs: Parameters<typeof renderAlertEmail>[0]["runs"]) => renderAlertEmail({
-  projectName: "<b>Bot</b>", projectId: "p1", ruleName: "Failures <i>", message: "Failures <i>: 3 failed runs in the last hour (limit 0).", runs,
-  runsLink: { label: "Open the failed runs", href: "/dashboard/p1/tracing?failedOnly=1&range=24h" }, origin,
-});
-
-test("alert email shows the project, the error with its fix and a button to the run, escaped", () => {
-  const email = alertEmail([
-    { runId: "r 1", cost: "$0.50", status: "failed" },
-    { runId: "r2", cost: "$0.50", status: "failed", error: "OpenAI 429: rate limit reached for <x>" },
-    { runId: "r3", cost: "$0.50", status: "failed", error: "OpenAI 429: rate limit reached for <x>" },
-  ]);
-  assert.equal(email.subject, "Uncoil alert: Failures <i> in <b>Bot</b>");
-  assert.ok(!/<b>|<i>|<x>/.test(email.html));
-  assert.match(email.text, /Error: OpenAI 429/);
-  assert.match(email.text, /Open the run to fix it: https:\/\/www\.uncoil\.dev\/dashboard\/p1\/tracing\/r2\n/);
-  assert.match(email.text, /no error text yet\nhttps:.*r%201\nsame error\nhttps:.*r3/);
-  assert.ok(email.html.includes("Why it failed") && email.html.includes("/dashboard/p1/alerts"));
-});
-
-test("alert email with no run to blame opens the list the rule looked at", () => {
-  const email = alertEmail([]);
-  assert.match(email.text, /Open the failed runs: https:\/\/www\.uncoil\.dev\/dashboard\/p1\/tracing\?failedOnly=1/);
-  assert.ok(!email.text.includes("Error:") && !email.html.includes("Run behind it"));
-});
-
 test("daily limit email says what is not saved, when saving starts again and has one button to the project's plans", () => {
   const args = { projectName: "<b>Bot</b>", projectId: "p 1", projects: 1, trial: true, at: Date.parse("2026-12-31T23:30:00Z"), origin };
   const email = renderDayLimitEmail(args);
@@ -158,10 +119,30 @@ test("failed payment email names the plan and the day it ends, and links to one 
   const email = renderLatePaymentEmail({ state, now: since + 600_000, origin });
   assert.equal(email.subject, "Your Uncoil payment failed: you keep Pro until December 29, 2026");
   for (const body of [email.html, email.text]) {
-    for (const part of ["You keep Pro until December 29, 2026", "older than 30 days are deleted 30 days after that", `${origin}/dashboard/projects`]) assert.ok(body.includes(part), part);
+    for (const part of ["You keep Pro until December 29, 2026", "older than 30 days are deleted then", `${origin}/dashboard/projects`]) assert.ok(body.includes(part), part);
   }
   assert.equal(email.html.match(/&rarr;<\/a>/g)?.length, 1, "one button");
   const late = renderLatePaymentEmail({ state, now: since + 8 * 86_400_000, origin });
   assert.equal(late.subject, "Your Uncoil payment failed, and your account is on Free");
   assert.ok(!late.text.includes("December 29"), "no promise of a day that has passed");
+});
+
+test("alert email escapes names, and with no run to blame it opens the list the rule looked at", () => {
+  const args = { projectName: "<b>Bot</b>", projectId: "p1", ruleName: "Slow <i>", message: "Slow <i>: 9s (limit 5s).", runsLink: { label: "Open the slowest runs", href: "/dashboard/p1/tracing?sort=latency" }, origin };
+  const email = renderAlertEmail({ ...args, runs: [] });
+  assert.equal(email.subject, "Uncoil alert: Slow <i> in <b>Bot</b>");
+  assert.ok(!/<b>|<i>/.test(email.html));
+  assert.match(email.text, /Open the slowest runs: https:\/\/www\.uncoil\.dev\/dashboard\/p1\/tracing\?sort=latency/);
+  assert.ok(!email.text.includes("Run behind it"));
+  assert.ok(!/<x>/.test(renderAlertEmail({ ...args, runs: [{ runId: "<x>", url: "https://www.uncoil.dev/r", about: "$0.50, failed" }] }).html));
+});
+
+test("key paused email says why, links the API keys page and escapes the project name", () => {
+  const email = renderKeyPausedEmail({ projectName: "<b>Bot</b>", projectId: "p 1", origin });
+  const keys = `${origin}/dashboard/p%201/settings?tab=API+Keys`;
+  assert.ok(email.html.includes(keys) && email.text.includes(keys));
+  assert.ok(!email.html.includes("<b>Bot</b>"));
+  assert.match(email.text, /300 calls a minute/);
+  assert.match(email.text, /turn the same key back on/);
+  assert.match(email.text, /gateway are refused/);
 });

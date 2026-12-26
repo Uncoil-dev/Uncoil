@@ -1,11 +1,9 @@
-import { isMessageKey, MAX_LABEL, nameHint, neighbourHint, replyHint, type NumberHint } from "./redaction-numbers.ts";
-
-type Frame = { array: boolean; key: string; parent?: Frame; labels: [string, string][]; hint?: NumberHint; from: number; leaves: number; hidden: boolean; tokens: boolean; values: number; onlyReasons: boolean };
-type Leaf = { from: number; to: number; key: string; frame: Frame; text?: string; isKey?: boolean; previous?: string; masked?: boolean };
+type Frame = { array: boolean; key: string; parent?: Frame; from: number; leaves: number; hidden: boolean; tokens: boolean; values: number; onlyReasons: boolean };
+type Leaf = { from: number; to: number; key: string; frame: Frame; text?: string; isKey?: boolean; masked?: boolean };
 
 export type JsonRules = {
-  /** Cleans one decoded string, or the digits of one whole number. */
-  clean: (text: string, hint: NumberHint) => string;
+  /** Cleans one decoded string, or one number as it is written. */
+  clean: (text: string) => string;
   /** True for a field such as `tokens`, where only strings that look like credentials are hidden. */
   isTokenList: (key: string) => boolean;
   looksLikeCredential: (text: string) => boolean;
@@ -119,7 +117,7 @@ export const isWholeJson = (text: string) => /^[{[]/.test(text) && closeCutJson(
  * Everything that is not masked keeps its exact characters, including numbers too long for JavaScript.
  * A text cut off by a size limit is read up to the cut. Returns undefined when the text is not a JSON object or array.
  */
-export function redactJson(source: string, rules: JsonRules, outer?: NumberHint): string | undefined {
+export function redactJson(source: string, rules: JsonRules): string | undefined {
   if (!/^\s*[{[]\s*(?:["{[\]}\d-]|true|false|null|$)/.test(source)) return undefined;
   let text = source;
   let note = "";
@@ -132,7 +130,7 @@ export function redactJson(source: string, rules: JsonRules, outer?: NumberHint)
   const closing = closeCutJson(text);
   if (closing === undefined) return undefined;
   text += closing;
-  const root: Frame = { array: true, key: "", labels: [], hint: outer, from: 0, leaves: 0, hidden: false, tokens: false, values: 0, onlyReasons: true };
+  const root: Frame = { array: true, key: "", from: 0, leaves: 0, hidden: false, tokens: false, values: 0, onlyReasons: true };
   const leaves: Leaf[] = [];
   let frame = root;
   // Each object knows whether it holds only reasons, so closing one never looks at its contents again.
@@ -141,16 +139,12 @@ export function redactJson(source: string, rules: JsonRules, outer?: NumberHint)
     frame.onlyReasons &&= onlyReasons;
   };
   let key = "";
-  let previous = "";
-  let cutFrame: Frame | undefined;
-  const cutAt = closing ? text.length - closing.length : Infinity;
   for (let at = 0; at < text.length; at++) {
     const char = text[at];
     if (char === "{" || char === "[") {
       const name = frame.array ? frame.key : key;
-      frame = { array: char === "[", key: name, parent: frame, labels: [], from: at, leaves: leaves.length, tokens: frame.tokens || rules.isTokenList(name), values: 0, onlyReasons: true, hidden: !frame.array && rules.secret(name, null, false) !== undefined };
+      frame = { array: char === "[", key: name, parent: frame, from: at, leaves: leaves.length, tokens: frame.tokens || rules.isTokenList(name), values: 0, onlyReasons: true, hidden: !frame.array && rules.secret(name, null, false) !== undefined };
     } else if (char === "}" || char === "]") {
-      if (at >= cutAt) cutFrame ??= frame;
       const closed = frame;
       frame = closed.parent!;
       // A validation error lists what is wrong with a secret field, not the secret.
@@ -170,10 +164,8 @@ export function redactJson(source: string, rules: JsonRules, outer?: NumberHint)
         leaves.push({ from: at, to, key: "", frame, text: value, isKey: true });
       } else {
         const name = frame.array ? frame.key : key;
-        if (!frame.array && value.length <= MAX_LABEL) frame.labels.push([key, value]);
-        leaves.push({ from: at, to, key: name, frame, text: value, previous });
+        leaves.push({ from: at, to, key: name, frame, text: value });
         addValue(1, frame.onlyReasons && rules.isReason(value));
-        if (isMessageKey(name)) previous = value;
       }
       at = to - 1;
     } else if (/[-\d]/.test(char)) {
@@ -184,23 +176,6 @@ export function redactJson(source: string, rules: JsonRules, outer?: NumberHint)
     }
   }
 
-  const hintOf = (target: Frame): NumberHint => {
-    // Walks up without recursion: deeply nested arrays would overflow the stack.
-    const path: Frame[] = [];
-    let current: Frame | undefined = target;
-    while (current && !("hint" in current)) {
-      path.push(current);
-      current = current.parent;
-    }
-    let hint = current?.hint;
-    for (const item of path.reverse()) {
-      hint = item.parent?.array ? hint : nameHint(item.key, hint);
-      hint = neighbourHint(item.labels) ?? hint;
-      item.hint = hint;
-    }
-    return hint;
-  };
-
   let output = "";
   let done = 0;
   for (const leaf of leaves) {
@@ -210,15 +185,7 @@ export function redactJson(source: string, rules: JsonRules, outer?: NumberHint)
     let next = value;
     if (leaf.masked) next = rules.secret(leaf.key, null, false)!;
     else {
-      // The field that names a value can sit behind the cut, so the object being cut counts as naming a person's number.
-      const inherited = hintOf(leaf.frame) ?? (leaf.frame === cutFrame && cutFrame.parent !== root ? "personal" : undefined);
-      const hint = leaf.isKey ? inherited : leaf.frame.array ? inherited : nameHint(leaf.key, inherited);
-      if (isNumber) {
-        // Spreadsheet tools write whole numbers as 4155550132.0. The digits decide, and the whole value is hidden.
-        const digits = /^-?(\d{9,})(?:\.0*)?$/.exec(raw)?.[1];
-        const cleaned = digits === undefined ? undefined : rules.clean(digits, hint);
-        if (cleaned !== digits) next = cleaned!;
-      } else next = rules.clean(value, hint ?? replyHint(leaf.key, value, leaf.previous ?? ""));
+      next = rules.clean(value);
       if (!leaf.isKey && !leaf.frame.array && !/^\[REDACTED_[A-Z_]+\]$/.test(next)) next = rules.secret(leaf.key, value, isNumber) ?? next;
     }
     if (leaf.frame.tokens && !leaf.isKey && leaf.text !== undefined && next === value && rules.looksLikeCredential(value)) next = "[REDACTED_SECRET]";

@@ -44,7 +44,7 @@ function Headlines({ summary }: { summary: DaySummary }) {
 /** The daily briefing: who it hit, how it moved against the day before, and the likely fix. */
 export function YesterdayFailuresView({ projectId, digest, tracingPath = `/dashboard/${projectId}/tracing` }: { projectId: string; digest: DailyFailureDigest | null | undefined; tracingPath?: string }) {
   const href = (errorGroup?: string) => {
-    const params = new URLSearchParams({ from: String(digest?.from ?? 0), to: String(digest?.to ?? 0), failedOnly: "1", errors: "1" });
+    const params = new URLSearchParams({ from: String(digest?.from ?? 0), to: String(digest?.to ?? 0), status: "error", errors: "1" });
     if (errorGroup) params.set("errorGroup", errorGroup);
     return `${tracingPath}?${params}`;
   };
@@ -65,7 +65,7 @@ export function YesterdayFailuresView({ projectId, digest, tracingPath = `/dashb
       ) : digest === null ? (
         <p className="px-5 py-4 font-mono text-xs text-zinc-400">The briefing is unavailable right now.</p>
       ) : digest.groups.length === 0 ? (
-        <p className="px-5 py-4 font-mono text-xs text-zinc-400">No open failures yesterday.</p>
+        <p className="px-5 py-4 font-mono text-xs text-zinc-400">No open errors yesterday.</p>
       ) : (
         <ol className="divide-y divide-zinc-800">
           {digest.groups.map((group) => (
@@ -78,7 +78,7 @@ export function YesterdayFailuresView({ projectId, digest, tracingPath = `/dashb
                   {group.users ? `${plural(group.users, "user")} hit · ` : ""}{plural(group.count, "error")}
                 </span>
                 <span className={`font-mono text-[10px] uppercase tracking-widest ${group.change === "new" || group.change === "up" ? "text-[#f4d44d]" : "text-zinc-500"}`}
-                  title={group.change === "new" ? "Failed no run the day before" : `${plural(group.previousCount, "error")} the day before`}>
+                  title={group.change === "new" ? "Not seen the day before" : `${plural(group.previousCount, "error")} the day before`}>
                   {CHANGE_LABEL[group.change]}{group.change === "up" || group.change === "down" ? ` from ${group.previousCount.toLocaleString("en-US")}` : ""}
                 </span>
               </div>

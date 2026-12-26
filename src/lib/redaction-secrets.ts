@@ -22,9 +22,7 @@ const SAYS_WHY = new RegExp(`(?:^|[\\s("])(?:${REASON}|unable|refused|[a-z]{2,6}
 const FIELD_REASON = new RegExp(`(?:this )?(?:field|value|input) (?:${REASON})\\b`, "iy");
 // Source code in a stack trace reads a secret from somewhere without showing it.
 const CODE_LOOKUP = /^(?:process\.env|import\.meta\.env|os\.environ|os\.getenv|self|this)\b(?=[.[(])/;
-
-/** The tail of an error code or class such as `api_key_not_found` or `ApiKeyLookupError`, as a pattern source. */
-export const REASON_CODE = `(?:(?:[_-]?(?:${REASON}|found|provided|valid|limit|exceeded|error|errors|exception|code|auth|authentication|permission|rate|set|configured|active|inactive|deleted|exists?))+(?![A-Za-z0-9])|[A-Za-z_]{0,60}(?:error|exception)(?![A-Za-z0-9]))`;
+const PLACEHOLDER = /^(?:[A-Za-z]{1,12}\s+)?\$\{[\w.:]{1,60}\}$/;
 
 /** True for text that explains a problem and holds no value, such as "must be at least 8 characters". */
 export function isReason(text: string) {
@@ -170,9 +168,9 @@ function quotedAt(text: string, from: number) {
   return { start, end: limit };
 }
 
-const WORD = /(?![[{])[^\s"',;&}#]+/y;
+const WORD = /(?![[{])[^\s"',;&}]+/y;
 const COOKIE = /[^\s=;,"'{}]+=[^;\s"'}]*(?:;\s*[\w.$-]+(?:=[^;\s"'}]*)?)*/y;
-const SCHEME = /(?:Digest|AWS4-HMAC-SHA256)\s[^\r\n]+|(?:Basic|Bearer|Token|ApiKey|Negotiate|NTLM)\s+(?!(?:is|was|has|not)\b)[^\s"',;&}#]+/iy;
+const SCHEME = /(?:Digest|AWS4-HMAC-SHA256)\s[^\r\n]+|(?:Basic|Bearer|Token|ApiKey|Negotiate|NTLM)\s+(?!(?:is|was|has|not|auth(?:entication|orization)?|token|header|scheme|realm|error)\b)[^\s"',;&}]+/iy;
 // These names also start ordinary sentences: "Invalid API key: contact support".
 const PROSE_NAME = / keys?$|(?:authorization|jwts?|bearer|creds)$/i;
 
@@ -182,6 +180,8 @@ const NAMED_VALUE = new RegExp(`(?<![\\w-])((-{0,2}(?:[\\w-]{0,40}[_-])?${KEY_WO
 const TAGGED = new RegExp(`(<([\\w-]{0,40}${KEY_WORDS})>)([^<\\r\\n]{1,2000})(?=</)`, "gi");
 // Pydantic names the field on one line and prints the rejected value on the next.
 const REJECTED_INPUT = new RegExp(`(^[\\w.[\\]-]{0,80}${KEY_WORDS}s?(?:\\.[\\w.-]{1,40})?\\r?\\n[ \\t]+[^\\r\\n]{0,400}?\\binput_value=)([^\\r\\n]{1,2000}?)(?=, input_type=|\\]|$)`, "gim");
+// A key without its header line, wrapped over several lines: the name hides only the first.
+const WRAPPED_KEY = /(\[REDACTED_SECRET\])(?:\r?\n[A-Za-z0-9+/=]{48,100}(?![^\r\n]))+(?:\r?\n[A-Za-z0-9+/=]{1,100}(?![^\r\n]))?/g;
 const COMMAND_LOGIN = /(\bcurl\b[^\r\n]{0,200}?\s(?:-u|--user)[ =]?["']?[^\s:"']{1,100}:)[^\s"']+/g;
 
 function redactNamedValues(text: string, reasons: boolean) {
@@ -195,7 +195,8 @@ function redactNamedValues(text: string, reasons: boolean) {
     })
     .replace(TAGGED, (whole: string, open: string, _name: string, value: string) => value.startsWith("[REDACTED_") || (reasons && isReason(value)) ? whole : open + SECRET_MASK)
     .replace(REJECTED_INPUT, (whole: string, before: string, value: string) => /\[REDACTED_/.test(value) || /^(?:None|''|""|\{\}|\[\]|\d{1,3})$/.test(value) ? whole : before + SECRET_MASK)
-    .replace(COMMAND_LOGIN, `$1${SECRET_MASK}`);
+    .replace(COMMAND_LOGIN, `$1${SECRET_MASK}`)
+    .replace(WRAPPED_KEY, "$1");
 }
 
 /**
@@ -236,7 +237,7 @@ export function redactSecretFields(text: string, reasons = false): string {
       const value = text.slice(quoted.start, quoted.end);
       // A quote right after the name can also close the text around it: 'wrong password:', "id".
       const closesOuter = !(/^\s+\S{8,}$/.test(value) && looksRandom(value.trim())) && /^(?:\s|[,;:)\]}]+(?:[\s"'\\]|$))/.test(value);
-      if (value && !closesOuter && !(reasons && isReason(value)) && !(/tokens$/i.test(name) && /^\d+$/.test(value))) hide(quoted.start, quoted.end);
+      if (value && !closesOuter && !PLACEHOLDER.test(value) && !(reasons && isReason(value)) && !(/tokens$/i.test(name) && /^\d+$/.test(value))) hide(quoted.start, quoted.end);
       continue;
     }
 

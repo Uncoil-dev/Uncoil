@@ -62,7 +62,7 @@ export function WhatYouGet() {
               What shows up.
             </h2>
             <p className="mt-5 max-w-[40ch] text-lg leading-8 text-[#eceae3]/80">
-              Whichever way you plug in, the next run lands as one trace you can read step by step. This one is real.
+              Wrap your agent, or use the setup for your framework, and the next run lands as one trace you can read step by step. This one is real.
             </p>
             <ul className="mt-8 grid gap-1">
               {NOTES.map((n, i) => (

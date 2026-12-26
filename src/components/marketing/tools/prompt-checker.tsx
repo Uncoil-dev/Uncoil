@@ -47,7 +47,7 @@ export function PromptChecker() {
           </div>
         </div>
         <div className="space-y-4">
-          <TextArea label="Shorter version (safe changes only)" value={empty ? "" : analysis.shortened} onChange={() => {}} rows={16} placeholder="The shortened prompt appears here." hint={applied.length ? "Only changes that keep the meaning exactly are applied. Read it before you use it." : undefined} />
+          <TextArea label="Shorter version (small changes only)" value={empty ? "" : analysis.shortened} onChange={() => {}} rows={16} placeholder="The shortened prompt appears here." hint={applied.length ? "Only small edits are applied. Read it before you use it." : undefined} />
           <div className="flex flex-wrap items-center gap-3">
             <CopyButton text={analysis.shortened} label="Copy shorter prompt" disabled={empty} />
           </div>

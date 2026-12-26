@@ -1,7 +1,7 @@
 /// <reference types="vite/client" />
 import { convexTest, type TestConvex } from "convex-test";
 import type { FunctionReference } from "convex/server";
-import { afterEach, describe, expect, test, vi } from "vitest";
+import { describe, expect, test } from "vitest";
 import { api } from "./_generated/api";
 import * as dashboards from "./dashboards";
 import * as datasets from "./datasets";
@@ -12,7 +12,6 @@ import * as experiments from "./experiments";
 import * as prompts from "./prompts";
 import * as savedViews from "./savedViews";
 import schema from "./schema";
-import { HOSTED_AI } from "../src/lib/hosted-ai";
 
 const modules = import.meta.glob("./**/*.ts");
 const files = { dashboards, datasets, evaluation, evaluationEngine, evaluators, experiments, prompts, savedViews };
@@ -98,7 +97,7 @@ const annotate: Record<string, Call> = {
 };
 
 /** Not decided by role: a person's own view, the AI allowance that Ask AI and word search draw on, and calls made with a key or secret. */
-const otherwise = ["savedViews.remove", "evaluators.useAiCheck", "evaluators.startAi", "prompts.linkTraceFromApiKey", "evaluationEngine.recordApiFeedback"];
+const otherwise = ["savedViews.remove", "evaluators.useAiCheck", "prompts.linkTraceFromApiKey", "evaluationEngine.recordApiFeedback"];
 
 const mutation = (name: string) => {
   const [file, fn] = name.split(".");
@@ -141,10 +140,7 @@ describe("what each role may change", () => {
     expect(await refused({ ...rest, ...annotate, ...(subject === "member" ? { "evaluation.setDatasetAccess": access } : {}) }, { subject, orgRole })).toEqual([]);
   });
 
-  afterEach(() => vi.unstubAllEnvs());
-
   test("viewers and annotators keep private views and AI search", async () => {
-    vi.stubEnv("EVALUATION_INTERNAL_SECRET", "server-secret");
     for (const orgRole of ["viewer", "annotator"]) {
       const t = convexTest(schema, modules);
       const { projectId } = await seed(t);
@@ -155,9 +151,7 @@ describe("what each role may change", () => {
       await t.run((ctx) => ctx.db.patch(id, { shared: true }));
       await reader.mutation(api.savedViews.save, { projectId, id, ...view, target: "traces", shared: false });
       await reader.mutation(api.savedViews.remove, { projectId, id });
-      await t.run((ctx) => ctx.db.patch(projectId, { hostedAi: { provider: HOSTED_AI.id, by: "creator", at: 0 } }));
       expect(await reader.mutation(api.evaluators.useAiCheck, { projectId })).toBe(true);
-      expect(await reader.mutation(api.evaluators.startAi, { serverSecret: "server-secret", projectId, check: true, maxMicroUsd: 100 })).toMatchObject({ ok: true });
     }
   });
 });

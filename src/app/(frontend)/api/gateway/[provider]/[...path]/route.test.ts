@@ -137,6 +137,8 @@ describe("AI gateway", () => {
       upstream.mockResolvedValue(reply());
       await finish(await call("anthropic", ["v1", "messages"], { model: "claude-opus-5-5", speed: "fast" }));
       expect(state.spans[0].costUsd).toBeCloseTo((1_000 * 8 + 100_000 * 0.4 + 1_000 * 40) / 1_000_000, 10);
+      // A model the project has no price for is priced on arrival, which needs to know about fast mode too.
+      expect(state.spans[0].metadata).toMatchObject({ usage: { speed: "fast" } });
     }
   });
 

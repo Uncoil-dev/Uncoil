@@ -29,28 +29,28 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     return NextResponse.json({ error: "The name or the word DELETE does not match." }, { status: 400 });
   }
 
-  // Stripe goes first: a missed step there keeps charging the customer, and stopping a renewal deletes nothing.
-  const subscriptions = await convex.query(api.projects.subscriptionsToStopOnDelete, { projectId: id }).catch(() => null);
-  if (!subscriptions) return NextResponse.json({ error: "The project's billing could not be read, so nothing was deleted. Try again in a moment." }, { status: 503 });
-  const stripe = process.env.STRIPE_SECRET_KEY ? getStripe() : null;
-  for (const subscription of subscriptions) {
-    if (!(await cancelProjectSubscription(stripe, subscription, projectId))) {
-      return NextResponse.json({ error: "The project's subscription could not be stopped, so nothing was deleted. Try again in a moment." }, { status: 503 });
-    }
-  }
-  const billingNote = subscriptions.length ? " The project's own subscription will not renew." : "";
   try {
     await deleteProjectAnalytics(projectId);
   } catch (error) {
     console.error("Project analytics deletion failed:", error);
-    return NextResponse.json({ error: `Trace storage could not be fully cleared, so the project was not deleted.${billingNote} Try again in a moment.` }, { status: 503 });
+    return NextResponse.json({ error: "Trace storage could not be cleared, so nothing was deleted. Try again in a moment." }, { status: 503 });
   }
+  // Read the AI check level subscription before the project row disappears.
+  const billing = await convex.query(api.projects.getProjectForAdmin, { projectId: id }).catch(() => null);
+  let deleted: { cancelSubscriptionId: string | null } | null;
   try {
-    // This also lists the deletion for the daily job, which checks both steps above once more.
-    await convex.mutation(api.projects.deleteProject, { projectId: id, confirmationName: body.confirmationName, confirmationWord: body.confirmationWord });
+    deleted = await convex.mutation(api.projects.deleteProject, { projectId: id, confirmationName: body.confirmationName, confirmationWord: body.confirmationWord });
   } catch (error) {
     console.error("Project deletion failed:", error);
-    return NextResponse.json({ error: `The traces were cleared, but deleting the project did not go through.${billingNote} Reload the page: if the project is still there, try again.` }, { status: 500 });
+    return NextResponse.json({ error: "The project could not be deleted. Try again." }, { status: 500 });
+  }
+  // The account's plan outlives its projects. Only an extra old plan that could not move to the account is stopped.
+  if (deleted?.cancelSubscriptionId) {
+    await cancelProjectSubscription(process.env.STRIPE_SECRET_KEY ? getStripe() : null, deleted.cancelSubscriptionId, projectId);
+  }
+  // The monthly AI check level is its own subscription; once the project is gone nothing else would ever stop it.
+  if (billing?.aiCheckLevelSubscriptionId) {
+    await cancelProjectSubscription(process.env.STRIPE_SECRET_KEY ? getStripe() : null, billing.aiCheckLevelSubscriptionId, projectId);
   }
   return NextResponse.json({ ok: true });
 }

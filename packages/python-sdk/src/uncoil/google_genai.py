@@ -1,9 +1,11 @@
 """One-line tracing for the Google Gen AI SDK (`google-genai`). The provider library stays optional."""
+import base64
 import inspect
 import json
 import time
+import warnings
 from typing import Any
-from .integrations import Observation, _dict
+from .integrations import Observation, _dict, _stands_in_for
 
 _MAX_TEXT = 10000
 _PROVIDER = "google"
@@ -42,11 +44,39 @@ def _record(obs, value):
             obs.data["tags"] = [*(getattr(obs.client, "tags", None) or []), "truncated"]
 
 
+def _plain(value):
+    """Plain data for the trace: model objects become dicts without empty fields, image bytes become base64 text."""
+    if isinstance(value, (bytes, bytearray)):
+        return f"[{len(value)} bytes not sent]"
+    if isinstance(value, (list, tuple)):
+        return [_plain(item) for item in value]
+    if isinstance(value, dict):
+        mime = value.get("mime_type") or value.get("mimeType")
+        if isinstance(value.get("data"), (bytes, bytearray)) and isinstance(mime, str) and mime.lower().startswith("image/"):
+            value = {**value, "data": base64.b64encode(bytes(value["data"])).decode("ascii")}
+        return {key: _plain(item) for key, item in value.items()}
+    dump = getattr(value, "model_dump", None)
+    if callable(dump):
+        try:
+            dumped = dump(exclude_none=True)
+        except TypeError:
+            try:
+                dumped = dump()
+            except Exception:
+                return value
+        except Exception:
+            return value
+        if isinstance(dumped, dict):
+            return _plain({key: item for key, item in dumped.items() if item is not None and item != [] and item != {}})
+        return _plain(dumped)
+    return value
+
+
 def _input(params):
     config = _dict(params.get("config"))
     system = config.get("system_instruction") or config.get("systemInstruction")
-    contents = params.get("contents", "")
-    return dict(systemInstruction=system, contents=contents) if system else contents
+    contents = _plain(params.get("contents", ""))
+    return dict(systemInstruction=_plain(system), contents=contents) if system else contents
 
 
 def _start(params, options):
@@ -127,8 +157,17 @@ def _generate_stream(call, args, params, options):
     return _stream_sync(result, obs)
 
 
+def _warn_about_chats():
+    """Chats keep their own reference to the unwrapped models, so their calls never pass through the wrapper."""
+    try:
+        warnings.warn("Uncoil does not record calls through client.chats of a wrapped Gemini client. Use client.models.generate_content, "
+                      "or put chat.send_message in uncoil.span(\"gemini\", type=\"llm\") and set model, input_tokens and output_tokens.", stacklevel=3)
+    except Warning: pass  # an app that turns warnings into errors must keep working after an update
+
+
 class _GoogleProxy:
     """Traces `generate_content` and `generate_content_stream` on `models` (and `aio.models`); everything else passes through."""
+    __class__ = _stands_in_for("_target")
     def __init__(self, target, options, path=""):
         self._target, self._options, self._path = target, options, path
     def __getattr__(self, key):
@@ -139,9 +178,10 @@ class _GoogleProxy:
             return lambda *args, **params: run(value, args, params, self._options)
         if path in ("models", "aio", "aio.models"):
             return _GoogleProxy(value, self._options, path)
+        if path in ("chats", "aio.chats"): _warn_about_chats()
         return value
 
 
 def wrap_google_genai(provider_client: Any, **options: Any) -> Any:
-    """Wrap a `google.genai.Client`: `client.models` and `client.aio.models` record generate_content and generate_content_stream."""
+    """Wrap a `google.genai.Client`: `client.models` and `client.aio.models` record generate_content and generate_content_stream. Calls through `client.chats` are not recorded, and a warning says so."""
     return provider_client if isinstance(provider_client, _GoogleProxy) else _GoogleProxy(provider_client, options)

@@ -80,7 +80,7 @@ test("a connection to another service uses the model typed for it", () => {
 });
 
 test("a saved model that was switched off is replaced", () => {
-  assert.equal(liveModel("gemini-2.0-flash"), "gemini-3.8-flash");
+  assert.equal(liveModel("gemini-2.0-flash"), "gemini-3.5-flash-lite");
   assert.equal(liveModel("my-model"), "my-model");
   assert.equal(liveModel(undefined), null);
   for (const preset of PROVIDER_PRESETS) assert.equal(liveModel(preset.defaultModel, Date.UTC(2028, 0, 1)), preset.defaultModel || null);
@@ -92,7 +92,7 @@ test("OpenAI models that shut down on January 14, 2027 are replaced the day befo
     assert.deepEqual([liveModel(model, before), liveModel(model, after)], [model, next]);
   }
   assert.equal(connectionModel("custom", "gemini-2.0-flash"), "gemini-2.0-flash");
-  assert.equal(connectionModel("google", "gemini-2.0-flash"), "gemini-3.8-flash");
+  assert.equal(connectionModel("google", "gemini-2.0-flash"), "gemini-3.5-flash-lite");
 });
 
 test("Claude requests leave out the fields its OpenAI-format endpoint refuses", () => {
@@ -101,7 +101,8 @@ test("Claude requests leave out the fields its OpenAI-format endpoint refuses", 
   assert.deepEqual(ownChatBody("claude-haiku-5-5", messages, options), { model: "claude-haiku-5-5", messages });
   assert.deepEqual(ownChatBody("us.anthropic.claude-haiku-5-5", messages, options), { model: "us.anthropic.claude-haiku-5-5", messages });
   assert.deepEqual(ownChatBody("anthropic/claude-haiku-5.5", messages, options), { model: "anthropic/claude-haiku-5.5", messages });
-  assert.deepEqual(ownChatBody("gpt-6-luna", messages, options), { model: "gpt-6-luna", messages, reasoning_effort: "low", response_format: { type: "json_object" } });
+  assert.deepEqual(ownChatBody("gpt-6-luna", messages, options), { model: "gpt-6-luna", messages, reasoning_effort: "none", response_format: { type: "json_object" } });
+  assert.deepEqual(ownChatBody("gpt-6-sol", messages, options), { model: "gpt-6-sol", messages, reasoning_effort: "low", response_format: { type: "json_object" } });
   assert.deepEqual(ownChatBody("gpt-4o-mini", messages, options), { model: "gpt-4o-mini", messages, temperature: 0, response_format: { type: "json_object" } });
 });
 

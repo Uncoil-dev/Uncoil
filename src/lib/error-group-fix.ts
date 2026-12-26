@@ -89,18 +89,6 @@ const NOT_STATUS = String.raw`[.,]\d|[\s-]*(?:tokens?|ms|requests?|bytes|chars?|
 const status = (codes: string) =>
   String.raw`(?:\b(?:HTTP(?:\/[\d.]+)?|status(?:[\s_-]?code)?|code|returned|responded(?:\s+with)?|response|got|failed with)[\s:=#]*|\()(?:${codes})\b(?!${NOT_STATUS})|\b\w*error[\s:=#]*(?:${codes})\s*$|^(?:${codes})\s*$|\b(?:${codes})[\s:-]+(?:${STATUS_WORDS})\b`;
 
-const OWN_FAILURE = new RegExp([
-  status("401|403|407|429|500|502|503|504|529"),
-  String.raw`^\s*(?:401|403|407|429|500|502|503|504|529)[\s:-]+(?=[a-z])(?!${NOT_STATUS}\b)`,
-  String.raw`\bunauthori[sz]ed\b|\bforbidden\b|\b(?:invalid|incorrect|missing|expired|revoked)[\s_-](?:api[\s_-]?key|credentials)\b`,
-  String.raw`\bECONNREFUSED\b|connection refused|\brate[\s_-]?limit|too many requests|\boverloaded\b|service unavailable|bad gateway|internal server error|\b(?:card|payment)(?: was)? declined\b|insufficient funds`,
-].join("|"), "i");
-const OWN_FAILURE_TYPE = /^(?:\w+\.)*(?:Auth(?:entication|orization)?|PermissionDenied|RateLimit|ServiceUnavailable|InternalServer|ConnectionRefused)(?:Error|Exception)?$/i;
-
-/** True when the error itself says the called service refused or was down. An earlier step is then not where to look. */
-export const failsByItself = (step: { errorType?: string; errorMessage?: string }) =>
-  OWN_FAILURE_TYPE.test(step.errorType?.trim() ?? "") || OWN_FAILURE.test(step.errorType ?? "") || OWN_FAILURE.test(step.errorMessage ?? "");
-
 const DELIVERY_RULES: Rule[] = [
   {
     test: /timed?[\s_-]?out|timeout|ETIMEDOUT|deadline exceeded|\b(?:HTTP|status|code)[\s:/]*408\b|\b408\s+request\s+time/i,
@@ -120,7 +108,6 @@ const DELIVERY_RULES: Rule[] = [
   },
 ];
 
-// First match wins. Keep narrow causes above generic status codes.
 // Voice calls where the agent confirmed something whose tool failed. The caller was misinformed whatever the error was.
 const TOLD_CALLER = /\bSaidDoneButFailed\b|The agent told the caller it was done\./;
 
@@ -132,6 +119,7 @@ function toldCallerFix(tool: string, known: GroupFix | null): GroupFix {
   };
 }
 
+// First match wins. Keep narrow causes above generic status codes.
 const RULES: Rule[] = [
   {
     test: /expected (?:an? )?ISO (?:country )?code [a-z]{2,3},? got\b/i,

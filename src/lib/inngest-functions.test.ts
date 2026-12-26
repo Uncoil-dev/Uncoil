@@ -41,7 +41,7 @@ const hooks = `
   }`;
 register("data:text/javascript," + encodeURIComponent(hooks));
 
-type Handler = (ctx: { event: { data: unknown }; step: { run: (id: string, fn: () => Promise<unknown>) => Promise<unknown> } }) => Promise<unknown>;
+type Handler = (ctx: { attempt?: number; event: { data: unknown }; step: { run: (id: string, fn: () => Promise<unknown>) => Promise<unknown> } }) => Promise<unknown>;
 const { processSpan } = (await import("./inngest-functions.ts")) as unknown as { processSpan: { handler: Handler; config: { id: string; concurrency?: { limit: number; key: string } } } };
 const spanWrites = (globalThis as unknown as { __spanWrites: { rows: number; runs: number; sessions: number; failRunOnce: boolean } }).__spanWrites;
 const step = { run: (_id: string, fn: () => Promise<unknown>) => fn() };
@@ -149,22 +149,23 @@ test("a failed connection lookup is tried again, not reported as a connection th
   const env = process.env;
   process.env = { ...env, NEXT_PUBLIC_CONVEX_URL: "https://example.convex.site", EVALUATION_INTERNAL_SECRET: "test-secret" };
   const realFetch = globalThis.fetch;
-  const bodies: Array<{ judge?: { apiKey: string }; judgeUnusable?: boolean }> = [];
+  const bodies: Array<{ judge?: { apiKey: string }; judgeUnusable?: boolean; readsConnectionAgain?: boolean }> = [];
   // Convex refuses a step for a project with a connection when the step says nothing about it.
   globalThis.fetch = (async (_url: string, init?: RequestInit) => {
     const body = JSON.parse(String(init?.body));
     bodies.push(body);
     return body.judge || body.judgeUnusable ? Response.json({ alerts: [], results: [] }) : Response.json({ code: "own_connection" }, { status: 409 });
   }) as typeof fetch;
-  const run = () => processSpan.handler({ event: { data: { spanId: "s1", runId: "run-flaky", projectDocId: "flaky-project", spanType: "llm_call", persisted: true } }, step });
+  const run = (attempt = 0) => processSpan.handler({ attempt, event: { data: { spanId: "s1", runId: "run-flaky", projectDocId: "flaky-project", spanType: "llm_call", persisted: true } }, step });
   try {
     await assert.rejects(run());
-    await run();
+    await run(3);
   } finally {
     globalThis.fetch = realFetch;
     process.env = env;
   }
-  assert.deepEqual(bodies.map((body) => [body.judge?.apiKey, body.judgeUnusable]), [[undefined, undefined], ["own-key", undefined]]);
+  // On the last try Convex skips the AI checks instead of refusing the step again.
+  assert.deepEqual(bodies.map((body) => [body.judge?.apiKey, body.judgeUnusable, body.readsConnectionAgain]), [[undefined, undefined, true], ["own-key", undefined, false]]);
 });
 
 test("the online evaluation call goes to the Convex HTTP actions host, not the client host", async () => {
@@ -187,17 +188,17 @@ test("an explicit site URL wins over the client URL, without its trailing slash"
   assert.equal(convexSiteUrl({ NEXT_PUBLIC_CONVEX_URL: "http://127.0.0.1:3210", NEXT_PUBLIC_CONVEX_SITE_URL: "http://127.0.0.1:3211/" }), "http://127.0.0.1:3211");
 });
 
-test("a failed-run alert carries the step's own error without its secrets", async () => {
+test("a failed-run alert carries the step's own error, so the failure email can show it", async () => {
   const sends = (globalThis as unknown as { __sends: { sent: { data: { message: string } }[]; failNext: boolean } }).__sends ??= { sent: [], failNext: false };
   Object.assign(sends, { sent: [], failNext: false });
   const env = process.env;
   process.env = { ...env, NEXT_PUBLIC_CONVEX_URL: "", EVALUATION_INTERNAL_SECRET: "" };
   try {
-    await processSpan.handler({ event: { data: { spanId: "s9", runId: "run-9", projectDocId: "p9", spanType: "error", toolName: "rerun_task", errorType: "WarehouseError", errorMessage: "Warehouse PLANT_WH is suspended, password=" + "Vk3mirrorCanary81", persisted: true } }, step });
+    await processSpan.handler({ event: { data: { spanId: "s9", runId: "run-9", projectDocId: "p9", spanType: "error", toolName: "rerun_task", errorType: "WarehouseError", errorMessage: "Warehouse PLANT_WH is suspended", persisted: true } }, step });
   } finally {
     process.env = env;
   }
-  assert.equal(sends.sent.at(-1)?.data.message, "WarehouseError: Warehouse PLANT_WH is suspended, password=[REDACTED_SECRET]");
+  assert.equal(sends.sent.at(-1)?.data.message, "WarehouseError: Warehouse PLANT_WH is suspended");
 });
 
 test("a slim follow-up event is graded on the span text read back from storage", async () => {

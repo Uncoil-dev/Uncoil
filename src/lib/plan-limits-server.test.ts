@@ -17,6 +17,7 @@ const stubs: Record<string, string> = {
     export const consumeRateLimit = async (key, amount, limit, window) => {
       globalThis.__calls.push({ key, amount, limit, window });
       if (globalThis.__redisDown) throw new Error("redis down");
+      if (globalThis.__deny.some((prefix) => key.startsWith(prefix))) return { allowed: false };
       const used = (globalThis.__counters.get(key) ?? 0) + amount;
       globalThis.__counters.set(key, used);
       return { allowed: used <= limit, used };
@@ -45,7 +46,6 @@ const stubs: Record<string, string> = {
 };
 const real: Record<string, string> = {
   "@/lib/plan-limits": new URL("./plan-limits.ts", import.meta.url).href,
-  "@/lib/self-hosted": new URL("./self-hosted.ts", import.meta.url).href,
 };
 const hooks = `
   const stubs = ${JSON.stringify(stubs)};
@@ -234,7 +234,7 @@ test("a loop that floods Uncoil minute after minute is paused once, and starts f
   assert.equal(g.__mutations.length, 0);
   await overloadedMinute(ABUSE_REFUSALS_PER_MINUTE + 50);
   assert.equal(g.__mutations.length, 1);
-  assert.equal((g.__mutations[0][1] as { apiKeyHash: string }).apiKeyHash, "hash");
+  assert.deepEqual([(g.__mutations[0][1] as { apiKeyHash: string }).apiKeyHash, (g.__mutations[0][1] as { notifyOwner?: boolean }).notifyOwner], ["hash", true]);
   assert.equal(g.__emails.length, 1);
   assert.match(g.__emails[0].subject, /paused/);
   assert.equal(g.__emails[0].priority, "account");

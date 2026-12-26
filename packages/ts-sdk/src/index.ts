@@ -1,13 +1,14 @@
 import { wasAborted } from './aborted';
 import { AsyncLocalStorage } from "node:async_hooks";
-import { extractImages } from "./images";
-import { resolveCaptureContent, resolveCaptureImages, resolveEnabled, stripFeedbackContent, withErrorCode, stripSpanContent } from "./privacy";
+import { extractImages, hideImageData, IMAGE_NOTE, withoutImage, withoutImageData } from "./images";
+import { mapToolArguments, maskFeedbackContent, resolveCaptureAllText, resolveCaptureContent, resolveCaptureImages, resolveEnabled, stripFeedbackContent, withErrorCode, stripSpanContent } from "./privacy";
 import { regionOfHost } from "./region";
 import { resolveRelease } from "./release";
 import { MASKED_KEY_FIX, isMaskedKey, loadUncoilEnv, whereEnvWasLookedFor } from "./env-file";
 import { readEnv, workingDirectory } from "./env";
 import { countStep, createStepLimit, StepLimitError, type StepLimit } from "./step-limit";
 import { Spool } from "./spool";
+import { currentChainId, openChainSteps } from "./integrations/langchain-context";
 import { isFinalStatus, sendUnsentSpans, unsentSpans, type UnsentSpan } from "./exit-send";
 import * as signals from "./signals";
 import { redactNumericParts } from "./diagnostic-tokens";
@@ -50,8 +51,10 @@ export interface UncoilConfig {
   failureLinks?: boolean;
   /** Send prompts, outputs, tool data, error messages and feedback text. Defaults to true unless UNCOIL_CAPTURE_CONTENT is false, 0, no or off. */
   captureContent?: boolean;
-  /** Send inline images from prompts so the trace viewer can show them (up to 4 per step, 150 KB each). Defaults to true unless UNCOIL_CAPTURE_IMAGES is false, 0, no or off; always off when content capture is off. */
+  /** Send inline images from prompts so the trace viewer can show them (up to 4 per step, 150 KB each). Off unless this is true or UNCOIL_CAPTURE_IMAGES is true, 1, yes or on; always off when content capture is off. */
   captureImages?: boolean;
+  /** Send all text. That adds what SDKs before 0.9.0 did not send: the arguments of a function wrapped with `traceAgent` and the text it streams back, prompts, error causes, session and user of the OpenAI Agents SDK, and the text of model calls that were not recorded before. Off unless this is true or UNCOIL_CAPTURE_ALL_TEXT is true, 1, yes or on; always off when content capture is off. */
+  captureAllText?: boolean;
   /** Print one line for each span sent, dropped or rejected, with HTTP status codes. Defaults to true when UNCOIL_DEBUG is 1, true, yes or on. */
   debug?: boolean;
   /** Send pending spans when a Node.js process ends: when it runs out of work, calls process.exit() or stops on an uncaught error. On by default; set to false to manage it with flush() yourself. */
@@ -60,8 +63,9 @@ export interface UncoilConfig {
   enabled?: boolean;
   /**
    * Keep each span in a file on disk until Uncoil has it, so spans from a crash or a network outage are sent
-   * the next time your app starts. On by default in Node.js 20.16 and later, in ~/.uncoil/spool (or UNCOIL_SPOOL_DIR).
-   * Pass a folder path to choose where, or false (or UNCOIL_SPOOL=off) to turn it off.
+   * the next time your app starts. Off by default, because the file holds prompts and answers as plain text.
+   * Pass true (or set UNCOIL_SPOOL=on) to keep them in ~/.uncoil/spool (or UNCOIL_SPOOL_DIR), or pass a folder path.
+   * Needs Node.js 20.16 or later.
    */
   spool?: boolean | string;
 }
@@ -245,32 +249,56 @@ function hasNoAnswer(output: unknown): boolean {
  * The current run and step for this async call chain. AsyncLocalStorage keeps concurrent runs apart, so steps
  * from two agents running at once never land in each other's trace.
  */
-const stepContext = new AsyncLocalStorage<{ runId: string; spanId?: string; traceName?: string; client?: UncoilClient; stepLimit?: StepLimit; guard?: SpendGuard; brokenStream?: BrokenStream }>();
+const stepContext = new AsyncLocalStorage<{ runId: string; spanId?: string; traceName?: string; client?: UncoilClient; stepLimit?: StepLimit; guard?: SpendGuard; brokenStream?: BrokenStream; chainId?: string }>();
 
-export function currentRunId() {
-  return stepContext.getStore()?.runId || (readEnv('UNCOIL_CURRENT_RUN_ID') ?? readEnv('TRACIFY_CURRENT_RUN_ID')) || 'unknown';
+/** The innermost step in progress: one of ours, or the LangChain or LangGraph step that was started inside it. */
+function activeStep() {
+  const context = stepContext.getStore();
+  const chainId = currentChainId();
+  const chain = chainId && chainId !== context?.chainId ? openChainSteps.get(chainId) : undefined;
+  return chain ? { ...context, ...chain, chainId } : context;
 }
 
-export function currentTraceContext() { return stepContext.getStore(); }
+export function currentRunId() {
+  return activeStep()?.runId || (readEnv('UNCOIL_CURRENT_RUN_ID') ?? readEnv('TRACIFY_CURRENT_RUN_ID')) || 'unknown';
+}
+
+export function currentTraceContext() { return activeStep(); }
 /** The Spend Guard of the run in progress, if it has one: use it to `checkpoint(state)` or pass `signal` to your own calls. */
 export function currentGuard() { return stepContext.getStore()?.guard; }
 export function integrationPayload(value: unknown) { return payload(value); }
 
 export function currentSpanId() {
-  return stepContext.getStore()?.spanId;
+  return activeStep()?.spanId;
 }
 
 export const MAX_PAYLOAD_CHARS = 10_000;
 export const MAX_STACK_TRACE_CHARS = 4_000;
+const LONG_WORD = String.raw`(?<![A-Za-z0-9_-])(?=[A-Za-z0-9_-]{11,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8})([A-Za-z0-9_-]*?)`;
 const SECRET_PATTERNS: RegExp[] = [
+  // The user name and password in an address, such as postgres://user:password@host.
+  /(?<=:\/\/)[^\s/@:"'\\]{0,200}:[^\s/@"'\\]{1,300}(?=@)/g,
   /\bbearer\s+[a-z0-9._~+/=-]{12,}/gi,
   /\b(?:sk|pk|rk)[-_](?:live|test|proj|ant)?[-_]?[A-Za-z0-9_-]{16,}/g,
-  /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g,
+  // It looks once per word whether the word has the three parts. Trying every "eyJ" in a long word takes a time that grows with the square of its length.
+  new RegExp(LONG_WORD + String.raw`\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}`, "g"),
   // Provider token formats with a fixed prefix: GitHub, AWS access key ids, Slack, Google API keys and npm.
   /\b(?:gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{22,}|AKIA[0-9A-Z]{16}|xox[abposr]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{35}|npm_[A-Za-z0-9]{36})(?![A-Za-z0-9_])/g,
 ];
+/**
+ * The patterns with MORE in their name look again for values that stand right after something else. Text is mostly masked as JSON, where a
+ * line break is written as a backslash and an "n", and a letter can be "\u" and four digits: those are not part of the value after them.
+ */
+const START = String.raw`(?:(?<=\\[bfnrt])|(?<=\\u[0-9a-fA-F]{4})|(?<![A-Za-z0-9_]))`;
+const END = String.raw`(?![A-Za-z0-9_])`;
+const MORE_SECRET_PATTERNS: RegExp[] = [
+  new RegExp(START + String.raw`bearer\s+[a-z0-9._~+/=-]{12,}`, "gi"),
+  new RegExp(START + String.raw`(?:sk|pk|rk)[-_](?:live|test|proj|ant)?[-_]?[A-Za-z0-9_-]{16,}`, "g"),
+  new RegExp(LONG_WORD + START + String.raw`eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}`, "g"),
+  new RegExp(START + String.raw`(?:gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{22,}|AKIA[0-9A-Z]{16}|xox[abposr]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{35}|npm_[A-Za-z0-9]{36})` + END, "g"),
+];
 // The optional backslashes let it match JSON that was serialised into a string first, such as model tool call arguments.
-const SECRET_FIELD = /((?:api[_-]?key|password|secret|token)\\?["']?\s*[:=]\s*(?:\\?["'])?)(?:\\(?!["'])|[^\s"',}\\]){6,}/gi;
+const SECRET_FIELD = /((?:api[_-]?key|password|secret|token)\\*["']?\s*[:=]\s*(?:\\*["'])?)(?:\\+(?!["'\\])|[^\s"',}\\]){6,}/gi;
 // A backslash belongs to the value unless it is the escape of a closing quote, so passwords with backslashes are masked whole.
 
 const MESSAGE_ROLES: Record<string, string> = { AIMessage: 'assistant', HumanMessage: 'user', SystemMessage: 'system', ToolMessage: 'tool', FunctionMessage: 'tool' };
@@ -297,11 +325,12 @@ function langChainMessage(val: any): Record<string, unknown> | undefined {
   };
 }
 
-/** JSON replacer that writes BigInt as text, Map as entry pairs, Set as arrays, Error as name and message, LangChain messages as chat messages, and cycles as "[Circular]"; repeated non-cyclic references stay intact. */
-function safeReplacer(): (this: unknown, key: string, value: unknown) => unknown {
+/** JSON replacer that leaves out image data unless told to keep it, and writes BigInt as text, Map as entry pairs, Set as arrays, Error as name and message, LangChain messages as chat messages, and cycles as "[Circular]"; repeated non-cyclic references stay intact. */
+function safeReplacer(keepImages = false): (this: unknown, key: string, value: unknown) => unknown {
   const originals: unknown[] = [];
   const emitted: unknown[] = [];
-  return function (this: unknown, _key, val) {
+  return function (this: unknown, key, original) {
+    const val = keepImages ? original : withoutImage(this, key, original);
     if (typeof val === 'bigint') return val.toString();
     if (typeof val !== 'object' || val === null) return val;
     while (emitted.length > 0 && emitted[emitted.length - 1] !== this) { emitted.pop(); originals.pop(); }
@@ -316,31 +345,34 @@ function safeReplacer(): (this: unknown, key: string, value: unknown) => unknown
   };
 }
 
-/** Serialise an input or output, remove obvious secrets and cap its size. */
+/** Serialise an input or output, remove obvious secrets and image data and cap its size. Images that may be sent travel as attachments. */
 function payload(value: unknown): string {
   if (value === undefined || value === null) return '';
   let text: string;
-  if (typeof value === 'string') text = value;
+  if (typeof value === 'string') text = hideImageData(value);
   else {
-    try { text = JSON.stringify(value, safeReplacer()) ?? String(value); } catch { text = String(value); }
+    try { text = JSON.stringify(value, safeReplacer()) ?? String(value); } catch { text = hideImageData(String(value)); }
   }
-  for (const pattern of SECRET_PATTERNS) text = text.replace(pattern, '[redacted]');
+  // Without a group the second argument is the position of the match, a number.
+  const hide = (_match: string, kept: unknown) => (typeof kept === "string" ? kept : "") + "[redacted]";
+  for (const pattern of SECRET_PATTERNS) text = text.replace(pattern, hide);
   text = text.replace(SECRET_FIELD, '$1[redacted]');
+  for (const pattern of MORE_SECRET_PATTERNS) text = text.replace(pattern, hide);
   return text.length > MAX_PAYLOAD_CHARS ? `${text.slice(0, MAX_PAYLOAD_CHARS)}… [truncated ${text.length - MAX_PAYLOAD_CHARS} chars]` : text;
 }
 
-/** Cut metadata values longer than the payload cap so one oversized value cannot push the span past the server's body limit. */
+/** Leave image data out of metadata and cut values longer than the payload cap so one oversized value cannot push the span past the server's body limit. */
 function capMetadata(metadata: Record<string, unknown>): Record<string, unknown> {
   const capped: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(metadata)) {
     let text: string | undefined;
-    if (typeof value === 'string') text = value;
+    if (typeof value === 'string') text = hideImageData(value);
     else if (value !== null && typeof value === 'object') {
       try { text = JSON.stringify(value, safeReplacer()); } catch { text = undefined; }
     }
     capped[key] = text !== undefined && text.length > MAX_PAYLOAD_CHARS
       ? `${text.slice(0, MAX_PAYLOAD_CHARS)}… [truncated ${text.length - MAX_PAYLOAD_CHARS} chars]`
-      : value;
+      : text?.includes(IMAGE_NOTE) || text?.includes(' bytes not sent]') ? (typeof value === 'string' ? text : JSON.parse(text)) : value;
   }
   return capped;
 }
@@ -351,7 +383,9 @@ const isUsableNumber = (value: unknown): value is number => typeof value === 'nu
 /** Email lengths are capped at the address limits (64 local, 255 domain) so a long run of address characters cannot make the match quadratic. */
 const PII_PATTERNS: RegExp[] = [
   /[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,255}\.[A-Za-z]{2,}/g,
-  /(?<![\w.])\+?\d{1,3}[\s.-]?\(?\d{2,4}\)?[\s.-]\d{3,4}[\s.-]\d{3,4}\b/g,
+  // A plus sign and 9 to 15 digits is a phone number in any grouping. Without the plus sign it can be an order number, so
+  // then only the usual groups count.
+  /(?<![\w.+])\+(?!\d+\.\d+(?![\d.]))[1-9](?:[ .()-]{0,2}\d){8,14}(?!\w)|(?<![\w.])\+?\d{1,3}[\s.-]?\(?\d{2,4}\)?[\s.-]\d{3,4}[\s.-]\d{3,4}\b/g,
 ];
 
 /** Index where a run of trailing characters from `chars` begins; a single backwards scan, so it stays linear on any input. */
@@ -362,6 +396,12 @@ function trailingEnd(text: string, chars: string): number {
 }
 
 const CARD_NUMBER = /\b(?:\d[ -]?){13,19}\b/g;
+// These run beside the ones above and hide more. See START.
+const MORE_EMAILS = /[A-Za-z0-9\u00c0-\u024f._%+-]{1,64}@[A-Za-z0-9\u00c0-\u024f.-]{1,255}\.[A-Za-z]{2,}/g;
+const MORE_PHONES = new RegExp(START + String.raw`(?<!\.)(?:\+(?!\d+\.\d+(?![\d.]))[1-9](?:[ .()-]{0,2}\d){8,14}|\+?\d{1,3}[\s.-]?\(?\d{2,4}\)?[\s.-]\d{3,4}[\s.-]\d{3,4})` + END, "g");
+const MORE_CARDS = new RegExp(START + String.raw`(?:\d[ -]?){13,19}` + END, "g");
+/** The usual groups of a card number, so it is also found beside another number, such as its expiry date. */
+const CARD_GROUPS = new RegExp(START + String.raw`(?:(?:4\d|5[1-5]|2[2-7]|6\d|3[0-9])\d\d([ -]?)\d{4}\1\d{4}\1\d{4}|3[47]\d\d([ -]?)\d{6}\2\d{5})` + END, "g");
 
 /** Card-number check, so long ids and timestamps are left alone. */
 function passesLuhn(digits: string): boolean {
@@ -379,7 +419,6 @@ export function buildRedactor(options?: RedactionOptions): ((text: string) => st
   const replacement = options?.replacement ?? "[redacted]";
   const patterns: RegExp[] = [];
   const maskPii = options?.pii !== false;
-  if (maskPii) patterns.push(...PII_PATTERNS);
   if (!options) options = {};
   for (const pattern of options.patterns ?? []) {
     if (typeof pattern === "string") {
@@ -387,14 +426,18 @@ export function buildRedactor(options?: RedactionOptions): ((text: string) => st
     } else patterns.push(new RegExp(pattern.source, pattern.flags.includes("g") ? pattern.flags : `${pattern.flags}g`));
   }
   if (!patterns.length && !maskPii && !options.fn) return undefined;
+  const maskCard = (m: string) => { const d = m.replace(/\D/g, ""); return d.length >= 13 && passesLuhn(d) ? replacement + m.slice(trailingEnd(m, " -")) : m; };
   return (text: string) => {
     if (maskPii) {
-      text = redactNumericParts(text, (part) => part
-        .replace(CARD_NUMBER, (m) => { const d = m.replace(/\D/g, ""); return d.length >= 13 && passesLuhn(d) ? replacement + m.slice(trailingEnd(m, " -")) : m; }));
-      text = text.replace(PII_PATTERNS[0], replacement);
+      text = redactNumericParts(text, (part) => part.replace(CARD_NUMBER, maskCard).replace(CARD_GROUPS, maskCard));
+      // The email rules are slow on a long word, such as an encoded file.
+      if (text.includes("@")) text = text.replace(PII_PATTERNS[0], replacement);
       text = redactNumericParts(text, (part) => part.replace(PII_PATTERNS[1], replacement));
+      if (text.includes("@")) text = text.replace(MORE_EMAILS, replacement);
+      text = redactNumericParts(text, (part) => part.replace(MORE_PHONES, replacement));
+      text = redactNumericParts(text, (part) => part.replace(MORE_CARDS, maskCard));
     }
-    for (const pattern of patterns.slice(maskPii ? PII_PATTERNS.length : 0)) text = text.replace(pattern, replacement);
+    for (const pattern of patterns) text = text.replace(pattern, replacement);
     return options!.fn ? options.fn(text) : text;
   };
 }
@@ -437,7 +480,7 @@ const MAX_OPEN_REQUESTS_PER_RUN = 16;
 const MAX_OPEN_REQUESTS_NEAR_LIMIT = 16;
 const SPANS_TAKEN_PER_EXTRA_REQUEST = 100;
 const SMALL_LIMIT_PER_MINUTE = 1_000;
-/** How often one span is offered again after "too many requests". After that it stays on disk for the next start. */
+/** How often one span is offered again after "too many requests". After that it is dropped, or stays on disk for the next start with `spool` on. */
 const MAX_RATE_LIMIT_RETRIES = 10;
 /** The rate limit is counted per minute, so no pause for it needs to be longer. */
 const MAX_RATE_LIMIT_PAUSE_MS = 60_000;
@@ -579,6 +622,8 @@ export class UncoilClient {
   private failureLinks: boolean;
   private captureContent: boolean;
   private captureImages: boolean;
+  /** @internal */
+  readonly captureAllText: boolean;
   private debug: boolean;
   private pending = new Set<Promise<unknown>>();
   private pendingAll = new Set<Promise<unknown>>();
@@ -587,7 +632,10 @@ export class UncoilClient {
 
   constructor(config: UncoilConfig = {}) {
     const cwd = workingDirectory();
-    if (!config.apiKey && !(readEnv('UNCOIL_API_KEY') || readEnv('TRACIFY_API_KEY')) && cwd) loadUncoilEnv(cwd);
+    // With a key from elsewhere, the project and address in the file may belong to another key, so only
+    // UNCOIL_CAPTURE_CONTENT=false is taken from it.
+    const hasKey = Boolean(config.apiKey || readEnv('UNCOIL_API_KEY') || readEnv('TRACIFY_API_KEY'));
+    if (cwd) loadUncoilEnv(cwd, undefined, hasKey);
     const enabled = resolveEnabled(config.enabled);
     this.disabled = !enabled;
     // A disabled client behaves like one without a key: every send path already returns early.
@@ -597,6 +645,7 @@ export class UncoilClient {
     if (this.flushOnExit) installExitFlush();
     this.captureContent = resolveCaptureContent(config.captureContent);
     this.captureImages = resolveCaptureImages(config.captureImages);
+    this.captureAllText = this.captureContent && resolveCaptureAllText(config.captureAllText);
     this.debug = config.debug ?? /^(1|true|yes|on)$/i.test((readEnv('UNCOIL_DEBUG') ?? '').trim());
     if (config.sampleRate !== undefined && !(typeof config.sampleRate === "number" && Number.isFinite(config.sampleRate) && config.sampleRate >= 0 && config.sampleRate <= 1)) {
       throw new UncoilError("bad_sample_rate", `sampleRate must be a number from 0 to 1, but got ${String(config.sampleRate)}.`, "Use 1 to record every run, 0.1 to record about one in ten.");
@@ -662,7 +711,7 @@ export class UncoilClient {
           const { spans, release } = spool.takeAbandoned();
           if (spans.length) this.log(`sending ${spans.length} spans left on disk by an earlier run`);
           // send() writes each span to this client's spool first, so the old files can go once the loop ends.
-          for (const saved of spans) this.send(saved as unknown as SpanData & { spanId: string });
+          for (const saved of spans) this.send(this.allowed(saved as unknown as SpanData & { spanId: string }, true));
           release();
         } catch {
           // Replay is best effort and must never throw into the app.
@@ -671,9 +720,49 @@ export class UncoilClient {
     }
   }
 
-  private clean(value: unknown) {
-    const text = payload(value);
-    return this.redactor && text ? this.redactor(text) : text;
+  /** Text cleaned of secrets, cut to size and passed through the caller's own redaction. `cleaned` text skips the first two. */
+  private mask(value: unknown, cleaned = false): string {
+    const text = cleaned && typeof value === 'string' ? value : payload(value);
+    const masked = this.redactor && text ? this.redactor(text) : text;
+    if (typeof masked !== 'string') {
+      // An async function: its promise is not used, and nobody else would handle its rejection, which ends the process.
+      Promise.resolve(masked).catch(() => {});
+      throw new TypeError("redact did not return a string");
+    }
+    return masked;
+  }
+
+  private reportRedactFailed(error: unknown, what: "span" | "feedback") {
+    this.report(new UncoilError("redact_failed", `The redact function threw ${error instanceof Error ? error.name : 'an error'}, so this ${what} was sent without its content.`, "Fix the function passed as redact: { fn }; it must accept a string and return a string."));
+  }
+
+  /**
+   * The step as the settings in force allow it to be sent. New steps go through here, and so do `saved` ones, which an earlier
+   * run left on disk: that run may have had other settings. Their text was cleaned and cut to size then.
+   */
+  private allowed<T extends SpanData>(span: T, saved = false): T {
+    if (!this.captureContent) return stripSpanContent(span);
+    const mask = (value: unknown) => this.mask(value, saved);
+    try {
+      const scan = extractImages(span.input, { keep: this.captureImages });
+      const given = Array.isArray(span.attachments) ? span.attachments : [];
+      const attachments = [...(this.captureImages ? given : given.map(withoutImageData)), ...scan.images];
+      const toolCalls = span.metadata?.toolCalls;
+      return {
+        ...span,
+        ...(attachments.length ? { attachments } : {}),
+        // Written by the model, like the output, so they are cleaned like it. A long list was saved as one text.
+        ...(toolCalls ? { metadata: { ...span.metadata, toolCalls: Array.isArray(toolCalls) ? mapToolArguments(toolCalls, mask) : mask(toolCalls) } } : {}),
+        input: mask(scan.value),
+        output: mask(span.output),
+        errorMessage: span.errorMessage === undefined ? undefined : mask(span.errorMessage),
+        stackTrace: span.stackTrace === undefined ? undefined : mask(span.stackTrace),
+      };
+    } catch (error) {
+      // A failing redaction hook must not break the caller's agent or let unredacted text through.
+      this.reportRedactFailed(error, "span");
+      return stripSpanContent(span);
+    }
   }
 
   /** One line to the console when `debug` is on; never prints span content. */
@@ -797,38 +886,34 @@ export class UncoilClient {
     if (!data.runId && currentRunId() === 'unknown') return this.ingestAlone(data);
     if (Date.now() < this.planUsedUpUntil) { this.log(`dropped span "${data.toolName ?? data.spanType}": the plan's spans are used up`); return; }
 
-    const context = stepContext.getStore();
+    const context = activeStep();
     const spanId = data.spanId || createId();
     if (this.sampledOut(data.runId || currentRunId(), data)) { this.log(`dropped span "${data.toolName ?? data.spanType}": run not kept by sampling (sampleRate ${this.sampleRate})`); return; }
     // A span recorded under another run id never hangs from the active step, so the tree does not link across runs.
     const sameRun = !data.runId || data.runId === context?.runId;
     const parentSpanId = data.parentSpanId || (sameRun && context?.spanId && context.spanId !== spanId ? context.spanId : undefined);
-    const imageScan = this.captureContent ? extractImages(data.input, { keep: this.captureImages }) : undefined;
     // JSON turns NaN and Infinity into null, which ingest refuses together with the whole step. Send the step without a cost instead.
     const badCost = data.costUsd !== undefined && !isUsableNumber(data.costUsd);
     if (badCost) this.report(new UncoilError("bad_number", `A step had costUsd=${String(data.costUsd)}, so it was sent with its cost marked unknown.`, "Check the cost function: it must return a finite number of at least 0. A missing price or token count often turns into NaN."));
-    const built = {
+    const metadata: Record<string, unknown> = { ...this.defaultMetadata, ...(data.metadata && typeof data.metadata === 'object' ? data.metadata : {}), ...(badCost ? { costUnknown: true } : {}) };
+    const span = this.allowed({
       ...data,
-      ...(imageScan?.images.length ? { attachments: [...(data.attachments ?? []), ...imageScan.images] } : {}),
       spanId,
       runId: data.runId || currentRunId(),
       traceName: data.traceName ?? context?.traceName,
       parentSpanId,
       createdAt: data.createdAt || new Date().toISOString(),
       ...(badCost ? { costUsd: undefined } : {}),
-      metadata: capMetadata({ ...this.defaultMetadata, ...(data.metadata && typeof data.metadata === 'object' ? data.metadata : {}), ...(badCost ? { costUnknown: true } : {}) }),
-      input: this.captureContent ? this.clean(imageScan ? imageScan.value : data.input) : '',
-      output: this.captureContent ? this.clean(data.output) : '',
-      errorMessage: data.errorMessage === undefined ? undefined : this.clean(data.errorMessage),
+      metadata,
       release: data.release ?? this.release,
       environment: data.environment ?? this.environment,
       deploymentId: data.deploymentId ?? data.metadata?.deploymentId ?? this.deploymentId,
       sessionId: data.sessionId ?? this.sessionId,
       endUserId: data.endUserId ?? this.endUserId,
       tags: this.limitTags(data.tags ?? this.tags),
-    };
-    const span = this.captureContent ? built : stripSpanContent(built);
-    this.send(span);
+    });
+    // Cut to size last: a long list of tool calls becomes one text here, and its arguments could not be left out any more.
+    this.send({ ...span, metadata: capMetadata(span.metadata ?? {}) });
   }
 
   private async ingestAlone(data: SpanData) {
@@ -852,7 +937,7 @@ export class UncoilClient {
 
   private send(span: SpanData & { spanId: string }) {
     let body: string;
-    try { body = JSON.stringify(span, safeReplacer()); } catch { return; } // telemetry must never throw into the app
+    try { body = JSON.stringify(span, safeReplacer(true)); } catch { return; } // telemetry must never throw into the app
     this.spool?.write(span.spanId, body);
     if (this.pending.size >= MAX_IN_FLIGHT_SPANS) {
       this.log(`dropped span "${span.toolName ?? span.spanType}": ${this.pending.size} sends already in flight`);
@@ -892,7 +977,7 @@ export class UncoilClient {
   private sendWaiting() {
     const now = Date.now();
     if (now < this.planUsedUpUntil) {
-      // Uncoil refuses all of them until the plan resets; they stay on disk for a later start.
+      // Uncoil refuses all of them until the plan resets; with `spool` on they stay on disk for a later start.
       for (const span of this.waiting.splice(0)) span.done(false);
       return;
     }
@@ -952,7 +1037,7 @@ export class UncoilClient {
       span.accepted = response.ok;
       return await this.checkIngestResponse(response);
     } catch (err) {
-      this.report(new UncoilError("network", `Could not reach Uncoil (${(err as Error)?.message ?? err}).`, `Check your internet connection and the host setting. Your app keeps running; ${this.spool ? "these spans are sent the next time it starts" : "these spans are dropped"}.`));
+      this.report(new UncoilError("network", `Could not reach Uncoil (${(err as Error)?.message ?? err}).`, `Check your internet connection and the host setting. Your app keeps running; ${this.spool?.keepsSpans ? "these spans are sent the next time it starts" : "these spans are dropped"}.`));
       return false;
     }
   }
@@ -997,8 +1082,15 @@ export class UncoilClient {
     return false;
   }
 
-  private feedbackBody<T extends object>(body: T): T {
-    return this.captureContent ? body : stripFeedbackContent(body);
+  /** The feedback or score as the settings in force allow it to be sent. */
+  private feedbackBody(body: Record<string, unknown>): Record<string, unknown> {
+    if (!this.captureContent) return stripFeedbackContent(body);
+    try {
+      return maskFeedbackContent(body, (text) => this.mask(text));
+    } catch (error) {
+      this.reportRedactFailed(error, "feedback");
+      return stripFeedbackContent(body);
+    }
   }
 
   /** Feedback needs a project id; say so once instead of silently dropping it. */
@@ -1153,7 +1245,7 @@ export class UncoilClient {
   }
 
   async orchestrate<T>(options: OrchestrateOptions<T>): Promise<T> {
-    const runId = options.runId || stepContext.getStore()?.runId || (readEnv('UNCOIL_CURRENT_RUN_ID') ?? readEnv('TRACIFY_CURRENT_RUN_ID'));
+    const runId = options.runId || activeStep()?.runId || (readEnv('UNCOIL_CURRENT_RUN_ID') ?? readEnv('TRACIFY_CURRENT_RUN_ID'));
     if (runId) return this.callModels(options, runId);
     // Outside a run this call is the whole run, so it gets a root step that ends it as completed or failed.
     return span("orchestrate", () => this.callModels(options, currentRunId()), { client: this, runId: createId(), root: true, input: options.input });
@@ -1164,7 +1256,7 @@ export class UncoilClient {
     const endUserId = options.endUserId ?? this.endUserId;
     const allModels = [model, ...policy.fallbackChain.filter((m) => m !== model)];
     // Only a root step has a trace name. Its end says how the run went, so a failed try inside it is an ordinary failed step.
-    const context = stepContext.getStore();
+    const context = activeStep();
     const rootEndsRun = context?.runId === runId && context.traceName !== undefined;
 
     let lastError: unknown = null;
@@ -1302,9 +1394,9 @@ export class UncoilClient {
             // An `error` step ends the run as failed, so it is only right when no model is left to try.
             spanType: isLastTry && !rootEndsRun ? "error" : "llm_call",
             errorType: error instanceof Error ? error.name : "Error",
-            errorMessage: payload(error instanceof Error ? error.message : String(error)),
+            errorMessage: payload(errorText(error)),
             input,
-            output: error instanceof Error ? error.message : String(error),
+            output: errorText(error),
             modelId: currentModel,
             costUsd: 0,
             latencyMs,
@@ -1351,6 +1443,10 @@ export type StepType = 'agent' | 'llm' | 'tool' | 'retrieval' | 'span' | (string
 export class Step {
   readonly id = createId();
   output: unknown;
+  /** @internal What to send in place of an output that waits for `captureAllText`. */
+  heldOutput?: string;
+  /** @internal Set for streams, whose errors versions before 0.9.0 missed: only the error's type is sent without `captureAllText`. */
+  heldError?: boolean;
   metadata: Record<string, any>;
   fields: Partial<Pick<SpanData, 'modelId' | 'inputTokens' | 'outputTokens' | 'costUsd' | 'ttftMs'>> = {};
 
@@ -1383,6 +1479,11 @@ export class Step {
   }
 }
 
+/** What went wrong, in words. An error without a message still gives its name, so a failed step is never blank. */
+function errorText(error: unknown): string {
+  return (error instanceof Error && error.message) || String(error);
+}
+
 export interface StepOptions {
   type?: StepType;
   input?: unknown;
@@ -1411,11 +1512,13 @@ export function defaultClient() {
  *     const docs = await span("search-docs", (step) => search(query), { type: "tool", input: query });
  */
 export async function span<T>(name: string, fn: (step: Step) => T | Promise<T>, options: StepOptions = {}): Promise<T> {
-  const parent = stepContext.getStore();
+  const parent = activeStep();
   const client = options.client ?? parent?.client ?? defaultClient();
   const step = new Step(name, options.type ?? 'span', options.input, options.metadata, (error) => client.report(error));
   const inheritedRun = options.runId || parent?.runId || currentRunId();
   const runId = inheritedRun === "unknown" ? createId() : inheritedRun;
+  // A step outside any run gets a run of its own, which has to end with it.
+  const ownRunRoot = !options.root && inheritedRun === "unknown" ? createId() : undefined;
   const started = Date.now();
   const stepLimit = options.root ? createStepLimit(options.maxSteps) : parent?.runId === runId ? parent.stepLimit : undefined;
   const guardPolicy = options.root ? resolveGuard(options.guard) : undefined;
@@ -1423,33 +1526,45 @@ export async function span<T>(name: string, fn: (step: Step) => T | Promise<T>, 
   const guardStep = { name, type: step.type, input: options.input };
   const brokenStream: BrokenStream | undefined = options.root ? {} : parent?.runId === runId ? parent.brokenStream : undefined;
   let reserved = 0;
-  const finish = (error?: unknown) => {
+  const finish = (error?: unknown, alreadySent = false) => {
     const failed = error !== undefined;
+    const hidesError = failed && step.heldError && !alreadySent && !client.captureAllText && !(error instanceof GuardStopError || error instanceof StepLimitError);
+    const message = !failed ? '' : hidesError ? (error instanceof Error ? error.name : 'Error') : errorText(error);
+    // Without a model, tokens or cost of its own such a step can end its run itself. That saves a second step.
+    const endsOwnRun = ownRunRoot !== undefined && (step.type === 'span' || step.type === 'agent') && Object.keys(step.fields).length === 0;
+    const endsRun = options.root || endsOwnRun;
     if (failed && options.root) client.announceFailedRun(runId, failedStepName(error) ?? name);
     else if (failed) markFailedStep(error, name);
     else if (options.root) client.announceFinishedRun(runId);
-    client.ingest({
+    const sent: SpanData = {
       spanId: step.id,
       runId,
       // A step started under another run id has no parent there, so the trace tree never links across runs.
-      parentSpanId: options.root || parent?.runId !== runId ? undefined : parent?.spanId,
-      spanType: options.root ? (failed ? 'error' : 'run_end') : step.type,
+      parentSpanId: endsRun ? undefined : ownRunRoot ?? (parent?.runId !== runId ? undefined : parent?.spanId),
+      spanType: endsRun ? (failed ? 'error' : 'run_end') : step.type,
       toolName: step.name,
       input: step.input,
-      output: failed ? (error instanceof Error ? error.message : String(error)) : step.output,
+      output: failed ? message : client.captureAllText ? step.output : step.heldOutput ?? step.output,
       latencyMs: Date.now() - started,
       costUsd: 0,
       createdAt: new Date(started).toISOString(),
-      metadata: withErrorCode(options.root ? { ...step.metadata, stepType: step.type } : step.metadata, failed ? error : undefined),
+      metadata: withErrorCode(endsRun ? { ...step.metadata, stepType: step.type } : step.metadata, failed ? error : undefined),
       ...step.fields,
       ...(failed ? {
         errorType: error instanceof Error ? error.name : 'Error',
-        errorMessage: payload(error instanceof Error ? error.message : String(error)),
-        ...(error instanceof Error && error.stack ? { stackTrace: payload(error.stack).slice(0, MAX_STACK_TRACE_CHARS) } : {}),
+        errorMessage: payload(message),
+        ...(error instanceof Error && error.stack && !hidesError ? { stackTrace: payload(error.stack).slice(0, MAX_STACK_TRACE_CHARS) } : {}),
       } : {}),
-    });
+    };
+    client.ingest(sent);
+    // Sent as the current step, or it would hang from the step it holds.
+    if (ownRunRoot && !endsOwnRun) stepContext.run({ runId, spanId: ownRunRoot, chainId: currentChainId() }, () => client.ingest({
+      runId, spanId: ownRunRoot, spanType: failed ? 'error' : 'run_end', toolName: name, traceName: name,
+      input: sent.input, output: sent.output, latencyMs: sent.latencyMs, costUsd: 0, createdAt: sent.createdAt,
+      errorType: sent.errorType, errorMessage: sent.errorMessage, metadata: { implicitRoot: true },
+    }));
   };
-  return stepContext.run({ runId, spanId: step.id, traceName: options.root ? name : parent?.runId === runId ? parent.traceName : undefined, client: options.client ?? parent?.client, stepLimit, guard, brokenStream }, async () => {
+  return stepContext.run({ runId, spanId: step.id, traceName: options.root || ownRunRoot ? name : parent?.runId === runId ? parent.traceName : undefined, client: options.client ?? parent?.client, stepLimit, guard, brokenStream, chainId: currentChainId() }, async () => {
     if (!options.root) {
       try { countStep(stepLimit); } catch (limitError) {
         // Record why the run stopped before the error unwinds, so the trace shows the cause.
@@ -1481,7 +1596,7 @@ export async function span<T>(name: string, fn: (step: Step) => T | Promise<T>, 
       if (guard?.stopped && options.root && !guard.ranPastStop(result)) throw new GuardStopError(guard.stopped);
       // `streamText` reports a model error through onError and ends its text normally, so the run would look fine.
       const broken = options.root && !step.metadata.cancelled && hasNoAnswer(step.output) ? brokenStream?.error : undefined;
-      if (broken) finish(broken);
+      if (broken) finish(broken, true); // the model call's own step has this text
       else finish();
       return result;
     } catch (caught) {
@@ -1543,10 +1658,13 @@ export function observe<A extends any[], R>(fn: (...args: A) => R | Promise<R>, 
 
 /**
  * Keep one run open while an async generator agent is read. Its code runs inside the run only between a call to `next`
- * and the next `yield`, so what the reader does in between, or another stream, never lands in it.
+ * and the next `yield`, so what the reader does in between, or another stream, never lands in it. The items are kept
+ * when they will be sent, and until there is one that counts as an answer.
  */
-function traceStream(stream: AsyncGenerator<any, any, any>, open: (body: (step: Step) => Promise<void>) => Promise<void>): AsyncGenerator<any, any, any> {
+function traceStream(stream: AsyncGenerator<any, any, any>, keepItems: boolean, open: (body: (step: Step) => Promise<void>) => Promise<void>): AsyncGenerator<any, any, any> {
   const items: unknown[] = [];
+  let count = 0;
+  let answered = false;
   let run: { ready: Promise<void>; end: (error?: { cause: unknown }) => Promise<void> } | undefined;
   let context: ReturnType<typeof currentTraceContext>;
   let root: Step;
@@ -1559,6 +1677,7 @@ function traceStream(stream: AsyncGenerator<any, any, any>, open: (body: (step: 
       finished = open((step) => {
         // Set now and filled as items pass, so a stream that is stopped early still shows what it sent.
         step.setOutput(items);
+        step.heldError = true;
         context = currentTraceContext();
         root = step;
         resolve();
@@ -1566,7 +1685,12 @@ function traceStream(stream: AsyncGenerator<any, any, any>, open: (body: (step: 
       });
       finished.catch(reject);
     });
-    run = { ready, end: (error) => { settle(error); return finished; } };
+    const end = (error?: { cause: unknown }) => {
+      if (count) root.heldOutput = `[stream, ${count} parts]`;
+      settle(error);
+      return finished;
+    };
+    run = { ready, end };
   };
 
   const forward = async (call: () => Promise<IteratorResult<any, any>>, readerLeft = false) => {
@@ -1582,7 +1706,9 @@ function traceStream(stream: AsyncGenerator<any, any, any>, open: (body: (step: 
     }
     if (!result.done) {
       // Items past this count could never fit in the recorded output, so a long stream is not kept in memory.
-      if (items.length < MAX_PAYLOAD_CHARS) items.push(result.value);
+      count += 1;
+      if ((keepItems || !answered) && items.length < MAX_PAYLOAD_CHARS) items.push(result.value);
+      answered ||= !hasNoAnswer(result.value);
     } else if (readerLeft) {
       root!.metadata.cancelled = true;
       await run.end().catch(() => {}); // recorded on the run; a reader that already left gets no error
@@ -1653,7 +1779,10 @@ function traceResponse(response: Response, step: Step, args: unknown[], finished
   const end = async (error?: { cause: unknown }) => {
     if (!over) {
       over = true;
-      step.setOutput(isText ? text : `[${type}, ${bytes} bytes]`);
+      const size = `[${type || 'stream'}, ${bytes} bytes]`;
+      step.setOutput(isText ? text : size);
+      if (bytes) step.heldOutput = size;
+      step.heldError = true;
       if (left) step.metadata.cancelled = true;
       settle(left ? undefined : error);
     }
@@ -1721,10 +1850,10 @@ export function traceAgent<T extends (...args: any[]) => Promise<any> | AsyncGen
   const client = new UncoilClient(config);
   const name = config.name || func.name || 'agent';
   const record = <R>(args: any[], fn: (step: Step) => R | Promise<R>) =>
-    span<R>(name, fn, { type: 'agent', client, runId: createId(), root: true, input: args, maxSteps: config.maxSteps, guard: config.guard });
+    span<R>(name, fn, { type: 'agent', client, runId: createId(), root: true, input: client.captureAllText ? args : undefined, maxSteps: config.maxSteps, guard: config.guard });
   if (Object.prototype.toString.call(func) === '[object AsyncGeneratorFunction]') {
     return function (this: unknown, ...args: any[]) {
-      return traceStream(func.apply(this, args) as AsyncGenerator, (body) => record(args, body));
+      return traceStream(func.apply(this, args) as AsyncGenerator, client.captureAllText, (body) => record(args, body));
     } as T;
   }
   return function (this: unknown, ...args: any[]) {

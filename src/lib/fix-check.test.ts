@@ -145,9 +145,9 @@ async function sql(query: string) {
   if (!res.ok) throw new Error(await res.text());
 }
 
-type Step = { run: string; hoursAgo?: number; at?: number; error?: string; release?: string; agent?: string; environment?: string; operation?: string; model?: string; trace?: string; spanType?: string; parent?: string; latencyMs?: number };
+type Step = { run: string; id?: string; hoursAgo?: number; at?: number; error?: string; output?: string; release?: string; agent?: string; environment?: string; operation?: string; model?: string; trace?: string; spanType?: string; parent?: string; latencyMs?: number };
 async function insert(steps: Step[], project = P) {
-  const values = steps.map((s, i) => `('${s.run}-${i}','${s.run}','${project}','${s.spanType ?? "tool"}','','',${s.latencyMs ?? 1},0,'${s.model ?? ""}','${s.operation ?? "search"}','${s.parent ?? ""}','','','${s.environment ?? "prod"}','${s.release ?? ""}',[],'${s.trace ?? s.agent ?? "agent"}','{}','${s.error ? "TimeoutError" : ""}','${s.error ?? ""}',toDateTime(${Math.floor((s.at ?? NOW - (s.hoursAgo ?? 0) * HOUR) / 1000)}))`).join(",");
+  const values = steps.map((s, i) => `('${s.id ?? `${s.run}-${i}`}','${s.run}','${project}','${s.spanType ?? "tool"}','','${s.output ?? ""}',${s.latencyMs ?? 1},0,'${s.model ?? ""}','${s.operation ?? "search"}','${s.parent ?? ""}','','','${s.environment ?? "prod"}','${s.release ?? ""}',[],'${s.trace ?? s.agent ?? "agent"}','{}','${s.error ? "TimeoutError" : ""}','${s.error ?? ""}',toDateTime(${Math.floor((s.at ?? NOW - (s.hoursAgo ?? 0) * HOUR) / 1000)}))`).join(",");
   await sql(`INSERT INTO spans (spanId,runId,projectId,spanType,input,output,latencyMs,costUsd,modelId,toolName,parentSpanId,sessionId,endUserId,environment,release,tags,traceName,metadata,errorType,errorMessage,createdAt) VALUES ${values}`);
 }
 
@@ -191,6 +191,78 @@ describe.skipIf(!url)("checkFix against ClickHouse", () => {
     await insert([{ run: "a6", hoursAgo: 0.5, release: "v2", error: long, operation: "retry" }]);
     const traced = await errorGroupOfRun(P, "a6");
     expect(await cameBackGroups(P, { [traced!]: NOW - 10 * HOUR }, NOW)).toMatchObject([{ error: "retry · TimeoutError · RuntimeError: ran out of retries" }]);
+  });
+});
+
+describe.skipIf(!url)("errorGroupOfRun", () => {
+  it("checks the error that ended the run, not a busy server that a retry got past", async () => {
+    const project = P + "_ending";
+    const refused = "invoice total does not match";
+    // Before the fix, 5 of 20 runs end on a refused invoice. Every fourth run also hits a busy server, before and after.
+    const run = (id: string, hoursAgo: number, busy: boolean, fails: boolean): Step[] => [
+      ...(busy ? [{ run: id, hoursAgo, operation: "fetch_usage", error: "slow down", parent: id }] : []),
+      { run: id, hoursAgo: hoursAgo - 0.001, operation: "fetch_usage", parent: id },
+      { run: id, hoursAgo: hoursAgo - 0.002, operation: "post_invoice", parent: id, ...(fails && { error: refused }) },
+      { run: id, hoursAgo: hoursAgo - 0.003, id, operation: "", spanType: fails ? "error" : "run_end", ...(fails && { error: refused }) },
+    ];
+    await insert([
+      ...Array.from({ length: 20 }, (_, i) => run("before" + i, 15, i % 4 === 0, i % 4 === 0)),
+      ...Array.from({ length: 24 }, (_, i) => run("after" + i, 5, i % 4 === 0, false)),
+    ].flat(), project);
+    const group = (await errorGroupOfRun(project, "before0"))!;
+    expect(await checkFix(project, group, NOW - 10 * HOUR, NOW)).toMatchObject({ failedBefore: 5, runsAfter: 24, failedAfter: 0, status: "fixed", cohort: { toolName: "post_invoice" } });
+  });
+});
+
+describe.skipIf(!url)("a tool that still comes back empty", () => {
+  const nothing = '{"count":0,"orders":[]}', found = '{"count":1,"orders":[{"id":7}]}';
+  // `lookup` is what find_order returned. A run fails when refund does; a blocked refund is not called at all.
+  const run = (id: string, hoursAgo: number, lookup: string, refund: "ok" | "fails" | "blocked" | "refused"): Step[] => [
+    { run: id, hoursAgo, operation: "find_order", output: lookup },
+    ...(refund === "blocked" ? [] : [{ run: id, hoursAgo: hoursAgo - 0.001, operation: "refund", ...(refund === "fails" && { error: "exceeds refundable balance" }), ...(refund === "refused" && { output: '{"error": "order_id is missing"}' }) }]),
+    { run: id, hoursAgo: hoursAgo - 0.002, operation: "log_event", output: "null" },
+  ];
+  const before = (goodLookup = found) => Array.from({ length: 24 }, (_, i) => (i % 3 ? run("b" + i, 15, goodLookup, "ok") : run("b" + i, 15, nothing, "fails")));
+  const check = async (name: string, runs: Step[][]) => {
+    const project = `${P}_${name}`;
+    await insert(runs.flat(), project);
+    return checkFix(project, (await errorGroupOfRun(project, "b0"))!, NOW - 10 * HOUR, NOW);
+  };
+  const since = (empty: (i: number) => boolean) => Array.from({ length: 36 }, (_, i) => run("a" + i, 5 - i / 100, empty(i) ? nothing : found, empty(i) ? "blocked" : "ok"));
+
+  it("reads error_gone when the failing step was only blocked, and fixed when the tool finds something again", async () => {
+    expect(await check("blocked", [...before(), ...since((i) => i % 3 === 0)])).toMatchObject({
+      status: "error_gone", failedAfter: 0, runsAfter: 24, emptyStep: { toolName: "find_order", failedBefore: 8, emptyBefore: 8, runsAfter: 36, emptyAfter: 12, lastRunId: "a33" },
+    });
+    // A run that sent its last step a minute ago may still reach the refund, so it is not counted yet.
+    const going = [{ run: "going", hoursAgo: 1 / 60, operation: "find_order", output: nothing }];
+    expect(await check("going", [...before(), ...since((i) => i % 3 === 0), going])).toMatchObject({ emptyStep: { runsAfter: 36, emptyAfter: 12, lastRunId: "a33" } });
+    const fixed = await check("cause_fixed", [...before(), ...since((i) => i === 0)]);
+    expect(fixed).toMatchObject({ status: "fixed" });
+    expect(fixed.emptyStep).toBeUndefined();
+  });
+
+  it("counts a step that returns an error as its result as blocked, and one that goes through as handled", async () => {
+    const after = (refund: "ok" | "refused") => since((i) => i % 3 === 0).map((steps, i) => (i % 3 ? steps : run("a" + i, 5 - i / 100, nothing, refund)));
+    expect(await check("refused", [...before(), ...after("refused")])).toMatchObject({ status: "error_gone", runsAfter: 36, emptyStep: { toolName: "find_order", emptyAfter: 12 } });
+    // A refund for another order that went through before the lookup came back empty says nothing about this one.
+    const earlier = after("refused").map((steps) => [{ ...steps[0], hoursAgo: steps[0].hoursAgo! + 0.001, operation: "refund", output: "" }, ...steps]);
+    expect(await check("earlier", [...before(), ...earlier])).toMatchObject({ status: "error_gone", emptyStep: { emptyAfter: 12 } });
+    expect(await check("handled", [...before(), ...after("ok")])).toMatchObject({ status: "fixed", runsAfter: 36 });
+  });
+
+  it("still returns the count when the look for empty results fails", async () => {
+    const project = `${P}_look_fails`;
+    await insert([...before(), ...since((i) => i % 3 === 0)].flat(), project);
+    const result = await checkFix(project, (await errorGroupOfRun(project, "b0"))!, NOW - 10 * HOUR, NOW, async () => { throw new Error("too slow"); });
+    expect(result).toMatchObject({ status: "fixed", failedAfter: 0, runsAfter: 24 });
+  });
+
+  it("stays fixed when good runs came back empty too, or the result held something", async () => {
+    expect(await check("always_empty", [...before(nothing), ...since((i) => i % 3 === 0)])).toMatchObject({ status: "fixed" });
+    const partly = '{"items":[],"total":12}';
+    const swap = (runs: Step[][]) => runs.map((steps) => steps.map((step) => (step.output === nothing ? { ...step, output: partly } : step)));
+    expect(await check("not_empty", swap([...before(), ...since((i) => i % 3 === 0)]))).toMatchObject({ status: "fixed" });
   });
 });
 
@@ -541,106 +613,6 @@ describe.skipIf(!url)("came back after a retry", () => {
   });
 });
 
-describe.skipIf(!url)("runs that got past the error without a closing step", () => {
-  it("applies to runs outside the compared setup too", async () => {
-    const project = P + "_elsewhere_state";
-    const other = { parent: "root", environment: "staging" };
-    await insert([
-      ...Array.from({ length: 24 }, (_, i) => ({ run: `b${i}`, hoursAgo: 20 - i * 0.3, error: i % 4 === 0 ? "far timeout" : undefined })),
-      ...Array.from({ length: 24 }, (_, i) => ({ run: `a${i}`, hoursAgo: 9 - i * 0.3 })),
-    ], project);
-    const group = (await errorGroupOfRun(project, "b0"))!;
-    expect(await checkFix(project, group, NOW - 10 * HOUR, NOW)).toMatchObject({ status: "fixed", runningAfter: 0 });
-    await insert([{ run: "far-going", at: NOW - 60_000, error: "far timeout", ...other }], project);
-    expect(await checkFix(project, group, NOW - 10 * HOUR, NOW)).toMatchObject({ status: "too_early", runningAfter: 1, failedElsewhere: 0, lastFailedRunId: null });
-    await insert([{ run: "far-saved", at: NOW - 2 * HOUR, error: "far timeout", ...other }, { run: "far-saved", at: NOW - 2 * HOUR + 5000, ...other }], project);
-    expect(await checkFix(project, group, NOW - 10 * HOUR, NOW)).toMatchObject({ failedAfter: 0, runningAfter: 1, failedElsewhere: 1, recoveredElsewhere: 1, status: "too_early" });
-    expect(await checkFix(project, group, NOW - 10 * HOUR, NOW + 10 * 60_000)).toMatchObject({ failedElsewhere: 2, recoveredElsewhere: 1, status: "still_failing" });
-  });
-
-  it("raises no came-back alert when the run went on, and still alerts when its last step failed", async () => {
-    const project = P + "_went_on";
-    const step = (run: string, hoursAgo: number, seconds: number, error?: string) => ({ run, at: NOW - hoursAgo * HOUR + seconds * 1000, error, parent: "root" });
-    await insert([{ run: "old", hoursAgo: 8, error: "quiet timeout" }, step("went-on", 3, 0, "quiet timeout"), step("went-on", 3, 5)], project);
-    const group = (await errorGroupOfRun(project, "old"))!;
-    expect(await cameBackGroups(project, { [group]: NOW - 6 * HOUR }, NOW)).toEqual([]);
-    await insert([step("died", 2, 0), step("died", 2, 5, "quiet timeout")], project);
-    expect(await cameBackGroups(project, { [group]: NOW - 6 * HOUR }, NOW)).toMatchObject([{ id: group, runId: "died" }]);
-  });
-
-  it("does not call a run that failed after days of work recovered", async () => {
-    const project = P + "_days";
-    const error = "days timeout";
-    // The root started four days ago and fails now. The error it hit earlier was followed by a good step.
-    await insert([
-      { run: "old", hoursAgo: 80, error },
-      { run: "long", at: NOW - 96 * HOUR, spanType: "error", latencyMs: 96 * HOUR - 60_000 },
-      { run: "long", hoursAgo: 3, error, parent: "root" }, { run: "long", hoursAgo: 2, parent: "root" },
-    ], project);
-    const group = (await errorGroupOfRun(project, "old"))!;
-    expect(await cameBackGroups(project, { [group]: NOW - 72 * HOUR }, NOW)).toMatchObject([{ id: group, runId: "long" }]);
-  });
-
-  it("reads the closing step of a run that began before the resolve", async () => {
-    const project = P + "_earlier_root";
-    const resolved = NOW - 6 * HOUR;
-    // Both roots started a minute before the resolve and ended two minutes later; the error came in between.
-    const run = (name: string, spanType: string) => [{ run: name, at: resolved - 60_000, spanType, latencyMs: 180_000 }, { run: name, at: resolved + 30_000, error: "root timeout", parent: "root" }];
-    await insert([{ run: "old", hoursAgo: 8, error: "root timeout" }, ...run("ended-well", "run_end")], project);
-    const group = (await errorGroupOfRun(project, "old"))!;
-    expect(await cameBackGroups(project, { [group]: resolved }, NOW)).toEqual([]);
-    await insert(run("ended-failed", "error"), project);
-    expect(await cameBackGroups(project, { [group]: resolved }, NOW)).toMatchObject([{ id: group, runId: "ended-failed" }]);
-  });
-
-  it("counts them as recovered in the fix check, and leaves out a run that hit the error and is still running", async () => {
-    const project = P + "_open_runs";
-    const steps: Step[] = [];
-    for (let i = 0; i < 24; i++) {
-      steps.push({ run: `b${i}`, at: NOW - (23.5 - i * 0.45) * HOUR, error: i % 4 === 0 ? "open timeout" : undefined });
-      const at = NOW - (11.5 - i * 0.45) * HOUR;
-      steps.push({ run: `a${i}`, at, error: i % 4 === 0 ? "open timeout" : undefined }, { run: `a${i}`, at: at + 5000 });
-    }
-    await insert(steps, project);
-    const group = (await errorGroupOfRun(project, "b0"))!;
-    const settled = { runsBefore: 24, failedBefore: 6, recoveredBefore: 0, runsAfter: 24, failedAfter: 6, recoveredAfter: 6, status: "recovered", latestRunFailed: false };
-    expect(await checkFix(project, group, NOW - 12 * HOUR, NOW)).toMatchObject({ ...settled, runningAfter: 0 });
-    await insert([{ run: "going", at: NOW - 60_000, error: "open timeout", parent: "root" }], project);
-    expect(await checkFix(project, group, NOW - 12 * HOUR, NOW)).toMatchObject({ ...settled, runningAfter: 1, status: "too_early" });
-    // Ten minutes later it is quiet and never got past the error.
-    expect(await checkFix(project, group, NOW - 12 * HOUR, NOW + 10 * 60_000)).toMatchObject({ runsAfter: 25, failedAfter: 7, recoveredAfter: 6, status: "still_failing", latestRunFailed: true, lastFailedRunId: "going" });
-  });
-
-  it("does not say fixed while runs since the fix are hitting the error", async () => {
-    const project = P + "_open_hits";
-    const error = "live timeout";
-    await insert([
-      ...Array.from({ length: 40 }, (_, i) => ({ run: `b${i}`, hoursAgo: 8, error: i % 4 === 0 ? error : undefined })),
-      ...Array.from({ length: 40 }, (_, i) => ({ run: `a${i}`, hoursAgo: 2 })),
-    ], project);
-    const group = (await errorGroupOfRun(project, "b0"))!;
-    const since = NOW - 5 * HOUR;
-    expect(await checkFix(project, group, since, NOW)).toMatchObject({ status: "fixed", runningAfter: 0 });
-    // A run that started before the fix is no sign that the fix did not work.
-    await insert([{ run: "older", at: since - 60_000, parent: "root" }, { run: "older", at: NOW - 60_000, error, parent: "root" }], project);
-    expect(await checkFix(project, group, since, NOW)).toMatchObject({ status: "fixed", runningAfter: 0 });
-    await insert(Array.from({ length: 10 }, (_, i) => ({ run: `live${i}`, at: NOW - 60_000, error, parent: "root" })), project);
-    expect(await checkFix(project, group, since, NOW)).toMatchObject({ status: "too_early", runningAfter: 10, runsAfter: 40, failedAfter: 0, latestRunFailed: false });
-    // No such failure before the fix: the same answer, instead of "it has not happened since".
-    expect(await checkFix(project, group, NOW - HOUR, NOW)).toMatchObject({ status: "too_early", runsBefore: 0 });
-  });
-
-  it("does not let a run still going pick the setup to compare and hide a real failure in another one", async () => {
-    const project = P + "_open_setup";
-    await insert([
-      { run: "going", at: NOW - 120_000, parent: "root", environment: "staging" }, { run: "going", at: NOW - 60_000, error: "setup timeout", parent: "root", environment: "staging" },
-      { run: "real", at: NOW - 30_000, error: "setup timeout", parent: "root" }, { run: "real", at: NOW - 20_000, spanType: "error" },
-    ], project);
-    const group = (await errorGroupOfRun(project, "real"))!;
-    expect(await checkFix(project, group, NOW - 90_000, NOW)).toMatchObject({ failedAfter: 1, status: "still_failing", lastFailedRunId: "real", latestRunFailed: true });
-  });
-});
-
 describe.skipIf(!url)("resolve boundary", () => {
   it("puts a failure stored in the resolve's own second after it, in the fix check and the came-back scan alike", async () => {
     const project = P + "_second";
@@ -796,11 +768,11 @@ describe.skipIf(!url)("a new project with a handful of runs", () => {
   });
 
   it("says still failing after the first run that fails again", async () => {
-    expect(await check("broken", [{ run: "a", at: ago(1), spanType: "error", error: "broken timeout" }])).toMatchObject({ runsAfter: 1, failedAfter: 1, status: "still_failing", lastFailedRunId: "a" });
+    expect(await check("broken", [{ run: "a", at: ago(1), error: "broken timeout" }])).toMatchObject({ runsAfter: 1, failedAfter: 1, status: "still_failing", lastFailedRunId: "a" });
   });
 
   it("does not hide that the error came again among clean runs", async () => {
-    expect(await check("flaky", [{ run: "a0", at: ago(2) }, { run: "a1", at: ago(2) + 1000 }, { run: "a2", at: ago(1), spanType: "error", error: "flaky timeout" }])).toMatchObject({
+    expect(await check("flaky", [{ run: "a0", at: ago(2) }, { run: "a1", at: ago(2) + 1000 }, { run: "a2", at: ago(1), error: "flaky timeout" }])).toMatchObject({
       runsAfter: 3, failedAfter: 1, status: "too_early", latestRunFailed: true, runsNeeded: null,
     });
   });

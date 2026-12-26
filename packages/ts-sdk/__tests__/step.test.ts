@@ -40,6 +40,33 @@ describe("Step.set", () => {
     expect(s.metadata).not.toHaveProperty("ttftMs");
   });
 
+  it.each([
+    [async () => "hi", { spanType: "run_end", output: "hi" }],
+    [async () => { throw new TypeError(""); }, { spanType: "error", errorType: "TypeError", errorMessage: "TypeError" }],
+  ])("ends the run of a step outside any run (%#)", async (work, ending) => {
+    const c = client();
+    await span<unknown>("lone", () => span<unknown>("inner", work, { client: c }), { client: c, input: "q", type: "tool" }).catch(() => {});
+    await flush();
+    const [inner, lone, root] = sent;
+    expect(sent).toHaveLength(3);
+    expect(new Set(sent.map((s) => s.runId)).size).toBe(1);
+    expect([inner.parentSpanId, lone.parentSpanId]).toEqual([lone.spanId, root.spanId]);
+    expect(root).toMatchObject({ ...ending, toolName: "lone", input: "q", costUsd: 0 });
+    expect(root).not.toHaveProperty("parentSpanId");
+    const { spanType: _type, ...facts } = ending;
+    expect(inner).toMatchObject(facts);
+  });
+
+  it("lets a plain step outside any run end its run itself, unless it has a cost to keep", async () => {
+    const c = client();
+    await span("plain", () => span("inner", () => 1, { client: c, type: "tool" }), { client: c });
+    await span("priced", (step) => { step.set({ costUsd: 0.5 }); }, { client: c });
+    await flush();
+    expect(sent.map((s) => [s.toolName, s.spanType])).toEqual([["inner", "tool"], ["plain", "run_end"], ["priced", "span"], ["priced", "run_end"]]);
+    expect(sent[0].parentSpanId).toBe(sent[1].spanId);
+    expect(sent.map((s) => s.costUsd)).toEqual([0, 0, 0.5, 0]);
+  });
+
   it("drops non-finite or negative numbers, reports bad_number once, and still sends the span", async () => {
     const errors: string[] = [];
     const c = new UncoilClient({ apiKey: "uncoil_sk_live_eu_abcdefghijklmnop", onError: (e) => errors.push(e.code) });

@@ -1,6 +1,6 @@
 import { needsReconciliation } from "./delivery-uncertainty.ts";
 import { failedStepIds } from "./failed-steps.ts";
-import { redactErrorText, redactString } from "./redaction.ts";
+import { redactString } from "./redaction.ts";
 import { findRepeatedToolCalls } from "./trace-loops.ts";
 
 export type ExplainSpan = {
@@ -174,12 +174,10 @@ function repeatedFailure(failedSteps: ExplainSpan[]) {
 /** The error text cut to 80 characters. Cut before redacting: the patterns are slow on very long text. */
 function shortError(span: ExplainSpan, empty = "failed", keepTimeout = false) {
   if (!keepTimeout && (span.timedOut || /timed?[\s_-]?out|ETIMEDOUT/i.test(span.errorMessage || span.errorType || ""))) return "timed out";
-  return redactErrorText((span.errorMessage || span.errorType || empty).slice(0, 400)).slice(0, 80);
+  return redactString((span.errorMessage || span.errorType || empty).slice(0, 400)).slice(0, 80);
 }
 
 function loopCount(spans: ExplainSpan[], failed: ExplainSpan) {
-  // Steps sent without their content all have the same empty input, so they say nothing about repeats.
-  if (!failed.input) return 0;
   const key = nameOf(failed);
   return spans.filter((s) => kind(s) === "tool" && nameOf(s) === key && (s.input ?? "") === (failed.input ?? "")).length;
 }

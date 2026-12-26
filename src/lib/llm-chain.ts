@@ -1,11 +1,8 @@
 import { buildOpenAiBody, DEFAULT_OPENAI_MODEL } from "./openai-chat.ts";
-import { HIGHEST_LIST_PRICE, listPrice, type AiCall, type TokenPrice } from "./ai-cost.ts";
 import { openAiUsage, streamUsage, traceOperation, tracedProviderCall, type AttemptRole, type Usage } from "./llm-trace.ts";
 
-export type LlmFailure = "daily" | "quota" | "rate" | "auth" | "error";
+export type LlmFailure = "quota" | "rate" | "auth" | "error";
 export type LlmAttempt = { text: string; failure?: LlmFailure; status?: number };
-/** Some OpenAI-compatible services put errors in a list instead of one `error`. */
-type ProviderErrors = Array<{ message?: string }>;
 type Attempt = { role: AttemptRole; attempt: number };
 const FIRST: Attempt = { role: "first", attempt: 1 };
 const PROVIDER_NAME = { openai: "openai", alt: "openai-compatible" } as const;
@@ -17,7 +14,6 @@ function logFailure(label: string, provider: string, status: number, message: st
 }
 
 function classify(status: number, message: string): LlmFailure {
-  if (status === 429 && /daily free allocation/i.test(message)) return "daily";
   if (status === 429) return /quota|billing|credit/i.test(message) ? "quota" : "rate";
   if (status === 401 || status === 403) return "auth";
   return "error";
@@ -38,9 +34,9 @@ function callChat(provider: "openai" | "alt", url: string, label: string, apiKey
       body: JSON.stringify(buildOpenAiBody(model, [{ role: "system", content: prompt.system }, { role: "user", content: prompt.user }], { temperature: prompt.temperature, maxOutputTokens: prompt.maxOutputTokens })),
       signal: AbortSignal.timeout(prompt.timeoutMs ?? 20_000),
     });
-    const data = await response.json().catch(() => ({})) as { choices?: Array<{ message?: { content?: string | null } }>; error?: { message?: string }; errors?: ProviderErrors };
+    const data = await response.json().catch(() => ({})) as { choices?: Array<{ message?: { content?: string | null } }>; error?: { message?: string } };
     if (!response.ok) {
-      const message = data.error?.message ?? data.errors?.[0]?.message ?? "";
+      const message = data.error?.message ?? "";
       logFailure(label, provider, response.status, message);
       const failure = classify(response.status, message);
       return { value: { text: "", failure, status: response.status }, usage: openAiUsage(data), status: response.status, failure };
@@ -128,7 +124,6 @@ function textPiece(event: unknown) {
 function streamChat(provider: "openai" | "alt", url: string, label: string, apiKey: string, model: string, prompt: Prompt, onText: (piece: string) => void, attempt: Attempt = FIRST): Promise<LlmAttempt> {
   return tracedProviderCall<LlmAttempt>({ provider: PROVIDER_NAME[provider], model, operation: label, streaming: true, ...attempt }, async () => {
   let usage: Usage = {};
-  let finished = false;
   try {
     const response = await fetch(url, {
       method: "POST",
@@ -138,8 +133,8 @@ function streamChat(provider: "openai" | "alt", url: string, label: string, apiK
       signal: AbortSignal.timeout(prompt.timeoutMs ?? 20_000),
     });
     if (!response.ok || !response.body) {
-      const data = await response.json().catch(() => ({})) as { error?: { message?: string }; errors?: ProviderErrors };
-      const message = data.error?.message ?? data.errors?.[0]?.message ?? "";
+      const data = await response.json().catch(() => ({})) as { error?: { message?: string } };
+      const message = data.error?.message ?? "";
       logFailure(label, provider, response.status, message);
       const failure = classify(response.status, message);
       return { value: { text: "", failure, status: response.status }, usage: null, status: response.status, failure };
@@ -150,7 +145,6 @@ function streamChat(provider: "openai" | "alt", url: string, label: string, apiK
     let text = "";
     const take = (event: unknown) => {
       usage = streamUsage(usage, event);
-      finished ||= Boolean((event as { choices?: Array<{ finish_reason?: string | null }> } | null)?.choices?.[0]?.finish_reason);
       const piece = textPiece(event);
       if (piece) { text += piece; onText(piece); }
     };
@@ -163,25 +157,12 @@ function streamChat(provider: "openai" | "alt", url: string, label: string, apiK
       for (const event of parsed.events) take(event);
     }
     for (const event of sseEvents(`${buffer}\n`).events) take(event);
-    return { value: { text: text.trim() }, usage, status: response.status, cutShort: !finished, failure: text.trim() ? undefined : "empty" };
+    return { value: { text: text.trim() }, usage, status: response.status, failure: text.trim() ? undefined : "empty" };
   } catch (error) {
     console.error(`${label} stream failed:`, provider, error instanceof Error ? error.name : "unknown");
-    return { value: { text: "", failure: "error" }, usage, cutShort: true, failure: requestFailure(error) };
+    return { value: { text: "", failure: "error" }, usage, failure: requestFailure(error) };
   }
   });
-}
-
-/** ASK_AI_ALT_PRICE_PER_M is the alternate provider's price as "input,output" in dollars per million tokens, for example "0.6,2.2", or "0,0" when calls are not billed one by one. */
-function altPrice(): TokenPrice | undefined {
-  const parts = (process.env.ASK_AI_ALT_PRICE_PER_M ?? "").split(",").map((part) => (part.trim() ? Number(part) : Number.NaN));
-  return parts.length === 2 && parts.every((part) => Number.isFinite(part) && part >= 0) ? { inputPerM: parts[0], outputPerM: parts[1] } : undefined;
-}
-
-/** Every request the fallback chain can make for a prompt, for `startAi`: two to the alternate provider, one to OpenAI. A model without a known price counts as the dearest one. */
-export function chainCalls(keys: { alt?: string; openai?: string }, models: { alt?: string; openai?: string }, prompt: Prompt): AiCall[] {
-  const call = (model: string, price: TokenPrice | undefined): AiCall => ({ model, input: [prompt.system, prompt.user], maxOutputTokens: prompt.maxOutputTokens, price: price ?? listPrice(model) ?? HIGHEST_LIST_PRICE });
-  const alt = call((models.alt ?? "").trim().toLowerCase(), altPrice());
-  return [...(keys.alt ? [alt, alt] : []), ...(keys.openai ? [call(models.openai || DEFAULT_OPENAI_MODEL, undefined)] : [])];
 }
 
 /** Like completeWithFallback, but the answer arrives piece by piece through onText. Once text has started, it is not retried elsewhere. */

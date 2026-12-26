@@ -3,8 +3,8 @@ import { mutation, query, type QueryCtx } from "./functions";
 import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { keyAllows, type ApiKeyAction } from "./apiKeyAccess";
-import { projectForKeyHash } from "./projectApiKeys";
 import { templatePrompt } from "./autoScoring";
+import { redactComment } from "../src/lib/comment-redaction";
 
 /**
  * AI checks graded by the project's own coding agent (Claude Code, Codex, OpenCode...) through the
@@ -16,7 +16,7 @@ const MAX_EXPLANATION = 2000;
 const MAX_ID = 200;
 
 async function projectFor(ctx: QueryCtx, apiKeyHash: string, action: ApiKeyAction) {
-  const project = await projectForKeyHash(ctx, apiKeyHash);
+  const project = await ctx.db.query("projects").withIndex("by_apiKeyHash", (q) => q.eq("apiKeyHash", apiKeyHash)).unique();
   return project && keyAllows(project, action, Date.now()) ? project : null;
 }
 
@@ -57,7 +57,7 @@ export const saveGrade = mutation({
     if (!project) return null;
     const runId = args.runId.trim();
     const spanId = args.spanId?.trim() || undefined;
-    const explanation = args.explanation.trim();
+    const explanation = redactComment(args.explanation.trim(), project);
     if (!runId || runId.length > MAX_ID || (spanId && spanId.length > MAX_ID)) throw new Error("runId and spanId must be 1-200 characters.");
     if (!Number.isFinite(args.score) || args.score < 0 || args.score > 1) throw new Error("score must be a number from 0 to 1.");
     if (!explanation) throw new Error("An explanation is required.");

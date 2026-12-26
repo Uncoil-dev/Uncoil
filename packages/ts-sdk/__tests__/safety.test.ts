@@ -417,6 +417,12 @@ describe("redaction", () => {
     expect(out).not.toContain("4242");
     expect(out).not.toContain("7946");
   });
+  it("masks international phone numbers in any grouping and leaves order numbers and amounts alone", () => {
+    const redact = buildRedactor({ pii: true })!;
+    for (const phone of ["+47 912 34 567", "+4791234567", "+44 20 7946 0958", "+1 (415) 555-0100", "+33 6 12 34 56 78"])
+      expect(redact(`Call ${phone}.`)).toBe("Call [redacted].");
+    for (const other of ["912 34 567", "4791234567", "ORD-2026-0012345", "+1234567.50"]) expect(redact(other)).toBe(other);
+  });
   it("supports custom patterns, plain text and a custom function", () => {
     const redact = buildRedactor({ patterns: [/ACME-\d+/, "secret.word"], fn: (t) => t.toUpperCase(), replacement: "X" })!;
     expect(redact("ACME-99 and secret.word")).toBe("X AND X");
@@ -427,6 +433,46 @@ describe("redaction", () => {
     await client.ingest({ spanType: "llm_call", runId: "r", input: "hi from bob@example.com", output: { to: "bob@example.com" } });
     expect(sent[0].input).toBe("hi from [redacted]");
     expect(sent[0].output).not.toContain("bob@");
+  });
+  it("covers the stack trace, which repeats the error message", async () => {
+    mockFetch();
+    const client = new UncoilClient({ apiKey: KEY, redact: { patterns: ["ACME-7788"] } });
+    await expect(span("load", () => { throw new Error("ACME-7788 has no account for bob@example.com"); }, { client })).rejects.toThrow();
+    await client.flush();
+    expect(sent[0].stackTrace).toMatch(/^Error: \[redacted\] has no account for \[redacted\]\n\s+at /);
+    expect(JSON.stringify(sent)).not.toMatch(/ACME-7788|bob@example/);
+  });
+  it.each([
+    ["throws", () => { throw new TypeError("bad rule"); }],
+    ["returns nothing", () => undefined as unknown as string],
+  ])("sends no text when the redact function %s, and leaves the agent running", async (_name, fn) => {
+    mockFetch();
+    const codes: string[] = [];
+    const client = new UncoilClient({ apiKey: KEY, projectId: "p1", redact: { fn }, onError: (error) => codes.push(error.code) });
+    await expect(client.ingest({ spanType: "llm_call", runId: "r", input: "private text", output: "private text", inputTokens: 4 })).resolves.toBeUndefined();
+    client.feedback("r", "private text", { comment: "private text" });
+    await client.flush();
+    expect(sent).toMatchObject([{ inputTokens: 4, metadata: { contentRecorded: false } }, { traceId: "r", value: "[not recorded]" }]);
+    expect(JSON.stringify(sent)).not.toContain("private text");
+    expect(codes).toEqual(["redact_failed"]);
+  });
+  it("covers feedback and score text, and leaves categories alone", async () => {
+    mockFetch();
+    const client = new UncoilClient({ apiKey: KEY, projectId: "p1", redact: { patterns: ["ACME-7788"] } });
+    const text = "ACME-7788 of bob@example.com is wrong";
+    client.feedback("t1", text, { reason: text, comment: text });
+    client.score("t1", "note", text, { comment: text });
+    client.score("t1", "customer", "ACME-7788", { dataType: "categorical" });
+    await client.flush();
+    const masked = "[redacted] of [redacted] is wrong";
+    expect(sent.map(({ value, reason, comment }) => [value, reason, comment])).toEqual([[masked, masked, masked], [masked, undefined, masked], ["ACME-7788", undefined, undefined]]);
+  });
+  it("still sends feedback when the redact function removes all of its text", async () => {
+    mockFetch();
+    const client = new UncoilClient({ apiKey: KEY, projectId: "p1", redact: { fn: () => "" } });
+    client.feedback("t1", "too slow", { comment: "too slow" });
+    await client.flush();
+    expect(sent).toMatchObject([{ value: "[not recorded]", comment: "" }]); // the server refuses an empty value
   });
   it("masks emails, phones and cards by default", async () => {
     mockFetch();
@@ -710,7 +756,7 @@ describe("a process that ends early", () => {
     const startedAt = Date.now();
     const child = spawn(process.execPath, ["-e", script], {
       stdio: "ignore",
-      env: { PATH: process.env.PATH, UNCOIL_API_KEY: KEY, UNCOIL_HOST: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, UNCOIL_SPOOL_DIR: spool, ...env },
+      env: { PATH: process.env.PATH, UNCOIL_API_KEY: KEY, UNCOIL_HOST: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, UNCOIL_SPOOL: "on", UNCOIL_SPOOL_DIR: spool, ...env },
     });
     const code = await new Promise((resolve) => child.on("exit", resolve));
     const tookMs = Date.now() - startedAt;
@@ -728,6 +774,12 @@ describe("a process that ends early", () => {
     expect(result.received[0].authorization).toBe(`Bearer ${KEY}`);
     // Answered spans leave the disk, so the next start does not send them again.
     expect(result).toMatchObject({ code: exitCode, onDisk: 0 });
+  }, 15_000);
+
+  it.each([["process.exit()", "process.exit(3)"], ["an uncaught error", "throw error"]])("delivers the whole failed run after %s without a disk copy, which is the default", async (_name, ending) => {
+    const result = await runScript(ending, { env: { UNCOIL_SPOOL: undefined } });
+    expect(result.received.map((step) => step.spanType).sort()).toEqual(["error", "span"]);
+    expect(await runScript(ending, { status: 503, env: { UNCOIL_SPOOL: undefined } })).toMatchObject({ onDisk: 0 });
   }, 15_000);
 
   it("holds the exit for a few seconds at most when Uncoil does not answer, and keeps the steps on disk", async () => {

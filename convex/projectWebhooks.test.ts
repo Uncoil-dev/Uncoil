@@ -1,7 +1,6 @@
 import { convexTest } from "convex-test";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { api } from "./_generated/api";
-import authSchema from "./betterAuth/schema";
 import schema from "./schema";
 import { validateDiscordWebhookUrl, validateSlackWebhookUrl, validateTeamsWebhookUrl } from "./projects";
 
@@ -14,7 +13,6 @@ const modules = import.meta.glob("./**/*.ts");
 
 async function setup() {
   const t = convexTest(schema, modules);
-  t.registerComponent("betterAuth", authSchema, import.meta.glob("./betterAuth/**/*.ts"));
   const projectId = await t.run((ctx) => ctx.db.insert("projects", { name: "Acme", clerkOrgId: "org", clerkUserId: "owner" }));
   return {
     t,

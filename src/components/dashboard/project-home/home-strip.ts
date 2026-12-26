@@ -31,9 +31,9 @@ export function buildTiles({ projectId, stats, previous, openProblems, openCappe
   return [
     { label: "Runs, 24h", page: "Tracing", href: homeTracingHref(projectId, 1), value: stats.traces.toLocaleString(),
       note: previous ? runsChange(stats.traces, previous.traces) : "last 24 hours" },
-    { label: "Failed", page: "Tracing", href: homeTracingHref(projectId, 1, { failedOnly: "1" }), value: stats.errors.toLocaleString(),
+    { label: "Failed", page: "Tracing", href: homeTracingHref(projectId, 1, { status: "error" }), value: stats.errors.toLocaleString(),
       note: `${percent(stats.errors, stats.traces)}% of runs`, bad: stats.errors > 0 },
-    { label: "Spent", page: "Costs", href: `${base}/costs?range=24h`, value: costText(stats.totalCostUsd, stats.unknownCostSteps),
+    { label: "Spent", page: "Costs", href: `${base}/costs${stats.traces ? "?range=24h" : ""}`, value: costText(stats.totalCostUsd, stats.unknownCostSteps),
       note: stats.unknownCostSteps || previous?.unknownCostSteps ? "some costs are unknown" : previous ? spendChange(stats.totalCostUsd, previous.costUsd) : "last 24 hours" },
     { label: "Slowest 5%", page: "Tracing", href: homeTracingHref(projectId, 1, { sort: "latency", dir: "desc" }),
       value: stats.traces ? formatDuration(stats.p95DurationMs) : "–", note: stats.traces ? "took longer than this" : "no runs yet" },
@@ -47,7 +47,7 @@ export function buildTiles({ projectId, stats, previous, openProblems, openCappe
 export function feedTag(item: FeedItem) {
   if (item.id === "older") return "STILL";
   const kind = item.id.split(":")[0];
-  return ({ new: "NEW", back: "BACK", fixed: "FIXED", prompt: "PROMPT", rule: "ALERT", alert: item.title === "Slow run" ? "SLOW" : "COST" } as Record<string, string>)[kind] ?? "NOTE";
+  return ({ new: "NEW", back: "BACK", fixed: "FIXED", prompt: "PROMPT", alert: item.title === "Slow run" ? "SLOW" : "COST" } as Record<string, string>)[kind] ?? "NOTE";
 }
 
 /** Unresolved error groups, most runs first, for the "Top failures" list. */

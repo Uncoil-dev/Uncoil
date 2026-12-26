@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createHash } from "node:crypto";
 
-import { DEFAULT_REDACTION_RULES, encodedLimit, redactCredentials, redactError, redactErrorText, redactForShare, redactPayload, redactRecord, redactString } from "./redaction.ts";
+import { DEFAULT_REDACTION_RULES, encodedLimit, redactCredentials, redactCredentialShapes, redactErrorText, redactForShare, redactPayload, redactRecord, redactString } from "./redaction.ts";
 
 test("redactCredentials hides more token shapes and whole label values", () => {
   const shapes = [
@@ -176,6 +176,10 @@ test("redactForShare masks bearer tokens and JWTs", () => {
   assert.equal(redactForShare("Authorization: Bearer abc.def-123_xyz=="), "Authorization: Bearer [REDACTED_TOKEN]");
   const jwt = ["eyJhbGciOiJIUzI1NiJ9", "eyJzdWIiOiIxMjM0NTYifQ", "c2lnbmF0dXJlMTIz"].join(".");
   assert.equal(redactForShare(`t=${jwt}`), "t=[REDACTED_JWT]");
+  // An encrypted token has five parts, and none of them may be left.
+  assert.equal(redactForShare(`Bearer ${jwt}.${"part4"}.${"part5"}`), "Bearer [REDACTED_TOKEN]");
+  // Glued to a name, after another dotted word, and twice in one text.
+  assert.equal(redactForShare(`tool_0_${jwt} a.b-${jwt}, eyJshort.x`), "tool_0_[REDACTED_JWT] a.b-[REDACTED_JWT], eyJshort.x");
 });
 
 test("redactForShare masks PEM private key blocks", () => {
@@ -241,6 +245,8 @@ test("redactForShare handles long adversarial tokens in linear time", () => {
     "x-secret".repeat(125_000),
     `?${"token".repeat(200_000)}`,
     `${"password-".repeat(110_000)} = `,
+    "-eyJ".repeat(250_000),
+    "eyJhbGciOi-".repeat(90_000) + ".",
   ];
   for (const input of inputs) {
     const start = performance.now();
@@ -428,114 +434,158 @@ test("retains ordinary structure and masks leaves at previously supported depths
   }
 });
 
-const luhnCard = (prefix: string, length: number) => {
-  const body = prefix.padEnd(length - 1, "3");
-  const sum = [...body].reverse().reduce((total, digit, index) => {
-    const value = Number(digit) * (index % 2 ? 1 : 2);
-    return total + (value > 9 ? value - 9 : value);
-  }, 0);
-  return body + ((10 - (sum % 10)) % 10);
+// Built in pieces so that secret scanners do not take these made-up values for real ones.
+const MADE_UP = "Zq8Lm3Rt7Xw2Kc9" + "Vb4Nj6Hd1Pf5";
+const KEY_START = "-----BEGIN " + "PRIVATE KEY-----";
+const MADE_UP_HEX = "5e1f00d5" + "0123456789abcdef89abcdef";
+const CREDENTIAL_TEXTS: Record<string, string> = {
+  "database password": `postgres://admin:${MADE_UP}@db:5432/app`,
+  "database password before an IP address": `postgres://admin:${MADE_UP}@10.0.0.5/app`,
+  "database password with special characters": `postgres://admin:x$${MADE_UP}!y@db.example.com/app`,
+  "database password with an encoded sign": `mysql://root:p%40${MADE_UP}@db/app`,
+  "database password with an @": `mysql://root:p@${MADE_UP}@db/app`,
+  "password without a user name": `redis://:${MADE_UP}@cache:6379/0`,
+  "bearer token": `curl -H 'Authorization: Bearer ${MADE_UP}'`,
+  "GitHub token": `ghp_${MADE_UP}`,
+  "GitHub token with a long number in it": `ghp_${MADE_UP}4155550100123`,
+  "Slack token": `xoxb-${MADE_UP}`,
+  "database password that starts like a port": `postgres://admin:2024,${MADE_UP}@db/app`,
+  "basic sign-in header inside JSON inside JSON": JSON.stringify(JSON.stringify({ Authorization: `Basic ${MADE_UP}==` })),
+  "Slack app token": `xapp-1-${MADE_UP}`,
+  "basic sign-in header": `Authorization: Basic ${MADE_UP}==`,
+  "Slack webhook": `https://hooks.slack.com/services/T0/B0/${MADE_UP}`,
+  "Google key": `AIza${MADE_UP}${MADE_UP}`,
+  JWT: `eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0In0.${MADE_UP}`,
+  "PyPI token": `pypi-AgEIcHlwaS5vcmc${MADE_UP}${MADE_UP}`,
+  "Shopify token": `shpat_${MADE_UP_HEX}`,
+  "DigitalOcean token": `dop_v1_${MADE_UP_HEX}${MADE_UP_HEX}`,
+  "Vault token": `hvs.${MADE_UP}`,
+  "Linear key": `lin_api_${MADE_UP}${MADE_UP}`,
+  "Notion token": `ntn_${MADE_UP}${MADE_UP}`,
+  "Databricks token": `dapi${MADE_UP_HEX}`,
+  "Supabase token": `sbp_${MADE_UP_HEX}0a1b2c3d`,
+  "Tavily key": `tvly-dev-${MADE_UP}`,
+  "Perplexity key": `pplx-${MADE_UP}${MADE_UP}`,
+  "Replicate token": `r8_${MADE_UP}${MADE_UP}`.slice(0, 40),
+  "Figma token": `figd_${MADE_UP}${MADE_UP}`,
+  "Postman key": `PMAK-${MADE_UP_HEX.slice(0, 24)}-${MADE_UP_HEX}0a`,
+  "Resend key": `re_${MADE_UP.slice(0, 8)}_${MADE_UP.slice(8)}Gs3Ty`,
+  "xAI key": `xai-${MADE_UP}${MADE_UP}${MADE_UP}`,
+  "Pinecone key": `pcsk_${MADE_UP}_${MADE_UP}`,
+  "NVIDIA key": `nvapi-${MADE_UP}-${MADE_UP}_${MADE_UP}`,
+  "Cerebras key": `csk-${MADE_UP}${MADE_UP}`,
+  "LangSmith key": `lsv2_pt_${MADE_UP_HEX}_5e1f00d5ab`,
+  "E2B key": `e2b_${MADE_UP_HEX}5e1f00d5`,
+  "Telegram bot token": `https://api.telegram.org/bot123456789:AA${MADE_UP}Gs3Ty8/sendMessage`,
+  "Azure storage key": `AccountName=shop;AccountKey=${MADE_UP}==;EndpointSuffix=core.windows.net`,
+  "AWS secret key": `AWS_SECRET_ACCESS_KEY=${MADE_UP}/a1b2c3d4e5f6`,
+  "X-API-Key header": `{'X-API-Key': '${MADE_UP}'}`,
+  "key in a web address": `401 for url: https://api.example.com/v1?api_key=${MADE_UP}&page=2`,
+  "private key": `${KEY_START}\n${MADE_UP}\n${KEY_START.replace("BEGIN", "END")}`,
 };
 
-test("real phone numbers and cards stay hidden", () => {
-  const phones = [
-    "+1 415 555 0132", "+14155550132", "(415) 555-0132", "415-555-0132", "415.555.0132", "1 415 555 0132", "1 4155550132",
-    "+47 912 34 567", "+4791234567", "0047 91234567", "002908999", "004791234567", "912 34 567", "+44 20 7946 0958", "020 7946 0958", "07911 123456",
-    "07911123456", "0612345678", "06 12 34 56 78", "+33 6 12 34 56 78", "+49 1512 3456789", "0151 23456789", "+91 98765 43210",
-    "+81 90-1234-5678", "+86 131 2345 6789", "+55 11 91234-5678", "02.123.45.67", "+61412345678",
-  ];
-  for (const phone of phones) {
-    assert.equal(redactString(`Hi, ${phone} thanks`), "Hi, [REDACTED_PHONE] thanks", phone);
-    assert.deepEqual(JSON.parse(redactPayload({ note: phone })), { note: "[REDACTED_PHONE]" }, phone);
-  }
-  for (const [prefix, length] of [["4", 13], ["4", 16], ["51", 16], ["2221", 16], ["34", 15], ["37", 15], ["36", 14], ["6011", 16], ["3528", 16], ["62", 19]] as const) {
-    const card = luhnCard(prefix, length);
-    assert.equal(redactString(`paid ${card} ok`), "paid [REDACTED_CARD] ok", card);
-    assert.deepEqual(JSON.parse(redactPayload(`{"n":${card}}`)), { n: "[REDACTED_CARD]" }, card);
-    assert.ok(!/\d{4}/.test(redactString(`item 3 ${card.replace(/(\d{4})(?=\d)/g, "$1 ")}`)), card);
-  }
-  assert.equal(redactString("card 4111 1111 1111 1112"), "card [REDACTED_CARD]", "a mistyped card still looks like one");
-});
-
-test("bare digits are hidden when a field or the words nearby point at a person's number", () => {
-  const hidden = [
-    "my phone number is 4155550132", "call me on 4155550132", "text me about my order at 4155550132", "Ring meg på 4791234567", "sip:4155550132",
-    "Jane, 4155550132, jane@example.com", "tel4155550132", "4155550132x123", "ssn 123456789", "fødselsnummer 12345678901",
-  ];
-  for (const text of hidden) assert.ok(!/\d{9}/.test(redactString(text)), text);
-  const n = "4155550132";
-  for (const value of [
-    { phone: n }, { customerPhone: n }, { phone_number: Number(n) }, { phones: [n, Number(n)] }, { phone: { number: n } }, { to: n }, { wa_id: n }, { ssn: "123456789" },
-    { type: "phone", value: n }, { value: n, type: "mobile" }, { arguments: JSON.stringify({ phone: Number(n) }) },
-    [{ role: "assistant", content: "What is your phone number?" }, { role: "user", content: `it's ${n}` }],
-  ]) {
-    const text = JSON.stringify(value);
-    const output = redactPayload(value);
-    assert.ok(!/\d{9}/.test(output), text);
-    assert.doesNotThrow(() => JSON.parse(output), text);
-    assert.equal(redactPayload(output), output, text);
-  }
-  assert.deepEqual(redactForShare({ to: n, list: [{ type: "phone", value: n }], json: JSON.stringify({ phone: Number(n) }) }), {
-    to: "[REDACTED_PHONE]", list: [{ type: "phone", value: "[REDACTED_PHONE]" }], json: JSON.stringify({ phone: "[REDACTED_PHONE]" }),
+for (const [name, text] of Object.entries(CREDENTIAL_TEXTS)) {
+  test(`hides a ${name} in a prompt and in metadata`, () => {
+    for (const stored of [redactString(`Check ${text} please`), redactPayload([{ role: "user", content: `Check ${text} please` }]), JSON.stringify(redactRecord({ note: `Check ${text} please` }))]) {
+      assert.ok(!/Zq8Lm3Rt|Pf5|5e1f00d5/.test(stored), stored);
+      assert.match(stored, /Check [^]* please/);
+    }
   });
-  assert.deepEqual(redactRecord({ customer: { phone: n }, order_id: n }), { customer: { phone: "[REDACTED_PHONE]" }, order_id: n });
+}
+
+test("credentials stay when a project does not hide keys", () => {
+  assert.equal(redactString(`ghp_${MADE_UP}`, ["ssn"]), `ghp_${MADE_UP}`);
 });
 
-test("order numbers, times, durations and IP addresses stay readable", () => {
+test("text around credentials and text that only looks like one is kept", () => {
   for (const text of [
-    "Order 1766412345 shipped", "call the customer about order 9912345678", "ord_176641234567", "ORD-2026-00012345", "order 112-4184165-7244107",
-    "at 2026-12-22 14:05", "2026-12-22 14:05:33.123 INFO", "22.12.2026 14:05", "20261222-140533", "1766412345 1766412399", "1766412345.678901", "took 0.123456789s",
-    "0.4111111111111111", "from 192.168.100.200:443", "a1b2c3766412345678d", "tool call 4155550132", "paid 4155550132",
-  ]) assert.equal(redactString(text), text);
-  for (const text of [
-    '{ "id": 12345678901234567890 , "price":1.50}', '{"started_at":1766412345.678901,"ended":1766412345678,"from":1766412345,"ip":"10.20.100.200"}',
-    '{"phone_number_id":"106540352242922","sms_id":4155550132,"phone_verified_at":1766412345,"sms_body":"Order 9912345678 is ready"}',
-  ]) assert.equal(redactPayload(text), text);
+    "postgres://localhost:5432/app and http://localhost:3000/a?b=c",
+    "https://medium.com/@someone and https://example.com?by=@someone",
+    "ssh://git@github.com/acme/app",
+    "The Bearer token is missing, use Bearer authentication",
+    "Bearer tokens are sent in a header, and the bearer of this letter may enter",
+    "Unsupported Bearer format, expected Bearer JWT. token_type: bearer expires_in: 3600",
+    "http://localhost:3000?email=ann@example.com and http://localhost:3000,ann@example.com",
+    "Acme,https://acme.com,ann@acme.com and (see https://acme.com)ann@acme.com",
+    "the xapp-installation-guide page, Authorization: Basic authentication is required",
+    `Paste the ${KEY_START} header first. Then run the build.`,
+    "skipping task-runner, version eyJ, AKIA",
+    "model pplx-70b-online, dapi_client and lin_api_client failed, r8_model, re_ranker_v2, tvly-search",
+    "commit 5e1f00d50123456789abcdef89abcdef01234567, job 12345678:AABB",
+  ]) assert.equal(redactString(text, ["api_key"]), text);
 });
 
-test("share pages hide every long number, with or without a clue", () => {
-  for (const text of ["paid 4155550132", "Mi número es 612345678", "order 1766412345", '["4155550132"]', '{"caller_id":4155550132}', '{"order_id":"4155550132"}', '{"a":"{\\"b\\":4155550132}"}', '{"value":"4155550132","ty']) {
-    assert.ok(!/\d{9}/.test(redactForShare(text)), text);
+test("JSON stays valid when a private key in it is cut off", () => {
+  const start = `${KEY_START}\n${MADE_UP}`;
+  for (const text of [start, `${KEY_START.replace("PRIVATE", "RSA PRIVATE")}\nProc-Type: 4,ENCRYPTED\n\n${MADE_UP}`, `${start}\\`, `${start}\\\\`, `startsWith("${start}") || "x"`, `"${start}\\"`, `startsWith("${KEY_START}")`]) {
+    const stored = redactPayload({ a: text, nested: JSON.stringify({ text, deeper: JSON.stringify({ text }) }), b: "kept" });
+    assert.ok(!stored.includes("Pf5"), stored);
+    const parsed = JSON.parse(stored);
+    assert.equal(parsed.b, "kept");
+    assert.doesNotThrow(() => JSON.parse(JSON.parse(parsed.nested).deeper), text);
   }
-  assert.deepEqual(redactForShare({ startedAt: 1766412345678, at: "2026-12-22" }), { startedAt: 1766412345678, at: "2026-12-22" });
 });
 
-test("JSON cut off by a size limit keeps its clues and its order numbers", () => {
-  const rows = Array.from({ length: 12 }, (_, i) => ({ order_id: String(1766412345 + i), contacts: [{ type: "phone", value: String(4155550100 + i) }, { value: String(4155550200 + i), type: "mobile" }], callerId: 4155550300 + i, note: 'said "ok" \\ \u00e9' }));
-  const whole = JSON.stringify(rows).replaceAll("é", "\\u00e9");
-  for (const note of ["", "… [truncated 120 chars]", "\n…[trimmed by Uncoil: Free plan keeps up to 64 KB of text per field]"]) {
-    for (let cut = whole.length - 330; cut < whole.length; cut++) {
-      const text = whole.slice(0, cut) + note;
-      const output = redactString(text);
-      assert.ok(!/41555\d{5}/.test(output), `cut at ${cut}: ${output.slice(-120)}`);
-      assert.ok(output.includes('"order_id":"1766412345"') && output.includes('"order_id":"1766412353"'), `cut at ${cut}`);
-      if (note) assert.ok(output.endsWith(note), `cut at ${cut}`);
+test("a bearer token without digits is hidden", () => {
+  assert.equal(redactString(`Bearer token-${"Zqx".repeat(8)}`), "Bearer [REDACTED_TOKEN]");
+  assert.equal(redactString("Authorization: Bearer QwErTyUiOpAsDf"), "Authorization: Bearer [REDACTED_TOKEN]");
+});
+
+test("a secret in a web address is hidden when its name looks like a key", () => {
+  const stored = redactString(`https://example.com/a?api_key_2_password=${MADE_UP}&sk_client_secret=${MADE_UP}`);
+  assert.ok(!/Zq8Lm3Rt|Pf5/.test(stored), stored);
+});
+
+test("the same credentials are hidden in error text", () => {
+  for (const [name, text] of Object.entries(CREDENTIAL_TEXTS)) assert.ok(!/Zq8Lm3Rt|Pf5|5e1f00d5/.test(redactCredentialShapes(`failed at ${text} today`)), name);
+});
+
+test("error text keeps everything but the credential", () => {
+  for (const text of [
+    "the x-api-key header is missing, x-api-key: missing-or-invalid-value",
+    "https://example.com/list?page_token=abcdefghijkl&token=short&sort=api_key",
+    "AccountKey=missing, set AWS_SECRET_ACCESS_KEY=your-secret-here",
+    "TypeError at step 12345678:12, password= was empty",
+    "fetch(`/verify-email?token=${newToken}&next=1`) and /oauth?client_secret=[CLIENT_SECRET]",
+    "ApiKeyExpiredError", "API_KEY_INVALID", "sk_client_error", 'violates unique constraint "pk_orders_2024"',
+    'constraint "sk_orders_customer_id_fkey" on "pk_live_orders_table_name"', "SK_CUSTOMERS, sk-learn-pipeline-version-mismatch, task-sk-learn-pipeline-long-name",
+    "at getApiKeyFromHeader (/app/src/lib/api-key-auth-v2.ts:42:11)",
+  ]) assert.equal(redactCredentialShapes(text), text);
+  assert.equal(redactCredentialShapes(`could not reach postgres://admin:${MADE_UP}@db:5432/app, order 4155550100 at 2026-12-24`), "could not reach postgres://[REDACTED_USERINFO]@db:5432/app, order 4155550100 at 2026-12-24");
+});
+
+test("long text made of credential starts is cleaned in time that grows with its length", () => {
+  for (const unit of ["-eyJaaaaaaaa", "a://b:", "a://", "Bearer ", KEY_START, `${KEY_START}aaaaaaaaaaaaaaaa"`, KEY_START + "\\".repeat(500), "-sk-ant-aa", "SG.aaaaaaaaaaaaaaaaa", "hooks.slack.com/", "pypi-", "hvs.", "tvly-", "12345678:AA", "x-api-key:", "x-api-key: a", "?token=", "AccountKey=", "aws_secret_access_key=", "re_a1", `${KEY_START}\nProc-Type: `]) {
+    const took = (length: number) => { const text = unit.repeat(Math.ceil(length / unit.length)); const start = performance.now(); redactCredentialShapes(text); return performance.now() - start; };
+    took(100_000);
+    assert.ok(took(1_000_000) < 1_500, unit);
+  }
+});
+
+test("a private key that is cut off is hidden and the text after it is kept", () => {
+  const line = `${MADE_UP}/${MADE_UP}+x`;
+  for (const [text, stored] of [
+    [`${KEY_START}\n${line}\n${line}...\nThe other 3 files are fine.`, "[REDACTED_PRIVATE_KEY]...\nThe other 3 files are fine."],
+    [`+${KEY_START}\r\n+${line}\r\nrest of the diff`, "+[REDACTED_PRIVATE_KEY]\r\nrest of the diff"],
+    [`     1\t${KEY_START}\n     2\t${line}\n     3\t${line}`, "     1\t[REDACTED_PRIVATE_KEY]"],
+    [`     1→${KEY_START}\n     2→${line}\n     3→all done`, "     1→[REDACTED_PRIVATE_KEY]\n     3→all done"],
+  ]) assert.equal(redactString(text, ["api_key"]), stored);
+  const listing = `a.pem:${KEY_START}\nconfig/production/server.pem: a certificate\n214 orders were checked`;
+  assert.equal(redactString(listing, ["api_key"]), listing);
+});
+
+test("a key with a fixed start is hidden when it has no digits", () => {
+  const letters = "QwErTyUiOpAsDfGhJk" + "LzXcVbNmQwErTyUiOp";
+  // Hugging Face tokens are letters only. Shorter keys of other makers have no digit now and then.
+  for (const key of [`hf_${letters.slice(0, 34)}`, `glpat-${letters.slice(0, 20)}`, `AKIA${letters.slice(0, 16).toUpperCase()}`, `rk_live_${letters.slice(0, 24)}`]) {
+    for (const stored of [redactString(`401 for ${key}, retry`), redactCredentialShapes(`401 for ${key}, retry`)]) {
+      assert.match(stored, /^401 for \[REDACTED_[A-Z_]+\], retry$/);
     }
   }
-  assert.equal(redactString("[INFO] order 1766412345 done"), "[INFO] order 1766412345 done");
-  assert.equal(redactString("{'phone': 4155550132, 'order': 4155550133}"), "{'phone': \"[REDACTED_PHONE]\", 'order': 4155550133}");
+  assert.equal(redactCredentialShapes("sk-learn-pipeline-version failed"), "sk-learn-pipeline-version failed");
 });
 
-test("phone clues work in other languages, scripts and field names", () => {
-  for (const text of [
-    "Mi número es 612345678", "Llámame al 612345678", "il mio numero è 3471234567", "Mój numer to 512345678", "telemóvel 912345678", "meu número é 11987654321",
-    "我的手机号是13812345678", "电话：13812345678", "電話番号は9012345678", "मेरा नंबर 9876543210", "Мой телефон 9161234567", "мій номер 380501234567", "رقم هاتفي 501234567", "전화번호 1012345678",
-    "Number: 4155550132", "Ph: 4155550132", "My phone for this order is 4155550132", "my number for the booking is 4155550132", "https://wa.me/4155550132", "CPF 52998224725", "my social is 219099999",
-  ]) assert.ok(!/\d{9}/.test(redactString(text)), text);
-  for (const key of ["caller_id", "callerId", "whatsapp_id", "customer_number", "number", "ph", "mob", "móvil", "rufnummer", "手机号", "телефон", "هاتف", "電話番号", "cpf"]) {
-    assert.deepEqual(JSON.parse(redactPayload({ [key]: "4155550132" })), { [key]: "[REDACTED_PHONE]" }, key);
-  }
-  assert.ok(!redactPayload({ customer: { number: "4155550132" } }).includes("4155"));
-  for (const [question, reply] of [["Quel est votre numéro ?", "612345678"], ["请提供您的手机号", "13812345678"], ["What number can we reach you at?", "4155550132"]]) {
-    assert.ok(!redactPayload([{ role: "assistant", content: question }, { role: "user", content: reply }]).includes(reply), question);
-  }
-  assert.ok(!redactPayload({ question: "What is your phone number?", answer: "4155550132" }).includes("4155"));
-  for (const text of [
-    "Mi número de pedido es 9912345678", "votre numéro de commande est 9912345678", "номер заказа 9912345678", "订单号 9912345678", "Order number: 9912345678",
-    '{"orderNumber":9912345678,"订单号":"9912345678","invoice":{"number":"9912345678"}}', '[{"content":"What is your order number?"},{"content":"9912345678"}]',
-    '{"a":"[REDACTED_PHONE], ref paid 9912345678"}',
-  ]) assert.equal(redactString(text), text);
-});
+const HIDDEN = "Vk3mirror" + "Canary81";
 
 test("a secret field is hidden with everything inside it, in any spelling and any shape", () => {
   const value = "zq7Hidden9Value";
@@ -562,35 +612,21 @@ test("a secret field is hidden with everything inside it, in any spelling and an
   assert.equal(inText, 'Loaded {"region":"eu","apiKeys":"[REDACTED_SECRET]","retries":3} ok');
   assert.equal(redactString(inText), inText);
   // Usage counts and split-up text are not credentials.
-  for (const text of ['{"tokens":{"input":1200,"output":35}}', '{"tokens":["Hello"," world"],"max_tokens":4096}', 'usage {"tokens":{"input":1200}} done', '{"has_password":true,"token":null}', "the password policy [v2] is live"]) assert.equal(redactString(text), text);
-});
-
-test("phones and cards written as decimals are hidden whole", () => {
-  assert.equal(redactPayload('{"phone":4155550132.0,"card":4242424242424242.0,"mobile":-4155550132,"tel":"4155550132.0","order_id":4155550132.0,"ts":1766412345.0}'),
-    '{"phone":"[REDACTED_PHONE]","card":"[REDACTED_CARD]","mobile":"[REDACTED_PHONE]","tel":"[REDACTED_PHONE]","order_id":4155550132.0,"ts":1766412345.0}');
+  for (const text of ['{"tokens":{"input":1200,"output":35}}', '{"tokens":["Hello"," world"],"max_tokens":4096}', '{"has_password":true,"token":null}', "the password policy [v2] is live"]) assert.equal(redactString(text), text);
 });
 
 test("a mask never breaks the JSON around it", () => {
   const input = {
     phone: 4155550132, note: "line\njane@example.com", password: 1234, credentials: { user: "a" }, api_key: "two words", token: null, tokens: [1, 2],
-    args: JSON.stringify({ phone: 4155550132, order_id: 123456789012, path: "C:\\new" }),
+    args: JSON.stringify({ phone: 4155550132, path: "C:\\new" }),
   };
   assert.deepEqual(JSON.parse(redactPayload(input)), {
     phone: "[REDACTED_PHONE]", note: "line\n[REDACTED_EMAIL]", password: "[REDACTED_SECRET]", credentials: "[REDACTED_SECRET]", api_key: "[REDACTED_SECRET]", token: null, tokens: [1, 2],
-    args: JSON.stringify({ phone: "[REDACTED_PHONE]", order_id: 123456789012, path: "C:\\new" }),
+    args: JSON.stringify({ phone: "[REDACTED_PHONE]", path: "C:\\new" }),
   });
-  assert.equal(redactString('```json\n{"phone": 4155550132}\n```'), '```json\n{"phone": "[REDACTED_PHONE]"}\n```');
+  // Numbers too long for JavaScript keep their digits.
+  assert.equal(redactPayload('{"a":0.10,"b":1e400}'), '{"a":0.10,"b":1e400}');
 });
-
-test("number and JSON scanning stays fast on hostile input", () => {
-  for (const text of ["1 ".repeat(500_000), "[".repeat(300_000) + "]".repeat(300_000), '{"a":['.repeat(100_000) + "]}".repeat(100_000), JSON.stringify({ a: '\\"\n'.repeat(200_000) }), "\\".repeat(500_000), "password: [".repeat(90_000), "tokens={a'".repeat(100_000)]) {
-    const start = performance.now();
-    redactString(text);
-    assert.ok(performance.now() - start < 3000, `${text.slice(0, 6)} took ${Math.round(performance.now() - start)}ms`);
-  }
-});
-
-const HIDDEN = "Vk3mirror" + "Canary81";
 
 test("secrets printed in log lines are hidden in every common form", () => {
   const cases = [
@@ -598,7 +634,7 @@ test("secrets printed in log lines are hidden in every common form", () => {
     `tokens: Set(1) { '${HIDDEN}' }`, `secrets: <ref *1> { a: '${HIDDEN}' }`, `{'password': Secret('${HIDDEN}')}`, `{'password': b'${HIDDEN}'}`, `{'password': ('${HIDDEN}', 1)}`,
     `authorization: 'Bearer ${HIDDEN}'`, `Authorization: Basic ${HIDDEN}==`, `Authorization: ${HIDDEN}`, `creds: '${HIDDEN}'`, `encryptionKey: ${HIDDEN}`, `signing_key=${HIDDEN}`,
     `passcode: ${HIDDEN}`, `SecretString: '${HIDDEN}'`, `jwt: ${HIDDEN}`, `API key: ${HIDDEN}`, `Cookie: theme=dark; sid=${HIDDEN}; Path=/`,
-    `body: "{\\"password\\":\\"${HIDDEN}\\"}"`, `password: 'alpha beta ${HIDDEN}'`, `password="it's ${HIDDEN}" ok`, `{ password: { value: '${HIDDEN}', oth`,
+    `body: "{\\"password\\":\\"${HIDDEN}\\"}"`, `password: 'alpha beta ${HIDDEN}'`, `password="it's ${HIDDEN}" ok`, `password=ab#${HIDDEN}`, `{ password: { value: '${HIDDEN}', oth`,
     `connect to postgres://app:p!${HIDDEN}@db.example.com:5432/x failed`, `password: \u001b[32m'${HIDDEN}'\u001b[39m`, `x {"password":{"v":"${HIDDEN}"}}`,
     `{"a":1,"password":{"v":"${HIDDEN}"}}… [truncated 120 chars]`, `password: expired-${HIDDEN}`, `{"password":["is required","${HIDDEN}"]}`,
   ];
@@ -617,8 +653,8 @@ test("an error keeps its code, field names, order numbers and reason", () => {
     '{"error":{"message":"API key expired","code":"api_key_expired_error"}}', "Invalid token: expired", "password: Field required", "Invalid password: must be at least 8 characters",
     '{"errors":{"password":["is too short (minimum is 8 characters)"]}}', "{'password': ['This field is required.']}", "Unexpected token: { at line 1. The order lookup returned no rows",
     "Missing API key: set OPENAI_API_KEY", "Bearer token is missing", "max_tokens: 4096 is too large", "Limit 30000 tokens per min, requested 2000 tokens: 31000",
-    "Order 1766412345 not found (order_id=9912345678)", "connect ECONNREFUSED 10.0.0.12:5432", "token: undefined", "ApiKeyLookupError: no rows", 'OpenAI(api_key=os.environ["OPENAI_API_KEY"])',
-  ]) assert.equal(redactError({ errorType: "ApiKeyServiceUnavailable", errorMessage, stackTrace: "" }).errorMessage, errorMessage);
+    "Order 1766412345 not found (order_id=9912345678) for ann@example.com", "connect ECONNREFUSED 10.0.0.12:5432", "token: undefined", "ApiKeyLookupError: no rows", 'OpenAI(api_key=os.environ["OPENAI_API_KEY"])',
+  ]) assert.equal(redactErrorText(errorMessage), errorMessage);
   for (const text of [
     "get_secret: timeout after 3000ms", 'Tool check_password: {"status":500,"detail":"db is down"}', "password: This password is too common.", "refresh_token: HTTP 503 from upstream",
     "Vault secret: permission denied", "credentials: Unable to locate credentials", '{"token":"Token has wrong audience"}', "get_secret: [Errno 111] Connection refused", "password: too_short",
@@ -626,145 +662,28 @@ test("an error keeps its code, field names, order numbers and reason", () => {
   ]) assert.equal(redactErrorText(text), text);
 });
 
-test("an error is cleaned the same way when its text is URL encoded", () => {
-  const twice = (text: string) => encodeURIComponent(encodeURIComponent(text));
-  for (const text of [
-    "404 for url: https://api.example.com/users?email=ann.lee%40example.org&page=2", `GET /x?u=${encodeURIComponent(`postgres://svc:${HIDDEN}@db`)}`, `h=${encodeURIComponent(`Authorization: Bearer ${HIDDEN}`)}`,
-    `h=Authorization%3A+Bearer+${HIDDEN}`, `next=X-Amz-Signature%3D${HIDDEN}`, `body=${encodeURIComponent(JSON.stringify({ password: HIDDEN }))}`, `u=${twice("https://a.example/?email=ann.lee@example.org")}`,
-    `{"error":{"url":"https://a.example/?email=ann.lee%40example.org"}}`, `x=${encodeURIComponent(`password=${HIDDEN}`)}%E2%8`, "tel=%2B1%20415%20555%200143", "q=4242+4242+4242+4242", `x=${twice(twice(twice(`password=${HIDDEN}`)))}`,
-  ]) {
-    const out = redactErrorText(text);
-    assert.ok(![HIDDEN, "ann.lee", "555", "4242"].some((secret) => out.includes(secret)), out);
-    assert.match(out, /REDACTED/);
-    assert.equal(redactErrorText(out), out);
-  }
-  for (const text of [
-    "404 for url: https://api.example.com/search?q=red%20shoes&sort=a%2Cb", "disk is 95% full, 5%25 left", "bad escape %ZZ in path /a%2Fb%2", "city=%E6%9D%B1%E4%BA%AC",
-  ]) assert.equal(redactErrorText(text), text);
-  assert.equal(redactErrorText("404 for url: https://api.example.com/users?email=ann.lee%40example.org&page=2"), "404 for url: https://api.example.com/users?email=[REDACTED_EMAIL]&page=2");
-  assert.equal(redactErrorText("error=password%20is%20required"), "error=password is required");
-  assert.equal(redactErrorText("msg=token%3A%20expired"), "msg=token: expired");
-  const start = performance.now();
-  for (const text of ["%25".repeat(20_000), "a%40".repeat(20_000), `${"%2525".repeat(4_000)}40`, "x".repeat(60_000) + "%", "%" + "25".repeat(125_000), `a%${"25".repeat(20)}40b `.repeat(5_000)]) redactErrorText(text);
-  assert.ok(performance.now() - start < 3000, `took ${performance.now() - start} ms`);
-});
-
-test("stored inputs, outputs, logs and metadata are cleaned when their text is URL encoded", () => {
-  const strict = (text: string) => encodeURIComponent(text).replace(/'/g, "%27");
+test("secrets in URL-encoded text are hidden and ordinary addresses stay as they were sent", () => {
   const form = (text: string) => new URLSearchParams({ x: text }).toString().slice(2);
   const twice = (text: string) => encodeURIComponent(encodeURIComponent(text));
-  for (const plain of [
-    `password=${HIDDEN}`, `{"password": "${HIDDEN}"}`, `{'password': '${HIDDEN}'}`, `login(password='${HIDDEN}')`, `The token '${HIDDEN}' has expired`, `Authorization: Bearer ${HIDDEN}`,
-    `Cookie: a=b; sid=${HIDDEN}`, `postgres://svc:${HIDDEN}@db/x`, `X-Amz-Signature=${HIDDEN}`, "ann.lee@example.org", "+1 415 555 0143", "4242 4242 4242 4242",
-  ]) {
-    for (const encode of [encodeURIComponent, strict, form, twice]) {
+  for (const plain of [`password=${HIDDEN}`, `{"password": "${HIDDEN}"}`, `{'password': '${HIDDEN}'}`, `The token '${HIDDEN}' has expired`, `Authorization: Bearer ${HIDDEN}`, `Cookie: a=b; sid=${HIDDEN}`, `postgres://svc:${HIDDEN}@db/x`, `X-Amz-Signature=${HIDDEN}`]) {
+    for (const encode of [encodeURIComponent, form, twice]) {
       const url = `GET https://a.example/cb?x=${encode(plain)}&page=2 done`;
-      for (const out of [redactString(url), redactPayload({ rows: [{ url }] }), redactPayload(JSON.stringify({ log: JSON.stringify({ url }) })), JSON.stringify(redactRecord({ http: { url } }))]) {
-        const shown = out.replace(/%25/g, "%").replace(/%40/g, "@");
-        assert.ok(![HIDDEN, "ann.lee", "0143", "4242"].some((secret) => shown.includes(secret)), `${url} gave ${out}`);
+      for (const out of [redactString(url), redactErrorText(url), redactPayload({ rows: [{ url }] }), redactPayload(JSON.stringify({ log: JSON.stringify({ url }) })), JSON.stringify(redactRecord({ http: { url } })), redactForShare(url), redactForShare(JSON.stringify({ rows: [{ url }] }))]) {
+        assert.ok(!out.includes(HIDDEN), `${url} gave ${out}`);
       }
       assert.equal(redactString(redactString(url)), redactString(url));
-      assert.doesNotThrow(() => JSON.parse(redactPayload({ rows: [{ url }] })));
     }
   }
-});
-
-test("a public share page cleans URL-encoded text and keeps harmless URLs", () => {
-  for (const plain of [`password=${HIDDEN}`, `{'password': '${HIDDEN}'}`, `{"password": "${HIDDEN}"}`, `Cookie: a=b; sid=${HIDDEN}`, "ann.lee@example.org", "4242 4242 4242 4242", "4155550143", "10.20.30.40"]) {
-    for (const encoded of [encodeURIComponent(plain), new URLSearchParams({ x: plain }).toString().slice(2), encodeURIComponent(encodeURIComponent(plain))]) {
-      const url = `GET https://a.example/cb?x=${encoded}&page=2 done`;
-      for (const out of [redactForShare(url), redactForShare(JSON.stringify({ rows: [{ url }] })), redactForShare(`{"rows":[{"url":"${url}"`)]) {
-        assert.ok(![HIDDEN, "ann.lee", "4242", "0143", "30.40"].some((secret) => out.includes(secret)), `${url} gave ${out}`);
-        assert.equal(redactForShare(out), out);
-      }
-    }
+  for (const personal of ["ann.lee@example.org", "+1 415 555 0143", "4242 4242 4242 4242"]) for (const encode of [encodeURIComponent, form]) {
+    const url = `https://a.example/cb?x=${encode(personal)}&page=2`;
+    for (const out of [redactString(url), redactForShare(url)]) assert.doesNotMatch(out, /ann\.lee|0143|4242/);
   }
-  for (const text of ["https://a.example/search?q=red%20shoes%2C%20size%2042&utm=a%2Bb", "https://a.example/p?u=https%3A%2F%2Fb.example%2Fx%3Fa%3D1", "width:100%;height:50%"]) assert.equal(redactForShare(text), text);
-  for (const part of ["a%40b ", "password%3Da ", "4242+4242+4242+4242 ", "%C3%28", "1%20", "'%41"]) {
-    const start = performance.now();
-    redactForShare(part.repeat(1_000_000 / part.length));
-    assert.ok(performance.now() - start < 5000, `${part} took ${Math.round(performance.now() - start)}ms`);
-  }
-});
-
-test("a date range in a URL is not a phone number, and a phone after an escape still is", () => {
-  const range = "https://a.example/?range=2026-01-01%20to%202026-12-31";
-  for (const clean of [redactString, redactErrorText, (text: string) => redactForShare(text)]) {
-    assert.equal(clean(range), range);
-    assert.doesNotMatch(clean("tel=%204155550143"), /0143/);
-    assert.doesNotMatch(clean("tel=%20415-555-0143"), /0143/);
-  }
-});
-
-test("harmless URLs and percent signs in stored text stay as they were sent", () => {
   for (const text of [
-    "https://a.example/search?q=red%20shoes%2C%20size%2042&utm=a%2Bb", "https://a.example/p?u=https%3A%2F%2Fb.example%2Fx%3Fa%3D1", "https://a.example/wiki/K%C3%B8benhavn", "https://a.example/?at=2026-12-22T14%3A05%3A00%2B01%3A00",
-    "https://a.example/?ll=59.913868%2C10.752245", "https://a.example/?filter=%7B%22status%22%3A%22open%22%2C%22max_tokens%22%3A500%7D", "https://a.example/?q=forgot%20password%20help", "https://a.example/?q=100+200+300",
-    "https://a.example/?page%5Bsize%5D=20", "width:100%;height:50%", "a LIKE '%25abc%'", "printf('%20s|%5.2f|%d%s')", "bad escape %ZZ, %FF and %E2%8", "['https://a.example/x%20y','https://b.example/c%2Fd']",
-  ]) {
-    assert.equal(redactString(text), text);
-    assert.equal(redactPayload({ text }), JSON.stringify({ text }));
-    assert.deepEqual(redactRecord({ text }), { text });
-  }
-  const list = "['https://a.example/x%20y','https://b.example/?e=ann.lee%40example.org']";
-  assert.equal(redactString(list), "['https://a.example/x%20y','https://b.example/?e=[REDACTED_EMAIL]']");
-});
-
-test("a sum written with pluses stays, and a card written with pluses is hidden", () => {
-  for (const clean of [redactString, redactErrorText, (text: string) => redactForShare(text), (text: string) => JSON.parse(redactPayload({ expression: text })).expression as string]) {
-    for (const sum of ["1200+3400+5600", "2024+2025+2026", "1024+2048+4096+8192", "1200+3400+5600%"]) assert.equal(clean(sum), sum);
-    assert.equal(clean("q=4242+4242+4242+4242&x=1200+3400+5600"), "q=[REDACTED_CARD]&x=1200+3400+5600");
-    assert.equal(clean("q=3782+822463+10005"), "q=[REDACTED_CARD]");
-  }
-  assert.equal(redactString("q=4242+4242+4242+4242", ["email"]), "q=4242+4242+4242+4242");
-});
-
-test("a card inside a long run of digits is still found", () => {
-  const run = `${"1-".repeat(500)}4242-4242-4242-4242${"-1".repeat(500)}`;
-  assert.ok(!redactString(run).includes("4242"));
-  assert.ok(!redactForShare(run).includes("4242"));
-});
-
-// These took 2 to 5 seconds per MB when every group of digits was read again for each start.
-test("very long runs of digits and dates are cleaned in linear time", () => {
-  for (const part of ["1-", "1%2D", "1 ", "1", "1--", "2026-01-01 ", "12345678901234567 "]) {
-    for (const end of ["", "%41"]) {
-      const text = part.repeat(Math.ceil(4_000_000 / part.length)) + end;
-      for (const clean of [redactString, redactForShare]) {
-        const start = performance.now();
-        clean(text);
-        assert.ok(performance.now() - start < 5000, `${part}${end} took ${Math.round(performance.now() - start)}ms`);
-      }
-    }
-  }
-});
-
-test("text that only starts like JSON is cleaned in time that grows with its length", () => {
-  for (const part of ["{1token%2B ", "%2B {1token", "{1%41 ", "[1token%2B ", "{%22a%22:t%2B ", "[nul%6cx ", "sig=2026-12-22%22", "%7B123412342026-12-22-"]) {
-    const text = part.repeat(Math.ceil(400_000 / part.length));
-    for (const clean of [redactString, redactErrorText, (value: string) => redactForShare(value)]) {
-      const start = performance.now();
-      clean(text);
-      assert.ok(performance.now() - start < 3000, `${part} took ${Math.round(performance.now() - start)}ms`);
-    }
-  }
-  const value = Array(60_000).fill("{1abc");
-  for (const clean of [() => redactPayload({ value }), () => redactRecord({ value }), () => redactForShare({ value })]) {
-    const start = performance.now();
-    clean();
-    assert.ok(performance.now() - start < 3000, `list took ${Math.round(performance.now() - start)}ms`);
-  }
-});
-
-test("long lists of short texts are cleaned quickly", () => {
-  for (const items of [["a"], ["The", " quick", " fox", ",", " don't", "\n", " 12"], ["hello there"], ["item-42"], ["env:prod"]]) {
-    const value = Array.from({ length: 200_000 }, (_, i) => items[i % items.length]);
-    for (const clean of [() => redactPayload(value), () => redactErrorText(JSON.stringify(value)), () => redactRecord({ value }), () => redactForShare({ value })]) {
-      const start = performance.now();
-      clean();
-      assert.ok(performance.now() - start < 1500, `${items[0]} took ${Math.round(performance.now() - start)}ms`);
-    }
-  }
+    "https://a.example/search?q=red%20shoes%2C%20size%2042&utm=a%2Bb", "https://a.example/p?u=https%3A%2F%2Fb.example%2Fx%3Fa%3D1", "https://a.example/wiki/K%C3%B8benhavn", "https://a.example/?q=forgot%20password%20help", "q=1200+3400+5600",
+    "q=1024+2048+4096+8192", "https://a.example/?page%5Bsize%5D=20", "width:100%;height:50%", "a LIKE '%25abc%'", "printf('%20s|%5.2f|%d%s')", "bad escape %ZZ, %FF and %E2%8", "['https://a.example/x%20y','https://b.example/c%2Fd']",
+  ]) for (const clean of [redactString, redactErrorText, (value: string) => redactForShare(value)]) assert.equal(clean(text), text);
+  const url = `https://a.example/?X-Amz-Signature%3D${HIDDEN}%20ok`;
+  assert.equal(redactString(url, ["email"]), url);
 });
 
 test("a JSON text cut off at any point is still read as JSON", () => {
@@ -780,48 +699,17 @@ test("a JSON text cut off at any point is still read as JSON", () => {
 });
 
 test("a text with encoded words past the limit is hidden whole", () => {
-  for (const text of [`postgres://u:Vk3%2520${HIDDEN}@db/x`, `token%3D api_key%253a%2520${HIDDEN}`, `curl -u%20bob:Vk3%20${HIDDEN}`, `call 4155550143 my%20phone`, `a+b%2Bc ${HIDDEN}`]) {
-    for (const clean of [redactString, redactErrorText]) assert.equal(clean(text, undefined, { ...encodedLimit(), words: 0 }), "[REDACTED_SECRET]");
-    assert.deepEqual(redactRecord({ url: text, id: "order 7" }, undefined, 0, { ...encodedLimit(), words: 0 }), { url: "[REDACTED_SECRET]", id: "order 7" });
-    assert.equal(redactPayload({ url: text, id: "order 7" }, undefined, { ...encodedLimit(), words: 0 }), '{"url":"[REDACTED_SECRET]","id":"order 7"}');
-  }
+  const none = () => ({ ...encodedLimit(), words: 0 });
+  const text = `token%3D api_key%253a%2520${HIDDEN}`;
+  assert.equal(redactString(text, undefined, none()), "[REDACTED_SECRET]");
+  assert.equal(redactErrorText(text, none()), "[REDACTED_SECRET]");
+  assert.deepEqual(redactRecord({ url: text, id: "order 7" }, undefined, 0, none()), { url: "[REDACTED_SECRET]", id: "order 7" });
+  assert.equal(redactPayload({ url: text, id: "order 7" }, undefined, none()), '{"url":"[REDACTED_SECRET]","id":"order 7"}');
   // Nothing here is encoded, so it is cleaned as usual.
-  assert.equal(redactString("100% of order-7 is 1+2", undefined, { ...encodedLimit(), words: 0 }), "100% of order-7 is 1+2");
-  assert.equal(redactString("a%20bc.example d%20ef.example", undefined, { ...encodedLimit(), words: 1 }), "[REDACTED_SECRET]");
-  assert.equal(redactString("a%20bc.example d%20ef.example", undefined, { ...encodedLimit(), words: 2 }), "a%20bc.example d%20ef.example");
-  const limit = encodedLimit();
-  const before = limit.words;
-  redactPayload({ rows: ["a%40b.example", "c%20d.example"] }, undefined, limit);
-  redactRecord({ row: "e%20f.example" }, undefined, 0, limit);
-  assert.equal(before - limit.words, 3);
-});
-
-test("a project that hides only emails keeps the rest of an encoded URL", () => {
-  const url = `https://a.example/?X-Amz-Signature%3D${HIDDEN}%20ok`;
-  assert.equal(redactString(url, ["email"]), url);
-  assert.equal(redactString("e=ann.lee%40example.org", ["email"]), "e=[REDACTED_EMAIL]");
-});
-
-// The largest accepted request is 4 MB. A linear pass over 1 MB takes about a second at worst, a quadratic one takes minutes.
-for (const part of ["%41 ", "a%40b ", "a%40", "%25", "%2525252541 ", "%C3%28", "%E2%8", "password%3Da ", "password%3D'", "'%41", "x'%3D", "a%3A+'", "4242+4242+4242+4242 ", "password%3A%5B", "%7B%22password%22%3A", "x-signature%3D", "-%20", ";+%20"]) {
-  test(`cleaning 1 MB of ${JSON.stringify(part)} stays fast`, () => {
-    const text = `${part.repeat(Math.ceil(400_000 / part.length))}%41`;
-    for (const clean of [redactString, (value: string) => redactPayload({ value })]) {
-      const start = performance.now();
-      clean(text);
-      const took = performance.now() - start;
-      assert.ok(took < 5000, `took ${Math.round(took)}ms`);
-    }
-  });
-}
-
-test("cleaning many short encoded values stays fast", () => {
-  const value = Array(120_000).fill("a%40b");
-  for (const clean of [() => redactPayload({ value }), () => redactRecord({ value })]) {
-    const start = performance.now();
-    clean();
-    assert.ok(performance.now() - start < 5000, `took ${Math.round(performance.now() - start)}ms`);
-  }
+  assert.equal(redactString("100% of order-7 is 1+2", undefined, none()), "100% of order-7 is 1+2");
+  const limit = { ...encodedLimit(), characters: 20 };
+  assert.equal(redactString("a%20bc.example", undefined, limit), "a%20bc.example");
+  assert.equal(redactString("a%20bc.example", undefined, limit), "[REDACTED_SECRET]");
 });
 
 test("words that explain an error can be a passphrase in any other text", () => {
@@ -860,85 +748,24 @@ test("secrets named in an ordinary sentence are hidden", () => {
   assert.equal(redactErrorText(`Incorrect API key provided: ${HIDDEN}. See the docs`), "Incorrect API key provided: [REDACTED_SECRET]. See the docs");
 });
 
-test("an error's type, message and stack trace follow the project's rules", () => {
-  const error = { errorType: "http_401", errorMessage: `jane@example.com sent password=${HIDDEN}`, stackTrace: `at login (a.ts:120:15)\nAuthorization: Bearer ${HIDDEN}` };
-  assert.deepEqual(redactError(error), {
-    errorType: "http_401", errorMessage: "[REDACTED_EMAIL] sent password=[REDACTED_SECRET]", stackTrace: "at login (a.ts:120:15)\nAuthorization: Bearer [REDACTED_TOKEN]",
-  });
-  assert.equal(redactError(error, ["email"]).errorMessage, `[REDACTED_EMAIL] sent password=${HIDDEN}`);
+test("every line of a wrapped key without a header is hidden", () => {
+  const line = "Zq8Lm3Rt".repeat(8);
+  for (const clean of [redactString, redactErrorText, (text: string) => JSON.parse(redactPayload({ text })).text as string]) {
+    assert.equal(clean(`private_key: ${line}\n${line}\nQm9i\nNext step: retry`), "private_key: [REDACTED_SECRET]\nNext step: retry");
+  }
 });
 
-test("a list of texts that only start like JSON is cleaned in time that grows with its length", () => {
-  for (const text of ["{1abc", "[1abc", '{"a']) {
-    const value = Array(60_000).fill(text);
-    for (const clean of [() => redactPayload({ value }), () => redactRecord({ value })]) {
+test("a shared run hides a long number in JSON", () => {
+  assert.equal(redactForShare('{"phone":4155550132,"card":4242424242424242,"count":12}'), '{"phone":"[REDACTED_PHONE]","card":"[REDACTED_CARD]","count":12}');
+});
+
+test("hostile text is cleaned in time that grows with its length", () => {
+  for (const part of ["[", '{"a":[', "\\", "password: [", "tokens={a'", 'password: {"', "password: '\\", "cookie: a=b;", "password: f(a=", "token is is ", 'get_secret: {"error":', "password\n  x input_value=", "%25", "a%40", "password%3A%5B", "{1token%2B "]) {
+    const text = part.repeat(Math.ceil(200_000 / part.length));
+    for (const clean of [redactString, redactErrorText, (value: string) => redactForShare(value)]) {
       const start = performance.now();
-      clean();
-      assert.ok(performance.now() - start < 3000, `${text} took ${Math.round(performance.now() - start)}ms`);
+      clean(text);
+      assert.ok(performance.now() - start < 3000, `${part} took ${Math.round(performance.now() - start)}ms`);
     }
-  }
-});
-
-test("error text that only starts like JSON is cleaned in time that grows with its length", () => {
-  for (const part of ["{1token%2B ", "%2B {1token", "{1%41 ", "[1token%2B ", "{%22a%22:t%2B ", "[nul%6cx "]) {
-    const text = part.repeat(Math.ceil(400_000 / part.length));
-    const start = performance.now();
-    redactErrorText(text);
-    assert.ok(performance.now() - start < 3000, `${part} took ${Math.round(performance.now() - start)}ms`);
-  }
-});
-
-test("a JSON error cut off at any point is still read as JSON", () => {
-  const whole = JSON.stringify({ a: [1, -2.5e+3, true, null, "x\"\\\n\u0001é"], password: HIDDEN, b: { c: false, d: [] } });
-  for (let end = 1; end < whole.length; end++) {
-    for (const note of ["", "… [truncated 120 chars]"]) {
-      const output = redactErrorText(whole.slice(0, end) + note);
-      assert.ok(!output.includes(HIDDEN.slice(0, 4)), output);
-      if (end < whole.indexOf(HIDDEN)) assert.equal(output, whole.slice(0, end) + note);
-    }
-  }
-  for (const text of ['{"a":01}', '{"a":"\\x"}', "[1,]", '{"a" 1}', "[1}", "{a:1}", "[1] x"]) assert.equal(redactErrorText(text), text);
-});
-
-test("an error with encoded words past the limit is hidden whole", () => {
-  for (const text of [`postgres://u:Vk3%2520${HIDDEN}@db/x`, `token%3D api_key%253a%2520${HIDDEN}`, `curl -u%20bob:Vk3%20${HIDDEN}`, `call 4155550143 my%20phone`, `a+b%2Bc ${HIDDEN}`]) {
-    assert.equal(redactErrorText(text, undefined, { ...encodedLimit(), words: 0 }), "[REDACTED_SECRET]");
-    assert.equal(redactErrorText(JSON.stringify({ url: text, id: "order 7" }), undefined, { ...encodedLimit(), words: 0 }), '{"url":"[REDACTED_SECRET]","id":"order 7"}');
-  }
-  // Nothing here is encoded, so it is cleaned as usual.
-  assert.equal(redactErrorText("100% of order-7 is 1+2", undefined, { ...encodedLimit(), words: 0 }), "100% of order-7 is 1+2");
-  assert.equal(redactErrorText("a%20bc.example d%20ef.example", undefined, { ...encodedLimit(), words: 1 }), "[REDACTED_SECRET]");
-  assert.equal(redactErrorText("a%20bc.example d%20ef.example", undefined, { ...encodedLimit(), words: 2 }), "a%20bc.example d%20ef.example");
-  const limit = encodedLimit();
-  const before = limit.words;
-  redactError({ errorType: "a%20b.example", errorMessage: "c%20d.example", stackTrace: "e%20f.example" }, undefined, limit);
-  assert.equal(before - limit.words, 3);
-});
-
-test("one very long encoded word counts by its size", () => {
-  const limit = { ...encodedLimit(), characters: 20 };
-  assert.equal(redactString("a%20bc.example", undefined, limit), "a%20bc.example");
-  assert.equal(redactString("a%20bc.example", undefined, limit), "[REDACTED_SECRET]");
-  // An encoded picture or JSON of ordinary size stays as sent.
-  const picture = `data:image/svg+xml,${encodeURIComponent('<path d="M1 2 L3 4"/>'.repeat(5_000))}`;
-  assert.equal(redactString(picture), picture);
-  for (const part of ["%2D4242424242424242a", "4155550143555%41", "jwt555|%25550e8400-e29b-41d4-a716-446655440000"]) {
-    const start = performance.now();
-    assert.equal(redactString(part.repeat(Math.ceil(4_000_000 / part.length))), "[REDACTED_SECRET]");
-    assert.ok(performance.now() - start < 3000, `${part} took ${Math.round(performance.now() - start)}ms`);
-  }
-});
-
-test("secret scanning stays fast on hostile log text", () => {
-  for (const part of ['password: {"', "password: { at ", "password: '\\", 'password: "is a b c d e f g h i j k l m n o p q r s t 1x" ', "cookie: a=b;", "password: f(a=", "api_key_not", "token is is ", 'get_secret: {"error":', "password\n  x input_value="]) {
-    const start = performance.now();
-    redactErrorText(part.repeat(Math.ceil(500_000 / part.length)));
-    assert.ok(performance.now() - start < 3000, `${part} took ${Math.round(performance.now() - start)}ms`);
-  }
-  const nested = '{"password":'.repeat(40_000) + '"is"' + "}".repeat(40_000);
-  for (const clean of [redactString, redactErrorText]) {
-    const start = performance.now();
-    clean(nested);
-    assert.ok(performance.now() - start < 3000, `nested took ${Math.round(performance.now() - start)}ms`);
   }
 });

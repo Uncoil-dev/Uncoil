@@ -17,6 +17,9 @@ vi.mock("@/lib/stripe", () => ({
 }));
 vi.mock("@/lib/convex-server", () => ({ getAuthedConvexClient: async () => ({ query, mutation }) }));
 
+const syncPlan = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/stripe-sync", () => ({ syncPlan }));
+
 import { POST } from "./route";
 
 function post(body: unknown, headers: Record<string, string> = {}) {
@@ -30,6 +33,8 @@ function post(body: unknown, headers: Record<string, string> = {}) {
 describe("POST /api/stripe/checkout", () => {
   beforeEach(() => {
     vi.stubEnv("STRIPE_SECRET_KEY", ["sk", "test", "placeholder"].join("_"));
+    vi.stubEnv("NEXT_PUBLIC_CONVEX_URL", "https://convex.test");
+    syncPlan.mockResolvedValue({ synced: true });
     sessionsCreate.mockResolvedValue({ id: "cs_mine", url: "https://checkout.stripe.test/s" });
     openSessions = [];
     subscriptions = [];
@@ -69,7 +74,7 @@ describe("POST /api/stripe/checkout", () => {
     expect(sessionsCreate).not.toHaveBeenCalled();
   });
 
-  const account = (over: Record<string, unknown> = {}) => ({ ownerId: "user_1", stripeCustomerId: null, stripeSubscriptionId: null, stripeSubscriptionStatus: null, trialAvailable: true, canPayForPlan: true, ...over });
+  const account = (over: Record<string, unknown> = {}) => ({ ownerId: "user_1", stripeCustomerId: null, stripeSubscriptionId: null, stripeSubscriptionStatus: null, trialAvailable: true, ...over });
 
   it("refuses a second subscription on an account that already has an active one", async () => {
     query.mockResolvedValue(account({ stripeSubscriptionId: "sub_1", stripeSubscriptionStatus: "active", stripeCustomerId: "cus_1" }));
@@ -97,30 +102,9 @@ describe("POST /api/stripe/checkout", () => {
   });
 
   it("refuses a signed-in admin paying from a project someone else created", async () => {
-    query.mockResolvedValueOnce(account({ stripeCustomerId: "cus_1" })).mockResolvedValueOnce({ ownerId: "someone_else", workspacePlanOwnerId: null, canPayForPlan: false });
+    query.mockResolvedValueOnce(account({ stripeCustomerId: "cus_1" })).mockResolvedValueOnce({ ownerId: "someone_else" });
     const res = await POST(post({ projectId: "p1", plan: "pro", interval: "monthly" }));
     expect(res.status).toBe(403);
-    expect(sessionsCreate).not.toHaveBeenCalled();
-  });
-
-  it("lets a workspace owner pay from a project a teammate created", async () => {
-    query.mockResolvedValueOnce(account({ stripeCustomerId: "cus_1" })).mockResolvedValueOnce({ ownerId: "teammate", workspacePlanOwnerId: null, canPayForPlan: true });
-    expect((await POST(post({ projectId: "p1", plan: "team", interval: "monthly" }))).status).toBe(200);
-  });
-
-  it("does not sell Pro from a teammate's project, since only Team covers it", async () => {
-    query.mockResolvedValueOnce(account({ stripeCustomerId: "cus_1" })).mockResolvedValueOnce({ ownerId: "teammate", workspacePlanOwnerId: null, canPayForPlan: true });
-    const res = await POST(post({ projectId: "p1", plan: "pro", interval: "monthly" }));
-    expect(res.status).toBe(409);
-    expect((await res.json()).error).toMatch(/Choose Team/);
-    expect(sessionsCreate).not.toHaveBeenCalled();
-  });
-
-  it("does not sell a teammate a plan for a project the workspace owner's plan covers", async () => {
-    query.mockResolvedValueOnce(account({ stripeCustomerId: "cus_1" })).mockResolvedValueOnce({ ownerId: "user_1", workspacePlanOwnerId: "boss", canPayForPlan: true });
-    const res = await POST(post({ projectId: "p1", plan: "pro", interval: "monthly" }));
-    expect(res.status).toBe(409);
-    expect((await res.json()).error).toMatch(/already covers this project/);
     expect(sessionsCreate).not.toHaveBeenCalled();
   });
 
@@ -171,6 +155,26 @@ describe("POST /api/stripe/checkout", () => {
     }
     expect(sessionsCreate).not.toHaveBeenCalled();
     subscriptions = [{ id: "a", status: "canceled", metadata: {} }, { id: "b", status: "incomplete_expired", metadata: {} }, { id: "c", status: "active", metadata: { kind: "ai_checks_level" } }];
+    expect((await buy()).status).toBe(200);
+  });
+
+  it("says that a payment did not finish, unless a real plan is running too", async () => {
+    query.mockResolvedValue(returning());
+    subscriptions = [{ id: "a", status: "incomplete", metadata: {} }];
+    expect((await (await buy()).json()).error).toMatch(/did not finish/);
+    subscriptions.push({ id: "b", status: "active", metadata: {} });
+    expect((await (await buy()).json()).error).toMatch(/already have a plan/);
+  });
+
+  it("saves a plan Stripe has but we don't show, and lets a try after an unfinished payment reach Stripe's answer", async () => {
+    query.mockResolvedValue(returning());
+    subscriptions = [{ id: "sub_new", status: "active", metadata: { ownerId: "user_1" } }];
+    await buy();
+    expect(syncPlan).toHaveBeenCalledWith(expect.anything(), "sub_new");
+    query.mockResolvedValue(account({ stripeCustomerId: "cus_1", stripeSubscriptionId: "sub_new", stripeSubscriptionStatus: "incomplete" }));
+    subscriptions = [{ id: "sub_new", status: "incomplete", metadata: {} }];
+    expect((await (await buy()).json()).error).toMatch(/did not finish/);
+    subscriptions = [{ id: "sub_new", status: "incomplete_expired", metadata: {} }];
     expect((await buy()).status).toBe(200);
   });
 

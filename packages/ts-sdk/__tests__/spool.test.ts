@@ -1,4 +1,4 @@
-import { mkdtempSync, readdirSync, readFileSync, renameSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, renameSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -33,6 +33,35 @@ describe("crash-safe spool", () => {
 
     expect(bodies.map((body) => body.spanId)).toEqual(["span-lost"]);
     expect(readdirSync(dir)).toEqual([]);
+  }, 10_000);
+
+  it.each([
+    ["captureContent: false", { captureContent: false }, false],
+    ["a redact rule", { redact: { patterns: ["SECRETTEXT"] } }, false],
+    ["no settings", {}, true],
+  ])("sends saved spans by the settings of the run that sends them (%s)", async (_name, settings, sendsText) => {
+    const dir = mkdtempSync(join(tmpdir(), "uncoil-spool-"));
+    vi.stubGlobal("fetch", vi.fn(async () => { throw new Error("offline"); }));
+    const first = new UncoilClient({ apiKey: KEY, spool: dir, captureImages: true, redact: { pii: false }, onError: () => {} });
+    const text = "SECRETTEXT of bob@example.com";
+    for (const args of [text, text + "x".repeat(12_000)]) await first.ingest({
+      runId: "r1", spanType: "llm_call", inputTokens: 7, input: text, output: "y".repeat(10_050), errorMessage: text, stackTrace: text,
+      attachments: [{ type: "image", mediaType: "image/png", data: "SECRETIMAGE" }], metadata: { toolCalls: [{ name: "search", arguments: args }] },
+    });
+    await first.flush(5_000);
+    expect(readFileSync(join(dir, readdirSync(dir)[0]), "utf8")).toMatch(/SECRETIMAGE.*bob@example/);
+
+    pretendWriterDied(dir);
+    const bodies: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (_url: string, init: RequestInit) => { bodies.push(String(init.body)); return new Response("{}", { status: 200 }); }));
+    const next = new UncoilClient({ apiKey: KEY, spool: dir, ...settings });
+    await tick();
+    await next.flush();
+
+    expect(bodies.map((body) => JSON.parse(body).inputTokens)).toEqual([7, 7]);
+    expect(bodies.join()).not.toMatch(/SECRETIMAGE|bob@example/); // pictures are off and emails are masked by default
+    for (const body of bodies) expect(body.includes("SECRETTEXT")).toBe(sendsText);
+    if (sendsText) expect(JSON.parse(bodies[0]).output).toMatch(/y… \[truncated 50 chars\]$/); // cut once, not again
   }, 10_000);
 
   it("leaves nothing on disk once Uncoil has every span, and skips other keys and live writers", async () => {
@@ -73,14 +102,47 @@ describe("crash-safe spool", () => {
     expect(saved).not.toContain('"s100"');
   });
 
-  it("writes nothing when turned off", async () => {
+  it.each([
+    ["by default", undefined, undefined, 0],
+    ["with an unknown value in UNCOIL_SPOOL", "maybe", undefined, 0],
+    ["with UNCOIL_SPOOL=off", "off", undefined, 0],
+    ["with spool: false over UNCOIL_SPOOL=on", "on", false, 0],
+    ["with the text \"off\" as spool", "on", " off ", 0],
+    ["with an empty text as spool", "on", " ", 0],
+    ["with UNCOIL_SPOOL=on", "on", undefined, 1],
+    ["with spool: true", undefined, true, 1],
+    ["with the text \"true\" as spool", undefined, "true", 1],
+  ])("keeps the right number of files %s", async (_name, env, spool, files) => {
     const dir = mkdtempSync(join(tmpdir(), "uncoil-spool-"));
     vi.stubGlobal("fetch", vi.fn(async () => { throw new Error("offline"); }));
     vi.stubEnv("UNCOIL_SPOOL_DIR", dir);
-    const client = new UncoilClient({ apiKey: KEY, spool: false, onError: () => {} });
+    vi.stubEnv("UNCOIL_SPOOL", env);
+    const errors: string[] = [];
+    const client = new UncoilClient({ apiKey: KEY, spool, onError: (error) => { errors.push(error.message); } });
     await client.ingest({ spanId: "x", spanType: "tool_call" });
     await client.flush(5_000);
     vi.unstubAllEnvs();
-    expect(readdirSync(dir)).toEqual([]);
+    expect(readdirSync(dir)).toHaveLength(files);
+    expect(errors.join()).toContain(files ? "sent the next time it starts" : "these spans are dropped");
   }, 10_000);
+
+  it("says that steps are dropped when the folder cannot be used", async () => {
+    const file = join(mkdtempSync(join(tmpdir(), "uncoil-spool-")), "file");
+    writeFileSync(file, "");
+    vi.stubGlobal("fetch", vi.fn(async () => { throw new Error("offline"); }));
+    const errors: string[] = [];
+    const client = new UncoilClient({ apiKey: KEY, spool: join(file, "spool"), onError: (error) => { errors.push(error.message); } });
+    await client.ingest({ spanId: "x", spanType: "tool_call" });
+    await client.flush(5_000);
+    expect(errors.join()).toContain("these spans are dropped");
+  }, 10_000);
+
+  it("deletes every file older than 7 days, also of another key or left by a crash in a replay or rewrite", () => {
+    const dir = mkdtempSync(join(tmpdir(), "uncoil-spool-"));
+    const old = ["aaaaaaaaaaaa.1.1-0.jsonl", "aaaaaaaaaaaa.1.1-1.jsonl.claim-7", "aaaaaaaaaaaa.1.1-2.jsonl.tmp"];
+    for (const name of [...old, "notes.txt"]) { writeFileSync(join(dir, name), "{}"); utimesSync(join(dir, name), 1, 1); }
+    for (const name of old) writeFileSync(join(dir, name.replace("aaaaaaaaaaaa", "bbbbbbbbbbbb")), "{}");
+    expect(Spool.create(KEY, dir)!.takeAbandoned().spans).toEqual([]);
+    expect(readdirSync(dir).sort()).toEqual([...old.map((name) => name.replace("aaaaaaaaaaaa", "bbbbbbbbbbbb")), "notes.txt"]);
+  });
 });

@@ -6,9 +6,7 @@ import { useQuery } from "convex/react";
 import { api } from "convex/_generated/api";
 import type { Id } from "convex/_generated/dataModel";
 import { RoleNote, useProjectAccess } from "@/components/dashboard/project-access";
-import { useUpgradePlan } from "@/hooks/use-upgrade-plan";
 import { pricingCheckoutHref } from "@/lib/billing-links";
-import { planById } from "@/lib/pricing-plans";
 import { planRetentionDays } from "@/lib/retention";
 import { parseTypedRange } from "./format";
 
@@ -103,13 +101,10 @@ function Calendar({ month, onMonth, start, end, min, max, onPick }: {
 
 /** A range longer than the Free history: a checkout link for the person who can pay, plain text for everyone else. */
 export function LockedRange({ label, projectId, canPay }: { label: string; projectId?: string; canPay: boolean }) {
-  const plan = useUpgradePlan(projectId, "free") ?? "pro";
-  const { name } = planById(plan);
-  const title = `Longer history is part of ${name}`;
   const look = "flex w-full items-center justify-between rounded px-2.5 py-1.5 text-left text-xs text-[#6B7380]";
-  const content = <>{label}<span className="bg-[#F4D44D] px-1 font-mono text-[9px] font-bold uppercase text-[#0B0D10]">{name}</span></>;
-  if (!canPay) return <span title={title} className={look}>{content}</span>;
-  return <a href={pricingCheckoutHref(plan, "monthly", projectId)} title={title} className={`${look} hover:bg-[#1A1F27]`}>{content}</a>;
+  const content = <>{label}<span className="bg-[#F4D44D] px-1 font-mono text-[9px] font-bold uppercase text-[#0B0D10]">Pro</span></>;
+  if (!canPay) return <span title="Longer history is part of Pro" className={look}>{content}</span>;
+  return <a href={pricingCheckoutHref("pro", "monthly", projectId)} title="Longer history is part of Pro" className={`${look} hover:bg-[#1A1F27]`}>{content}</a>;
 }
 
 /**

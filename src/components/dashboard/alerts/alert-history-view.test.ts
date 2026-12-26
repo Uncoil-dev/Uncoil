@@ -19,9 +19,8 @@ describe("alert history view", () => {
     expect(historyLink("p1", { ...base, runId: "run_abc 1", type: "run_failed" })).toEqual({ label: "Open trace", href: "/dashboard/p1/tracing?trace=run_abc%201" });
     expect(historyLink("p1", { ...base, runId: "rule:r1:1", ruleId: "r1", type: "failed_runs", windowMinutes: 30 })).toEqual({
       label: "See failing traces",
-      href: "/dashboard/p1/tracing?failedOnly=1&from=1795174200000&to=1795176000000",
+      href: "/dashboard/p1/tracing?status=error&from=1795174200000&to=1795176000000",
     });
-    expect(historyLink("p1", { ...base, runId: "rule:r1:1", ruleId: "r1", type: "failed_steps", windowMinutes: 30 }).href).toBe("/dashboard/p1/tracing?status=error&from=1795174200000&to=1795176000000");
     expect(historyLink("p1", { ...base, runId: "rule:r2:1", ruleId: "r2", type: "cost_usd", windowMinutes: 60 })).toEqual({
       label: "See traces from then",
       href: "/dashboard/p1/tracing?from=1795172400000&to=1795176000000",

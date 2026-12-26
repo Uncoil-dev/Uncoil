@@ -3,11 +3,14 @@
  *
  * Nothing here touches a database. Every run is derived from a seed that depends only on a five minute slot of
  * the clock, so the same slot always produces the same runs on any server, and new runs keep appearing as time
- * passes. Only the release story moves: it is measured from the start of the UTC day, so it stays recent. Spans are rebuilt from the same seed whenever a single trace is opened. One phone call with a fixed id
- * (`voice-call.ts`) is always among the newest runs, so it can be linked to.
+ * passes. Only the release story moves: it is measured from the start of the UTC day, so it stays recent. Spans are
+ * rebuilt from the same seed whenever a single trace is opened. Two runs with fixed ids (`retry-run.ts` and
+ * `voice-call.ts`) are always among the newest runs, so they can be linked to.
  */
 
+import { DEMO_CONVERSATIONS, type DemoReply, withOrder } from "./conversations";
 import { DEMO_PROJECT_ID } from "./demo-config";
+import { DEMO_RETRY_AGENT, DEMO_RETRY_RUN_ID, DEMO_RETRY_SESSION, DEMO_RETRY_USER, demoRetrySpans } from "./retry-run";
 import { callCost, getModel } from "../tools/models";
 import { DEMO_VOICE_AGENT, DEMO_VOICE_RUN_ID, demoVoiceSpans } from "./voice-call";
 
@@ -33,6 +36,8 @@ export type DemoRun = {
   llmCalls: number; toolCalls: number; slowestStepMs: number; slowestStepName: string; avgStepMs: number; ttftMs: number; retries: number; timeouts: number;
   firstErrorType: string; firstErrorMessage: string; tools: string[]; models: string[]; spanTypes: string[]; nodeKeys: string[];
   errors: Array<{ tool: string; type: string; message: string; sample: string }>;
+  /** The run hit a failed step and still finished, so it does not count as failed. */
+  recovered?: boolean;
   meta: Record<string, string>;
   modelUsage: Record<string, { calls: number; costUsd: number; inputTokens: number; outputTokens: number }>;
 };
@@ -122,89 +127,10 @@ export function demoIncidents(days: number, nowMs = Date.now()): DemoIncident[] 
   return blocks.flatMap(incidentsIn).filter((item) => item.startMs <= nowMs && item.startMs > nowMs - days * DAY).sort((a, b) => b.startMs - a.startMs);
 }
 
-/** When v1.14.0 was live: the release that made refunds time out. */
-export const demoRefundBug = (nowMs = Date.now()) => ({ startMs: storyDay(nowMs) - 9 * DAY, endMs: storyDay(nowMs) - 3 * DAY });
-
 const USERS = Array.from({ length: 220 }, (_, i) => `cust_${(4100 + i * 37).toString(36)}${(i * 7919 % 97).toString(36)}`);
 const TIERS = ["free", "free", "pro", "pro", "pro", "team", "team", "enterprise"] as const;
 const REGIONS = ["eu-west", "eu-west", "us-east", "us-east", "us-west", "ap-south"] as const;
 const CHANNELS = ["chat", "chat", "chat", "email", "help-center"] as const;
-
-const QUESTIONS: Record<string, string[]> = {
-  kb_question: [
-    "How do I change the email address on my account?",
-    "Do you offer an annual plan and what does it save?",
-    "Can I add a teammate without paying for a full seat?",
-    "Where do I find my invoices?",
-    "How long do you keep my data after I cancel?",
-    "Is there a way to export everything as a CSV?",
-    "How do I turn on two-factor sign in?",
-    "What happens when I go over my monthly limit?",
-    "Can I connect the app to Slack?",
-    "Why does the dashboard say my key is invalid?",
-  ],
-  order_status: [
-    "Where is my order {order}? It was meant to arrive Tuesday.",
-    "Can you check the status of {order}?",
-    "Order {order} says delivered but nothing came.",
-    "Has {order} shipped yet?",
-    "I need the tracking link for {order}.",
-  ],
-  refund: [
-    "I want my money back for {order}, it arrived broken.",
-    "Please refund {order}, I ordered the wrong size.",
-    "Refund {order} - it never showed up and I'm tired of waiting.",
-    "Can I get a refund on {order}? Changed my mind.",
-    "{order} was charged twice, please refund one of them.",
-  ],
-  account: [
-    "I can't sign in after resetting my password.",
-    "Please update my shipping address to the new office.",
-    "Can you cancel my subscription at the end of this month?",
-    "I was charged after cancelling. Can you look into it?",
-  ],
-  escalate: [
-    "This is the third time I've asked. I need to speak to a person about {order}.",
-    "Your last answer was wrong and it cost us a day. Please escalate.",
-    "We need a written confirmation of the outage credit for our records.",
-  ],
-  onboarding: [
-    "I just signed up. How do I send my first trace?",
-    "Which SDK should I install for a Python agent?",
-    "Where do I put my API key?",
-    "How long until my first run shows up?",
-  ],
-};
-
-const ANSWERS: Record<string, string[]> = {
-  kb_question: [
-    "You can do that from Settings → Account. I've linked the exact steps below. Changes apply immediately and you'll get a confirmation email.",
-    "Annual plans are billed once a year and save about 20% compared with monthly billing. You can switch from Billing → Plan at any time.",
-    "Teammates can be added as viewers for free; editors count as paid seats. I've included the invite link and what each role can see.",
-    "Invoices are under Billing → History. Each one has a PDF download and the VAT number we have on file.",
-  ],
-  order_status: [
-    "Your order {order} left the warehouse yesterday and is with the carrier. It should arrive by Thursday; here is the tracking link.",
-    "{order} was delivered to the front desk at 10:42. If nothing has arrived, I've asked the carrier to confirm the drop-off photo and will email you today.",
-    "{order} is packed and ships tomorrow morning. You'll get a tracking email as soon as the carrier scans it.",
-  ],
-  refund: [
-    "I've refunded {order} in full. The money should show on your card within 3 to 5 business days, and a confirmation is on its way to your inbox.",
-    "{order} is eligible, so I've started the refund. You'll get an email when it completes. No need to return the item.",
-  ],
-  account: [
-    "Done. I've updated your account and sent a confirmation to the email on file. If anything looks off, reply here and I'll fix it.",
-    "I found the charge and have raised it with billing. You'll hear back within one business day, and I've flagged the account so nothing else is taken.",
-  ],
-  escalate: [
-    "I'm sorry about the trouble. I've opened a ticket with the full history and a teammate will contact you within the hour.",
-    "I've passed this to a senior agent with everything you've told me so far. You won't need to repeat yourself.",
-  ],
-  onboarding: [
-    "Install the SDK, set your API key as an environment variable, and wrap your agent's entry point. Your first run appears within a few seconds.",
-    "For Python, run pip install uncoil and call uncoil.init() once at start-up. I've shared a copy-paste example below.",
-  ],
-};
 
 const FALLBACK_ANSWER = "I'm having trouble finishing that right now. I've handed this to a teammate and they'll follow up with you shortly.";
 
@@ -285,12 +211,29 @@ function tokensFor(random: Random, model: string) {
   return { input: whole(random, 4000, 11_000), output: whole(random, 200, 700) };
 }
 
+/** What a tool was asked and what it returned, from the facts the run's answer is based on. */
+function toolCall(name: string, plan: RunPlan, reply: DemoReply, order: string, question: string, random: Random): [Record<string, unknown>, Record<string, unknown>] {
+  const customer = { customer_id: plan.user };
+  switch (name) {
+    case "search_kb": return [{ query: question.slice(0, 80), top_k: 1 }, { results: [{ ...reply.article, score: whole(random, 86, 97) / 100 }] }];
+    case "lookup_order": return [{ order_id: order, ...customer }, { order_id: order, ...reply.order, total_eur: whole(random, 19, 240) }];
+    case "check_refund_status": return [{ order_id: order, ...customer }, { order_id: order, refund: "none requested" }];
+    case "issue_refund": return [{ order_id: order, reason: reply.refund?.reason, amount: reply.refund?.amount }, { refund_id: `re_${hex(random, 10)}`, status: "pending", eta_business_days: 5, ...reply.refund?.result }];
+    case "get_customer": return [customer, { ...customer, tier: plan.tier, region: plan.region, open_tickets: whole(random, 0, 2) }];
+    case "create_ticket": return [{ ...customer, summary: question.slice(0, 80), priority: "high" }, { ticket_id: `TCK-${whole(random, 1000, 9999)}`, ...reply.ticket }];
+    case "send_email": return [{ to: `${plan.user}@example.com`, template: plan.scenario === "refund" ? "refund_confirmation" : "ticket_opened" }, { status: "queued" }];
+    default: return [{ ...customer, ...reply.account?.change }, { updated: true, ...reply.account?.result }];
+  }
+}
+
 /** Builds every step of a run. `full` adds the input and output payloads, which the list never needs. */
 export function buildSpans(plan: RunPlan, full: boolean): DemoSpan[] {
   const random = rng(plan.seed ^ 0x9e3779b9);
   const payload = rng(plan.seed ^ 0x51ed270b);
   const order = `ORD-${whole(payload, 10000, 99999)}`;
-  const question = pick(payload, QUESTIONS[plan.scenario]!).replace("{order}", order);
+  const conversation = pick(payload, DEMO_CONVERSATIONS[plan.scenario]!);
+  const question = conversation.question.replace("{order}", order);
+  const reply = withOrder(pick(payload, conversation.replies), order);
   const answerModel = ANSWER_MODEL[plan.traceName] ?? SONNET;
   const steps = PLANS[plan.scenario]!.map((step) => (step.name === SONNET ? { ...step, name: answerModel } : step));
   const incident = incidentAt(plan.startMs);
@@ -329,8 +272,8 @@ export function buildSpans(plan: RunPlan, full: boolean): DemoSpan[] {
     release: plan.release, traceName: plan.traceName, isStreamChunk: false, streamSequence: 0, streamFinal: true, payloadFormat: "json", stackTrace: "",
   };
   let cursor = plan.startMs + whole(random, 4, 22);
-  let finalAnswer = pick(payload, ANSWERS[plan.scenario]!).replace("{order}", order);
-  let context = "";
+  let finalAnswer = reply.answer;
+  const context: string[] = [];
   let failed = false;
 
   steps.forEach((step, index) => {
@@ -382,33 +325,15 @@ export function buildSpans(plan: RunPlan, full: boolean): DemoSpan[] {
       if (step.kind === "llm") {
         const system = step.name === TRIAGE && index === 0 ? DEMO_CLASSIFY_PROMPT : demoSupportPrompt(plan.promptVersion);
         const messages: Array<{ role: string; content: string }> = [{ role: "system", content: system }, { role: "user", content: question }];
-        if (context) messages.push({ role: "tool", content: context });
+        if (context.length) messages.push({ role: "tool", content: context.join("\n") });
         input = JSON.stringify(messages);
         output = errorType ? "" : index === 0 ? plan.scenario : isFinal ? finalAnswer : looping ? "No article matched. I will search again." : "Plan: use the tool results above to answer the customer.";
-      } else if (step.name === "search_kb") {
-        input = JSON.stringify({ query: question.replace(/\{order\}/g, order).slice(0, 80), top_k: 4 });
-        output = errorType ? "" : looping ? JSON.stringify({ results: [] }) : JSON.stringify({ results: [{ title: "Managing your account", score: 0.91 }, { title: "Billing and invoices", score: 0.84 }, { title: "Plans and limits", score: 0.78 }] });
-        if (!errorType) context = looping ? "KB: no results" : "KB: Managing your account (0.91), Billing and invoices (0.84)";
-      } else if (step.name === "lookup_order" || step.name === "check_refund_status") {
-        input = JSON.stringify({ order_id: order, customer_id: plan.user });
-        output = errorType ? "" : JSON.stringify({ order_id: order, status: pick(payload, ["shipped", "delivered", "packing", "delivered"]), carrier: "DHL", total_eur: whole(payload, 19, 240) });
-        if (!errorType) context = `order ${order} found`;
-      } else if (step.name === "issue_refund") {
-        input = JSON.stringify({ order_id: order, reason: "customer_request", amount: "full" });
-        output = errorType ? "" : JSON.stringify({ refund_id: `re_${hex(payload, 10)}`, status: "pending", eta_days: 4 });
-        if (!errorType) context = "refund created";
-      } else if (step.name === "get_customer") {
-        input = JSON.stringify({ customer_id: plan.user });
-        output = errorType ? "" : JSON.stringify({ customer_id: plan.user, tier: plan.tier, region: plan.region, open_tickets: whole(payload, 0, 2) });
-      } else if (step.name === "create_ticket") {
-        input = JSON.stringify({ customer_id: plan.user, summary: question.slice(0, 80), priority: "high" });
-        output = errorType ? "" : JSON.stringify({ ticket_id: `TCK-${whole(payload, 1000, 9999)}`, assignee: "tier2" });
-      } else if (step.name === "send_email") {
-        input = JSON.stringify({ to: `${plan.user}@example.com`, template: plan.scenario === "refund" ? "refund_confirmation" : "ticket_opened" });
-        output = errorType ? "" : JSON.stringify({ status: "queued" });
       } else {
-        input = JSON.stringify({ customer_id: plan.user, fields: ["shipping_address"] });
-        output = errorType ? "" : JSON.stringify({ updated: true });
+        const [request, found] = toolCall(step.name, plan, reply, order, question, payload);
+        const result = looping ? { results: [] } : found;
+        input = JSON.stringify(request);
+        output = errorType ? "" : JSON.stringify(result);
+        if (output) context.push(`${step.name}: ${output}`);
       }
     }
 
@@ -528,6 +453,20 @@ function arrivals(random: Random, rate: number) {
 
 let cache: { runs: DemoRun[]; lastSlot: number; today: number } | null = null;
 
+let retryRun: DemoRun | null = null;
+
+/** The linkable run with a retry, dated a minute before the current five minute slot so it sits near the top of the list. */
+function demoRetryRun(nowMs: number): DemoRun {
+  const startMs = Math.floor(nowMs / SLOT_MS) * SLOT_MS - 60_000;
+  if (retryRun?.startMs === startMs) return retryRun;
+  const release = releaseAt(0, false);
+  const run = summarise({ runId: DEMO_RETRY_RUN_ID, seed: 0, traceName: DEMO_RETRY_AGENT, startMs, user: DEMO_RETRY_USER, session: DEMO_RETRY_SESSION, environment: "production", release }, demoRetrySpans(startMs, release));
+  return (retryRun = { ...run, recovered: true });
+}
+
+/** A run that ended failed, by the same rule as stored runs: a failed step that a retry made up for does not count. */
+export const demoRunFailed = (run: DemoRun) => run.errorCount > 0 && !run.recovered;
+
 let voiceRun: DemoRun | null = null;
 
 /** The linkable phone call, dated a minute before the current five minute slot so it sits near the top of the list. */
@@ -558,6 +497,8 @@ export function demoRuns(nowMs = Date.now()): DemoRun[] {
   }
   cache.runs.sort((a, b) => a.startMs - b.startMs);
   const runs = cache.runs.filter((run) => run.startMs <= nowMs);
+  const retry = demoRetryRun(nowMs);
+  runs.splice(runs.findLastIndex((run) => run.startMs <= retry.startMs) + 1, 0, retry);
   const voice = demoVoiceRun(nowMs);
   runs.splice(runs.findLastIndex((run) => run.startMs <= voice.startMs) + 1, 0, voice);
   return runs;
@@ -567,6 +508,7 @@ export function demoRuns(nowMs = Date.now()): DemoRun[] {
 export function demoSpans(runId: string, nowMs = Date.now()): { run: DemoRun; spans: DemoSpan[] } | null {
   const run = demoRuns(nowMs).find((item) => item.runId === runId);
   if (!run) return null;
+  if (runId === DEMO_RETRY_RUN_ID) return { run, spans: demoRetrySpans(run.startMs, run.release) };
   if (runId === DEMO_VOICE_RUN_ID) return { run, spans: demoVoiceSpans(run.startMs) };
   const startMs = run.startMs;
   const plan: RunPlan = {
@@ -586,6 +528,7 @@ function scenarioOf(run: DemoRun) {
 
 /** Steps (without payloads) for many runs at once, used by the map and arrow filters. */
 export function demoSteps(run: DemoRun) {
+  if (run.runId === DEMO_RETRY_RUN_ID) return demoRetrySpans(run.startMs, run.release);
   if (run.runId === DEMO_VOICE_RUN_ID) return demoVoiceSpans(run.startMs);
   const plan: RunPlan = {
     runId: run.runId, seed: run.seed, traceName: run.traceName, scenario: scenarioOf(run), startMs: run.startMs, environment: run.environment, release: run.release,

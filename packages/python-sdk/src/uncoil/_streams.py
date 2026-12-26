@@ -47,7 +47,9 @@ class StreamStep:
     """An open step for one stream. Use it as a context manager, and run the generator's code inside `active()`."""
 
     def __init__(self, step: ContextManager[Any], variables: Sequence["Var[Any]"], initial: Dict["Var[Any]", Any],
-                 max_items: int, capture_output: bool = True):
+                 max_items: int, capture_output: bool = True, sent_before: bool = False):
+        # Versions before 0.9.0 recorded the items of these streams too, if they were read to the end.
+        self._sent_before = sent_before
         self._step = step
         self._variables = (*variables, _abandoned)
         self._initial = initial
@@ -57,6 +59,8 @@ class StreamStep:
         self._opened: Any = None
         self._max_items = max_items if capture_output else 0
         self._capture_output = capture_output
+        self._count = 0
+        self._keeps_items = False
 
     def active(self) -> "_Active":
         return _Active(self)
@@ -69,21 +73,33 @@ class StreamStep:
         """Pauses to make before the reader is told that the stream ended, until its spans are sent."""
         return iter(())
 
+    def _show_items(self) -> None:
+        """Set now and filled as items pass, so a stream that is stopped early still shows what it sent."""
+        self._opened.hides_error = not self._sent_before
+        self._keeps_items = self._capture_output and (self._opened.all_text or self._sent_before)
+        if self._keeps_items: self._opened.set_output(self._items)
+
+    def _size_note(self) -> str:
+        """What the step shows when the streamed text itself is not recorded."""
+        return f"[stream, {self._count} parts]" if self._count else ""
+
     def add(self, item: Any) -> None:
         self._last_item_at = time.time()
+        self._count += 1
         # Items past this count could never fit in the recorded output, so a long stream is not kept in memory.
-        if len(self._items) < self._max_items:
+        if self._keeps_items and len(self._items) < self._max_items:
             self._items.append(item)
 
     def __enter__(self) -> "StreamStep":
         with self.active():
-            step = self._opened = self._step.__enter__()
-            # Set now and filled as items pass, so a stream that is stopped early still shows what it sent.
-            if self._capture_output:
-                step.set_output(self._items)
+            self._opened = self._step.__enter__()
+            self._show_items()
         return self
 
     def __exit__(self, *error: Any) -> Optional[bool]:
+        cut_short = error[1] is not None and self._opened.output is self._items and not self._opened.all_text
+        if self._capture_output and (cut_short or not self._keeps_items and self._opened.output is None):
+            self._opened.set_output(self._size_note())
         # The reader left. That reaches the agent as a close or, in the middle of an await, as a cancelled task; both are the
         # end of the stream and not a failure of the agent.
         if isinstance(error[1], (GeneratorExit, asyncio.CancelledError)):
@@ -221,8 +237,7 @@ class _HandedOver(StreamStep):
         self._flushes = flushes
         self._saved = [var.get() for var in self._variables]
         self._last_item_at = time.time()
-        if self._capture_output:
-            opened.set_output(self._items)
+        self._show_items()
 
     def __enter__(self) -> "StreamStep":
         self._started = True
@@ -276,14 +291,17 @@ class _HandedOverBody(_HandedOver):
         is_text = not self.media_type or re.match(r"text/|.*(json|xml)", self.media_type, re.I)
         self._size += item.nbytes if isinstance(item, memoryview) else len(item)
         # Twice the recorded size, so a secret at the cut is still seen whole and a long answer is not kept in memory.
-        if is_text and self._length < 2 * self._max_items:
+        if self._keeps_items and is_text and self._length < 2 * self._max_items:
             text = item if isinstance(item, str) else self._decoder.decode(bytes(item))
             self._text.append(text)
             self._length += len(text)
 
+    def _size_note(self) -> str:
+        return f"[{self.media_type or 'stream'}, {self._size} bytes]" if self._size else super()._size_note()
+
     def __exit__(self, *error: Any) -> Optional[bool]:
-        if self._capture_output and not self._items:
-            self._opened.set_output("".join(self._text) if self._text or not self._size else f"[{self.media_type}, {self._size} bytes]")
+        if self._keeps_items and not self._items:
+            self._opened.set_output("".join(self._text) if self._text or not self._size else self._size_note())
         return super().__exit__(*error)
 
 

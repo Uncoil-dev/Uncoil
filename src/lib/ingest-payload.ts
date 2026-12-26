@@ -167,35 +167,3 @@ export function validatePayload(body: Record<string, unknown>):
   // Run start and end times are compared as text downstream, which only orders instants correctly in one format.
   return { ok: true, payload: { ...(body as SpanPayload), createdAt: new Date(body.createdAt as string).toISOString() } };
 }
-
-/**
- * SDKs up to 0.8 sent the last failed try of every model in `orchestrate()` as an `error` step, also when a fallback
- * model came next, and an `error` step ends the run as failed. Such a step carries the model list, so a try that is
- * certain to be followed by another model is stored as the ordinary failed model call it was. With an enforced cost
- * cap the next model may be refused, and the older SDKs do not say so with an error, so those steps are left alone.
- */
-export function withoutFalseRunFailure(payload: SpanPayload): SpanPayload {
-  const { metadata } = payload;
-  if (payload.spanType !== "error" || payload.errorType || metadata?.orchestrationError !== true || typeof metadata.orchestrationPolicy !== "string") return payload;
-  let policy: { enforcementMode?: unknown; fallbackChain?: unknown; maxCostPerRun?: unknown; maxCostPerDay?: unknown; maxCostPerUserPerDay?: unknown } | null;
-  try {
-    policy = JSON.parse(metadata.orchestrationPolicy);
-  } catch {
-    return payload;
-  }
-  if (!policy || !Array.isArray(policy.fallbackChain)) return payload;
-  const capped = [policy.maxCostPerRun, policy.maxCostPerDay, policy.maxCostPerUserPerDay].some((cap) => cap !== undefined && cap !== null);
-  if (policy.enforcementMode === "enforce" && capped) return payload;
-  const models = [metadata.orchestrationOriginalModel, ...policy.fallbackChain.filter((model) => model !== metadata.orchestrationOriginalModel)];
-  // The last place, because a model listed twice is tried twice.
-  const place = models.lastIndexOf(metadata.orchestrationModel);
-  if (place === -1 || place === models.length - 1) return payload;
-  // These SDKs stamped the step when it ended. A duration that would put the start before 1970 is not a real one.
-  const startedAt = Date.parse(payload.createdAt) - payload.latencyMs;
-  return {
-    ...payload,
-    spanType: "llm_call",
-    errorType: "Error",
-    createdAt: startedAt > 0 ? new Date(startedAt).toISOString() : payload.createdAt,
-  };
-}

@@ -5,7 +5,7 @@ import { useMemo, useState } from "react";
 import { Plus, Trash2, Wand2 } from "lucide-react";
 import { api } from "../../../convex/_generated/api";
 import type { Id } from "../../../convex/_generated/dataModel";
-import { SUGGESTED_PRICES, checkPrices, costFromTokens, findPrice, type ModelPrice } from "../../../convex/modelPricing";
+import { checkPrices, costFromTokens, findPrice, suggestedPricesAt, type ModelPrice } from "../../../convex/modelPricing";
 import { Button, Notice, PanelHeading, card, cleanError, eyebrow, field, usd } from "./settings-kit";
 import { toPrice, toRow, withCommonPrices, type PriceRow } from "@/lib/model-price-rows";
 import { RoleNote, useProjectAccess } from "@/components/dashboard/project-access";
@@ -30,6 +30,7 @@ export function UncoilModelDefinitions({ projectId }: { projectId: string }) {
   const [saving, setSaving] = useState(false);
   const [calc, setCalc] = useState({ model: "", input: "3000", output: "400" });
 
+  const [suggested] = useState(() => suggestedPricesAt(Date.now()));
   const saved = useMemo(() => (data?.prices ?? []).map(toRow), [data]);
   const rows = draft ?? saved;
   const prices = rows.map(toPrice);
@@ -42,11 +43,11 @@ export function UncoilModelDefinitions({ projectId }: { projectId: string }) {
   const edit = (next: PriceRow[]) => { setDraft(next); setNotice({ text: "" }); };
   const addRow = (price?: ModelPrice) => edit([...rows, price ? toRow(price) : { pattern: "", inputPerM: "", outputPerM: "", cacheReadPerM: "", cacheWritePerM: "", cacheWriteLongPerM: "", note: "" }]);
   const addCommon = () => {
-    const { rows: next, filled } = withCommonPrices(rows);
+    const { rows: next, filled } = withCommonPrices(rows, suggested);
     edit(next);
     if (filled > 0) setNotice({ text: `Filled in the cache prices of ${filled} model${filled === 1 ? "" : "s"} already in your list. Nothing changes until you save.` });
   };
-  const suggestionFor = (model: string) => findPrice(model, SUGGESTED_PRICES);
+  const suggestionFor = (model: string) => findPrice(model, suggested);
   const calcPrice = findPrice(calc.model || prices[0]?.pattern, prices);
   const calcCost = calcPrice ? costFromTokens(calcPrice, Number(calc.input), Number(calc.output)) : null;
 
@@ -89,14 +90,16 @@ export function UncoilModelDefinitions({ projectId }: { projectId: string }) {
           ))}
         </fieldset>
 
+        {canChange ? <>
         <p className="mt-2 text-[12px] leading-5 text-[#8B93A1]">Leave a cache price blank to charge those tokens at the input price. A long cache write is one kept for 12 hours at OpenAI or 1 hour at Anthropic. A saved price is one rate for every prompt size; list prices also cover the higher rate some models charge for long prompts.</p>
 
-        {canChange ? <div className="mt-4 flex flex-wrap items-center gap-3">
+        <div className="mt-4 flex flex-wrap items-center gap-3">
           <Button onClick={() => addRow()}><Plus className="size-3.5" />Add price</Button>
           <Button onClick={addCommon}><Wand2 className="size-3.5" />Start from common prices</Button>
           <Button tone="primary" disabled={!dirty || Boolean(problem) || saving} onClick={() => void submit()}>{saving ? "Saving…" : "Save prices"}</Button>
           {dirty ? <Button onClick={() => { setDraft(null); setNotice({ text: "" }); }}>Discard</Button> : null}
-        </div> : null}
+        </div>
+        </> : null}
         <div className="mt-3 grid gap-2">
           {dirty && problem ? <Notice bad text={problem} /> : null}
           <Notice text={notice.text} bad={notice.bad} />

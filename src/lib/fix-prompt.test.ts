@@ -334,7 +334,7 @@ describe("fixAgentLinks", () => {
       const text = decode(link.href);
       expect(text).toContain("HTTPError: 404 Not Found for /v1/docs/refunds");
       expect(text).toContain(target.url);
-      expect(text).toContain("get_run with this run id returns the run's totals and any failing steps");
+      expect(text).toContain("get_run with this run id lists the run's steps in order");
       expect(text).not.toContain(FAKE_KEY);
     }
   });
@@ -368,8 +368,9 @@ describe("fixPromptText", () => {
     const text = fixPromptText("Fix the timeout.", { runId: "run_1", url: "https://example.test/run_1" });
     expect(text.startsWith("Fix the timeout.")).toBe(true);
     expect(text).toContain("## The run in Uncoil\nhttps://example.test/run_1\nRun id: run_1\n");
-    // get_run lists failing steps only, so the prompt must not promise every step.
-    expect(text).toContain("not the other steps");
+    // get_run lists every step with the id get_span needs, so the prompt must not say it returns failing steps only.
+    expect(text).toContain("lists the run's steps in order, each with its step id, and marks the failed ones");
+    expect(text).not.toContain("not the other steps");
   });
 });
 
@@ -385,6 +386,15 @@ it("omits recovered requests and selects the remaining failure", () => {
   const other = span({ spanId: "c", spanType: "tool_call", toolName: "refund", input: "order", errorType: "Denied", createdAt: "2026-01-01T00:00:02.000Z" });
   expect(buildFixPrompt([first, retry])).toBeNull();
   expect(buildFixPrompt([first, retry, other])).toContain("## First failing step\nrefund");
+});
+
+it("covers the error that ended the run, not an earlier one the agent handled", () => {
+  const root = span({ spanId: "agent", parentSpanId: "", spanType: "error", toolName: "billing", errorType: "Denied", errorMessage: "refund not allowed", createdAt: "2026-01-01T00:00:03.000Z" });
+  const handled = span({ spanId: "a", parentSpanId: "agent", spanType: "tool_call", toolName: "search", errorType: "Unavailable", errorMessage: "search is down" });
+  const fatal = span({ spanId: "b", parentSpanId: "agent", spanType: "tool_call", toolName: "refund", errorType: "Denied", errorMessage: "refund not allowed", createdAt: "2026-01-01T00:00:02.000Z" });
+  expect(buildFixPrompt([root, handled, fatal])).toContain("## Step that ended the run\nrefund");
+  // The other way round, the handled error comes last and the prompt still names the one that ended the run.
+  expect(buildFixPrompt([root, { ...handled, createdAt: "2026-01-01T00:00:02.500Z" }, fatal])).toContain("## First failing step\nrefund");
 });
 
 it("redacts recorded tool and model names in the prompt", () => {
@@ -486,7 +496,7 @@ describe("How to check the fix", () => {
 
   it("replays a plain tool error with the step named, then points at a fix note and a check that work in any project", () => {
     const check = checkOf(buildFixPrompt(run)!);
-    expect(check).toContain("confirm search_docs no longer fails");
+    expect(check).toContain("Check that search_docs no longer fails and that the run now does what was asked");
     expect(check).toMatch(/npx @uncoil\.dev\/sdk fix <run id>.*call `check_fix`/);
     expect(check).not.toContain("Check fix");
     expect(check).not.toContain("did not go through");
@@ -594,6 +604,16 @@ describe("steps before the failure", () => {
     expect(prompt).toContain("Check whether an earlier step gave this one a wrong, empty or missing value");
   });
 
+  it("shows the steps inside an agent whose own code failed, however deep they ran", () => {
+    // Every tool worked. The search ran inside a sub-agent that started in the same millisecond and was stored after it.
+    const crashed = [{ ...refund[2], parentSpanId: "lookup" }, span({ spanId: "lookup", spanType: "agent", toolName: "lookup", createdAt: at(2) }), refund[1], { ...refund[0], errorType: "IndexError", errorMessage: "list index out of range" }];
+    const prompt = buildFixPrompt(crashed)!;
+    expect(prompt).toContain("## First failing step\nrefund-agent (error)");
+    expect(section(prompt)).toContain('- search_orders (tool)\n  input: {"since":"12/01/2026"}\n  output: []\n- openai.gpt-4o-mini (model call');
+    expect(section(prompt)).not.toContain("- refund-agent");
+    expect(prompt).toContain("Check whether an earlier step gave this one a wrong, empty or missing value");
+  });
+
   it("reads the request from a cut message list and never offers a tool's input as the request", () => {
     const cut = refund.map((step) => (step.spanId === "m1" ? { ...step, input: `${JSON.stringify([system, ask])}, {"role":"assis… [truncated 90 chars]` } : step));
     expect(buildFixPrompt(cut)!).toContain("## What the agent was asked\nI want my money back for my last order\n");
@@ -637,7 +657,7 @@ describe("steps before the failure", () => {
   });
 
   // Payloads go through the storage redaction first, because that is the text the app really keeps.
-  const names = ["password", "passwords", "token", "tokens", "credentials", "secrets", "apiKeys", "api_keys", "cookies", "secret_value", "secretAccessKey", "accessToken", "cookie", "signature", "authorization"];
+  const names = ["password", "passwords", "token", "tokens", "credentials", "secrets", "apiKeys", "api_keys", "cookies", "secret_value", "secretAccessKey", "accessToken", "cookie", "signature", "authorization", "secretKey", "SECRET_KEY", "secret_key_base", "DB_PASSWORD_PROD", "token_secret_2"];
   const shapes = names.flatMap((name) => [{ [name]: { v: "Zq7canary" } }, { [name]: { user: "svc", value: "Zq7canary" } }, { [name]: ["Zq7canary", "Zq7canary"] }, { [name]: [1, "Zq7canary"] }, { a: { [name]: { b: { c: "Zq7canary" } } } }]);
 
   it("hides nested secrets in every field, stored or not", () => {
@@ -652,6 +672,15 @@ describe("steps before the failure", () => {
       }
     }
   }, 30_000);
+
+  it("hides a secret listed as a name next to its value, such as a header", () => {
+    for (const pair of [{ name: "password", value: "Zq7canary99" }, { key: "SECRET_KEY", value: "Zq7canary99" }, { name: "X-Api-Key", value: ["Zq7canary99"] }]) {
+      const stored = JSON.stringify({ headers: [{ name: "accept", value: "CLUE" }, pair] });
+      const prompt = buildFixPrompt(refund.map((step) => (step.spanId === "t1" ? { ...step, output: stored } : step)), "t2")!;
+      expect(prompt).not.toContain("canary");
+      expect(prompt).toContain("CLUE");
+    }
+  });
 
   it("hides plain name and value pairs in text and in the What broke line", () => {
     for (const name of names) {

@@ -84,7 +84,7 @@ export function ErrorGroups() {
           className="relative -mb-20 mt-14 shadow-[10px_10px_0_0_#f4d44d] md:-mb-28 md:mt-20 lg:mx-16"
         >
           <div className="relative overflow-hidden">
-            <Image src={SRC} alt="The error groups list: search_kb ConnectionError in 835 runs and claude-sonnet-5-6 OverloadedError in 321, each with the release it started in and a likely fix." width={1488} height={824} sizes="(min-width: 1360px) 1100px, 100vw" className="block h-auto w-full" />
+            <Image src={SRC} alt="The error groups list: search_kb ConnectionError in 834 runs and claude-sonnet-5-6 OverloadedError in 321, each with the release it started in and a likely fix." width={1488} height={824} sizes="(min-width: 1360px) 1100px, 100vw" className="block h-auto w-full" />
             <motion.span
               aria-hidden="true"
               initial={false}

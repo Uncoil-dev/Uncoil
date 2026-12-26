@@ -7,8 +7,8 @@ import { DEMO_PROJECT_ID } from "@/lib/demo/demo-config";
 
 /**
  * What the signed-in person may do in this project, so pages leave out buttons the server would refuse.
- * Everything is false until the answer arrives, and `known` tells that apart from a real no. The public demo has no
- * project on the server to ask about, so there it stays false.
+ * Everything is false until the answer arrives, and `known` tells that apart from a real no. The public demo is no real
+ * project, so it never asks: the server refuses its id, which would break the page.
  */
 export function useProjectAccess(projectId: string) {
   const access = useQuery(api.projects.myAccess, projectId && projectId !== DEMO_PROJECT_ID ? { projectId: projectId as Id<"projects"> } : "skip");
@@ -19,7 +19,7 @@ const WHO = {
   change: "Your role can look but not change anything here. Ask a developer or an admin in your workspace.",
   run: "Your role can read prompts but not run them. Ask a developer or an admin in your workspace.",
   admin: "Only a workspace owner or admin, or the person who created this project, can change this.",
-  pay: "Only the person who created this project or its workspace can change its plan. The plan covers all of that person's projects.",
+  pay: "Only the person who created this project can change its plan. The plan covers all of that person's projects.",
 } as const;
 
 /** One line that says who can make the change, shown in place of the buttons. */

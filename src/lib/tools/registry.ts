@@ -35,7 +35,7 @@ export const tools: readonly ToolEntry[] = [
     description: "Uncoil's free scrubber finds API keys, passwords, tokens, emails, phone numbers, card numbers and IP addresses in a prompt, trace or log. Runs in your browser.",
     blurb: "Paste a log. Find leaked keys and personal data, and get a safe copy to share.",
     group: "Debug",
-    trackLine: "This cleans one paste. Uncoil's SDK masks keys, emails and card numbers inside your app before every trace is sent.",
+    trackLine: "This cleans one paste. Uncoil's SDK masks emails, card numbers and common key formats in prompts and answers before a trace leaves your app.",
   },
   {
     slug: "token-counter",
@@ -50,8 +50,8 @@ export const tools: readonly ToolEntry[] = [
     slug: "llm-price-comparison",
     name: "Model price comparison",
     title: "LLM API price comparison and monthly cost calculator",
-    description: `Compare the price of every major LLM API in one table and work out your monthly cost on each model. A free Uncoil tool, prices checked ${PRICES_CHECKED_LABEL}.`,
-    blurb: "Every model's price in one table, plus what your app costs per month on each.",
+    description: `Compare the price of the main LLM APIs in one table and work out your monthly cost on each model. A free Uncoil tool, prices checked ${PRICES_CHECKED_LABEL}.`,
+    blurb: "Prices of the main models in one table, plus what your app costs per month on each.",
     group: "Cost",
     trackLine: "Prices tell you what a model costs on paper. Uncoil shows what your agent actually spends on each one.",
   },
@@ -98,7 +98,7 @@ export const tools: readonly ToolEntry[] = [
     description: "Live status of the OpenAI, Anthropic, Gemini, Mistral, Groq and DeepSeek APIs, read from each provider's own status page every minute. A free Uncoil page.",
     blurb: "Is OpenAI or Anthropic down right now? One page for every AI provider.",
     group: "Live",
-    trackLine: "Status pages are often late. Uncoil shows errors and slowdowns in your own agent traffic the moment they start.",
+    trackLine: "Status pages are often late. Uncoil shows errors and slowdowns in your own agent traffic, and alert rules check it every five minutes.",
   },
   {
     slug: "structured-output-checker",
@@ -116,7 +116,7 @@ export const tools: readonly ToolEntry[] = [
     description: "Paste broken JSON from ChatGPT, Claude or any model and get valid JSON back. Fixes code fences, trailing commas, single quotes, cut-off output and more. Runs in your browser.",
     blurb: "Paste broken AI output. Get valid JSON back.",
     group: "Build",
-    trackLine: "Fixing output by hand is a patch. Uncoil shows how often your agent returns broken JSON, and on which prompts.",
+    trackLine: "Fixing output by hand is a patch. Record the parse as a step in Uncoil and each failed one shows next to its prompt.",
   },
   {
     slug: "rate-limit-calculator",

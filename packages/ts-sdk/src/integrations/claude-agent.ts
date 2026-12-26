@@ -38,11 +38,16 @@ export class UncoilClaudeAgent {
   private open?: Turn;
   /** The message being streamed, per subagent, when partial messages are on. */
   private streaming = new Map<string, string>();
+  /** When Claude last had nothing left to wait for, so when its next turn began: a turn is reported only once it is written. */
+  private idleSince = Date.now();
+  /** Per tool call, when it ran and when the turn that asked for it began. A hook can come in before that turn's message. */
+  private calls = new Map<string, { startedAt: number; turnBegan: number }>();
   constructor(private options: IntegrationOptions = {}) {}
 
   private get guard() { return this.context?.guard; }
 
   private ensureRoot(prompt?: unknown): Observation {
+    if (!this.root) this.idleSince = Date.now();
     this.root ??= observation("claude-agent-sdk", "", prompt ?? "", this.options, {
       runId: this.runId, spanId: this.rootId, root: true, type: "agent", name: this.options.name ?? "claude-agent-sdk",
     });
@@ -69,6 +74,7 @@ export class UncoilClaudeAgent {
       PreToolUse: on("PreToolUse", (input, id) => {
         this.ensureRoot();
         const key = id ?? input.tool_use_id;
+        this.calls.set(key, { startedAt: Date.now(), turnBegan: this.idleSince });
         this.tools.set(key, observation("claude-agent-sdk", "", input.tool_input, this.options, {
           runId: this.runId, spanId: key, parentSpanId: this.rootId, type: "tool_call", name: input.tool_name, context: this.context,
         }));
@@ -108,6 +114,7 @@ export class UncoilClaudeAgent {
   private take(key: string) {
     const step = this.tools.get(key);
     this.tools.delete(key);
+    if (!this.tools.size) this.idleSince = Date.now();
     return step;
   }
 
@@ -123,6 +130,8 @@ export class UncoilClaudeAgent {
         const m = message as Value;
         try {
           if (m?.type === "assistant") this.turn(m);
+          // Claude starts on a prompt: its process is up, and the wait for the user's next message is over.
+          else if (m?.type === "system" && m.subtype === "init" && !this.open && !this.tools.size) this.idleSince = Date.now();
           else if (m?.type === "stream_event") this.partial(m);
           else if (m?.type === "result") this.result(m);
         } catch { /* Telemetry cannot change agent behavior. */ }
@@ -150,9 +159,11 @@ export class UncoilClaudeAgent {
     const id: string = message.id ?? globalThis.crypto.randomUUID();
     let turn = this.turns.get(id);
     const isNew = !turn;
+    const calls = (message.content ?? []).flatMap((block: Value) => (block?.type === "tool_use" && this.calls.get(block.id)) || []);
     if (!turn) {
       const step = observation("claude-agent-sdk", model, "", this.options, {
         runId: this.runId, spanId: id, parentSpanId: this.rootId, type: "llm_call", name: model, context: this.context, ownGuard: true,
+        startedAt: Math.min(...calls.map((call: { turnBegan: number }) => call.turnBegan), Math.max(this.idleSince, this.open?.lastAt ?? 0)),
       });
       if (!m.parent_tool_use_id) step.data.metadata = { ...step.data.metadata, costInRunTotal: true };
       turn = { step, lastAt: 0, text: "", usage: {}, costUsd: 0, tokens: 0 };
@@ -166,7 +177,7 @@ export class UncoilClaudeAgent {
     }
     // Already sent. The rest of its messages only repeat the same usage.
     if (turn.closed) return;
-    turn.lastAt = Date.now();
+    turn.lastAt = Math.min(Date.now(), ...calls.map((call: { startedAt: number }) => call.startedAt));
     turn.text += (message.content ?? []).filter((block: Value) => block?.type === "text").map((block: Value) => block.text).join("");
     if (m.error) turn.error = new Error(String(m.error));
     this.addUsage(turn, message.usage, model, message.stop_reason, isNew);
@@ -205,12 +216,14 @@ export class UncoilClaudeAgent {
   private closeTurn() {
     if (!this.open) return;
     this.open.closed = true;
+    this.idleSince = Math.max(this.idleSince, this.open.lastAt);
     // A server that does not know costInRunTotal would add the turn's cost to the run's total. A known zero stops that.
     // A server that knows the mark uses turnCostUsd, or prices the turn, and takes it off the total.
     const { data } = this.open.step;
     data.metadata = { ...data.metadata, costKnown: true, ...(data.costUsd === undefined ? {} : { turnCostUsd: data.costUsd }) };
     data.costUsd = 0;
-    this.open.step.finish(this.open.text, this.open.error, false, { endedAt: this.open.lastAt });
+    // An app that reads its messages late can get a turn's text after the turn's tools have run.
+    this.open.step.finish(this.open.text, this.open.error, false, { endedAt: Math.max(this.open.lastAt, this.open.step.started) });
     this.open = undefined;
   }
 
@@ -218,7 +231,7 @@ export class UncoilClaudeAgent {
   private reason(m: Value): string {
     if (m.errors?.length) return m.errors.join("; ");
     if (m.subtype !== "success") return m.subtype;
-    return (this.options.captureOutput !== false && m.result) || "Claude API error";
+    return (this.root?.allText && this.options.captureOutput !== false && m.result) || "Claude API error";
   }
 
   private result(m: Value) {

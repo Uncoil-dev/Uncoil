@@ -10,7 +10,6 @@ import type { BillingInterval } from "@/lib/billing-links";
 import { FREE_AI_CHECKS_PER_DAY, INCLUDED_AI_CHECKS_PER_MONTH, ingestLimitPerMinute } from "@/lib/plan-limits";
 import { formatPrice, monthlyPrice, planById, plans, type PlanId } from "@/lib/pricing-plans";
 import { MEANING_SEARCHES_PER_DAY, PAID_INGEST_PER_MINUTE, V1_API_PER_MINUTE } from "@/lib/rate-limits";
-import { MEANING_SEARCH_ON } from "@/lib/hosted-ai";
 import { requestCheckoutUrl } from "./billing-plan";
 
 export type PickablePlan = PlanId | "enterprise";
@@ -30,7 +29,7 @@ export function planTiles(fromId: PlanId, toId: PlanId): PlanTile[] {
     { label: "People", from: a.members, to: b.members },
     row("AI checks", aiChecks),
     row("Trace API calls a minute", (id) => n(ingestLimitPerMinute(id, PAID_INGEST_PER_MINUTE))),
-    ...(MEANING_SEARCH_ON ? [row("Meaning searches a day", (id) => n(id === "free" ? MEANING_SEARCHES_PER_DAY.free : MEANING_SEARCHES_PER_DAY.paid))] : []),
+    row("Meaning searches a day", (id) => n(id === "free" ? MEANING_SEARCHES_PER_DAY.free : MEANING_SEARCHES_PER_DAY.paid)),
   ].filter((tile) => tile.from !== tile.to);
 }
 
@@ -66,8 +65,6 @@ type Props = {
   usedSpans?: number;
   trialDays: number;
   hasSubscription: boolean;
-  /** A teammate made this project, so Pro would not cover it and is not on offer. */
-  byTeammate: boolean;
   onPortal: () => void;
 };
 
@@ -76,10 +73,7 @@ const PICKS: { id: PickablePlan; name: string; line: string }[] = [
   { id: "enterprise", name: "Enterprise", line: "Volume, retention and self-hosting." },
 ];
 
-/** The plans to pick from. Pro is left out where checkout would refuse it. */
-export const planPicks = (current: PickablePlan, byTeammate: boolean) => PICKS.filter((plan) => plan.id !== "pro" || !byTeammate || current === "pro");
-
-export function ChangePlanDialog({ open, onOpenChange, current, initial, initialInterval, projectId, usedSpans, trialDays, hasSubscription, byTeammate, onPortal }: Props) {
+export function ChangePlanDialog({ open, onOpenChange, current, initial, initialInterval, projectId, usedSpans, trialDays, hasSubscription, onPortal }: Props) {
   const [picked, setPicked] = useState<PickablePlan>(initial);
   const [interval, setBilling] = useState<BillingInterval>(initialInterval);
   const [pending, setPending] = useState(false);
@@ -115,7 +109,7 @@ export function ChangePlanDialog({ open, onOpenChange, current, initial, initial
       <DialogContent className="max-h-[calc(100svh-2rem)] gap-0 [&_[data-slot=dialog-close]]:text-[#8B93A1] overflow-y-auto border-[#262C35] bg-[#0B0D10] p-0 text-[#E6E9EE] sm:max-w-4xl">
         <div className="border-b border-[#1F242C] px-5 py-4">
           <DialogTitle className="font-mono text-sm uppercase tracking-widest text-[#E6E9EE]">Change plan</DialogTitle>
-          <DialogDescription className="mt-1 text-xs text-[#8B93A1]">One plan covers every project you create. Team also covers the projects teammates make in workspaces you created. Pick one to see what changes.</DialogDescription>
+          <DialogDescription className="mt-1 text-xs text-[#8B93A1]">One plan covers every project on your account. Pick one to see what changes.</DialogDescription>
         </div>
         <div className="grid md:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]">
           <div className="flex flex-col gap-2 border-[#1F242C] p-4 md:border-r">
@@ -125,7 +119,7 @@ export function ChangePlanDialog({ open, onOpenChange, current, initial, initial
               ))}
             </div>
             <div role="radiogroup" aria-label="Plans" className="flex flex-col gap-2">
-              {planPicks(current, byTeammate).map((plan) => {
+              {PICKS.map((plan) => {
                 const on = plan.id === picked;
                 const price = plan.id === "enterprise" ? "Custom" : plan.id === "free" ? "Free" : `${formatPrice(monthlyPrice(planById(plan.id), interval))} / month`;
                 return (

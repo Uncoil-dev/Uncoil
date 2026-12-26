@@ -18,6 +18,8 @@ async function* stream(items: any[], fail?: Error) {
   for (const item of items) yield item;
   if (fail) throw fail;
 }
+const allText = new UncoilClient({ apiKey: "test-key", captureAllText: true });
+allText.ingest = telemetry.ingest;
 const drain = async (iterable: AsyncIterable<any>) => { for await (const _ of iterable); };
 
 describe("UncoilClaudeAgent", () => {
@@ -97,6 +99,51 @@ describe("UncoilClaudeAgent", () => {
     expect(turn.parentSpanId).toBe(root.spanId);
   });
 
+  it("starts a model turn when Claude began it, before the tool it asked for", async () => {
+    vi.useFakeTimers();
+    try {
+      const agent = new UncoilClaudeAgent({ client: telemetry });
+      const hooks = agent.hooks();
+      const asks = (id: string, content: any[]) => ({ type: "assistant", parent_tool_use_id: null, message: { id, model: "claude-sonnet", content, usage: { input_tokens: 1, output_tokens: 1 } } });
+      async function* messages() {
+        vi.advanceTimersByTime(500);
+        yield { type: "system", subtype: "init" };
+        vi.advanceTimersByTime(100);
+        // The hook of a tool can come in before the message that asked for it.
+        await hooks.PreToolUse[0].hooks[0]({ tool_name: "Read", tool_input: {}, tool_use_id: "toolu_1" }, "toolu_1");
+        yield asks("msg_1", [{ type: "tool_use", id: "toolu_1", name: "Read", input: {} }]);
+        vi.advanceTimersByTime(30);
+        await hooks.PostToolUse[0].hooks[0]({ tool_response: "text", tool_use_id: "toolu_1" }, "toolu_1");
+        vi.advanceTimersByTime(200);
+        yield asks("msg_2", [{ type: "text", text: "done" }]);
+        yield { type: "result", subtype: "success", result: "done" };
+      }
+      await drain(agent.watch(messages(), "go"));
+      const steps = ["msg_1", "toolu_1", "msg_2"].map((id) => records.find((r) => r.spanId === id));
+      expect(steps.map((step) => step.latencyMs)).toEqual([100, 30, 200]);
+      const [first, tool, second] = steps.map((step) => Date.parse(step.createdAt));
+      expect([tool - first, second - tool]).toEqual([100, 30]);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("never records a negative duration when the app reads a turn after its tools have run", async () => {
+    vi.useFakeTimers();
+    try {
+      const agent = new UncoilClaudeAgent({ client: telemetry });
+      const hooks = agent.hooks();
+      const [text, call] = twoBlockRun();
+      async function* messages() {
+        await hooks.PreToolUse[0].hooks[0]({ tool_name: "Read", tool_input: {}, tool_use_id: "x" }, "x");
+        vi.advanceTimersByTime(30);
+        await hooks.PostToolUse[0].hooks[0]({ tool_response: "text", tool_use_id: "x" }, "x");
+        yield text;
+        yield call;
+      }
+      await drain(agent.watch(messages(), "go"));
+      expect(records.find((r) => r.spanId === "msg_1").latencyMs).toBe(0);
+    } finally { vi.useRealTimers(); }
+  });
+
   it("marks interrupted tools cancelled, failed tools errored and error results as run errors", async () => {
     const agent = new UncoilClaudeAgent({ client: telemetry });
     const hooks = agent.hooks();
@@ -117,11 +164,12 @@ describe("UncoilClaudeAgent", () => {
 
   // The Agent SDK reports a failed API call as subtype "success" with is_error set, and the reason in the result text.
   it.each([
-    [{}, { subtype: "success", result: "There's an issue with the selected model" }, "There's an issue with the selected model"],
+    [{ client: allText }, { subtype: "success", result: "There's an issue with the selected model" }, "There's an issue with the selected model"],
+    [{}, { subtype: "success", result: "There's an issue with the selected model" }, "Claude API error"],
     [{}, { subtype: "success" }, "Claude API error"],
     [{ captureOutput: false }, { subtype: "success", result: "There's an issue with the selected model" }, "Claude API error"],
     [{}, { subtype: "error_max_turns" }, "error_max_turns"],
-  ])("names the cause of a failed API call (%j, %j)", async (options, fields, errorMessage) => {
+  ])("names the cause of a failed API call (case %#)", async (options, fields, errorMessage) => {
     await drain(new UncoilClaudeAgent({ client: telemetry, ...options }).watch(stream([{ type: "result", is_error: true, num_turns: 1, ...fields }])));
     expect(records.at(-1)).toMatchObject({ spanType: "error", errorMessage });
   });
@@ -201,7 +249,7 @@ describe("Spend Guard on a Claude agent", () => {
   it("stops real loops, not polling or commands that only share an exit code", async () => {
     const input = () => ({ command: "status" });
     expect((await run({}, 8, { input })).answer).toBe("the answer");
-    expect((await run({}, 14, { input })).stop?.reason).toBe("repeated_action");
+    expect((await run({ loop: { maxToolRepeats: 10 } }, 14, { input })).stop?.reason).toBe("repeated_action");
     expect((await run({}, 5, { error: "File does not exist." })).answer).toBe("the answer");
     expect((await run({}, 5, { input, error: "File does not exist." })).stop?.reason).toBe("repeated_error");
   });

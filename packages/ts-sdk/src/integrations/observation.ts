@@ -7,7 +7,7 @@ import {
   type SpanData,
 } from "../index";
 import type { GuardStep } from "../guard";
-import { withErrorCode } from "../privacy";
+import { holdBack, mapToolArguments, withErrorCode, type SpanPart } from "../privacy";
 /** Web Crypto is available on Node 19+, edge runtimes and Workers, so no Node-only import is needed. */
 function randomUUID(): string {
   return globalThis.crypto.randomUUID();
@@ -33,6 +33,11 @@ export function errorField(error: unknown, key: "name" | "message"): string | un
   return typeof value === "string" && value ? value : undefined;
 }
 
+/** The client that records a call made here with these options. */
+export function clientFor(options: IntegrationOptions, context = currentTraceContext()): UncoilClient {
+  return options.client ?? context?.client ?? defaultClient();
+}
+
 export function observation(
   provider: string,
   model: string,
@@ -53,6 +58,10 @@ export function observation(
     context?: ReturnType<typeof currentTraceContext>;
     /** The integration checks and counts this step with the guard itself. */
     ownGuard?: boolean;
+    /** A tracing processor sends this call and reads what it needs from here, so nothing is sent. */
+    unsent?: boolean;
+    /** When the step began, for frameworks that only report it later. */
+    startedAt?: number;
   },
 ) {
   const context = scope?.context ?? currentTraceContext(),
@@ -61,24 +70,27 @@ export function observation(
   const runId = scope?.runId ?? (implicit ? randomUUID() : inheritedRun);
   const id = scope?.spanId ?? randomUUID(),
     rootId = implicit ? randomUUID() : undefined;
-  const client = options.client ?? context?.client ?? defaultClient();
+  const client = clientFor(options, context);
   // Calls observed before they run (no scope) are checked by the run's guard first; a stop throws before the call.
   // Model and tool steps reported by a framework's callbacks (scoped) are checked and counted the same way; the
   // enclosing agent, trace and chain spans are not steps.
   const countsAsStep = !scope || (!scope.root && !scope.ownGuard && (scope.type === "llm_call" || scope.type === "tool_call"));
-  const guard = countsAsStep ? context?.guard : undefined;
+  let guard = countsAsStep ? context?.guard : undefined;
   const scopedTool = scope?.type === "tool_call";
   const guardStep: GuardStep = {
     name: provider === "tool" ? model : (scopedTool && scope.name) || `${provider}.${model || "call"}`,
     type: provider === "tool" || scopedTool ? "tool" : "llm", input, lateInput: scope?.lateInput,
   };
-  let reserved = 0;
+  let reserved = 0, checked = false;
   try {
-    if (guard) reserved = guard.beforeStep(guardStep);
+    if (guard) {
+      reserved = guard.beforeStep(guardStep);
+      checked = true;
+    }
   } catch (stop) {
     if (!scope?.reportOnly) throw stop;
   }
-  const start = Date.now();
+  const start = scope?.startedAt ?? Date.now();
   let ended = false;
   const data: SpanData = {
     runId,
@@ -92,18 +104,63 @@ export function observation(
     metadata: { provider, costKnown: false },
     createdAt: new Date(start).toISOString(),
   };
+  const held = new Set<SpanPart>();
   const safeSend = (value: SpanData) => {
     try {
-      void client.ingest(value).catch(() => {});
+      void client.ingest(held.size && !client.captureAllText ? holdBack(value, held) : value).catch(() => {});
     } catch {
       /* Telemetry cannot change application behavior. */
     }
   };
+  /** The cost and tokens that the guard has for this step. */
+  let counted: { cost: number; tokens: number } | undefined;
+  /** How the call ended, for a tracing processor that sends it. */
+  const outcome: { error?: unknown; cancelled?: boolean } = {};
+  /**
+   * Tell the run's guard what this step cost. `also` is the data of a second record of the same call, which can know more.
+   * When this runs again, only what came on top is added.
+   */
+  const count = (result: { output?: unknown; error?: unknown; vagueError?: boolean }, also?: SpanData) => {
+    if (!guard) return;
+    const most = (key: "costUsd" | "inputTokens" | "outputTokens") => {
+      const values = [data[key], also?.[key]].filter((value): value is number => typeof value === "number");
+      return values.length ? Math.max(...values) : undefined;
+    };
+    const costUsd = most("costUsd"), inputTokens = most("inputTokens"), outputTokens = most("outputTokens");
+    const before = counted;
+    counted = { cost: Math.max(before?.cost ?? 0, costUsd ?? 0), tokens: Math.max(before?.tokens ?? 0, (inputTokens ?? 0) + (outputTokens ?? 0)) };
+    if (before) guard.addSpend(counted.cost - before.cost, counted.tokens - before.tokens, counted.cost);
+    else guard.afterStep(guardStep, { costUsd, inputTokens, outputTokens, ...result, shownError: held.has("error") && !client.captureAllText ? data.errorType : undefined }, reserved);
+  };
   return {
     id,
+    outcome,
+    count,
+    /** Another observation of the same call tells the guard about it. */
+    leaveGuard() {
+      if (checked) guard?.forget(reserved);
+      guard = undefined;
+    },
     runId,
     data,
     started: start,
+    /** Whether the client sends everything, with `captureAllText`. */
+    allText: Boolean(client.captureAllText),
+    /**
+     * Send these parts (all of them if none are named) only with `captureAllText` on. For text that older versions did
+     * not send, so that an update alone never sends more of what an app handles.
+     */
+    hold(...parts: SpanPart[]) {
+      for (const part of parts.length ? parts : (["input", "output", "error"] as const)) held.add(part);
+    },
+    /** Whether this part is kept back. */
+    keeps(part: SpanPart) {
+      return held.has(part) && !client.captureAllText;
+    },
+    /** Send this part again, because older versions sent the same text in another way. */
+    release(part: SpanPart) {
+      held.delete(part);
+    },
     usage(raw: Record<string, unknown> = {}, actualModel = model) {
       data.modelId = actualModel;
       data.inputTokens = Number(raw.input_tokens ?? raw.prompt_tokens ?? 0);
@@ -151,12 +208,12 @@ export function observation(
         );
       }
       data.metadata = { ...withErrorCode(data.metadata, error), cancelled };
+      if (options.captureOutput === false && Array.isArray(data.metadata.toolCalls)) data.metadata.toolCalls = mapToolArguments(data.metadata.toolCalls, () => undefined);
       if (facts.input !== undefined) guardStep.input = facts.input;
       if (scope?.reportOnly && error === undefined && !cancelled) guard?.noteOutran(guardStep.type);
-      guard?.afterStep(guardStep, {
-        costUsd: data.costUsd, inputTokens: data.inputTokens, outputTokens: data.outputTokens, output,
-        error: error ?? (cancelled ? new Error("cancelled") : undefined), vagueError: facts.vagueError,
-      }, reserved);
+      count({ output, error: error ?? (cancelled ? new Error("cancelled") : undefined), vagueError: facts.vagueError });
+      Object.assign(outcome, { error, cancelled });
+      if (scope?.unsent) return;
       if (scope?.root) data.spanType = data.errorType ? "error" : "run_end";
       safeSend(data);
       if (implicit)

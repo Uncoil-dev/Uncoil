@@ -35,7 +35,7 @@ test("budget limits with cents keep two decimals in alert and summary text", () 
   expect(describeBudget("Prod", "over", 12.6, 12.5, "week")).toBe("Prod: $12.60 spent this week, over the $12.50 budget.");
   expect(describeBudget("Prod", "warning", 10, 12.5, "month")).toBe("Prod: $10.00 spent this month, 80% of the $12.50 budget.");
   const summary = buildWeeklySummary([], Date.UTC(2026, 9, 19, 8));
-  const { lines } = summaryLines("Demo", summary, [{ name: "Prod", spent: 4.5, unknownSteps: 0, limitUsd: 12.5, period: "week" }, { name: "Cap", spent: 1, unknownSteps: 0, limitUsd: 100, period: "month" }]);
+  const { lines } = summaryLines("Demo", summary, [{ name: "Prod", spent: 4.5, limitUsd: 12.5, period: "week" }, { name: "Cap", spent: 1, limitUsd: 100, period: "month" }]);
   expect(lines).toContain('Budget "Prod": $4.50 of $12.50 this week');
   expect(lines).toContain('Budget "Cap": $1.00 of $100 this month');
 });
@@ -48,10 +48,9 @@ test("weekly summary lists the five costliest runs of the week with links", () =
   runs.push({ runId: "free", status: "completed" as const, totalCostUsd: 0, startedAt: at(1), primaryModel: "a" });
   const s = buildWeeklySummary(runs, now);
   expect(s.topRuns.map((r) => r.runId)).toEqual(["run 6", "run 5", "run 4", "run 3", "run 2"]);
-  const email = renderSummaryEmail("Demo", s, [], "https://x.test/dashboard/p1", 3);
+  const email = renderSummaryEmail("Demo", s, [], "https://x.test/dashboard/p1");
   expect(email.text).toContain("https://x.test/dashboard/p1/runs/run%206");
   expect(email.html).toContain('href="https://x.test/dashboard/p1/runs/run%206"');
-  for (const body of [email.text, email.html]) expect(body).toContain("You get this every Thursday.");
 });
 
 test("weekly summary says how many runs the Spend Guard stopped, and stays silent at zero", () => {
@@ -63,21 +62,6 @@ test("weekly summary says how many runs the Spend Guard stopped, and stays silen
   expect(summaryLines("Demo", s, []).lines).toContain("Spend Guard stopped 3 runs (2 cost cap, 1 loop stop)");
   const none = buildWeeklySummary([run(at(1))], now);
   expect(summaryLines("Demo", none, []).lines.some((line) => line.includes("Spend Guard"))).toBe(false);
-  expect(summaryLines("Demo", none, []).lines.join()).not.toContain("no known cost");
-});
-
-test("weekly summary does not show an unknown cost as $0 or compare totals with costs missing", () => {
-  const now = Date.UTC(2026, 9, 19, 8);
-  const at = (days: number) => new Date(now - days * 86_400_000).toISOString();
-  const run = (days: number, totalCostUsd: number, primaryModel: string, unknownCostSteps?: number) => ({ runId: `r-${primaryModel}`, status: "completed" as const, totalCostUsd, startedAt: at(days), primaryModel, unknownCostSteps });
-  const text = (...runs: ReturnType<typeof run>[]) => renderSummaryEmail("Demo", buildWeeklySummary(runs, now), [], "https://x.test", 0).text;
-  const part = text(run(1, 2, "priced", 1), run(1, 0, "secret", 3), run(9, 1, "priced"));
-  expect(part).toContain("Spend: $2.00 + unknown. 4 steps have no known cost");
-  expect(part).toContain("Biggest spend: priced $2.00 + unknown, secret cost unknown");
-  expect(part).toContain("$2.00 + unknown priced, completed");
-  expect(text(run(1, 0, "secret", 3))).toContain("Spend: cost unknown. 3 steps have no known cost");
-  expect(text(run(1, 2, "priced"), run(9, 0, "secret", 1))).toContain("Spend: $2.00 (no comparison: some of last week's costs are unknown)");
-  expect(text(run(1, 0, "local"), run(9, 0, "local"))).toContain("Spend: $0.00 (no change)");
 });
 
 test("a run with a non-finite cost counts as zero in spend totals and the weekly summary", () => {

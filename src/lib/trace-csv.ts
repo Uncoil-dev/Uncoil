@@ -1,7 +1,7 @@
 import { columnLabel, isMetaColumn, isKnownColumn, type TraceRowExtras } from "./trace-columns";
-import { UNKNOWN_STEPS_HEADER, costCell, parseTime, previewText, runOutcome, toCsv } from "../components/dashboard/tracing/format";
+import { UNKNOWN_STEPS_HEADER, costCell, parseTime, previewText, runRecovered, toCsv } from "../components/dashboard/tracing/format";
 export type ExportTrace = TraceRowExtras & {
-  runId: string; traceName: string; startedAt: string; durationMs: number; spanCount: number; errorCount: number; recovered?: number | boolean; running?: number | boolean;
+  runId: string; traceName: string; startedAt: string; durationMs: number; spanCount: number; errorCount: number;
   totalCostUsd: number; unknownCostSteps?: number; inputTokens: number; outputTokens: number; modelId: string; endUserId: string;
   sessionId: string; environment: string; release: string; tags: string[]; inputPreview: string; outputPreview: string;
 };
@@ -17,7 +17,7 @@ export function csvColumnLabel(id: string) {
 }
 export function csvColumnValue(id: string, row: ExportTrace): string | number {
   if (isMetaColumn(id)) return row.meta?.[id.slice(5)] ?? "";
-  if (id === "status") { const outcome = runOutcome(row); return outcome === "failed" ? "error" : outcome; }
+  if (id === "status") return Number(row.errorCount) > 0 ? (runRecovered(row) ? "recovered" : "error") : "ok";
   if (id === "tokens") {
     const parts = [row.inputTokens, row.outputTokens].map((n) => Number(n ?? 0));
     return row.inputTokens == null && row.outputTokens == null || !parts.every(Number.isFinite) ? "" : parts[0] + parts[1];
@@ -40,11 +40,11 @@ export function traceCsv(columns: string[], rows: ExportTrace[]) {
   return toCsv([...selected.map(csvColumnLabel), ...(cost ? [UNKNOWN_STEPS_HEADER] : [])],
     rows.map((row) => [...selected.map((id) => csvColumnValue(id, row)), ...(cost ? [Number(row.unknownCostSteps ?? 0)] : [])]));
 }
-/** Same selection and order as the CSV, as a JSON array of objects keyed by column id; tags stay a real array and numbers stay numbers. */
+/** Same selection and order as the CSV, as a JSON array of objects keyed by column id; tags stay a real array, numbers stay numbers and a cost nobody knows is null. */
 export function traceJson(columns: string[], rows: ExportTrace[]) {
   const selected = [...new Set(columns.filter(isKnownColumn))];
   return JSON.stringify(rows.map((row) => Object.fromEntries([
-    ...selected.map((id) => [id, id === "tags" ? row.tags ?? [] : csvColumnValue(id, row)]),
+    ...selected.map((id) => [id, id === "tags" ? row.tags ?? [] : id === "cost" && csvColumnValue(id, row) === "" ? null : csvColumnValue(id, row)]),
     ...(selected.includes("cost") ? [["unknownCostSteps", Number(row.unknownCostSteps ?? 0)]] : []),
   ])), null, 2);
 }

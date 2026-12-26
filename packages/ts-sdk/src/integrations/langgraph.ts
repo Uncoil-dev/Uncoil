@@ -1,5 +1,6 @@
 import { currentTraceContext } from "../index";
 import { GuardStopError } from "../guard";
+import { lastText, openChainSteps } from "./langchain-context";
 import {
   observation,
   type Observation,
@@ -41,23 +42,23 @@ export class UncoilLangGraphHandler {
     const ancestor = parent ? this.runs.get(parent) : undefined;
     const context = currentTraceContext();
     const outer = !ancestor && context?.runId && context.runId !== "unknown" ? context : undefined;
-    this.runs.set(
-      id,
-      observation("langgraph", model, input, this.options, {
-        runId: ancestor?.runId ?? outer?.runId ?? id,
-        parentSpanId: ancestor?.id ?? outer?.spanId,
-        spanId: id,
-        root: !ancestor && !outer,
-        type,
-        name,
-      }),
-    );
+    const step = observation("langgraph", model, input, this.options, {
+      runId: ancestor?.runId ?? outer?.runId ?? id,
+      parentSpanId: ancestor?.id ?? outer?.spanId,
+      spanId: id,
+      root: !ancestor && !outer,
+      type,
+      name,
+    });
+    this.runs.set(id, step);
+    openChainSteps.set(id, { runId: step.runId, spanId: step.id, traceName: step.data.traceName, client: this.options.client ?? context?.client, ...(type === "llm_call" ? { asked: lastText(input) } : {}) });
   }
   private end(id: string, output?: unknown, error?: unknown) {
     const run = this.runs.get(id);
     if (!run) return;
     run.finish(output, error);
     this.runs.delete(id);
+    openChainSteps.delete(id);
   }
   handleChainStart(
     chain: any,

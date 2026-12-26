@@ -188,7 +188,7 @@ export function CostsExplorer({ projectId, initialQuery }: { projectId: string; 
     const total = data.totals.costUsd;
     downloadFile(`costs-by-${tab.id}-${new Date().toISOString().slice(0, 10)}.csv`, toCsv(
       [tab.label, "Cost USD", "Share %", "Calls", "Traces", "Input tokens", "Output tokens", "Avg latency ms", UNKNOWN_STEPS_HEADER],
-      rows.map((row) => [row.key, costCell(row.costUsd, row.unknownCostSteps), total > 0 ? (row.costUsd / total) * 100 : 0, row.calls, row.traces, row.inputTokens, row.outputTokens, Math.round(row.avgLatencyMs), row.unknownCostSteps ?? 0]),
+      rows.map((row) => [row.key, costCell(row.costUsd, row.unknownCostSteps), data.totals.unknownCostSteps ? "" : total > 0 ? (row.costUsd / total) * 100 : 0, row.calls, row.traces, row.inputTokens, row.outputTokens, Math.round(row.avgLatencyMs), row.unknownCostSteps ?? 0]),
     ), "text/csv;charset=utf-8");
   }
 
@@ -234,7 +234,7 @@ export function CostsExplorer({ projectId, initialQuery }: { projectId: string; 
       ) : empty ? (
         <div className="m-4"><EmptyNotice art="filtered" title="No spend in this window" description={activeFilters.length ? "No recorded steps match these filters in this time range." : "No model calls were recorded in this time range."}
           {...(activeFilters.length
-            ? { action: "Clear filters and show 90 days", onClick: () => update({ ...Object.fromEntries(FILTER_PARAMS.map((param) => [param, ""])), range: "90d", from: "", to: "" }) }
+            ? { action: "Clear filters and show 90 days", onClick: () => { writeTimeRange(projectId, { range: "90d" }); update({ ...Object.fromEntries(FILTER_PARAMS.map((param) => [param, ""])), range: "90d", from: "", to: "" }); } }
             : fixedWindow || range.ms < 30 * 86_400_000
             ? { action: "Show last 30 days", onClick: () => { setNow(Date.now()); writeTimeRange(projectId, { range: "30d" }); update({ range: "30d", from: "", to: "" }); } }
             : { action: "Open quickstart", href: `/dashboard/${encodeURIComponent(projectId)}/quickstart` })} /></div>
@@ -268,11 +268,12 @@ export function CostsExplorer({ projectId, initialQuery }: { projectId: string; 
                 ))}
               </dl>
             </div>
-            <RunningTotal series={series} running={running} hover={hover} onHover={setHover} />
+            <RunningTotal series={series} running={running} incomplete={Boolean(totals.unknownCostSteps)} hover={hover} onHover={setHover} />
           </section>
 
           <UnpricedNote projectId={projectId} unknownSteps={totals.unknownCostSteps} />
-          <CostChangePanel projectId={projectId} from={Number(apiParams.get("from"))} to={Number(apiParams.get("to"))} />
+          {/* Its amounts per run would leave out the unknown costs, so it only shows when both periods are complete. */}
+          {totals.unknownCostSteps || data.previous.unknownCostSteps ? null : <CostChangePanel projectId={projectId} from={Number(apiParams.get("from"))} to={Number(apiParams.get("to"))} />}
 
           <section aria-label="Spend over time" className="border-b border-[#1F242C] px-5 py-4">
             <div className="mb-3 flex flex-wrap items-baseline gap-x-4 gap-y-1">
@@ -300,7 +301,7 @@ export function CostsExplorer({ projectId, initialQuery }: { projectId: string; 
               </div>
               <button type="button" onClick={exportCsv} disabled={!rows.length} className="ml-auto h-7 max-sm:h-10 border border-[#262C35] px-2.5 text-xs text-[#C9CED6] hover:text-white disabled:opacity-40">Export CSV</button>
             </div>
-            <Ledger rows={rows} total={totals.costUsd} label={tab.label} one={tab.one} onPick={(key) => filterHref(tab.param, key)} />
+            <Ledger rows={rows} total={totals.costUsd} incomplete={Boolean(totals.unknownCostSteps)} label={tab.label} one={tab.one} onPick={(key) => filterHref(tab.param, key)} />
           </section>
 
           <MetadataLedger metaKey={query.metaKey ?? ""} onKey={(metaKey) => update({ metaKey })} metadata={data.metadata} />
@@ -336,7 +337,7 @@ export function CostsExplorer({ projectId, initialQuery }: { projectId: string; 
 }
 
 /** Running total of spend across the window, drawn as a stepped line that shares the hover position with the bars. */
-function RunningTotal({ series, running, hover, onHover }: { series: StackedSeries; running: number[]; hover: number | null; onHover: (index: number | null) => void }) {
+function RunningTotal({ series, running, incomplete, hover, onHover }: { series: StackedSeries; running: number[]; incomplete: boolean; hover: number | null; onHover: (index: number | null) => void }) {
   const count = series.buckets.length;
   const peak = running.at(-1) ?? 0;
   const x = (index: number) => (count > 1 ? (index / (count - 1)) * 100 : 50);
@@ -346,7 +347,7 @@ function RunningTotal({ series, running, hover, onHover }: { series: StackedSeri
   return (
     <div className="flex min-w-0 flex-col p-5">
       <div className="flex items-baseline justify-between gap-3 font-mono text-[10px] uppercase tracking-[0.18em] text-[#6B7380]">
-        <span>Running total</span>
+        <span>Running total{incomplete ? " of known costs" : ""}</span>
         <span className="normal-case tracking-normal text-[#C9CED6]">{series.buckets[shown] ? `${bucketLabel(series.buckets[shown].start, series.bucketMs)} · ${money(running[shown] ?? 0)}` : ""}</span>
       </div>
       <div className="relative mt-3 min-h-40 flex-1" onMouseLeave={() => onHover(null)}
@@ -405,7 +406,7 @@ function StackedBars({ series, hover, onHover }: { series: StackedSeries; hover:
   );
 }
 
-function Ledger({ rows, total, label, one, onPick }: { rows: CostGroup[]; total: number; label: string; one: string; onPick: (key: string) => void }) {
+function Ledger({ rows, total, incomplete, label, one, onPick }: { rows: CostGroup[]; total: number; incomplete: boolean; label: string; one: string; onPick: (key: string) => void }) {
   if (!rows.length) return <p className="px-4 py-6 text-xs text-[#6B7380]">No {one} recorded on these traces.</p>;
   const top = Math.max(...rows.map((row) => row.costUsd), 0);
   const rest = ledgerRemainder(total, rows);
@@ -427,7 +428,7 @@ function Ledger({ rows, total, label, one, onPick }: { rows: CostGroup[]; total:
               <tr key={row.key} className="border-t border-[#1A1F27] hover:bg-[#0E1115]">
                 <td className="py-1.5 pl-4 text-[#6B7380]">{String(index + 1).padStart(2, "0")}</td>
                 <td className="max-w-[220px] truncate py-1.5"><button type="button" onClick={() => onPick(row.key)} title={`Only traces with ${row.key}`} className="max-w-full truncate text-left text-[#8AB4FF] hover:underline">{row.key}</button></td>
-                <td className="py-1.5 pl-3"><div className="flex items-center gap-2"><span aria-hidden="true" className="h-1.5 flex-1 bg-[#1A1F27]"><span className="block h-full bg-[#F4D44D]" style={{ width: `${top > 0 ? (row.costUsd / top) * 100 : 0}%` }} /></span><span className="w-10 text-right text-[#8B93A1]">{percent(share)}</span></div></td>
+                <td className="py-1.5 pl-3"><div className="flex items-center gap-2"><span aria-hidden="true" className="h-1.5 flex-1 bg-[#1A1F27]"><span className="block h-full bg-[#F4D44D]" style={{ width: `${top > 0 ? (row.costUsd / top) * 100 : 0}%` }} /></span><span className="w-10 text-right text-[#8B93A1]">{incomplete ? "–" : percent(share)}</span></div></td>
                 <td className="py-1.5 text-right text-[#C9CED6]">{compactNumber(row.calls)}</td>
                 <td className="py-1.5 text-right text-[#C9CED6]">{compactNumber(row.traces)}</td>
                 <td className="py-1.5 text-right text-[#C9CED6]">{compactNumber(row.inputTokens)}</td>

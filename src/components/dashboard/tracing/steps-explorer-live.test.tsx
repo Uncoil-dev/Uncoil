@@ -15,10 +15,4 @@ describe("StepsExplorer", () => {
     const html = renderToStaticMarkup(createElement(StepsExplorer, { projectId: "p1", initialQuery: {} }));
     expect(html).toMatch(/aria-pressed="true"[\s\S]*Live/);
   });
-
-  it("shows the failed runs filter carried over from Tracing, so it can be removed", () => {
-    vi.stubGlobal("window", { location: { search: "?failedOnly=1", pathname: "/steps" }, innerWidth: 1200 });
-    const html = renderToStaticMarkup(createElement(StepsExplorer, { projectId: "p1", initialQuery: {} }));
-    expect(html).toMatch(/aria-label="Remove filter failedOnly"[^>]*>Failed runs only ×</);
-  });
 });

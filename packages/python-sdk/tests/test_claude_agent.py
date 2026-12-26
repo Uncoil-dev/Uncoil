@@ -1,4 +1,5 @@
 import asyncio
+import json
 
 import pytest
 
@@ -7,6 +8,12 @@ from test_steps import Recorder
 
 sdk = pytest.importorskip("claude_agent_sdk")
 from uncoil.claude_agent import UncoilClaudeAgent  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def all_text(monkeypatch):
+    """These tests look at text that is only sent with this setting on. test_all_text.py covers the default."""
+    monkeypatch.setenv("UNCOIL_CAPTURE_ALL_TEXT", "true")
 
 
 @pytest.fixture(autouse=True)
@@ -103,6 +110,15 @@ def test_hooks_cover_tool_lifecycle_events():
     assert all(isinstance(matcher, sdk.HookMatcher) for group in hooks.values() for matcher in group)
 
 
+def test_a_tools_input_stays_out_of_the_model_call_when_inputs_are_off():
+    recorder = Recorder()
+    tracer = UncoilClaudeAgent(client=recorder, capture_input=False)
+    tracer.hooks()
+    run(drain(tracer, stream(turn("reading", tool=True), done())))
+    call, = kinds(recorder, "llm_call")[0]["metadata"]["toolCalls"]
+    assert "name" in call and "arguments" not in call
+
+
 def test_run_links_tool_and_model_spans_under_one_root_with_cost():
     recorder = Recorder()
     tracer = UncoilClaudeAgent(client=recorder, name="reader")
@@ -124,6 +140,62 @@ def test_run_links_tool_and_model_spans_under_one_root_with_cost():
     assert root["toolName"] == "reader" and root["costUsd"] == 0.0123 and root["input"] == "read it" and root["output"] == "all done"
     assert tool["parentSpanId"] == llm["parentSpanId"] == root["spanId"]
     assert {s["runId"] for s in recorder.sent} == {tracer.run_id}
+
+
+def test_a_turn_lasts_from_when_claude_was_asked_until_its_tool_starts():
+    from datetime import datetime
+    recorder = Recorder()
+    tracer = UncoilClaudeAgent(client=recorder)
+    call, answer = turn("", tool=True), turn("done", message_id="msg_2")
+    call.content = call.content[1:]
+
+    async def messages():
+        await asyncio.sleep(0.05)
+        await tracer._prompt({}, None, None)
+        await asyncio.sleep(0.05)
+        # The hook runs before the message that holds the call is read.
+        await tracer._pre({"tool_name": "Read", "tool_input": {"path": "a.txt"}}, "tool_1", None)
+        await asyncio.sleep(0.03)
+        yield call
+        await tracer._post({"tool_response": "contents"}, "tool_1", None)
+        await asyncio.sleep(0.05)
+        yield answer
+        yield done()
+
+    run(drain(tracer, messages()))
+    span = lambda sent: (datetime.fromisoformat(sent["createdAt"].replace("Z", "+00:00")).timestamp(), sent["latencyMs"] / 1000)
+    (first, first_took), (second, second_took) = map(span, kinds(recorder, "llm_call"))
+    (tool, tool_took), = map(span, kinds(recorder, "tool_call"))
+    assert first_took > 0.04 and second_took > 0.04
+    assert first + first_took <= tool + 0.002 and tool + tool_took <= second + 0.002
+
+
+def test_without_hooks_a_turn_starts_after_the_tool_result():
+    from datetime import datetime
+    recorder, result_at = Recorder(), []
+
+    async def messages():
+        yield turn("", tool=True)
+        await asyncio.sleep(0.05)
+        result_at.append(datetime.now().timestamp())
+        yield sdk.UserMessage(content="tool result")
+        yield turn("done", message_id="msg_2")
+        yield done()
+
+    run(drain(UncoilClaudeAgent(client=recorder), messages()))
+    second = kinds(recorder, "llm_call")[1]
+    assert datetime.fromisoformat(second["createdAt"].replace("Z", "+00:00")).timestamp() >= result_at[0] - 0.002
+
+
+def test_a_turn_that_only_calls_a_tool_has_the_call_as_output():
+    def recorded(**options):
+        recorder, message = Recorder(), turn("", tool=True)
+        message.content = message.content[1:]
+        run(drain(UncoilClaudeAgent(client=recorder, **options), stream(message, done())))
+        return kinds(recorder, "llm_call")[0]
+
+    assert json.loads(recorded()["output"]) == [{"type": "tool_use", "id": "tool_1", "name": "Read", "input": {"path": "a.txt"}}]
+    assert "a.txt" not in json.dumps(recorded(capture_output=False))
 
 
 @pytest.mark.parametrize("options,fields,message", [
@@ -257,7 +329,8 @@ def test_without_hooks_the_agent_is_not_stopped_but_keeps_its_answer_and_warns(c
 def test_only_real_loops_are_stopped():
     same = lambda i: {"command": "status"}
     assert guarded(uncoil.GuardPolicy(), turns=8, command=same)["answer"] == "the answer"
-    assert guarded(uncoil.GuardPolicy(), turns=14, command=same)["stop"].receipt["reason"] == "repeated_action"
+    assert guarded(uncoil.GuardPolicy(), turns=14, command=same)["answer"] == "the answer"
+    assert guarded(uncoil.GuardPolicy(loop={"max_tool_repeats": 10}), turns=14, command=same)["stop"].receipt["reason"] == "repeated_action"
     assert guarded(uncoil.GuardPolicy(), error="File does not exist.")["answer"] == "the answer"
     assert guarded(uncoil.GuardPolicy(), command=same, error="File does not exist.")["stop"].receipt["reason"] == "repeated_error"
 

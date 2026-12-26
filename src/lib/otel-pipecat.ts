@@ -187,8 +187,14 @@ export const cameBackEmpty = (span: Span): boolean =>
 export const toolsToldTo = (span: Span): ToolCall[] =>
   span.name === "llm" ? (readMessages(textOf(span, "input"))?.tools ?? []).filter(({ id, output }) => id && output !== undefined).slice(-MAX_TOOLS) : [];
 
-/** Makes the steps of a Pipecat call readable: what was said, what the model was asked, and the tools it used. */
-export function readPipecatCalls<S extends Span, T extends ResourceSpans<S>>(resourceSpans: T[], memory: CallMemory): T[] {
+/** Makes the steps of a Pipecat call readable: what was said, what the model was asked, and the tools it used. `room` is how many tool steps may be added. */
+export function readPipecatCalls<S extends Span, T extends ResourceSpans<S>>(resourceSpans: T[], memory: CallMemory, room: number): T[] {
+  let left = Math.max(0, room);
+  const toolSteps = (span: S) => {
+    const steps = toolsToldTo(span).filter(({ id }) => memory.isToolOwner(span, id)).slice(0, left).map((tool) => toolStep(span, tool) as S);
+    left -= steps.length;
+    return steps;
+  };
   return resourceSpans.map((resource) => {
     if (!resource.scopeSpans?.some(({ scope }) => isPipecat(scope))) return resource;
     return {
@@ -196,7 +202,7 @@ export function readPipecatCalls<S extends Span, T extends ResourceSpans<S>>(res
       scopeSpans: resource.scopeSpans.map((scope) => !isPipecat(scope.scope) ? scope : {
         ...scope,
         spans: scope.spans?.flatMap((span) => [
-          ...toolsToldTo(span).filter(({ id }) => memory.toolOwner(span.traceId, id) === span.spanId).map((tool) => toolStep(span, tool) as S),
+          ...toolSteps(span),
           inCommonTerms(span, resource.resource?.attributes),
         ]),
       }),

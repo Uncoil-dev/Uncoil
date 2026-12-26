@@ -1,9 +1,3 @@
-/**
- * Whether AI check packs and monthly levels can be bought. Off while everything draws from one monthly budget, because
- * a single pack could cost more to run than the whole budget.
- */
-export const AI_CHECKS_ON_SALE = false as boolean;
-
 /** Prepaid AI check packs sold on the Billing page. Prices in US cents; checks never bill after use. */
 export const AI_CHECK_PACKS = [
   { id: "10k", checks: 10_000, priceCents: 1_000 },

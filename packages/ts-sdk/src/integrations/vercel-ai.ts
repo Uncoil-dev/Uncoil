@@ -76,7 +76,7 @@ type AiSdkMiddleware = {
 /**
  * One-line tracing for the Vercel AI SDK. Pass it to `wrapLanguageModel`:
  *
- *   const model = wrapLanguageModel({ model: openai("gpt-4o"), middleware: uncoilMiddleware() });
+ *   const model = wrapLanguageModel({ model: openai("gpt-6-luna"), middleware: uncoilMiddleware() });
  *
  * Every `generateText`, `streamText` or `generateObject` call made with that model becomes an Uncoil step.
  */

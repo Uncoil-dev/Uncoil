@@ -12,6 +12,11 @@ Ensure your agent can authenticate with our pipeline by setting the following en
 export UNCOIL_API_KEY=uncoil_sk_live_...
 ```
 
+```powershell
+# Windows PowerShell
+$env:UNCOIL_API_KEY="uncoil_sk_live_..."
+```
+
 ## 3. Choose Your SDK
 
 ### Python

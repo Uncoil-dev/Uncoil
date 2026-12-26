@@ -9,7 +9,6 @@ import { api } from "../../../../convex/_generated/api";
 import type { Id } from "../../../../convex/_generated/dataModel";
 import { checkTrigger, estimatedGradeCost, JUDGE_MODELS, judgeModel, judgeModelNotice, LOOKS_WRONG, MAX_DAILY_LIMIT, WHEN_LABELS, type RuleWhen } from "../../../../convex/autoScoring";
 import { checkCodeRule, RULE_HELP, runCodeRule } from "@/lib/evaluator-rules";
-import { HostedAiNotice } from "../hosted-ai-switch";
 import type { BackfillPlan } from "@/lib/evaluator-backfill";
 import { formatScoreValue } from "@/lib/score-utils";
 import { EmptyState } from "../empty/empty-state";
@@ -135,7 +134,6 @@ export function EvaluatorsWorkspace({ projectId, initialQuery }: { projectId: st
       </header>
       {known && !canChange ? <RoleNote need="change" className="border-b border-[#1F242C] px-4 py-2" /> : null}
       {notice ? <p role={notice.tone === "error" ? "alert" : "status"} className={`mx-4 mt-3 rounded border px-3 py-2 text-xs ${notice.tone === "error" ? "border-[#5B2B2B] bg-[#1A1010] text-[#FF8A8A]" : "border-[#1F4D38] bg-[#0E1A14] text-[#5BE3A0]"}`}>{notice.text}</p> : null}
-      {(rows ?? []).some((row) => row.evaluator.type === "llm_judge" && row.evaluator.active) ? <div className="mx-4 mt-3 empty:hidden"><HostedAiNotice projectId={projectId} /></div> : null}
       <div className="relative flex min-h-0 flex-1">
         <main className="min-w-0 flex-1 overflow-auto">
           {rows === undefined ? (
@@ -265,17 +263,17 @@ const DAY_CHOICES = [1, 7, 30] as const;
 export function PastRuns({ projectId, canChange, evaluatorId, initialPlan = null }: { projectId: string; canChange: boolean; evaluatorId: string; initialPlan?: BackfillPlan | null }) {
   const [days, setDays] = useState<number>(7);
   const [plan, setPlan] = useState<BackfillPlan | null>(initialPlan);
-  const [outcome, setOutcome] = useState<{ graded: number; failed: number; skipped: number; note?: string } | null>(null);
+  const [outcome, setOutcome] = useState<{ graded: number; failed: number; skipped: number } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   async function call(confirm: boolean) {
     setBusy(true); setError(null);
     try {
       const response = await fetch(`/api/projects/${projectId}/evaluators/${evaluatorId}/backfill`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ days, confirm }) });
-      const data = await response.json() as { plan?: BackfillPlan; result?: { graded: number; failed: number; skipped: number }; note?: string; error?: string };
+      const data = await response.json() as { plan?: BackfillPlan; result?: { graded: number; failed: number; skipped: number }; error?: string };
       if (!response.ok || !data.plan) throw new Error(data.error ?? "Could not count past runs.");
       setPlan(data.plan);
-      setOutcome(confirm && data.result ? { ...data.result, note: data.note } : null);
+      setOutcome(confirm ? data.result ?? null : null);
     } catch (reason) { setError(reason instanceof Error ? reason.message : "Could not count past runs."); } finally { setBusy(false); }
   }
   return (
@@ -295,7 +293,6 @@ export function PastRuns({ projectId, canChange, evaluatorId, initialPlan = null
         </div>
       ) : null}
       {outcome ? <p className="mt-2 text-xs text-[#5BE3A0]" role="status">Graded {outcome.graded}{outcome.failed ? `, ${outcome.failed} could not be graded` : ""}{outcome.skipped ? `, ${outcome.skipped} skipped` : ""}. Results show in Recent runs and on each trace.</p> : null}
-      {outcome?.note ? <p className="mt-2 text-xs text-[#F4D44D]" role="alert">{outcome.note} It stopped early: count the runs again later to grade the rest.</p> : null}
       {error ? <p className="mt-2 text-xs text-[#FF8A8A]" role="alert">{error}</p> : null}
     </div>
   );

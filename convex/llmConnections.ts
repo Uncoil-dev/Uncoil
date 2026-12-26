@@ -25,7 +25,7 @@ export const getDefaultSecret = query({
   args: { projectId: v.id("projects"), jobSecret: v.string() },
   handler: async (ctx, { projectId, jobSecret }) => {
     const found = await readProject(ctx, projectId);
-    if (!found) return null;
+    if (!found) throw new Error("Project not found or access denied");
     const rows = await ctx.db.query("llmConnections").withIndex("by_projectId", (q) => q.eq("projectId", projectId)).take(MAX_CONNECTIONS);
     const chosen = rows.find((row) => row.isDefault) ?? rows[0];
     // Null means "no connection", so a server that may not read this one gets an error instead.

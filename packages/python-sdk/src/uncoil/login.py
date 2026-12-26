@@ -120,7 +120,8 @@ def run_login(
 
     if out is None:
         # With --json, progress goes to stderr so stdout holds only the final result.
-        out = (lambda line: print(line, file=sys.stderr)) if as_json else print
+        # Flushed line by line: output sent to a file or another program would otherwise show the address only after the wait.
+        out = lambda line: print(line, file=sys.stderr if as_json else sys.stdout, flush=True)
 
     def say(event: str, text: str, **extra: Any) -> None:
         out(json.dumps({"event": event, **extra, "message": text}) if as_json else text)

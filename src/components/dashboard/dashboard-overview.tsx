@@ -287,7 +287,7 @@ export function DashboardOverview({ projectId }: DashboardOverviewProps) {
           icon={AlertTriangle}
           signal={failedRuns > 0 ? "danger" : "success"}
           detail={failedRuns > 0 ? "Needs attention" : "No failures detected"}
-          href={tracingHref(projectId, range, { failedOnly: "1" })}
+          href={tracingHref(projectId, range, { status: "error" })}
         />
         <DashboardMetric
           label="Failure Rate"
@@ -295,7 +295,7 @@ export function DashboardOverview({ projectId }: DashboardOverviewProps) {
           icon={Percent}
           signal={runSummary.failedRuns > 0 ? "warning" : "success"}
           detail={runSummary.note}
-          href={tracingHref(projectId, range, { failedOnly: "1" })}
+          href={tracingHref(projectId, range, { status: "error" })}
         />
         <DashboardMetric
           label="p95 Latency"
@@ -599,7 +599,7 @@ export function DashboardOverview({ projectId }: DashboardOverviewProps) {
                   stroke="#B45309"
                   strokeWidth={2}
                   dot={false}
-                  activeDot={{ r: 5, cursor: "pointer", onClick: (point: unknown, event: { stopPropagation?: () => void }) => { event?.stopPropagation?.(); openBucket((point as { payload?: { day?: string } }).payload?.day, { failedOnly: "1" }); } }}
+                  activeDot={{ r: 5, cursor: "pointer", onClick: (point: unknown, event: { stopPropagation?: () => void }) => { event?.stopPropagation?.(); openBucket((point as { payload?: { day?: string } }).payload?.day, { status: "error" }); } }}
                   name="Failure rate"
                 />
               </ComposedChart>

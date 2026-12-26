@@ -48,8 +48,8 @@ beforeEach(() => {
   listTraces.mockResolvedValue({ rows: [row], total: 1, page: 0, pageSize: 20 });
   getRunSummary.mockResolvedValue(row);
   getSpansForRun.mockResolvedValue([
-    { spanId: "a", spanType: "llm", modelId: "m", errorMessage: "" },
-    { spanId: "b", spanType: "tool", toolName: "search", errorType: "Timeout", errorMessage: "timed out using sk-abcdefghijklmnopqrstuvwxyz123456" },
+    { spanId: "a", spanType: "llm", modelId: "m", errorMessage: "", createdAt: "2026-01-01 00:00:00.000" },
+    { spanId: "b", spanType: "tool", toolName: "search", errorType: "Timeout", errorMessage: "timed out using sk-abcdefghijklmnopqrstuvwxyz123456", createdAt: "2026-01-01 00:00:01.000" },
   ]);
 });
 
@@ -75,36 +75,14 @@ describe("POST /api/mcp", () => {
     expect(output).not.toContain("sk-abcdefghijklmnopqrstuvwxyz123456");
     const [projectId, filters] = listTraces.mock.calls[0];
     expect(projectId).toBe("proj_A");
-    expect(filters).toMatchObject({ status: "all", failedOnly: true });
-  });
-
-  it("list_runs looks back 1 day, or up to 30 when asked", async () => {
-    for (const [args, days] of [[{}, 1], [{ days: 7 }, 7], [{ days: 400 }, 30], [{ days: -3 }, 1]] as const) {
-      await tool("list_runs", args);
-      const [, filters] = listTraces.mock.calls.at(-1)!;
-      expect(filters.toMs - filters.fromMs).toBe(days * 86_400_000);
-    }
-    expect((await (await tool("list_runs", { days: "soon" })).json()).error.code).toBe(-32602);
+    expect(filters.status).toBe("error");
   });
 
   it("find_failed_runs looks back 24 hours at failed runs", async () => {
     await tool("find_failed_runs");
     const [, filters] = listTraces.mock.calls[0];
-    expect(filters).toMatchObject({ status: "all", failedOnly: true });
+    expect(filters.status).toBe("error");
     expect(filters.toMs - filters.fromMs).toBe(86_400_000);
-    listTraces.mockResolvedValue({ rows: [], total: 0, page: 0, pageSize: 20 });
-    expect((await (await tool("find_failed_runs")).json()).result.content[0].text).toContain("No run ended failed in the last 24 hours.");
-  });
-
-  it("names recovered and running runs as such, and still lists the failing steps of a recovered run", async () => {
-    listTraces.mockResolvedValue({ rows: [{ ...row, recovered: 1 }, { ...row, runId: "run_2", running: 1 }], total: 2, page: 0, pageSize: 20 });
-    const list = (await (await tool("list_runs")).json()).result.content[0].text as string;
-    expect(list).toContain("run_1 | support-agent | recovered");
-    expect(list).toContain("run_2 | support-agent | running");
-    getRunSummary.mockResolvedValue({ ...row, recovered: 1 });
-    const one = (await (await tool("get_run", { runId: "run_1" })).json()).result.content[0].text as string;
-    expect(one).toContain("run_1 | support-agent | recovered");
-    expect(one).toContain("failed step: search | Timeout");
   });
 
   it("get_run shows only the failing steps, redacted, and reports unknown runs", async () => {
@@ -117,13 +95,13 @@ describe("POST /api/mcp", () => {
     expect(missing.isError).toBe(true);
   });
 
-  it("get_run adds the first failing step and the newest fix note saved for the same failure", async () => {
+  it("get_run adds the step whose error ended the run and the newest fix note saved for the same failure", async () => {
     query.mockImplementation(async (_fn: unknown, args: { apiKeyHash?: string; fingerprint?: string }) => {
       if (args.fingerprint) return [{ note: "raise the search timeout to 30s with sk-abcdefghijklmnopqrstuvwxyz123456", runId: "run_0", createdAt: 1 }];
       return { _id: "proj_A" };
     });
     const output = (await (await tool("get_run", { runId: "run_1" })).json()).result.content[0].text as string;
-    expect(output).toContain("first failure: step 2 search");
+    expect(output).toContain("failure to fix: step 2 search");
     expect(output).toContain("known fix: this failed before and was fixed by: raise the search timeout to 30s");
     expect(output).toContain("(run run_0)");
     expect(output).not.toContain("sk-abcdefghijklmnopqrstuvwxyz123456");
@@ -137,7 +115,7 @@ describe("POST /api/mcp", () => {
       return { _id: "proj_A" };
     });
     const output = (await (await tool("get_run", { runId: "run_1" })).json()).result.content[0].text as string;
-    expect(output).toContain("first failure: step 2 search");
+    expect(output).toContain("failure to fix: step 2 search");
     expect(output).not.toContain("known fix");
   });
 
@@ -239,7 +217,7 @@ describe("POST /api/mcp", () => {
     expect(output.match(/id id-1\b/g)).toHaveLength(1);
     expect(output).toContain("$0.0030");
     expect(output).toMatch(/^3\. search .*FAILED, the same call worked later/m);
-    expect(output).toContain("first failure: step 3 search");
+    expect(output).toContain("failure to fix: step 3 search");
   });
 
   it("get_span returns one redacted, trimmed step with its parent chain", async () => {
@@ -333,37 +311,26 @@ describe("POST /api/mcp", () => {
 
   it("save_ai_check_grade saves the agent's grade under the key's hash and explains refusals", async () => {
     mutation.mockResolvedValueOnce({ saved: true, passed: false });
-    const body = await (await tool("save_ai_check_grade", { projectId: "proj_A", checkId: "c1", runId: "run_1", score: 0.2, explanation: "Answered a different question." })).json();
+    const body = await (await tool("save_ai_check_grade", { checkId: "c1", runId: "run_1", score: 0.2, explanation: "Answered a different question." })).json();
     expect(body.result.content[0].text).toContain("Saved: failed.");
     const [, args] = mutation.mock.calls[0];
     expect(args).toMatchObject({ checkId: "c1", runId: "run_1", score: 0.2, spanId: undefined });
     expect(args.apiKeyHash).toMatch(/^[a-f0-9]{64}$/);
 
     mutation.mockRejectedValueOnce(new Error("[CONVEX M(agentGrades:saveGrade)] Uncaught Error: Run not found in this project.\n  at handler"));
-    const refused = await (await tool("save_ai_check_grade", { projectId: "proj_A", checkId: "c1", runId: "nope", score: 1, explanation: "ok" })).json();
+    const refused = await (await tool("save_ai_check_grade", { checkId: "c1", runId: "nope", score: 1, explanation: "ok" })).json();
     expect(refused.result).toMatchObject({ isError: true, content: [{ text: "Run not found in this project." }] });
 
     mutation.mockResolvedValueOnce(null);
-    expect((await (await tool("save_ai_check_grade", { projectId: "proj_A", checkId: "c1", runId: "run_1", score: 1, explanation: "ok" })).json()).result.content[0].text).toContain("can only read");
-    expect((await (await tool("save_ai_check_grade", { projectId: "proj_A", checkId: "c1", runId: "run_1", score: "high", explanation: "ok" })).json()).error.code).toBe(-32602);
+    expect((await (await tool("save_ai_check_grade", { checkId: "c1", runId: "run_1", score: 1, explanation: "ok" })).json()).result.content[0].text).toContain("can only read");
+    expect((await (await tool("save_ai_check_grade", { checkId: "c1", runId: "run_1", score: "high", explanation: "ok" })).json()).error.code).toBe(-32602);
   });
 
   it("list_ai_checks returns the project's rubrics or says there are none", async () => {
     let checks: unknown[] = [{ checkId: "c1", name: "Answers the question", rubric: "Give 1 when..." }];
     query.mockImplementation(async (fn: Parameters<typeof getFunctionName>[0], args: { apiKeyHash?: string }) => getFunctionName(fn) === "agentGrades:listChecks" ? checks : args.apiKeyHash ? { _id: "proj_A" } : null);
-    expect((await (await tool("list_ai_checks", { projectId: "proj_A" })).json()).result.content[0].text).toContain("Answers the question");
+    expect((await (await tool("list_ai_checks")).json()).result.content[0].text).toContain("Answers the question");
     checks = [];
-    expect((await (await tool("list_ai_checks", { projectId: "proj_A" })).json()).result.content[0].text).toContain("no AI checks yet");
-  });
-
-  it("grades nothing when the key belongs to another project than the one asked for, or none is named", async () => {
-    const grade = { checkId: "c1", runId: "run_1", score: 1, explanation: "ok" };
-    for (const [name, args] of [["list_ai_checks", {}], ["save_ai_check_grade", grade]] as const) {
-      const other = await (await tool(name, { ...args, projectId: "proj_B" })).json();
-      expect(other.result).toMatchObject({ isError: true, content: [{ text: expect.stringContaining("another Uncoil project") }] });
-      expect(other.result.content[0].text).not.toContain("proj_A");
-      expect((await (await tool(name, args)).json()).result).toMatchObject({ isError: true, content: [{ text: expect.stringContaining("projectId is missing") }] });
-    }
-    expect(mutation).not.toHaveBeenCalled();
+    expect((await (await tool("list_ai_checks")).json()).result.content[0].text).toContain("no AI checks yet");
   });
 });

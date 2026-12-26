@@ -41,17 +41,4 @@ test("near the email plan's daily cap a failed-run email goes through the backup
   await t.action(internal.failureEmail.send, { projectId, runId: "run_1", cameBack: false, message: "boom" });
   const sentTo = fetchMock.mock.calls.map(([url]) => String(url)).filter((url) => !url.endsWith("/usage"));
   expect(sentTo).toEqual(["https://api.brevo.com/v3/smtp/email"]);
-
-  // With error emails kept in the EU, Resend is only the backup and gets the email without the error.
-  vi.stubEnv("ERROR_EMAILS_VIA_BREVO", "1");
-  vi.spyOn(console, "error").mockImplementation(() => {});
-  fetchMock.mockClear();
-  fetchMock.mockImplementation(async (url) => new Response("{}", { status: String(url).includes("brevo") ? 500 : 200 }));
-  const other = await t.run((ctx) => ctx.db.insert("projects", { name: "Other", ownerId: user._id }));
-  await t.action(internal.failureEmail.send, { projectId: other, runId: "run_2", cameBack: false, message: "card of Ann declined" });
-  const bodies = fetchMock.mock.calls.filter(([url]) => !String(url).endsWith("/usage")).map(([url, init]) => [String(url), String(init?.body)]);
-  expect(bodies.map(([url]) => url)).toEqual(["https://api.brevo.com/v3/smtp/email", "https://api.resend.com/emails"]);
-  expect(bodies[0][1]).toContain("card of Ann declined");
-  expect(bodies[1][1]).not.toContain("Ann");
-  expect(bodies[1][1]).toContain("The error text is not in this email");
 });

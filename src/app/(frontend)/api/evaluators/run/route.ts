@@ -3,14 +3,11 @@ import { api } from "convex/_generated/api";
 import { getAuthedConvexClient } from "@/lib/convex-server";
 import { denyWithoutEditAccess } from "@/lib/edit-access";
 import { runCodeRule } from "@/lib/evaluator-rules";
-import { DEFAULT_SMALL_MODEL, ownChatBody, ownKeyErrorMessage, type ChatMessage } from "@/lib/llm-providers";
+import { DEFAULT_SMALL_MODEL, jsonAnswer, ownChatBody, ownKeyErrorMessage } from "@/lib/llm-providers";
 import { openOwnConnection } from "@/lib/own-connection";
 import { chatUrl } from "@/lib/project-llm";
 import { openAiUsage, tracedJsonRequest } from "@/lib/llm-trace";
-import { JUDGE_MAX_OUTPUT_TOKENS } from "@/lib/ai-cost";
-import { AI_DOWN_MESSAGE, hasVerdict, hostedProblem, noReply, readGrade } from "@/lib/ai-answer";
-import { startAi } from "@/lib/free-ai";
-import { hostedKey } from "@/lib/hosted-keys";
+import { AI_CHECK_LIMIT_MESSAGE } from "@/lib/plan-limits";
 
 type Body = { projectId: string; evaluatorId: string; traceId: string; output: string; expectedOutput?: string };
 
@@ -42,23 +39,15 @@ export async function POST(request: NextRequest) {
   } else {
     const { own, stop } = await openOwnConnection(convex, body.projectId);
     if (stop) return stop;
-    const key = own?.apiKey ?? hostedKey("OPENAI_API_KEY");
-    if (!key) return Response.json({ error: AI_DOWN_MESSAGE }, { status: 503 });
+    const key = own?.apiKey ?? process.env.OPENAI_API_KEY;
+    if (!key) return Response.json({ error: "Add a model connection in Project settings, or ask the owner to set OPENAI_API_KEY, to use AI judges" }, { status: 503 });
+    if (!own && (await convex.mutation(api.evaluators.useAiCheck, { projectId: body.projectId as never })) !== true) {
+      return Response.json({ error: AI_CHECK_LIMIT_MESSAGE }, { status: 429 });
+    }
     const model = own?.model ?? DEFAULT_SMALL_MODEL;
-    const messages: ChatMessage[] = [{ role: "system", content: "Evaluate the response against the criteria. Return only JSON: {\"score\": number between 0 and 1, \"reason\": string}." }, { role: "user", content: JSON.stringify({ criteria: evaluator.criteria, output: body.output, expectedOutput: body.expectedOutput }) }];
-    const ai = await startAi({ convex, projectId: body.projectId, own, check: true, calls: [{ model, input: messages.map((message) => message.content), maxOutputTokens: JUDGE_MAX_OUTPUT_TOKENS }] });
-    if (!ai.ok) return Response.json({ error: ai.error }, { status: ai.status });
-    const reply = await ai.run(() => tracedJsonRequest<{ choices?: Array<{ message?: { content?: string } }>; error?: { message?: string } }>({ provider: own?.provider ?? "openai", model, operation: "AI judge", keySource: own ? "project" : "server", usage: openAiUsage }, () => fetch(own ? chatUrl(own.baseUrl) : "https://api.openai.com/v1/chat/completions", { method: "POST", redirect: "error", headers: { "content-type": "application/json", authorization: "Bearer " + key }, body: JSON.stringify({ ...ownChatBody(model, messages, { temperature: 0, json: true }), ...ai.judgeLimit(model) }) })), (result) => hasVerdict(result, true)).catch(noReply(own));
-    const problem = own ? null : hostedProblem(reply);
-    if (problem || !reply) return Response.json({ error: problem }, { status: 503 });
-    const { response } = reply;
-    if (!response.ok) return Response.json({ error: ownKeyErrorMessage(response.status) }, { status: response.status });
-    const grade = readGrade(reply, true);
-    if (!grade) return Response.json({ error: "The judge's answer had no score that could be read." }, { status: 502 });
-    const reason = typeof grade.reason === "string" ? grade.reason : undefined;
-    value = Math.max(0, Math.min(1, grade.score!));
-    await convex.mutation(api.evaluation.createScore, { projectId: body.projectId as never, traceId: body.traceId, name: evaluator.name, value, dataType: "numeric", source: "llm", comment: reason });
-    return Response.json({ value, reason });
+    const { response, data } = await tracedJsonRequest<{ choices?: Array<{ message?: { content?: string } }>; error?: { message?: string } }>({ provider: own?.provider ?? "openai", model, operation: "AI judge", keySource: own ? "project" : "server", usage: openAiUsage }, () => fetch(own ? chatUrl(own.baseUrl) : "https://api.openai.com/v1/chat/completions", { method: "POST", redirect: "error", headers: { "content-type": "application/json", authorization: "Bearer " + key }, body: JSON.stringify(ownChatBody(model, [{ role: "system", content: "Evaluate the response against the criteria. Return only JSON: {\"score\": number between 0 and 1, \"reason\": string}." }, { role: "user", content: JSON.stringify({ criteria: evaluator.criteria, output: body.output, expectedOutput: body.expectedOutput }) }], { temperature: 0, json: true })) }));
+    if (!response.ok) return Response.json({ error: own ? ownKeyErrorMessage(response.status) : data.error?.message || "Judge request failed" }, { status: response.status });
+    try { const parsed = jsonAnswer(data.choices?.[0]?.message?.content) as { score?: number; reason?: string }; value = Math.max(0, Math.min(1, Number(parsed.score))); await convex.mutation(api.evaluation.createScore, { projectId: body.projectId as never, traceId: body.traceId, name: evaluator.name, value, dataType: "numeric", source: "llm", comment: parsed.reason }); return Response.json({ value, reason: parsed.reason }); } catch { return Response.json({ error: "Judge returned invalid JSON" }, { status: 502 }); }
   }
   await convex.mutation(api.evaluation.createScore, { projectId: body.projectId as never, traceId: body.traceId, name: evaluator.name, value, dataType: "numeric", source: "code", comment: evaluator.criteria });
   return Response.json({ value });

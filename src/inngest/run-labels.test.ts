@@ -25,16 +25,6 @@ describe("runSummaryFromSpans", () => {
     expect(runSummaryFromSpans([spans[1], { ...spans[0], createdAt: at(3) }]).status).toBe("failed");
   });
 
-  it("calls a run without a closing step failed only when its last step to end failed", () => {
-    const step = (spanId: string, second: number, errorType = "", spanType = "tool") => ({ spanId, parentSpanId: "00000000000000aa", spanType, errorType, createdAt: at(second), latencyMs: 100 });
-    expect(runSummaryFromSpans([step("a", 0), step("b", 1, "HTTPError")]).status).toBe("failed");
-    expect(runSummaryFromSpans([step("b", 1, "HTTPError"), step("c", 2)]).status).toBe("completed");
-    expect(runSummaryFromSpans([step("b", 1, "HTTPError"), step("c", 1)]).status).toBe("failed");
-    // OpenTelemetry stores a failed step inside a run as an error step, which does not end the run. The SDKs' error step does.
-    expect(runSummaryFromSpans([step("00000000000000bb", 1, "HTTPError", "error"), step("00000000000000cc", 2)]).status).toBe("completed");
-    expect(runSummaryFromSpans([step("sdk-step", 1, "HTTPError", "error"), step("c", 2)]).status).toBe("failed");
-  });
-
   it("reads the Spend Guard stop from its guard_stop step and ignores unknown values", () => {
     const guard = (primitive: string) => [{ spanId: "g", spanType: "tool_call", toolName: "guard_stop", metadata: JSON.stringify({ primitive }), createdAt: at(0) }];
     expect(runSummaryFromSpans(guard("cost_cap")).guardStop).toBe("cost_cap");

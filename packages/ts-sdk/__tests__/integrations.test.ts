@@ -1,3 +1,4 @@
+import { Readable } from "node:stream";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import OpenAI from "openai";
 import Anthropic from "@anthropic-ai/sdk";
@@ -13,6 +14,9 @@ import {
   uninit,
   GuardStopError,
 } from "../src/index";
+
+// These tests look at text that is only sent with this setting on. all-text.test.ts covers the default.
+process.env.UNCOIL_CAPTURE_ALL_TEXT = "true";
 const records: any[] = [];
 const telemetry = new UncoilClient({ apiKey: "test-key" });
 telemetry.ingest = vi.fn(async (data: any) => {
@@ -84,16 +88,14 @@ describe("official SDK provider wrappers", () => {
       .asResponse();
     expect(await response.json()).toMatchObject(completion);
   });
-  it("records streaming usage and TTFT without changing chunks or mutating options", async () => {
-    const chunks = [
-      {
-        ...completion,
-        object: "chat.completion.chunk",
-        choices: [{ index: 0, delta: { content: "ok" }, finish_reason: null }],
-        usage: null,
-      },
-      { ...completion, choices: [] },
-    ];
+  it("records streaming usage and TTFT without mutating options, and keeps the usage it asked for to itself", async () => {
+    const { usage: _usage, ...rest } = completion;
+    const chunk = {
+      ...rest,
+      object: "chat.completion.chunk",
+      choices: [{ index: 0, delta: { content: "ok" }, finish_reason: null }],
+    };
+    const chunks = [{ ...chunk, usage: null }, { ...completion, choices: [] }];
     const fetcher = vi.fn(async () => eventStream(chunks));
     const ai = wrapOpenAI(new OpenAI({ apiKey: "fake", fetch: fetcher }), {
       client: telemetry,
@@ -102,7 +104,7 @@ describe("official SDK provider wrappers", () => {
     const stream = await ai.chat.completions.create(params);
     const seen = [];
     for await (const chunk of stream) seen.push(chunk);
-    expect(seen).toEqual(chunks);
+    expect(seen).toEqual([chunk]);
     expect(params).not.toHaveProperty("stream_options");
     expect(records[0]).toMatchObject({ inputTokens: 12, outputTokens: 4 });
     expect(records[0].ttftMs).toBeGreaterThanOrEqual(0);
@@ -270,6 +272,51 @@ describe("real LangGraph callbacks", () => {
   });
 });
 
+describe("the app's own calls inside a LangGraph node", () => {
+  const State = Annotation.Root({ value: Annotation<string>({ reducer: (_, next) => next, default: () => "" }) });
+  const ask = (ai: OpenAI) => ai.chat.completions.create({ model: "test-model", messages: [{ role: "user", content: "hi" }] });
+  const ai = () => new OpenAI({ apiKey: "fake", fetch: async () => json(completion) });
+  const parentOf = (record: any) => records.find((r) => r.runId === record.runId && r.spanId === record.parentSpanId)?.toolName;
+  const named = (name: string) => records.find((r) => r.toolName === name);
+
+  it("records a wrapped call and a span under their own node, also in parallel nodes", async () => {
+    const client = wrapOpenAI(ai(), { client: telemetry });
+    const graph = new StateGraph(State)
+      .addNode("asks", async () => { await ask(client); return {}; })
+      .addNode("looks", async () => { await span("lookup", () => ask(client), { type: "tool", client: telemetry }); return {}; })
+      .addEdge("__start__", "asks").addEdge("__start__", "looks")
+      .compile();
+    await graph.invoke({ value: "x" }, { callbacks: [new UncoilLangGraphHandler({ client: telemetry })] });
+    expect(new Set(records.map((r) => r.runId)).size).toBe(1);
+    expect(records.filter((r) => r.spanType === "run_end")).toHaveLength(1);
+    expect(records.filter((r) => r.spanType === "llm_call").map(parentOf).sort()).toEqual(["asks", "lookup"]);
+    expect(parentOf(named("lookup"))).toBe("looks");
+  });
+
+  it("keeps the graph under an enclosing span and the call under its node", async () => {
+    const client = wrapOpenAI(ai());
+    const graph = new StateGraph(State).addNode("asks", async () => { await ask(client); return {}; }).addEdge("__start__", "asks").compile();
+    await span("outer", async () => {
+      await graph.invoke({ value: "x" }, { callbacks: [new UncoilLangGraphHandler()] });
+      await ask(client);
+    }, { client: telemetry, root: true });
+    expect(new Set(records.map((r) => r.runId)).size).toBe(1);
+    expect(records.filter((r) => r.spanType === "llm_call").map(parentOf)).toEqual(["asks", "outer"]);
+  });
+
+  it("leaves a call outside the graph in a run of its own", async () => {
+    const client = wrapOpenAI(ai(), { client: telemetry });
+    let release!: () => void;
+    const waiting = new Promise<void>((resolve) => { release = resolve; });
+    const graph = new StateGraph(State).addNode("waits", async () => { await waiting; return {}; }).addEdge("__start__", "waits").compile();
+    const running = graph.invoke({ value: "x" }, { callbacks: [new UncoilLangGraphHandler({ client: telemetry })] });
+    await ask(client);
+    release();
+    await running;
+    expect(named("openai.test-model").runId).not.toBe(named("waits").runId);
+  });
+});
+
 describe("LangGraph inside a manual root",()=>{it("inherits the enclosing run and parent",async()=>{const handler=new UncoilLangGraphHandler({client:telemetry});await span("outer",()=>{handler.handleChainStart({}, {}, "graph-id");handler.handleChainEnd({},"graph-id");},{client:telemetry,root:true});expect(records).toHaveLength(2);expect(records[0].runId).toBe(records[1].runId);expect(records[0].parentSpanId).toBe(records[1].spanId);expect(records[0].spanType).toBe("agent");});});
 
 describe("Anthropic cache token accounting",()=>{it("includes cache reads/writes in total input while preserving raw usage",async()=>{const usage={input_tokens:8,output_tokens:3,cache_creation_input_tokens:20,cache_read_input_tokens:30};const client=wrapAnthropic(new Anthropic({apiKey:"fake",fetch:async()=>json({id:"msg",type:"message",role:"assistant",model:"test-model",content:[{type:"text",text:"ok"}],stop_reason:"end_turn",stop_sequence:null,usage})}),{client:telemetry});await client.messages.create({model:"test-model",max_tokens:20,messages:[]});expect(records[0].inputTokens).toBe(58);expect(records[0].metadata.usage).toMatchObject(usage);});});
@@ -371,6 +418,93 @@ describe("OpenAI stream and tool-loop helpers", () => {
     expect(llms()).toHaveLength(1);
     expect(llms()[0]).toMatchObject({ modelId: "test-model", output: "ok", inputTokens: 12, outputTokens: 4 });
     expect(llms()[0].errorType).toBeUndefined();
+  });
+  /** Every way to read a streamed `create`, as the text the app ends up with. */
+  const readers: Record<string, (ai: OpenAI, params: any) => Promise<unknown>> = {
+    iterate: async (ai, params) => collect(await ai.chat.completions.create(params)),
+    withResponse: async (ai, params) => collect((await ai.chat.completions.create(params).withResponse()).data),
+    tee: async (ai, params) => Promise.all(((await ai.chat.completions.create(params)) as any).tee().map(collect)),
+    toReadableStream: async (ai, params) => new Response(((await ai.chat.completions.create(params)) as any).toReadableStream()).text(),
+    asResponse: async (ai, params) => messages(await (await ai.chat.completions.create(params).asResponse()).text()),
+    rawBesideParsed: async (ai, params) => messages(await (await ai.chat.completions.create(params).withResponse()).response.text()),
+    parsedAfterRaw: async (ai, params) => {
+      const reply = ai.chat.completions.create(params);
+      const [first, second] = [await reply.asResponse(), await reply.asResponse()];
+      return [first === second, await collect(await reply)];
+    },
+  };
+  /** The messages of a raw reply. */
+  const messages = (text: string) => text.split("\n\n").filter(Boolean).map((part) => (part.includes("[DONE]") ? part : JSON.parse(part.slice(5))));
+  const collect = async (stream: any) => { const seen = []; for await (const chunk of stream) seen.push(chunk); return seen; };
+  /** Azure's first chunk has no choices either, and some providers send the usage on their last real chunk by themselves. */
+  const azureFirst = { ...textWithoutUsage, choices: [], prompt_filter_results: [] };
+  const fromProvider = async (_url: any, init: any) => {
+    const asked = JSON.parse(init.body).stream_options?.include_usage;
+    const nulls = asked ? { usage: null } : {};
+    return eventStream([{ ...azureFirst, ...nulls }, { ...textWithoutUsage, ...nulls }, text, ...(asked ? [usageOnly] : [])]);
+  };
+  it.each(setups.flatMap((setup) => Object.keys(readers).map((reader) => [setup, reader] as const)))("gives the app the chunks it would get without Uncoil (%s, %s)", async (setup, reader) => {
+    for (const own of [{}, { stream_options: { include_usage: true } }, { stream_options: { include_usage: false } }]) {
+      const params = { ...body, stream: true, ...own };
+      uninit();
+      const expected = await readers[reader](plain(fromProvider), params);
+      expect(await readers[reader](await traced(setup, fromProvider), params)).toEqual(expected);
+    }
+    // The parsed stream is what gets recorded, and here the app leaves it unread.
+    if (reader === "rawBesideParsed") return;
+    expect(llms()).toHaveLength(3);
+    if (!["asResponse", "parsedAfterRaw"].includes(reader)) for (const record of llms()) expect(record).toMatchObject({ output: "okok", inputTokens: 12, outputTokens: 4 });
+  });
+  it("keeps a raw reply that a custom fetch returns as a Node stream a clean Node stream", async () => {
+    const nodeFetch = async (url: any, init: any) => {
+      const { headers, body } = await fromProvider(url, init);
+      return { ok: true, status: 200, headers, body: Readable.fromWeb(body as any) };
+    };
+    const read = async (ai: OpenAI) => {
+      const { body: raw } = await ai.chat.completions.create({ ...body, stream: true }).asResponse();
+      expect(raw).toBeInstanceOf(Readable);
+      return messages((await collect(raw)).map(String).join(""));
+    };
+    expect(await read(await traced("wrap", nodeFetch))).toEqual(await read(plain(nodeFetch)));
+  });
+  it.each(["\n", "\r\n", "\r"])("passes each piece of a raw reply on before the next one comes (line end %j)", async (eol) => {
+    let send!: ReadableStreamDefaultController<Uint8Array>;
+    const fetch = async () => new Response(new ReadableStream({ start: (c) => { send = c; } }), { headers: { "content-type": "text/event-stream" } });
+    const ai = await traced("wrap", fetch);
+    const raw = (await ai.chat.completions.create({ ...body, stream: true }).asResponse()).body!.getReader();
+    const message = `data: ${JSON.stringify(textWithoutUsage)}${eol}${eol}`;
+    const read = async () => new TextDecoder().decode((await raw.read()).value);
+    const write = (piece: string) => send.enqueue(new TextEncoder().encode(piece));
+    for (let i = 0; i < 2; i++) {
+      const next = read();
+      write(message);
+      expect(await Promise.race([next, settled().then(() => "held back")])).toBe(message);
+    }
+    // A cut inside the empty line keeps the message whole.
+    const next = read();
+    write(message.slice(0, -1));
+    write(eol.slice(-1));
+    expect(await next).toBe(message);
+  });
+  it("stops the reply and records the error when the app throws into the iterator", async () => {
+    const outcome = async (ai: OpenAI) => {
+      const reply: any = await ai.chat.completions.create({ ...body, stream: true });
+      const iterator = reply[Symbol.asyncIterator]();
+      await iterator.next();
+      const error = await iterator.throw(new Error("app stopped")).catch((e: Error) => e.message);
+      return [error, reply.controller.signal.aborted, (await iterator.next()).done];
+    };
+    expect(await outcome(await traced("wrap", fromProvider))).toEqual(await outcome(plain(fromProvider)));
+    expect(llms()).toHaveLength(1);
+    expect(llms()[0].errorMessage).toBe("app stopped");
+  });
+  it("leaves the usage in an OpenRouter stream, which always has it", async () => {
+    const bodies: any[] = [];
+    const fetch = async (_url: any, init: any) => { bodies.push(JSON.parse(init.body)); return eventStream([textWithoutUsage, usageOnly]); };
+    const ai = wrapOpenAI(new OpenAI({ apiKey: "fake", fetch, baseURL: "https://openrouter.ai/api/v1" }), { client: telemetry });
+    expect(await collect(await ai.chat.completions.create({ ...body, stream: true }))).toEqual([textWithoutUsage, usageOnly]);
+    expect(bodies[0]).not.toHaveProperty("stream_options");
+    expect(llms()[0]).toMatchObject({ inputTokens: 12, outputTokens: 4 });
   });
   it("passes on the usage chunk the caller asked for", async () => {
     const final = await (await traced("wrap")).chat.completions.stream({ ...body, stream_options: { include_usage: true } }).finalChatCompletion();

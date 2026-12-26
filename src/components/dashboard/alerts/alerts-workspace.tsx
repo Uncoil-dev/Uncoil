@@ -5,14 +5,15 @@ import { useMemo, useState, useSyncExternalStore } from "react";
 import { useMutation, useQuery } from "convex/react";
 import { api } from "../../../../convex/_generated/api";
 import type { Id } from "../../../../convex/_generated/dataModel";
+import { useRefreshedQuery } from "@/hooks/use-refreshed-query";
 import { authClient } from "@/lib/auth-client";
 import { relativeTime } from "@/components/dashboard/tracing/format";
 import { AlertChart } from "./alert-chart";
-import { RoleNote } from "../project-access";
+import { RoleNote, useProjectAccess } from "../project-access";
 import { UpgradePrompt } from "../upgrade-prompt";
 import { useMonthlyUsage } from "@/hooks/use-monthly-usage";
 import { AlertRuleForm } from "./alert-rule-form";
-import { METRICS, sendsErrors } from "./alert-metrics";
+import { METRICS } from "./alert-metrics";
 import { DeliveryLine, SendTest } from "./delivery-status";
 import { lastFiredLabel } from "./alert-history-view";
 import { QuietHoursBar } from "./quiet-hours-bar";
@@ -67,10 +68,11 @@ function subscribeView(listener: () => void) {
 }
 
 export function AlertsWorkspace({ projectId, startCreating = false }: { projectId: string; startCreating?: boolean }) {
-  const data = useQuery(api.alertRules.overview, { projectId: projectId as Id<"projects"> });
+  // The history is small, so it stays live and reloads the rest at once when a rule fires or recovers.
+  const fired = useQuery(api.alertRules.history, { projectId: projectId as Id<"projects"> });
+  const { data, refresh } = useRefreshedQuery(api.alertRules.overview, { projectId: projectId as Id<"projects"> }, [projectId], fired?.items.filter((item) => item.ruleId).map((item) => [item._id, item.state]));
   const setEnabled = useMutation(api.alertRules.setEnabled);
   const setTags = useMutation(api.alertRules.setTags);
-  const setIncludeError = useMutation(api.alertRules.setIncludeError);
   const remove = useMutation(api.alertRules.remove);
   const snooze = useMutation(api.alertRules.snooze);
   const { data: session } = authClient.useSession();
@@ -99,7 +101,7 @@ export function AlertsWorkspace({ projectId, startCreating = false }: { projectI
   const isFiltered = status !== "all" || tag !== null || query.trim() !== "";
   const [creating, setCreating] = useState(startCreating);
   // A link such as view=create opens the form only for people whose rule the server would save.
-  const canChange = data?.canChange ?? false;
+  const { canChange, known } = useProjectAccess(projectId);
   const needsPlan = creating && canChange && data?.planTier === "free";
   const trialAvailable = useMonthlyUsage(projectId, needsPlan)?.trialAvailable ?? false;
   const [confirmingDelete, setConfirmingDelete] = useState<string | null>(null);
@@ -141,8 +143,8 @@ export function AlertsWorkspace({ projectId, startCreating = false }: { projectI
         </div>
       </header>
 
-      {data && !canChange ? <RoleNote need="change" className="border-b border-[#1F242C] px-4 py-2" /> : null}
-      {data ? <QuietHoursBar canChange={canChange} key={`${data.quietHours?.startMinute}-${data.quietHours?.endMinute}-${data.quietHours?.timezone}-${data.quietHours?.enabled}`} projectId={projectId} quiet={data.quietHours} /> : null}
+      {data && known && !canChange ? <RoleNote need="change" className="border-b border-[#1F242C] px-4 py-2" /> : null}
+      {data ? <QuietHoursBar canChange={canChange} key={`${data.quietHours?.startMinute}-${data.quietHours?.endMinute}-${data.quietHours?.timezone}-${data.quietHours?.enabled}`} projectId={projectId} quiet={data.quietHours} onSaved={refresh} /> : null}
 
       {data && rules.length > 0 ? (
         <div className="flex flex-wrap items-center gap-1.5 border-b border-[#1F242C] px-4 py-2 text-[12px]" aria-label="Tags and saved views">
@@ -211,19 +213,18 @@ export function AlertsWorkspace({ projectId, startCreating = false }: { projectI
                         </div>
                         <div className="mb-2 mt-3 flex items-baseline gap-2.5"><span className="font-mono text-3xl font-bold leading-none" style={{ color: rule.status === "paused" ? "#6B7380" : color }}>{config.format(rule.value)}</span><span className="font-mono text-[11px] text-[#6B7380]">limit {config.condition(rule.threshold, rule.windowMinutes).replace("> ", "")}</span></div>
                         <AlertChart series={rule.series} threshold={rule.threshold} color={rule.status === "paused" ? "#3A4250" : color} label={`${rule.name}, last 24 hours`} />
-                        <TagEditor canChange={canChange} name={rule.name} tags={rule.tags ?? []} onChange={(next) => setTags({ ruleId: rule._id, tags: next })} />
-                        {canChange && sendsErrors(rule.metric) ? <ErrorTextToggle name={rule.name} on={Boolean(rule.includeError)} onChange={(includeError) => setIncludeError({ ruleId: rule._id, includeError })} /> : null}
+                        <TagEditor canChange={canChange} name={rule.name} tags={rule.tags ?? []} onChange={(next) => setTags({ ruleId: rule._id, tags: next }).finally(refresh)} />
                         {rule.hasSlack || rule.webhookHost ? (
                           <div className="mt-2 space-y-0.5 text-[11px]">
                             {rule.hasSlack ? <div><DeliveryLine label="Slack" delivery={rule.slackDelivery} now={data.now} /></div> : null}
                             {rule.webhookHost ? <div><DeliveryLine label={`Webhook (${rule.webhookHost})`} delivery={rule.webhookDelivery} now={data.now} /></div> : null}
-                            {canChange ? <SendTest ruleId={rule._id} name={rule.name} /> : null}
+                            {canChange ? <SendTest ruleId={rule._id} name={rule.name} onSent={refresh} /> : null}
                           </div>
                         ) : null}
                         <div className="mt-2 flex items-center justify-between text-[11px] text-[#6B7380]">
                           <span className="font-mono">{destinations(rule)}</span>
                           <span>{lastFiredLabel(rule.lastFiredAt, data.now)}</span>
-                          {canChange ? <RuleActions rule={rule} now={data.now} onSnooze={(minutes) => void snooze({ ruleId: rule._id, minutes })} confirming={confirmingDelete === rule._id} onToggle={() => void setEnabled({ ruleId: rule._id, enabled: !rule.enabled })} onAskDelete={() => setConfirmingDelete(rule._id)} onCancelDelete={() => setConfirmingDelete(null)} onDelete={() => { void remove({ ruleId: rule._id }); setConfirmingDelete(null); }} /> : null}
+                          {canChange ? <RuleActions rule={rule} now={data.now} onSnooze={(minutes) => void snooze({ ruleId: rule._id, minutes }).finally(refresh)} confirming={confirmingDelete === rule._id} onToggle={() => void setEnabled({ ruleId: rule._id, enabled: !rule.enabled }).finally(refresh)} onAskDelete={() => setConfirmingDelete(rule._id)} onCancelDelete={() => setConfirmingDelete(null)} onDelete={() => { void remove({ ruleId: rule._id }).finally(refresh); setConfirmingDelete(null); }} /> : null}
                         </div>
                       </article>
                     );
@@ -238,12 +239,12 @@ export function AlertsWorkspace({ projectId, startCreating = false }: { projectI
                     return (
                       <tr key={rule._id} className="h-9 border-t border-[#1F242C] hover:bg-[#111418]">
                         <td className="px-3 font-mono text-[10px] font-semibold tracking-[0.1em]" style={{ color }}><i className="mr-1.5 inline-block size-1.5" style={{ background: color }} />{rule.status.toUpperCase()}</td>
-                        <td className="px-3"><b>{rule.name}</b><TagEditor canChange={canChange} name={rule.name} tags={rule.tags ?? []} onChange={(next) => setTags({ ruleId: rule._id, tags: next })} />{canChange && sendsErrors(rule.metric) ? <ErrorTextToggle name={rule.name} on={Boolean(rule.includeError)} onChange={(includeError) => setIncludeError({ ruleId: rule._id, includeError })} /> : null}</td>
+                        <td className="px-3"><b>{rule.name}</b><TagEditor canChange={canChange} name={rule.name} tags={rule.tags ?? []} onChange={(next) => setTags({ ruleId: rule._id, tags: next }).finally(refresh)} /></td>
                         <td className="px-3 font-mono text-[12px] text-[#8B93A1]">{config.condition(rule.threshold, rule.windowMinutes)}</td>
                         <td className="px-3 text-[#8B93A1]">{rule.environment ?? "all"}</td>
                         <td className="w-[130px] px-3"><AlertChart series={rule.series} threshold={rule.threshold} color={color} height={22} label={`${rule.name}, last 24 hours`} /></td>
                         <td className="px-3 font-mono text-[12px]" style={{ color: rule.status === "firing" ? color : "#E6E9EE" }}>{config.format(rule.value)}</td>
-                        <td className="px-3 text-right">{canChange ? <RuleActions rule={rule} now={data.now} onSnooze={(minutes) => void snooze({ ruleId: rule._id, minutes })} confirming={confirmingDelete === rule._id} onToggle={() => void setEnabled({ ruleId: rule._id, enabled: !rule.enabled })} onAskDelete={() => setConfirmingDelete(rule._id)} onCancelDelete={() => setConfirmingDelete(null)} onDelete={() => { void remove({ ruleId: rule._id }); setConfirmingDelete(null); }} /> : null}</td>
+                        <td className="px-3 text-right">{canChange ? <RuleActions rule={rule} now={data.now} onSnooze={(minutes) => void snooze({ ruleId: rule._id, minutes }).finally(refresh)} confirming={confirmingDelete === rule._id} onToggle={() => void setEnabled({ ruleId: rule._id, enabled: !rule.enabled }).finally(refresh)} onAskDelete={() => setConfirmingDelete(rule._id)} onCancelDelete={() => setConfirmingDelete(null)} onDelete={() => { void remove({ ruleId: rule._id }).finally(refresh); setConfirmingDelete(null); }} /> : null}</td>
                       </tr>
                     );
                   })}</tbody>
@@ -265,8 +266,8 @@ export function AlertsWorkspace({ projectId, startCreating = false }: { projectI
           </div>
         </>
       )}
-      {needsPlan ? <UpgradePrompt feature="Alerts" trial={trialAvailable} projectId={projectId} onClose={() => setCreating(false)}>Get told by email or Slack the moment your agent fails, slows down or costs too much.</UpgradePrompt> : null}
-      {creating && canChange && data && data.planTier !== "free" ? <AlertRuleForm projectId={projectId} defaultEmail={session?.user?.email ?? ""} onClose={() => setCreating(false)} /> : null}
+      {needsPlan ? <UpgradePrompt feature="Alerts" plan="pro" trial={trialAvailable} projectId={projectId} onClose={() => setCreating(false)}>Get told by email or Slack the moment your agent fails, slows down or costs too much.</UpgradePrompt> : null}
+      {creating && canChange && data && data.planTier !== "free" ? <AlertRuleForm projectId={projectId} defaultEmail={session?.user?.email ?? ""} onClose={() => { setCreating(false); refresh(); }} /> : null}
     </div>
   );
 }
@@ -294,25 +295,6 @@ function TagEditor({ canChange, name, tags, onChange }: { canChange: boolean; na
       ) : canChange && tags.length < 8 ? <button type="button" onClick={() => setAdding(true)} aria-label={`Add a tag to ${name}`} className="h-5 border border-dashed border-[#262C35] px-1.5 font-mono text-[10px] text-[#6B7380] hover:text-[#E6E9EE]">+ tag</button> : null}
       {failed ? <span role="alert" className="text-[10px] text-[#FF8A8A]">Couldn’t save</span> : null}
     </div>
-  );
-}
-
-/** Whether a saved rule's messages carry the error text. */
-function ErrorTextToggle({ name, on, onChange }: { name: string; on: boolean; onChange: (next: boolean) => Promise<unknown> }) {
-  const [saving, setSaving] = useState<boolean | null>(null);
-  const [failed, setFailed] = useState(false);
-  async function save(next: boolean) {
-    setSaving(next);
-    setFailed(false);
-    try { await onChange(next); } catch { setFailed(true); }
-    setSaving(null);
-  }
-  return (
-    <label className="mt-2 flex w-fit items-center gap-2 text-[11px] text-[#8B93A1]" title="Passwords, keys, email addresses, phone and card numbers are hidden. Names and other words in the error are not.">
-      <input type="checkbox" aria-label={`Include error text in messages from ${name}`} checked={saving ?? on} onChange={(event) => void save(event.target.checked)} className="size-3.5 accent-[#F4D44D]" />
-      Include error text in messages
-      {failed ? <span role="alert" className="text-[#FF8A8A]">Couldn’t save</span> : null}
-    </label>
   );
 }
 

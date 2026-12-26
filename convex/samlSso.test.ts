@@ -125,6 +125,15 @@ test("Free and Pro cannot turn it on, and it stops working when a workspace leav
 
   const { t, projectId, turnOn, signIn } = await setup();
   const connectionId = await turnOn();
+  // A late payment keeps it for the same 7 days as every other limit.
+  const lateBy = (days: number) => t.run((ctx) => ctx.db.patch(projectId, { pastDueSince: days ? Date.now() - days * 86_400_000 : undefined }));
+  const works = async () => (await t.query(api.samlSso.connectionForCheck, { serverSecret: SECRET, connectionId: connectionId as never })) !== null;
+  await lateBy(6);
+  expect(await works()).toBe(true);
+  await lateBy(8);
+  expect(await works()).toBe(false);
+  await lateBy(0);
+  expect(await works()).toBe(true);
   await t.run((ctx) => ctx.db.patch(projectId, { planTier: "pro" }));
   expect(await t.query(api.samlSso.connectionForCheck, { serverSecret: SECRET, connectionId: connectionId as never })).toBeNull();
   await expect(signIn("dev@acme.com")).rejects.toThrow(/not covered/);

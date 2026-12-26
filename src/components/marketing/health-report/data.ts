@@ -1,6 +1,7 @@
 import { buildHealthReport, formatMs, formatUsd, HEALTH_REPORT_PRICE_USD, MAX_REPORT_SPANS, MIN_REPORT_SPANS, type HealthReport } from "@/lib/health-report";
 import { sampleSpans } from "@/lib/health-report-sample";
 import { FREE_DAILY_SPAN_LIMIT } from "@/lib/plan-limits";
+import { planById } from "@/lib/pricing-plans";
 
 /** The sample week, built once from the same code that builds a paid report. */
 export const SAMPLE_REPORT: HealthReport = buildHealthReport(sampleSpans(), { now: new Date("2026-11-16T00:00:00Z") });
@@ -24,7 +25,7 @@ export function previewFindings(report: HealthReport, count = 3) {
 export const STAGES = [
   { who: "you", name: "Pay once", tags: [`$${HEALTH_REPORT_PRICE_USD} on Stripe`, "no account", "no subscription"] },
   { who: "you", name: "Upload your runs", tags: ["JSON, JSON lines, CSV", "drop a file or paste", `${MIN_REPORT_SPANS} to ${MAX_REPORT_SPANS.toLocaleString("en-US")} steps`] },
-  { who: "uncoil", name: "We add it up", tags: ["cost, errors, slow steps", "fixes ranked by money", "a few seconds"] },
+  { who: "uncoil", name: "We add it up", tags: ["cost, errors, slow steps", "fixes in the order to do them", "a few seconds"] },
   { who: "you", name: "Read your report", tags: ["a private link", "share it", "save it as a PDF"] },
 ] as const;
 
@@ -52,5 +53,5 @@ export const KEPT = {
 export const FAQS = [
   { q: "How long until I have the report?", a: "A few seconds after you upload. You pay first, upload on the next page, and the report opens right away at a private link you can share or save as a PDF." },
   { q: "What if my data is the wrong shape?", a: "The page tells you what it could not read, and you can upload again with the same payment. If it still does not work, write to us and we will fix the report by hand." },
-  { q: "Is this a subscription?", a: `No. You pay once. If you later want the same numbers live, send traces to Uncoil. Free covers ${FREE_DAILY_SPAN_LIMIT.toLocaleString("en-US")} steps a day.` },
+  { q: "Is this a subscription?", a: `No. You pay once. If you later want the same numbers live, send traces to Uncoil. Free covers ${planById("free").spanLimit.toLocaleString("en-US")} steps a month, up to ${FREE_DAILY_SPAN_LIMIT.toLocaleString("en-US")} a day.` },
 ] as const;

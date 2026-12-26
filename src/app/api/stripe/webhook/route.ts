@@ -3,10 +3,9 @@ import { NextResponse } from "next/server";
 import { ConvexHttpClient } from "convex/browser";
 import { api } from "convex/_generated/api";
 import type { Id } from "convex/_generated/dataModel";
-import { cancelProjectSubscription } from "@/lib/cancel-project-subscription";
 import { getStripe } from "@/lib/stripe";
-import { cancelIgnoringGone, changeAiCheckLevels, syncAiCheckLevel, syncPlan } from "@/lib/stripe-sync";
 import { getDeploymentRegion } from "@/lib/regions";
+import { cancelIgnoringGone, syncAiCheckLevel, syncPlan } from "@/lib/stripe-sync";
 
 // The project this event refers to no longer exists, so a retry can never succeed.
 // Acknowledge it (200) so Stripe stops redelivering; real failures still throw and return 500.
@@ -35,6 +34,8 @@ export async function POST(request: Request) {
   const syncSecret = process.env.STRIPE_SYNC_SECRET;
   if (!convexUrl || !syncSecret) return new NextResponse("Billing sync not configured", { status: 503 });
   const client = new ConvexHttpClient(convexUrl);
+  const sync = { stripe, client, syncSecret };
+  let plan: { id: string; projectId?: string } | undefined;
 
   // Prepaid AI check top-ups are one-time payments: add the pack once the money is in (cards at once, bank debits later).
   if (event.type === "checkout.session.completed" || event.type === "checkout.session.async_payment_succeeded") {
@@ -53,9 +54,6 @@ export async function POST(request: Request) {
       return NextResponse.json({ received: true });
     }
   }
-  // Plans and AI check levels: the message names the subscription, and what we save is read from Stripe.
-  const sync = { stripe, client, syncSecret };
-  let plan: { id: string; projectId?: string } | undefined;
   if (event.type === "checkout.session.completed") {
     const session = event.data.object;
     // A monthly AI check level is its own subscription; its subscription events set the level.
@@ -67,9 +65,6 @@ export async function POST(request: Request) {
     const subscription = event.data.object;
     if (subscription.metadata.kind === "ai_checks_level") {
       const result = await syncAiCheckLevel(sync, subscription.id);
-      if (result.projectDeleted && !(await cancelProjectSubscription(stripe, subscription.id, subscription.metadata.projectId))) {
-        return new NextResponse("Subscription of a deleted project could not be stopped", { status: 500 });
-      }
       if (!result.synced) return skippedMissingProject(event);
       // A second level bought for the same project (two checkouts at once) is cancelled so only one bills.
       if (result.cancelDuplicate) await cancelIgnoringGone(stripe, result.cancelDuplicate);
@@ -82,10 +77,8 @@ export async function POST(request: Request) {
     // Pay-first checkout: no account exists yet. The welcome page claims it after sign-up.
     if (result === "guest") return NextResponse.json({ received: true, deferred: "guest" });
     if (!result.synced) return skippedMissingProject(event);
-    // The plan was cancelled, so the AI check levels that came with it stop too. After any other drop they run out by
-    // themselves, and go on if the plan comes back. Any failure but "already gone" is retried.
+    // The plan has ended, so the monthly AI check level must stop billing too. Any failure but "already gone" is retried.
     for (const id of result.cancelAiCheckLevels) await cancelIgnoringGone(stripe, id);
-    await changeAiCheckLevels(stripe, { end: result.endAiCheckLevels, resume: result.resumeAiCheckLevels });
   }
   // A disputed top-up payment is treated like a full refund.
   if (event.type === "charge.dispute.created") {

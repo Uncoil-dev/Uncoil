@@ -83,6 +83,32 @@ test("no email goes out when the payment works between the check and the send", 
   expect(await t.mutation(internal.latePayment.claim, item)).toBeNull();
 });
 
+test("two checks at once send one email, and a provider that never answered is not asked again", async () => {
+  const { t, stripe, check } = await payer();
+  await stripe("past_due");
+  vi.setSystemTime(start + 15 * MINUTE);
+  const [item] = await t.query(internal.latePayment.due, {});
+  expect(await t.mutation(internal.latePayment.claim, item)).not.toBeNull();
+  expect(await t.mutation(internal.latePayment.claim, item)).toBeNull();
+  await t.mutation(internal.latePayment.release, item);
+  const answers = vi.fn(async () => { throw new Error("no answer"); });
+  vi.stubGlobal("fetch", answers);
+  await check();
+  const asked = answers.mock.calls.length;
+  expect(asked).toBeGreaterThan(0);
+  await check();
+  expect(answers).toHaveBeenCalledTimes(asked);
+});
+
+test("accounts without an email address do not hold up the others", async () => {
+  const { t, stripe, check } = await payer();
+  await t.run(async (ctx) => { for (let i = 0; i < 50; i++) await ctx.db.insert("billingAccounts", { ownerId: `gone_${i}`, planTier: "pro", stripeSubscriptionStatus: "past_due", pastDueSince: start - DAY, updatedAt: start }); });
+  await stripe("past_due");
+  await check();
+  await check();
+  expect(sent).toHaveLength(1);
+});
+
 test("a busy provider is tried again, a refused address is not", async () => {
   const busy = await payer();
   await busy.stripe("past_due");

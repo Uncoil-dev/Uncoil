@@ -23,9 +23,9 @@ export const toPrice = (row: PriceRow): ModelPrice => ({
  * prices are filled only when its input and output prices equal the common ones, so a negotiated rate is left alone.
  * `filled` counts those rows, so the page can say which saved prices the draft would change.
  */
-export function withCommonPrices(rows: PriceRow[]): { rows: PriceRow[]; filled: number } {
+export function withCommonPrices(rows: PriceRow[], prices: ModelPrice[] = SUGGESTED_PRICES): { rows: PriceRow[]; filled: number } {
   const nameOf = (row: PriceRow) => row.pattern.trim().toLowerCase();
-  const common = SUGGESTED_PRICES.map(toRow);
+  const common = prices.map(toRow);
   let filled = 0;
   const kept = rows.map((row) => {
     const match = common.find((item) => item.pattern === nameOf(row));

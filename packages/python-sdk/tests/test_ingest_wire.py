@@ -6,6 +6,12 @@ import pytest
 import uncoil
 from uncoil import UncoilClient
 
+
+@pytest.fixture(autouse=True)
+def all_text(monkeypatch):
+    """These tests look at text that is only sent with this setting on. test_all_text.py covers the default."""
+    monkeypatch.setenv("UNCOIL_CAPTURE_ALL_TEXT", "true")
+
 KEY = "uncoil_sk_live_xxxxxxxxxxxx"
 MAX_ID = 200
 
@@ -197,18 +203,61 @@ def test_spans_left_on_disk_by_a_crashed_process_are_sent_on_the_next_start(inge
     assert os.listdir(tmp_path) == []
 
 
-def test_spool_false_writes_nothing(tmp_path, monkeypatch):
+@pytest.mark.parametrize("settings, sends_text", [({"capture_content": False}, False), ({"redact": {"patterns": ["SECRETTEXT"]}}, False), ({}, True)])
+def test_spans_left_on_disk_follow_the_settings_of_the_run_that_sends_them(ingest_server, tmp_path, settings, sends_text):
+    host, received, rejected, _ = ingest_server
+    text = "SECRETTEXT of bob@example.com"
+    cut = "y" * 10_000 + "\u2026 [truncated 50 chars]"
+    from uncoil.spool import Spool
+    prefix = Spool.create(KEY, str(tmp_path)).prefix
+    with open(tmp_path / f"{prefix}.999999999.1-0.jsonl", "w", encoding="utf-8") as handle:
+        # A list of tool calls that was too long to send was saved as one text.
+        for calls in ([{"name": "search", "arguments": text}], json.dumps([{"name": "search", "arguments": text}])):
+            handle.write(json.dumps({"spanId": f"s-{type(calls).__name__}", "runId": "r1", "spanType": "llm_call", "createdAt": "2026-01-01T00:00:00Z", "latencyMs": 1, "inputTokens": 7,
+                                     "input": text, "output": cut, "errorMessage": text, "stackTrace": text, "metadata": {"toolCalls": calls},
+                                     "attachments": [{"type": "image", "mediaType": "image/png", "data": "SECRETIMAGE"}]}) + "\n")
+    client = UncoilClient(api_key=KEY, host=host, spool=str(tmp_path), **settings)
+    assert client.flush(10)
+    assert rejected == [] and [s["inputTokens"] for s in received] == [7, 7]
+    bodies = [json.dumps(s) for s in received]
+    assert not any("SECRETIMAGE" in body or "bob@example" in body for body in bodies)  # pictures are off and emails are masked by default
+    assert [("SECRETTEXT" in body) for body in bodies] == [sends_text] * 2
+    if sends_text: assert received[0]["output"] == cut  # cut once, not again
+
+
+@pytest.mark.parametrize("env, spool, files", [
+    (None, None, 0), ("maybe", None, 0), ("off", None, 0), ("on", False, 0), ("on", " off ", 0), ("on", " ", 0),
+    ("on", None, 1), (None, True, 1), (None, "true", 1),
+])
+def test_spans_go_to_disk_only_when_the_app_asks_for_it(tmp_path, monkeypatch, env, spool, files):
     import os
     import socket
     monkeypatch.setenv("UNCOIL_SPOOL_DIR", str(tmp_path))
     monkeypatch.delenv("UNCOIL_SPOOL", raising=False)
+    if env:
+        monkeypatch.setenv("UNCOIL_SPOOL", env)
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
         dead_host = f"http://127.0.0.1:{probe.getsockname()[1]}"
-    client = UncoilClient(api_key=KEY, host=dead_host, spool=False, on_error=lambda e: None)
+    errors = []
+    client = UncoilClient(api_key=KEY, host=dead_host, spool=spool, on_error=errors.append)
     uncoil.tool_call("get_weather", {"city": "Oslo"}, {"tempC": 4}, 30, client=client)
     assert client.flush(10)
-    assert os.listdir(tmp_path) == []
+    assert len(os.listdir(tmp_path)) == files
+    assert ("sent the next time it starts" if files else "these spans are dropped") in str(errors[0])
+
+
+def test_old_files_are_deleted_whatever_key_or_crash_left_them(tmp_path):
+    import os
+    from uncoil.spool import Spool
+    names = ["aaaaaaaaaaaa.1.1-0.jsonl", "aaaaaaaaaaaa.1.1-1.jsonl.claim-7", "aaaaaaaaaaaa.1.1-2.jsonl.tmp"]
+    new = [name.replace("a" * 12, "b" * 12) for name in names]
+    for name in [*names, *new, "notes.txt"]:
+        (tmp_path / name).write_text("{}")
+    for name in [*names, "notes.txt"]:
+        os.utime(tmp_path / name, (1, 1))
+    assert Spool.create(KEY, str(tmp_path)).take_abandoned()[0] == []
+    assert sorted(os.listdir(tmp_path)) == [*new, "notes.txt"]
 
 
 def test_a_forked_child_writes_its_own_spool_file(tmp_path, monkeypatch):
@@ -236,7 +285,7 @@ class Slow:
         return httpx.Response({status}, headers={{"Retry-After": "30"}})
 client = uncoil.UncoilClient(api_key="uncoil_sk_live_xxxxxxxxxxxx", spool={spool!r})
 client._http = Slow()
-@uncoil.observe(type="tool", client=client)
+@uncoil.observe(client=client)
 def quick(i):
     return i
 for i in range({steps}):

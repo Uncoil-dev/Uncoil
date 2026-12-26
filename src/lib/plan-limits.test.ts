@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { readFileSync } from "node:fs";
 import { plans } from "./pricing-plans.ts";
-import { FREE_MAX_SPAN_BYTES, memberLimit, memberLimitMessage, seatCounterLabel, planChangeRows, trimOversizedSpan, dailySpanLimit, FREE_DAILY_SPAN_LIMIT, dayLimitComesFirst, dayUsageLevel, dayUsageSentence, FREE_MAX_PROJECTS, ingestLimitPerMinute, secondsUntilNextDay, enforcedSpanLimit, usageLevel, monthKey, planLimitMessage, secondsUntilNextMonth, shouldWarnAboutUsage, PAID_GRACE, splitUpgradeUrl, AI_CHECK_LIMIT_MESSAGE, UNPRICED_MODEL_MESSAGE, AI_BUDGET_MESSAGE, usageSentence } from "./plan-limits.ts";
+import { FREE_MAX_SPAN_BYTES, memberLimit, memberLimitMessage, seatCounterLabel, planChangeRows, trimOversizedSpan, dailySpanLimit, FREE_DAILY_SPAN_LIMIT, dayLimitComesFirst, dayUsageLevel, dayUsageSentence, FREE_MAX_PROJECTS, ingestLimitPerMinute, secondsUntilNextDay, enforcedSpanLimit, usageLevel, monthKey, planLimitMessage, secondsUntilNextMonth, shouldWarnAboutUsage, PAID_GRACE, usageSentence, splitUpgradeUrl, AI_CHECK_LIMIT_MESSAGE } from "./plan-limits.ts";
 
 test("free stops at its limit, Pro and Team at their limit plus 10%", () => {
   assert.equal(enforcedSpanLimit("free"), 50_000);
@@ -162,9 +162,12 @@ test("the rate limits page quotes the numbers each route enforces", async () => 
   assert.equal(bodyBytes(otel), limits.OTLP_BODY_MB * 1024 * 1024);
   assert.match(source("v1/fixes/route.ts"), new RegExp(`WRITES_PER_MINUTE = ${limits.FIX_WRITES_PER_MINUTE};[\\s\\S]*READS_PER_MINUTE = ${limits.FIX_READS_PER_MINUTE};`));
   assert.match(source("v1/fixes/check/route.ts"), new RegExp(`CHECKS_PER_MINUTE = ${limits.FIX_CHECKS_PER_MINUTE};`));
-  const ask = source("assistant/route.ts");
-  assert.match(ask, new RegExp(`"UNCOIL_ASSISTANT_ACTIONS_PER_MINUTE", ${limits.ASK_AI_PER_MINUTE}\\)`));
-  assert.match(ask, new RegExp(`"UNCOIL_ASSISTANT_ACTIONS_PER_DAY", ${limits.ASK_AI_PER_DAY}\\)`));
+  const ask = source("projects/[projectId]/runs/[runId]/ask/route.ts");
+  assert.match(ask, new RegExp(`"UNCOIL_ASK_AI_PER_MINUTE", ${limits.ASK_AI_PER_MINUTE}\\)`));
+  assert.match(ask, new RegExp(`"UNCOIL_ASK_AI_PER_DAY", ${limits.ASK_AI_PER_DAY}\\)`));
+  const assistant = source("assistant/route.ts");
+  assert.match(assistant, new RegExp(`"UNCOIL_ASSISTANT_ACTIONS_PER_MINUTE", ${limits.ASSISTANT_PER_MINUTE}\\)`));
+  assert.match(assistant, new RegExp(`"UNCOIL_ASSISTANT_ACTIONS_PER_DAY", ${limits.ASK_AI_PER_DAY}\\)`));
   assert.match(readFileSync(new URL("./api-key-auth.ts", import.meta.url), "utf8"), new RegExp(`V1_RATE_LIMIT_PER_MINUTE = ${limits.V1_API_PER_MINUTE};`));
   const meaning = await import("./meaning-search.ts");
   assert.equal(meaning.meaningSearchesPerDay("free"), limits.MEANING_SEARCHES_PER_DAY.free);
@@ -212,5 +215,5 @@ test("a limit message ending in the upgrade address reads as a full sentence wit
   assert.equal(upgrade, true);
   assert.match(text, /or upgrade\.$/);
   assert.ok(!text.includes("http"));
-  for (const message of [UNPRICED_MODEL_MESSAGE, AI_BUDGET_MESSAGE]) assert.deepEqual(splitUpgradeUrl(message), { text: message, upgrade: false });
+  assert.deepEqual(splitUpgradeUrl("Too many messages. Wait a moment."), { text: "Too many messages. Wait a moment.", upgrade: false });
 });

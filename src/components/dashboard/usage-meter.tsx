@@ -5,11 +5,10 @@ import { ArrowRight } from "lucide-react";
 
 import { RoleNote, useProjectAccess } from "@/components/dashboard/project-access";
 import { useConvexAuthReadiness } from "@/hooks/use-convex-auth-readiness";
-import { pricingCheckoutHref, type PaidPlan } from "@/lib/billing-links";
-import { dayBlockedLabel, dayLimitComesFirst, dayUsageLevel, dayUsageSentence, enforcedSpanLimit, hasNoSpanCap, usageLevel, usageSentence, type DayUsage, type UsageLevel } from "@/lib/plan-limits";
+import { pricingCheckoutHref } from "@/lib/billing-links";
+import { dayBlockedLabel, dayLimitComesFirst, dayUsageLevel, dayUsageSentence, enforcedSpanLimit, usageLevel, usageSentence, type DayUsage, type UsageLevel } from "@/lib/plan-limits";
 import { planById, type PlanId } from "@/lib/pricing-plans";
 import { useDayUsage } from "@/hooks/use-day-usage";
-import { useUpgradePlan } from "@/hooks/use-upgrade-plan";
 import { useMonthlyUsage } from "@/hooks/use-monthly-usage";
 
 const STATUS: Record<UsageLevel, string> = {
@@ -36,17 +35,16 @@ export function UsageMeter({ projectId }: { projectId: string }) {
   const { isAuthenticated } = useConvexAuthReadiness();
   const usage = useMonthlyUsage(projectId, isAuthenticated);
   const day = useDayUsage(projectId, usage?.planTier);
-  const next = useUpgradePlan(projectId, usage?.planTier);
   const { canPay, known } = useProjectAccess(projectId);
 
   if (!usage || !known) return <div className="h-44 w-full animate-pulse border border-[#262C35] bg-[#0E1115]" />;
-  return <UsageMeterView refused={!canPay} usage={usage} day={day} projectId={projectId} next={usage.paidByOwner ? null : next} />;
+  return <UsageMeterView refused={!canPay} usage={usage} day={day} projectId={projectId} />;
 }
 
-export function UsageMeterView({ usage, day, projectId, next, refused = false }: { refused?: boolean; usage: { spans: number; planTier: string; truncated?: boolean }; next?: PaidPlan | null; day?: DayUsage | null; projectId?: string }) {
+export function UsageMeterView({ usage, day, projectId, refused = false }: { refused?: boolean; usage: { spans: number; planTier: string; truncated?: boolean }; day?: DayUsage | null; projectId?: string }) {
   const tier = usage.planTier;
   const plan = planById(tier as PlanId);
-  if (hasNoSpanCap(tier)) {
+  if (tier === "enterprise") {
     return (
       <section className="border border-[#262C35] bg-[#0E1115] p-6" aria-label="Monthly usage">
         <div className="font-mono text-[10px] uppercase tracking-[0.2em] text-[#8B93A1]">Spans this month</div>
@@ -62,10 +60,12 @@ export function UsageMeterView({ usage, day, projectId, next, refused = false }:
   // The status names whichever limit is closest to stopping new data; the monthly bar keeps showing the month.
   const dayFirst = dayLimitComesFirst(level, day);
   const status = dayFirst ? dayUsageLevel(day) : level;
-  const daySentence = dayUsageSentence(day, new Date());
+  // Once the month is used up, the day no longer decides when data returns.
+  const daySentence = level === "blocked" ? null : dayUsageSentence(day, new Date());
   const fill = Math.min(100, (usage.spans / hard) * 100);
   const includedAt = (included / hard) * 100;
   const warnAt = includedAt * 0.8;
+  const next = tier === "free" ? "pro" : tier === "pro" ? "team" : null;
   const left = Math.max(0, hard - usage.spans);
 
   return (

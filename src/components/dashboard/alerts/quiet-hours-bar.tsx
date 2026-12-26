@@ -13,7 +13,7 @@ const toMinute = (time: string) => { const [h, m] = time.split(":").map(Number);
 const browserZone = () => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC"; } catch { return "UTC"; } };
 
 /** One line under the header: when alert messages are held back each day, with a small editor. */
-export function QuietHoursBar({ projectId, quiet, canChange }: { projectId: string; quiet: Quiet; canChange: boolean }) {
+export function QuietHoursBar({ projectId, quiet, canChange, onSaved }: { projectId: string; quiet: Quiet; canChange: boolean; onSaved: () => void }) {
   const save = useMutation(api.alertRules.setQuietHours);
   const [editing, setEditing] = useState(false);
   const [start, setStart] = useState(toTime(quiet?.startMinute ?? 22 * 60));
@@ -26,6 +26,7 @@ export function QuietHoursBar({ projectId, quiet, canChange }: { projectId: stri
     try {
       await save({ projectId: projectId as Id<"projects">, enabled, startMinute: toMinute(start), endMinute: toMinute(end), timezone: zone.trim() });
       setEditing(false);
+      onSaved();
     } catch (caught) { setError(cleanError(caught, "Couldn’t save quiet hours")); }
   }
 

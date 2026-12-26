@@ -1,14 +1,11 @@
 import { convexTest } from "convex-test";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { expect, test } from "vitest";
 import { api, components } from "./_generated/api";
 import authSchema from "./betterAuth/schema";
 import schema from "./schema";
 import { base32Decode, totpAt } from "./adminTotp";
 
 const modules = import.meta.glob("./**/*.ts");
-
-beforeEach(() => { vi.stubEnv("SITE_URL", "https://eu.cloud.uncoil.dev"); });
-afterEach(() => vi.unstubAllEnvs());
 
 async function setup() {
   const t = convexTest(schema, modules);

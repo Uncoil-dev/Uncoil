@@ -2,7 +2,10 @@ import base64
 import json
 import os
 import stat
+import subprocess
+import sys
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import pytest
@@ -202,3 +205,21 @@ def test_missing_cryptography_names_the_published_package(monkeypatch):
     result = login.run_login(out=lambda _text: None)
     assert not result["ok"]
     assert 'pip install "uncoil-sdk[login]"' in result["message"]
+
+
+def test_the_address_shows_at_once_when_output_goes_to_a_file(tmp_path):
+    server = FakeUncoil([(200, {"status": "pending"})] * 5)
+    script = "import sys, time\nfrom uncoil import login\nlogin.run_login(host=sys.argv[1], cwd=sys.argv[2], browser=False, sleep=lambda s: time.sleep(60))"
+    log = tmp_path / "login.log"
+    with log.open("w") as out:
+        waiting = subprocess.Popen([sys.executable, "-c", script, server.url, str(tmp_path)], stdout=out, env={k: v for k, v in os.environ.items() if k != "PYTHONUNBUFFERED"})
+        try:
+            deadline = time.monotonic() + 20
+            while server.url not in log.read_text() and time.monotonic() < deadline and waiting.poll() is None:
+                time.sleep(0.05)
+            assert waiting.poll() is None
+            assert server.url in log.read_text()
+        finally:
+            waiting.kill()
+            waiting.wait()
+            server.close()

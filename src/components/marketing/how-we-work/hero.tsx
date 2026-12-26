@@ -18,7 +18,7 @@ const SETTINGS = "/images/product-screens/settings-2.webp";
  */
 export function HowWeWorkHero() {
   const calm = useCalm();
-  const fade = (d: number) => (calm ? {} : { initial: { opacity: 0, y: 18 }, animate: { opacity: 1, y: 0 }, transition: { duration: 0.9, delay: d, ease: EASE } });
+  const fade = (d: number) => ({ initial: { opacity: 0, y: 18 }, animate: { opacity: 1, y: 0 }, transition: calm ? { duration: 0 } : { duration: 0.9, delay: d, ease: EASE } });
   return (
     <PaperGround marks="terms" rich>
       <section aria-labelledby="hww-title" className="relative">

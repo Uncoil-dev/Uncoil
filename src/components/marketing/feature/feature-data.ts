@@ -54,10 +54,10 @@ export const FEATURES: Record<ProductFeatureSlug, FeatureCopy> = {
     who: "For teams comparing models, chasing a cost jump or setting a budget for an agent in production.",
     inside: "A rising bill, turned into a short list.",
     items: [
-      ["bars", "Spend over time", "Daily spend and tokens for any date range, with the runs behind every bar."],
+      ["bars", "Spend over time", "Spend per day for the range you pick, split by model, with the most expensive runs listed below."],
       ["chip", "Cost per model", "Calls, speed and total cost for each model, so an expensive default stands out."],
       ["wrench", "Cost per tool", "Tool activity next to model usage, for agents where outside calls take most of the time."],
-      ["retry", "Repeated calls marked", "A run that makes the same call again says so at the top, so a loop is easy to spot."],
+      ["retry", "Repeated calls marked", "A run that calls a tool over and over with the same input and result says so at the top."],
     ],
   },
   failures: {
@@ -70,7 +70,7 @@ export const FEATURES: Record<ProductFeatureSlug, FeatureCopy> = {
     who: "For whoever is on call, and anyone who owns how an agent behaves when things go wrong.",
     inside: "From an alert to the failed step in minutes.",
     items: [
-      ["error", "The step that failed", "The step, its error message and the stack, inside the whole run and not as one red status."],
+      ["error", "The step that failed", "The step and its error message, plus the stack from the TypeScript SDK or OpenTelemetry, inside the whole run and not as one red status."],
       ["retry", "Every retry counted", "Repeated work and attempts that ran out are plain to see."],
       ["clock", "Slow or dead", "Run time and time to first token tell a stall from a hard failure."],
       ["bell", "Alerts in Slack", "Project alerts go to your Slack channel and lead back to the runs behind them."],
@@ -79,17 +79,17 @@ export const FEATURES: Record<ProductFeatureSlug, FeatureCopy> = {
   "runtime-control": {
     name: "Runtime control",
     headline: "Limits you chose on purpose.",
-    lead: "Set cost ceilings per run and per day, a time budget, an ordered list of fallback models and a retry rule. Watch what the limits would do first, then switch them on.",
+    lead: "Set a cost cap per run, a time budget, an ordered list of fallback models and a retry rule. Watch what the limits would do first, then switch them on.",
     run: { key: "Each column is what a step cost. The dashed line is your limit.", steps: ["Start", "Plan", "Search docs", "Read results", "Write answer", "Check", "Reply"], hot: [4, "Write answer took the run to its $0.25 limit, so the next call is refused."] },
     demo: [COSTS, TRACES],
     story: "Watch the limit before it bites.",
-    who: "For platform teams that want the same guardrails on every run without burying them in app code.",
+    who: "For teams that want cost limits, retries and fallbacks without rebuilding them in each agent.",
     inside: "Limits and recovery, decided by you.",
     items: [
-      ["eye", "Watch first, then enforce", "Try a rule without blocking any run, and enforce it once you trust the numbers."],
-      ["ceiling", "Cost ceilings", "A limit per run and per day on orchestrate() calls. Calls through the OpenAI and Anthropic wrappers skip it, and calls started together can go past it."],
+      ["eye", "Watch first, then enforce", "Try the cost cap with dryRun and your retry rules in observe mode, then switch them on."],
+      ["ceiling", "Cost cap per run", "Spend Guard refuses the next call once a run reaches your dollar limit. It counts what your cost function returns."],
       ["fallback", "Fallback order", "Name the models to fall back to, in order, instead of leaving it to the provider."],
-      ["retry", "Retries and time budget", "How many attempts, how long to wait between them, which errors to retry and how long a run may take."],
+      ["retry", "Retries and time budget", "How many attempts, how long to wait between them, which errors to retry and how long each call may take."],
     ],
   },
   "evaluation-engine": {
@@ -103,7 +103,7 @@ export const FEATURES: Record<ProductFeatureSlug, FeatureCopy> = {
     inside: "A record you can rerun, not a gut feeling.",
     items: [
       ["dataset", "Test sets with versions", "Inputs, expected answers and real runs from production, kept as versions."],
-      ["check", "Checks in code or by a model", "Each one returns a number, a yes or no, a label or text, with its reasoning."],
+      ["check", "Checks in code or by a model", "Code checks pass or fail. A model judge can give pass or fail, or a number from 0 to 1, with its reasoning."],
       ["flask", "Before release and live", "The same checks run over a test set and over live runs."],
       ["bubble", "Review and alerts", "Failed cases queue up for a person to label, and an alert shows in the project when scores cross a line."],
     ],

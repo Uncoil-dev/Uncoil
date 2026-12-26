@@ -1,16 +1,11 @@
-import { createHmac } from "node:crypto";
 import { convexTest } from "convex-test";
-import { expect, test, vi } from "vitest";
+import { expect, test } from "vitest";
 import { api } from "./_generated/api";
-import authSchema from "./betterAuth/schema";
-import { PURGE_NAMES } from "./projectData";
 import schema from "./schema";
-import { erasureProofText } from "../src/lib/erasure-proof";
 const modules = import.meta.glob("./**/*.ts");
 
 async function setup() {
   const t = convexTest(schema, modules);
-  t.registerComponent("betterAuth", authSchema, import.meta.glob("./betterAuth/**/*.ts"));
   const projectId = await t.run(async (ctx) => {
     const id = await ctx.db.insert("projects", { name: "Acme", clerkOrgId: "org", clerkUserId: "owner", apiKeyHash: "secret", slackWebhookUrl: "https://hooks.slack.com/services/x" });
     for (let i = 0; i < 3; i++) await ctx.db.insert("comments", { spanId: `s${i}`, projectId: id, runId: `r${i}`, userId: "owner", userName: "O", content: "hi", createdAt: i });
@@ -124,73 +119,6 @@ test("delete also clears share links, alert history, budgets, halts, summaries, 
   }
 });
 
-test("delete clears every table that holds project rows, except payment records and short-lived sign-in codes", async () => {
-  const { t, owner, projectId } = await setup();
-  await t.run(async (ctx) => {
-    await ctx.db.insert("errorGroupExplanations", { projectId, signature: "sig", cause: "customer text", fix: "f", createdAt: 0 });
-    await ctx.db.insert("fixes", { projectId, fingerprint: "fp", note: "customer text", createdAt: 0 });
-    await ctx.db.insert("setupNotices", { projectId, kind: "no_data", subject: "", message: "m", createdAt: 0 });
-    await ctx.db.insert("failureEmails", { projectId, sentAt: 0 });
-    await ctx.db.insert("monthlySpans", { projectId, monthStart: "2026-01-01", spans: 1, complete: true });
-    await ctx.db.insert("aiCheckUsage", { projectId, day: "2026-01-01", used: 1 });
-    await ctx.db.insert("aiCheckMonthlyUsage", { projectId, month: "2026-01", used: 1 });
-    await ctx.db.insert("aiCheckDaily", { projectId, day: "2026-01-01", judge: 1, tests: 0 });
-  });
-  await owner.mutation(api.projects.deleteProject, { projectId, confirmationName: "Acme", confirmationWord: "DELETE" });
-  await t.finishAllScheduledFunctions(() => {});
-
-  const kept = ["aiCheckTopups", "deviceLogins"];
-  const withProject = Object.entries(schema.tables).filter(([, table]) => "projectId" in ((table.validator as { fields?: object }).fields ?? {})).map(([name]) => name);
-  expect(withProject.length).toBeGreaterThan(40);
-  expect(withProject.filter((name) => !(PURGE_NAMES as string[]).includes(name)).sort()).toEqual(kept);
-  for (const name of PURGE_NAMES) expect(await t.run((ctx) => ctx.db.query(name).collect()), name).toHaveLength(0);
-});
-
-test("today's free AI count outlives a deleted project until the day is over, then goes too", async () => {
-  vi.useFakeTimers({ now: Date.UTC(2026, 0, 2, 23, 0) });
-  try {
-    const { t, owner, projectId } = await setup();
-    await t.run(async (ctx) => {
-      for (const day of ["2026-01-01", "2026-01-02"]) await ctx.db.insert("aiCheckUsage", { projectId, ownerId: "owner", day, used: 1 });
-    });
-    const days = () => t.run(async (ctx) => (await ctx.db.query("aiCheckUsage").collect()).map((row) => row.day));
-    await owner.mutation(api.projects.deleteProject, { projectId, confirmationName: "Acme", confirmationWord: "DELETE" });
-    vi.advanceTimersByTime(59 * 60_000);
-    await t.finishInProgressScheduledFunctions();
-    expect(await days()).toEqual(["2026-01-02"]);
-    vi.advanceTimersByTime(60_000);
-    await t.finishInProgressScheduledFunctions();
-    expect(await days()).toEqual([]);
-  } finally {
-    vi.useRealTimers();
-  }
-});
-
-test("records left behind by a clean-up that failed go when the deletion is finished and again when it is forgotten", async () => {
-  vi.stubEnv("UNCOIL_RETENTION_SECRET", "job");
-  vi.stubEnv("UNCOIL_API_KEY_HASH_SECRET", "test-hash-secret");
-  try {
-    const { t, owner, projectId } = await setup();
-    const { projectId: open } = await owner.mutation(api.projects.createProject, { name: "Open" });
-    await owner.mutation(api.projects.deleteProject, { projectId, confirmationName: "Acme", confirmationWord: "DELETE" });
-    await t.finishAllScheduledFunctions(() => {});
-    const deletionId = (await t.run((ctx) => ctx.db.query("projectDeletions").first()))!._id;
-    const openDeletion = await t.run((ctx) => ctx.db.insert("projectDeletions", { deletedProjectId: open, subscriptionIds: [], deletedAt: 0 }));
-    const left = async (deletion: typeof deletionId, id: typeof projectId, forget: boolean) => {
-      await t.run((ctx) => ctx.db.insert("aiCheckUsage", { projectId: id, ownerId: "owner", day: "2026-01-01", used: 1 }));
-      await t.mutation(api.retention.settleProjectDeletion, { jobSecret: "job", deletionId: deletion, forget });
-      await t.finishAllScheduledFunctions(() => {});
-      return (await t.run((ctx) => ctx.db.query("aiCheckUsage").collect())).length;
-    };
-    expect(await left(deletionId, projectId, false)).toBe(0);
-    expect(await left(deletionId, projectId, true)).toBe(0);
-    // A project that still exists is never cleared.
-    expect(await left(openDeletion, open, false)).toBe(1);
-  } finally {
-    vi.unstubAllEnvs();
-  }
-});
-
 test("stored model keys are deleted with the project and never exported", async () => {
   const { t, owner, projectId } = await setup();
   await t.run((ctx) => ctx.db.insert("llmConnections", { projectId, label: "Main", provider: "openai", baseUrl: "https://api.example.com/v1", ciphertext: "v1.aaaa.bbbb", keyLast4: "xxxx", isDefault: true, createdBy: "owner", createdAt: 0 }));
@@ -228,22 +156,6 @@ test("erasing runs removes them and everything tied to them, kept runs included,
   expect(left.audit).toHaveLength(1);
   expect(left.audit[0]).toMatchObject({ action: "data.erase", actorId: "owner", metadata: { kind: "endUser", subjectHash: "abc123", runs: "2", steps: "4" } });
   expect(JSON.stringify(left.audit)).not.toContain("u1");
-});
-
-test("a deletion entry an admin sends by hand is marked as not confirmed, and only the signed record reads as deleted", async () => {
-  process.env.UNCOIL_API_KEY_HASH_SECRET = "api-key-secret-for-tests";
-  const { t, owner, projectId } = await setup();
-  const record = { projectId, kind: "endUser" as const, subjectHash: "abc", runs: 2, steps: 4 };
-  const proof = createHmac("sha256", "api-key-secret-for-tests").update(erasureProofText(record)).digest("hex");
-  await owner.mutation(api.projectData.recordErasure, { ...record, proof });
-  await owner.mutation(api.projectData.recordErasure, record);
-  await owner.mutation(api.projectData.recordErasure, { ...record, runs: 5000, proof });
-  const entries = await t.run((ctx) => ctx.db.query("auditLogs").collect());
-  expect(entries.map((entry) => [entry.summary, entry.metadata?.confirmed])).toEqual([
-    ["Deleted 2 runs and 4 steps for one end user on request", "true"],
-    ["Not confirmed by the server: deleted 2 runs and 4 steps for one end user on request", "false"],
-    ["Not confirmed by the server: deleted 5000 runs and 4 steps for one end user on request", "false"],
-  ]);
 });
 
 test("erasing a run with more rows than one call may read stops early and finishes on the next call", async () => {

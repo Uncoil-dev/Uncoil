@@ -19,8 +19,8 @@ const RUN: Record<Lang, string> = { ts: "npx tsx agent.ts", py: "python agent.py
 const STEPS = [
   { name: "Install", text: "Add the SDK and give it your project key." },
   { name: "Add one line", text: "Call init() once at startup. OpenAI and Anthropic calls are traced with no client wrapping." },
-  { name: "Run your agent", text: "Run it the way you always do. Nothing else in your code changes." },
-  { name: "See the trace", text: "The run shows up under its own name, with every step, its cost and any error." },
+  { name: "Run your agent", text: "Run it the way you always do. To get one run per task, wrap your agent in trace_agent (Python) or traceAgent (TypeScript)." },
+  { name: "See the trace", text: "Each model call shows up with its tokens, cost and any error. With the wrapper they sit together in one run under its own name." },
 ] as const;
 
 function Code({ text, label }: { text: string; label: string }) {

@@ -40,19 +40,11 @@ const SOLID_RUN = /([\w.+-]{300})[\w.+-]+/g;
 // An address with a password and no user name, the usual Redis form: redis://:password@host.
 const PASSWORD_ONLY_URL = /(:\/\/):[^\s/@]{1,200}@/g;
 
-/** Text from a run as an AI model may see it: credentials first, as whole values, then personal data. */
-export function redactSecrets(value: string) {
-  const safe = redactCredentials(value.replace(ESCAPED_SECRET, "$1$2$3$2[redacted]$2").replace(PASSWORD_ONLY_URL, "$1[redacted]@"));
-  return redactString(redactKnownShapes(safe.replace(SOLID_RUN, "$1…")));
-}
-
 const CALENDAR_DATE = /(?<!\d)(?:19|20)\d\d-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])(?!\d)/g;
 
-// A date beside a word about birth is personal. Before it: dateOfBirth": "1990-02-03", born on 3/2/1990. After it: 1990-02-03 (born).
-const ANY_DATE = String.raw`(?<!\d)\d{1,4}[-/.]\d{1,2}[-/.]\d{1,4}(?!\d)`;
-const BIRTH_WORD = String.raw`(?:birth[a-z]*|(?<![a-z])(?:born|dob)(?![a-z]))`;
-const BIRTH_THEN_DATE = new RegExp(`(${BIRTH_WORD}[^\\d\\n,;{}]{0,30})${ANY_DATE}`, "gi");
-const DATE_THEN_BIRTH = new RegExp(`${ANY_DATE}([ a-z()]{0,20}${BIRTH_WORD})`, "gi");
+// Text that mentions a birth can hold a birth date anywhere, such as a table with a dob column, so no date in it stays.
+const ABOUT_BIRTH = /birth|bday|(?<![a-z])(?:born|dob)(?![a-z])|f(?:ø|oe)dsel|geburt|naissance|nacimiento/i;
+const ANY_DATE = /(?<!\d)\d{1,4}[-/.]\d{1,2}[-/.]\d{1,4}(?!\d)/g;
 
 /** Masks digits that may be a card or phone number. Dates such as 2024-12-06 stay, because a wrong date is often why a run failed. Any other digit beside them masks the whole match. */
 function maskUnlessDates(match: string) {
@@ -60,7 +52,15 @@ function maskUnlessDates(match: string) {
   return rest !== match && /^d(?:[ -]+d)*[ -]*$/.test(rest) ? match : "[redacted-number]";
 }
 
+/** Text from a run as an AI model may see it: credentials first, as whole values, then personal data. */
+export function redactSecrets(value: string) {
+  const safe = redactCredentials(value.replace(ESCAPED_SECRET, "$1$2$3$2[redacted]$2").replace(PASSWORD_ONLY_URL, "$1[redacted]@"));
+  return redactString(redactKnownShapes(safe.replace(SOLID_RUN, "$1…")));
+}
+
 function redactKnownShapes(value: string) {
+  const hidePersonal = ABOUT_BIRTH.test(value);
+  const maskNumber = (match: string) => (hidePersonal ? "[redacted-number]" : maskUnlessDates(match));
   return value
     .replace(/uncoil_sk_[a-z0-9_]+/gi, "[redacted-key]")
     .replace(/\bsk-[A-Za-z0-9_-]{16,}/g, "[redacted-key]")
@@ -69,10 +69,9 @@ function redactKnownShapes(value: string) {
     .replace(/\b(?:AKIA|ASIA)[A-Z0-9]{16}\b/g, "[redacted-key]")
     .replace(/\b(?:gh[pousr]_|xox[abprs]-|sk_live_|rk_live_|pk_live_)[A-Za-z0-9_-]{10,}/g, "[redacted-key]")
     .replace(/(["']?(?:password|passwd|secret|api[_-]?key|access[_-]?token|auth(?:orization)?|token)["']?\s*[:=]\s*)(?:"[^"]*"|'[^']*'|[^\s,;&}]+)/gi, "$1[redacted]")
-    .replace(BIRTH_THEN_DATE, "$1[redacted-date]")
-    .replace(DATE_THEN_BIRTH, "[redacted-date]$1")
-    .replace(/\b(?:\d[ -]?){13,19}\b/g, maskUnlessDates)
-    .replace(/(?<![\w.])\+?\d[\d ()-]{8,}\d(?![\w.])/g, maskUnlessDates)
+    .replace(/\b(?:\d[ -]?){13,19}\b/g, maskNumber)
+    .replace(/(?<![\w.])\+?\d[\d ()-]{8,}\d(?![\w.])/g, maskNumber)
+    .replace(ANY_DATE, (date) => (hidePersonal ? "[redacted-date]" : date))
     .replace(/[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}/g, "[redacted-email]");
 }
 

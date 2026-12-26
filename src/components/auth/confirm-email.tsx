@@ -14,8 +14,8 @@ const SETUP_PATH = "/onboarding";
 
 const withDestination = (path: string, destination: string) => `${path}?redirect_url=${encodeURIComponent(destination)}`;
 
-/** The check-email page, holding the page the person was on their way to. */
-export const checkEmailPath = (destination: string) => withDestination(CHECK_EMAIL_PATH, destination);
+/** The check-email page, holding the page the person was on their way to. Setup is where it leads anyway. */
+export const checkEmailPath = (destination: string) => (destination === SETUP_PATH ? CHECK_EMAIL_PATH : withDestination(CHECK_EMAIL_PATH, destination));
 
 /** Where a confirmed email lands: the sign-in handoff, then the page the person asked for. */
 export const afterConfirmPath = (destination: string) => withDestination("/auth/callback", destination);

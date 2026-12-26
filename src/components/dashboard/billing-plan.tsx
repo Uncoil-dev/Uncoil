@@ -11,13 +11,13 @@ import { Panel, StatTile, adminButton, adminButtonPrimary } from "@/components/d
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn, formatCurrency } from "@/lib/utils";
 import type { BillingInterval } from "@/lib/billing-links";
-import { SELF_HOSTED_TIER } from "@/lib/self-hosted";
 import { formatPrice, monthlyPrice, planById, plans, projectsLabel, type PlanId } from "@/lib/pricing-plans";
 import { keptRunsLine } from "@/lib/retention";
 import { TRIAL_DAYS } from "@/lib/checkout-trial";
 import { RoleNote, useProjectAccess } from "@/components/dashboard/project-access";
-import { BillingPortalButton, openBillingPortal } from "./billing-portal-button";
+import { openBillingPortal } from "./billing-portal";
 import { ChangePlanDialog, type PickablePlan } from "./change-plan-dialog";
+import { useRefreshedQuery } from "@/hooks/use-refreshed-query";
 import { useMonthlyUsage } from "@/hooks/use-monthly-usage";
 
 type PlanCardData = {
@@ -79,15 +79,16 @@ export function subscriptionLine(planName: string, account: { stripeSubscription
 export function BillingPlan({ projectId }: { projectId: string }) {
   const [annual, setAnnual] = useState(false);
   const [dialogPlan, setDialogPlan] = useState<PickablePlan | null>(null);
-  const summary = useQuery(api.projects.getProjectManagementSummary, projectId ? {
-    projectId: projectId as Id<"projects">,
-  } : "skip");
-
-  const usage = useMonthlyUsage(projectId);
-  const { canPay, known } = useProjectAccess(projectId);
-
   // The plan and its Stripe customer belong to the signed-in person's account, not to this project.
   const account = useQuery(api.billing.getMyPlan, {});
+
+  // A changed plan reloads the summary at once.
+  const { data: summary } = useRefreshedQuery(api.projects.getProjectManagementSummary, projectId ? {
+    projectId: projectId as Id<"projects">,
+  } : "skip", [projectId], account);
+
+  const usage = useMonthlyUsage(projectId);
+  const { canAdmin, canPay, known } = useProjectAccess(projectId);
 
   const kept = useQuery(api.keptRuns.keptRunUsage, projectId ? { projectId: projectId as Id<"projects"> } : "skip");
 
@@ -109,20 +110,7 @@ export function BillingPlan({ projectId }: { projectId: string }) {
   }
 
   const currentPlan = summary.project.planTier ?? "free";
-  if (currentPlan === SELF_HOSTED_TIER) {
-    return (
-      <Panel title="Self-hosted" hint="This copy of Uncoil runs on your own servers, so there is no plan to buy.">
-        <p className="text-sm leading-6 text-[#E6E9EE]">No limit on spans, projects or members. Alerts, the kill switch and Ask AI for any question are on. AI features use the model keys you set. Company sign-in (SAML) is not included.</p>
-      </Panel>
-    );
-  }
-  const planName = currentPlan === "enterprise" ? "Enterprise" : planById(currentPlan).name;
-  // On a workspace owner's plan there is nothing for anyone else to buy or change here.
-  const payer = summary.project.workspacePlanOwnerId;
-  const paidByOwner = payer !== null && account !== undefined && payer !== account?.ownerId;
-  // Pro covers only what its payer made, so it is no use on a teammate's project.
-  const byTeammate = account !== undefined && summary.project.ownerId !== null && summary.project.ownerId !== account?.ownerId;
-  const status = paidByOwner ? "Paid by the workspace owner" : subscriptionLine(planName, account);
+  const status = subscriptionLine(currentPlan === "enterprise" ? "Enterprise" : planById(currentPlan).name, account);
 
   return (
     <div className="space-y-6">
@@ -133,7 +121,7 @@ export function BillingPlan({ projectId }: { projectId: string }) {
           detail={(status ? `${status}. ` : "") + (usage && currentPlan !== "enterprise" ? `${usage.spans.toLocaleString()} of ${planById(currentPlan).spans} spans this month, shared by ${usage.projects} project${usage.projects === 1 ? "" : "s"}` : "From project metadata")}
         />
         <StatTile label="Saved spend" value={formatCurrency(summary.totals.totalCostUsd)} detail={`${summary.totals.totalRuns.toLocaleString()} saved runs`} />
-        <StatTile label="Saved spans" value={summary.totals.totalSpans.toLocaleString()} detail={`${summary.totals.failedRuns.toLocaleString()} ${summary.totals.failedRuns === 1 ? "run" : "runs"} failed or died midway`} />
+        <StatTile label="Saved spans" value={summary.totals.totalSpans.toLocaleString()} detail={`${summary.totals.failedRuns.toLocaleString()} failed runs`} />
         <StatTile
           label="Kept runs"
           value={kept ? `${kept.kept.toLocaleString()} / ${kept.limit.toLocaleString()}` : "-"}
@@ -143,13 +131,11 @@ export function BillingPlan({ projectId }: { projectId: string }) {
 
       <Panel
         title="Plans"
-        hint={paidByOwner
-          ? `This project is on the workspace owner's ${planName} plan and uses its spans, so you don't need a plan for it. Only that owner can change the plan.`
-          : "One plan covers every project you create, and they share its spans. Team also covers the projects teammates make in workspaces you created. Paid plans use Stripe Checkout; change plan, card and invoices in the billing portal."}
+        hint="One plan covers every project on your account, and they share its spans. Paid plans use Stripe Checkout; change plan, card and invoices in the billing portal."
         action={
           <div className="flex items-center gap-2">
-            {paidByOwner || !canPay ? null : <button type="button" onClick={() => setDialogPlan(currentPlan === "free" && !byTeammate ? "pro" : currentPlan === "enterprise" ? currentPlan : "team")} className={adminButtonPrimary}>Change plan</button>}
-            {account?.hasCustomer ? <BillingPortalButton projectId={projectId} className={adminButton} /> : null}
+            {canPay ? <button type="button" onClick={() => setDialogPlan(currentPlan === "free" ? "pro" : currentPlan === "pro" ? "team" : currentPlan)} className={adminButtonPrimary}>Change plan</button> : null}
+            {canAdmin && account?.hasCustomer ? <PortalButton projectId={projectId} /> : null}
             <div className="flex border border-[#262C35] p-0.5" aria-label="Billing interval">
               <button type="button" aria-pressed={!annual} onClick={() => setAnnual(false)} className={cn("px-3 py-1.5 font-mono text-[10px] uppercase text-[#8B93A1]", !annual && "bg-[#E6E9EE] text-[#0B0D10]")}>Monthly</button>
               <button type="button" aria-pressed={annual} onClick={() => setAnnual(true)} className={cn("px-3 py-1.5 font-mono text-[10px] uppercase text-[#8B93A1]", annual && "bg-[#E6E9EE] text-[#0B0D10]")}>Annual −20%</button>
@@ -157,7 +143,7 @@ export function BillingPlan({ projectId }: { projectId: string }) {
           </div>
         }
       >
-        {known && !canPay && !paidByOwner ? <RoleNote need="pay" className="mb-4" /> : null}
+        {known && !canPay ? <RoleNote need="pay" className="mb-4" /> : null}
         <div className="grid gap-4 md:grid-cols-2 2xl:grid-cols-4">
           {buildPlanCards(annual ? "annual" : "monthly").map((plan) => (
             <PlanCard
@@ -167,8 +153,6 @@ export function BillingPlan({ projectId }: { projectId: string }) {
               interval={annual ? "annual" : "monthly"}
               canPay={canPay}
               hasSubscription={account?.hasSubscription ?? false}
-              paidByOwner={paidByOwner}
-              byTeammate={byTeammate}
               onChoose={() => setDialogPlan(plan.id)}
             />
           ))}
@@ -186,7 +170,6 @@ export function BillingPlan({ projectId }: { projectId: string }) {
           usedSpans={usage?.spans}
           trialDays={account && !account.trialAvailable ? 0 : TRIAL_DAYS}
           hasSubscription={account?.hasSubscription ?? false}
-          byTeammate={byTeammate}
           onPortal={() => void openBillingPortal(projectId)}
         />
       ) : null}
@@ -194,14 +177,12 @@ export function BillingPlan({ projectId }: { projectId: string }) {
   );
 }
 
-export function PlanCard({
+function PlanCard({
   plan,
   current,
   interval,
   canPay,
   hasSubscription,
-  paidByOwner,
-  byTeammate,
   onChoose,
 }: {
   plan: PlanCardData;
@@ -209,8 +190,6 @@ export function PlanCard({
   interval: "monthly" | "annual";
   canPay: boolean;
   hasSubscription: boolean;
-  paidByOwner: boolean;
-  byTeammate: boolean;
   onChoose: () => void;
 }) {
   const Icon = plan.icon;
@@ -251,10 +230,6 @@ export function PlanCard({
       </ul>
       {current ? (
         <div className={footer}>Active plan</div>
-      ) : paidByOwner && (plan.id === "pro" || plan.id === "team") ? (
-        <div className={footer}>Ask the workspace owner</div>
-      ) : byTeammate && plan.id === "pro" ? (
-        <div className={footer}>Covers only projects you created</div>
       ) : !canPay && plan.id !== "enterprise" ? null : hasSubscription && (plan.id === "pro" || plan.id === "team") ? (
         <div className={footer}>Change in billing portal</div>
       ) : plan.id === "pro" || plan.id === "team" ? (
@@ -295,4 +270,13 @@ export function CheckoutButton({ projectId, plan, interval }: { projectId: strin
       {error ? <p role="alert" className="mt-2 font-mono text-[11px] text-[#8B93A1]">{error}</p> : null}
     </>
   );
+}
+
+function PortalButton({ projectId }: { projectId: string }) {
+  const [pending, setPending] = useState(false);
+  const onClick = async () => {
+    setPending(true);
+    if (!(await openBillingPortal(projectId))) setPending(false);
+  };
+  return <button type="button" onClick={onClick} disabled={pending} className={adminButton}>{pending ? "Opening…" : "Manage billing"}</button>;
 }

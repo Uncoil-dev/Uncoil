@@ -16,8 +16,7 @@ async function run(sql: string) {
   });
   if (!res.ok) throw new Error(await res.text());
 }
-// Ten minutes further back, so the runs count as finished although none sends a closing step.
-const ts = (secondsAgo: number) => `toDateTime(${Math.floor(NOW / 1000) - 600 - secondsAgo})`;
+const ts = (secondsAgo: number) => `toDateTime(${Math.floor(NOW / 1000) - secondsAgo})`;
 const quote = (value: string) => `'${value.replace(/\\/g, "\\\\").replace(/'/g, "\\'")}'`;
 
 // Each run is a root step plus one model step per [model, input]; `failed` marks the last model step as an error.

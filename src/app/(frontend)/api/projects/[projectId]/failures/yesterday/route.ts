@@ -17,13 +17,11 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
   const window = dailyWindows();
   const filtersFor = (range: { fromMs: number; toMs: number }) =>
     parseTraceFilters(new URLSearchParams({ from: String(range.fromMs), to: String(range.toMs) }), range.toMs);
-  // Only problems that ended a run: an error a run got past is not on the list.
-  const failedRuns = (range: { fromMs: number; toMs: number }) => ({ ...filtersFor(range), failedOnly: true });
   try {
     const [resolvedAt, yesterday, before, totalsYesterday, totalsBefore] = await Promise.all([
       loadResolutions(projectId),
-      traceErrorGroups(projectId, failedRuns(window.yesterday)),
-      traceErrorGroups(projectId, failedRuns(window.before)),
+      traceErrorGroups(projectId, filtersFor(window.yesterday)),
+      traceErrorGroups(projectId, filtersFor(window.before)),
       traceStats(projectId, filtersFor(window.yesterday)),
       traceStats(projectId, filtersFor(window.before)),
     ]);

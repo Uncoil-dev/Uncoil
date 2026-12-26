@@ -42,10 +42,4 @@ describe("privacy rule rows", () => {
     const unlocked = renderToStaticMarkup(createElement(RetentionPanel, { ...base, locked: false, canLock: false }));
     expect(unlocked.match(/disabled=""/g)).toHaveLength(1);
   });
-
-  it("says why the longer window still counts after a plan dropped", () => {
-    const base = { planDays: 90, traceDays: "90", experimentDays: "", locked: false, canLock: true, onTraceDays: () => {}, onExperimentDays: () => {}, onLock: () => {} };
-    expect(renderToStaticMarkup(createElement(RetentionPanel, { ...base, held: true }))).toContain("A lower number here deletes older data the next night");
-    expect(renderToStaticMarkup(createElement(RetentionPanel, base))).toContain("Your plan keeps data for 90 days at most");
-  });
 });

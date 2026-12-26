@@ -1,9 +1,11 @@
+import { createHmac } from "node:crypto";
 import { convexTest } from "convex-test";
 import { expect, test, vi } from "vitest";
 import { api, internal } from "./_generated/api";
 import { ERASED_NOTE, ERASED_PERSON, PURGE_NAMES, TOPICS_CLEARED } from "./projectData";
 import authSchema from "./betterAuth/schema";
 import schema from "./schema";
+import { erasureProofText } from "../src/lib/erasure-proof";
 const modules = import.meta.glob("./**/*.ts");
 
 async function setup() {
@@ -346,13 +348,29 @@ test("a deleted person a late step put back on a shared session is taken off aga
   expect((await t.run((ctx) => ctx.db.query("sessions").collect())).map((row) => [row.endUserId, row.traceCount, row.spanCount, row.totalCostUsd])).toEqual([[undefined, 2, 3, 8], ["anna", 2, 3, 8]]);
 });
 
-test("the audit log tells the start of a deletion from its end", async () => {
+test("only a signed deletion record reads as deleted, any other is marked as not confirmed, and the start is told from the end", async () => {
+  process.env.UNCOIL_API_KEY_HASH_SECRET = "api-key-secret-for-tests";
   const { t, owner, projectId } = await setup();
   const record = { projectId, kind: "endUser" as const, subjectHash: "abc", runs: 2, steps: 4 };
-  await owner.mutation(api.projectData.recordErasure, { ...record, started: true });
+  const sign = (entry: typeof record & { started?: boolean }) => createHmac("sha256", "api-key-secret-for-tests").update(erasureProofText(entry)).digest("hex");
+  const proof = sign(record);
+  const start = { ...record, started: true };
+  await owner.mutation(api.projectData.recordErasure, { ...start, proof: sign(start) });
+  await owner.mutation(api.projectData.recordErasure, { ...record, proof });
   await owner.mutation(api.projectData.recordErasure, record);
+  await owner.mutation(api.projectData.recordErasure, { ...record, runs: 5000, proof });
+  // The signature of a start does not pass for a finished deletion.
+  await owner.mutation(api.projectData.recordErasure, { ...record, proof: sign(start) });
+  await owner.mutation(api.projectData.recordErasure, start);
   const entries = await t.run((ctx) => ctx.db.query("auditLogs").collect());
-  expect(entries.map((entry) => entry.summary)).toEqual(["Started deleting 2 runs and 4 steps for one end user on request", "Deleted 2 runs and 4 steps for one end user on request"]);
+  expect(entries.map((entry) => [entry.summary, entry.metadata?.confirmed])).toEqual([
+    ["Started deleting 2 runs and 4 steps for one end user on request", "true"],
+    ["Deleted 2 runs and 4 steps for one end user on request", "true"],
+    ["Not confirmed by the server: deleted 2 runs and 4 steps for one end user on request", "false"],
+    ["Not confirmed by the server: deleted 5000 runs and 4 steps for one end user on request", "false"],
+    ["Not confirmed by the server: deleted 2 runs and 4 steps for one end user on request", "false"],
+    ["Not confirmed by the server: started deleting 2 runs and 4 steps for one end user on request", "false"],
+  ]);
 });
 
 test("erasing a run with more rows than one call may read stops early and finishes on the next call", async () => {

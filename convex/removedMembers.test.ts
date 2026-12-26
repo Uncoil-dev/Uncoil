@@ -274,3 +274,16 @@ test("costs and steps close at once for a removed person whose token still names
   await s.remove("dev@acme.com");
   for (const call of calls(old)) await expect(call()).rejects.toThrow("Project not found or access denied");
 });
+
+test("the setup reminder goes to a workspace owner once the project's creator was removed", async () => {
+  const s = await setup();
+  await s.invite(s.orgId, "dev@acme.com", "developer");
+  await s.companySignIn("dev@acme.com");
+  const dev = await s.userId("dev@acme.com");
+  const [boss] = await s.t.run((ctx) => ctx.db.query("projects").take(1));
+  const quiet = await s.t.run((ctx) => ctx.db.insert("projects", { name: "Quiet", clerkOrgId: s.orgId, clerkUserId: dev, ownerId: dev, planTier: "team", createdAt: s.now - DAY * 1.5 }));
+  const goesTo = async () => (await s.t.query(internal.setupNudge.due, { now: s.now })).find((item) => item.projectId === quiet)?.ownerId;
+  expect(await goesTo()).toBe(dev);
+  await s.remove("dev@acme.com");
+  expect(await goesTo()).toBe(boss.ownerId);
+});

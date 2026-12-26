@@ -49,7 +49,7 @@ function applyRule(value: string, rule: RedactionRule) {
   const { pattern, replacement } = PATTERNS[rule];
   if (rule === "api_key") {
     value = hideAddressSecrets(value).replace(pattern, replacement);
-    return value.replace(/(\b[\w-]{0,40}(?:passwords?|passwd|passphrases?|pwds?|private[_-]?key|credentials?|secrets?|token(?:s(?!["']?\s*[:=]\s*["']?\d+(?!\w)))?|api[_-]?key|cookie)["']?\s*[:=]\s*["']?)(?!\[REDACTED_[A-Z_]+\](?:["'\s,;}&#]|$))[^\s"',;&}#]+/gi, "$1[REDACTED_SECRET]");
+    return value.replace(/(\b(?![\w-]{60})[\w-]{0,40}(?:passwords?|passwd|passphrases?|pwds?|private[_-]?key|credentials?|secrets?|token(?:s(?!["']?\s*[:=]\s*["']?\d+(?!\w)))?|api[_-]?key|cookie)["']?\s*[:=]\s*["']?)(?!\[REDACTED_[A-Z_]+\](?:["'\s,;}&#]|$))[^\s"',;&}#]+/gi, "$1[REDACTED_SECRET]");
   }
   if (rule === "credit_card") value = value.replace(PLUS_CARD, (match) => hasCheckDigit(match.replaceAll("+", "")) ? replacement : match);
   return value.replace(pattern, replacement);

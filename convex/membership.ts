@@ -32,7 +32,7 @@ export async function workspaceOwners(ctx: QueryCtx, organizationId: string) {
   return rows.filter((row) => (row.role ?? "").split(",").some((role) => role.trim() === "owner")).map((row) => row.userId);
 }
 
-export type Invitation = { _id: string; organizationId: string; email: string; status: string; role?: string | null; createdAt?: number; expiresAt?: number };
+export type Invitation = { _id: string; organizationId: string; email: string; status: string; inviterId: string; role?: string | null; createdAt?: number; expiresAt?: number };
 
 /** All invitations to a workspace sent to an address, whatever became of them. */
 export async function invitationsTo(ctx: QueryCtx, organizationId: string, email: string) {

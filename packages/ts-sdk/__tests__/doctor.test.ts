@@ -5,14 +5,19 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { formatReport, maskKey, runDoctor } from "../src/index";
+import * as recentRuns from "../src/recent-runs";
 
 const KEY = "uncoil_sk_live_eu_abcdefghijklmnop";
+/** A healthy newest run, as the server reports it. */
+const agentRun = (extra: Record<string, unknown> = {}) => ({ runId: "run_1", name: "support", endedAt: new Date().toISOString(), startedAt: new Date(Date.now() - 120_000).toISOString(), steps: 7, modelSteps: 3, toolSteps: 3, bareCall: false, missingTools: false, ...extra });
+const whoamiUrl = (url: string) => new URL(url).pathname === "/api/sdk/whoami";
 let calls: Array<{ url: string; init?: any }> = [];
 function mockFetch(ingestStatus = 200, reach: "ok" | "down" = "ok") {
   calls = [];
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: any) => {
     calls.push({ url, init });
     if (url.endsWith("/api/ingest")) return new Response("{}", { status: ingestStatus });
+    if (whoamiUrl(url) && reach === "ok") return Response.json({ projectId: undefined, agentRun: agentRun() });
     if (reach === "down") throw Object.assign(new TypeError("fetch failed"), { cause: { code: "ENOTFOUND" } });
     return new Response("<html>", { status: 200 });
   }));
@@ -32,34 +37,106 @@ describe("setup checker", () => {
     const body = JSON.parse(ingest[0].init.body);
     expect(body).toMatchObject({ spanType: "llm_call", tags: ["uncoil-doctor"], traceName: "Uncoil setup check" });
     expect(typeof body.latencyMs).toBe("number");
-    expect(formatReport(report)).toContain("All good");
+    expect(formatReport(report)).toContain("Confirmed for");
   });
   it("links to the test trace in the dashboard when the key's project is known", async () => {
     vi.stubGlobal("fetch", vi.fn(async (url: string) =>
-      url.endsWith("/api/sdk/whoami") ? Response.json({ projectId: "proj 1", projectName: "My agent" })
+      whoamiUrl(url) ? Response.json({ projectId: "proj 1", projectName: "My agent" })
         : url.endsWith("/api/ingest") ? new Response("{}", { status: 202 })
           : new Response("<html>")));
     const report = await runDoctor({ apiKey: KEY });
     expect(report.traceUrl).toBe(`https://eu.cloud.uncoil.dev/dashboard/proj%201/runs/${report.runId}`);
     expect(formatReport(report)).toContain(report.traceUrl);
   });
-  it("warns, with likely causes, when the key has sent nothing in the last 24 hours", async () => {
-    const stub = (lastUsedAt?: number | null) => vi.stubGlobal("fetch", vi.fn(async (url: string) =>
-      url.endsWith("/api/sdk/whoami") ? Response.json({ projectId: "p1", projectName: "Agent", ...(lastUsedAt === undefined ? {} : { lastUsedAt }) })
+  /** Runs the check against a server that reports `run` as the newest agent run; `undefined` stands for one that cannot say. */
+  const against = async (run: unknown, send = true) => {
+    vi.stubGlobal("fetch", vi.fn(async (url: string) =>
+      whoamiUrl(url) ? Response.json({ projectId: "p1", projectName: "Agent", lastUsedAt: Date.now(), ...(run === undefined ? {} : { agentRun: run }) })
         : url.endsWith("/api/ingest") ? new Response("{}", { status: 202 })
           : new Response("<html>")));
-    stub(Date.now() - 3 * 24 * 60 * 60 * 1000);
-    const stale = await runDoctor({ apiKey: KEY });
-    const staleCheck = stale.checks.find((c) => c.id === "recent");
-    expect(staleCheck).toMatchObject({ status: "warn", message: expect.stringContaining("3 days") });
-    expect(staleCheck?.hint).toContain("different UNCOIL_API_KEY");
-    expect(stale.ok).toBe(true);
-    stub(null);
-    expect(status(await runDoctor({ apiKey: KEY }), "recent")).toBe("warn");
-    stub(Date.now() - 60 * 60 * 1000);
-    expect(status(await runDoctor({ apiKey: KEY }), "recent")).toBe("ok");
-    stub();
-    expect(status(await runDoctor({ apiKey: KEY }), "recent")).toBeUndefined();
+    const report = await runDoctor({ apiKey: KEY, send });
+    return { report, agent: report.checks.at(-1)!, text: formatReport(report) };
+  };
+  it.each([
+    ["no run from the agent", null, "no run from it has arrived"],
+    ["a server that cannot say", undefined, "could not say"],
+    ["an old run", agentRun({ endedAt: new Date(Date.now() - 61 * 60_000).toISOString() }), "ended more than an hour ago"],
+    ["one agent run split into bare model calls", agentRun({ bareCall: true, steps: 2 }), "single model call"],
+    ["a tool that ran without a step", agentRun({ missingTools: true, toolSteps: 0 }), "holds a tool result but no tool step"],
+    ["an agent run with no model call in it", agentRun({ modelSteps: 0 }), "holds no model call"],
+  ])("does not pass on %s, even though the key and the test trace work", async (_name, run, message) => {
+    for (const send of [true, false]) {
+      const { report, agent, text } = await against(run, send);
+      expect(report.ok).toBe(false);
+      expect(agent).toMatchObject({ id: "agent", status: "fail", message: expect.stringContaining(message) });
+      expect(agent.hint).toMatch(/run your agent/i);
+      expect(text).toContain("Not confirmed yet");
+      expect(text).not.toContain("Confirmed for");
+    }
+  });
+  it("names the other agent's run instead of passing on it, and looks by name when given one", async () => {
+    vi.spyOn(recentRuns, "recentRuns").mockReturnValue({ runs: ["run_2", "run,1 é"], silent: false });
+    const urls: string[] = [], sent: unknown[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      if (whoamiUrl(url)) { urls.push(url); sent.push((init?.headers as Record<string, string>)["X-Uncoil-Runs"]); return Response.json({ projectId: "p1", agentRun: null, otherRun: { name: "billing", startedAt: new Date().toISOString() } }); }
+      return new Response("{}", { status: url.endsWith("/api/ingest") ? 202 : 200 });
+    }));
+    const here = await runDoctor({ apiKey: KEY });
+    const named = await runDoctor({ apiKey: KEY, agent: "support" });
+    expect(here.ok || named.ok).toBe(false);
+    expect(here.checks.at(-1)).toMatchObject({ message: expect.stringMatching(/made from this folder.*"billing", just now/), hint: expect.stringContaining("--agent") });
+    expect(named.checks.at(-1)?.message).toContain('no run named "support"');
+    expect(sent).toEqual(["run_2,run%2C1%20%C3%A9", undefined]);
+    expect(urls[0]).not.toContain("run_2"); // addresses end up in server logs
+    expect(new URL(urls[1]).searchParams.get("agent")).toBe("support");
+  });
+  describe("against a server from before this check, which only lists runs", () => {
+    const listed = (runId: string, spanCount: number, minutesAgo = 2) => ({ runId, name: runId, startedAt: new Date(Date.now() - minutesAgo * 60_000).toISOString().slice(0, 19).replace("T", " "), durationMs: 1000, spanCount });
+    const check = async (runs: unknown[] | null, agent?: string) => {
+      vi.spyOn(recentRuns, "recentRuns").mockReturnValue({ runs: ["mine", "title", "ancient"], silent: false });
+      const urls: string[] = [];
+      vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+        urls.push(url);
+        if (whoamiUrl(url)) return Response.json({ projectId: "p1", projectName: "Agent", lastUsedAt: Date.now() });
+        if (new URL(url).pathname === "/api/v1/runs") return runs ? Response.json({ runs, next_cursor: null }) : Response.json({ code: "key_scope" }, { status: 403 });
+        return new Response("{}", { status: url.endsWith("/api/ingest") ? 202 : 200 });
+      }));
+      const report = await runDoctor({ apiKey: KEY, agent });
+      return { ok: report.ok, agent: report.checks.at(-1)!, text: formatReport(report), urls };
+    };
+    it.each([
+      ["finds the agent's run and says its steps are unchecked", [listed("doctor_1", 1, 0), listed("mine", 5)], "warn", '"mine", 2 minutes ago, 5 steps'],
+      ["prefers the agent's run to a title written after it", [listed("title", 2, 1), listed("mine", 5)], "warn", '"mine"'],
+      ["does not pass on a run that can only be a lone call", [listed("mine", 2)], "fail", "too small to hold"],
+      ["does not pass on an old run", [listed("ancient", 5, 120)], "fail", "more than an hour ago"],
+      ["names another agent's run", [listed("theirs", 9)], "fail", 'The newest run in this project is "theirs"'],
+      ["finds nothing among setup checks", [listed("doctor_1", 1), listed("test_trace_1", 3)], "fail", "no run from it has arrived"],
+      ["claims nothing when a full list does not hold the run", Array.from({ length: 20 }, (_, i) => listed(`theirs_${i}`, 5)), "fail", "could not say"],
+      ["claims nothing when the key cannot read runs", null, "fail", "could not say"],
+    ])("%s", async (_name, runs, status, message) => {
+      const { ok, agent, text } = await check(runs);
+      expect(agent).toMatchObject({ id: "agent", status, message: expect.stringContaining(message) });
+      expect(ok).toBe(status === "warn");
+      expect(text).toContain(ok ? "Its steps are not checked yet" : "Not confirmed yet");
+      expect(text).not.toContain("Confirmed for");
+    });
+    it("looks for a named run by its name", async () => {
+      const { ok, urls } = await check([listed("from_a_container", 5)], "my support");
+      expect(ok).toBe(true);
+      expect(urls.find((url) => url.includes("/api/v1/runs"))).toContain("agentName=my+support");
+    });
+  });
+  it("does not pass on an older run when the SDK has recorded nothing since it last started", async () => {
+    vi.spyOn(recentRuns, "recentRuns").mockReturnValue({ runs: [], silent: true });
+    const { report, agent } = await against(null);
+    expect(report.ok).toBe(false);
+    expect(agent.message).toContain("recorded no run since");
+  });
+  it("passes on the agent's own recent run and names it", async () => {
+    const { report, agent, text } = await against(agentRun());
+    expect(report.ok).toBe(true);
+    expect(agent.message).toContain('"support", 2 minutes ago, 7 steps');
+    expect(text).toContain("Confirmed for the run named above, and only for that run.");
   });
 
   it("points to the missing-traces guide whether or not the check passed", async () => {
@@ -204,9 +281,9 @@ describe("setup checker against a local server", () => {
     const host = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
     return { host, seen, close: () => { server.closeAllConnections(); server.close(); } };
   }
-  const project = (res: ServerResponse) => { res.setHeader("Content-Type", "application/json"); res.end(JSON.stringify({ projectId: "p_real", projectName: "Support agent" })); };
+  const project = (res: ServerResponse) => { res.setHeader("Content-Type", "application/json"); res.end(JSON.stringify({ projectId: "p_real", projectName: "Support agent", agentRun: agentRun() })); };
   const route = (req: IncomingMessage, res: ServerResponse) => {
-    if (req.url === "/api/sdk/whoami") return project(res);
+    if (req.url?.startsWith("/api/sdk/whoami?agentRun=1")) return project(res);
     res.statusCode = req.url === "/api/ingest" ? 202 : 200;
     res.end("{}");
   };
@@ -237,11 +314,13 @@ describe("setup checker against a local server", () => {
     } finally { server.close(); }
   });
 
-  it("still sends the trace when an older server has no whoami route", async () => {
-    const server = await serve((req, res) => { res.statusCode = req.url === "/api/sdk/whoami" ? 404 : 202; res.end("{}"); });
+  it("still sends the trace when an older server has no whoami route, but does not call the setup done", async () => {
+    const server = await serve((req, res) => { res.statusCode = req.url?.startsWith("/api/sdk/whoami") ? 404 : 202; res.end("{}"); });
     try {
       const report = await runDoctor({ apiKey: KEY, host: server.host });
-      expect(report.ok).toBe(true);
+      expect(status(report, "trace")).toBe("ok");
+      expect(status(report, "agent")).toBe("fail");
+      expect(report.ok).toBe(false);
       expect(report.checks.find((c) => c.id === "project")).toBeUndefined();
       expect(report.traceUrl).toBeUndefined();
     } finally { server.close(); }

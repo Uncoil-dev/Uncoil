@@ -4,6 +4,7 @@ import { traced, tracedForProcessor, isInsideWrapped, providerFromBaseURL, withG
 import { calledByAgentModel, openAgentTraces } from "./agents-context";
 import { calledByChainModel } from "./langchain-context";
 import { clientFor, type IntegrationOptions } from "./observation";
+import { noteStart } from "../recent-runs";
 
 type Target = { provider: string; endpoint: string; module: string; exportName: string };
 
@@ -104,6 +105,7 @@ function isBundled(): boolean {
 /** Patches the given targets and warns once, after both builds were tried, if none of them was found. */
 export function initTargets(targets: Target[], options: IntegrationOptions = {}): (() => void) & { ready: Promise<void> } {
   uninit();
+  if (!options.client) noteStart(); // a client passed in has noted it, unless its app turned notes on disk off
   const bundled = isBundled();
   if (bundled) console.warn('Uncoil Warning: init() was bundled into your app. If openai or @anthropic-ai/sdk was bundled too, init() cannot see their calls and does not record them. In Next.js, add serverExternalPackages: ["@uncoil.dev/sdk", "openai", "@anthropic-ai/sdk"] to next.config. With another bundler, mark these packages as external. Or wrap your client with wrapOpenAI or wrapAnthropic: https://uncoil.dev/docs/typescript');
   let found = false;

@@ -1,4 +1,5 @@
 import io
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
@@ -6,6 +7,12 @@ from uncoil import doctor
 from uncoil.__main__ import main as uncoil_main
 
 KEY = "uncoil_sk_live_eu_abcdefghijklmnop"
+
+
+def agent_run(minutes=2, **extra):
+    """A healthy newest run, as the server reports it."""
+    started = (datetime.now(timezone.utc) - timedelta(minutes=minutes)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return {"runId": "run_1", "name": "support", "startedAt": started, "endedAt": started, "steps": 7, "modelSteps": 3, "toolSteps": 3, "bareCall": False, "missingTools": False, **extra}
 
 
 @pytest.fixture(autouse=True)
@@ -22,7 +29,10 @@ class Calls(list):
 def calls(monkeypatch):
     made = Calls()
 
-    def fake(ingest=200, reach="ok", whoami=None):
+    def fake(ingest=200, reach="ok", whoami="connected"):
+        if whoami == "connected":
+            whoami = {"projectId": "proj_1", "projectName": "My agent", "agentRun": agent_run()}
+
         def get_json(url, timeout, headers=None):
             made.append(("GET", url, headers, None))
             return whoami
@@ -52,7 +62,7 @@ def test_passes_and_sends_one_tagged_trace(calls):
     assert len(posts) == 1
     assert posts[0][2]["Authorization"] == f"Bearer {KEY}"
     assert posts[0][3]["tags"] == ["uncoil-doctor"] and posts[0][3]["spanType"] == "llm_call"
-    assert "All good" in doctor.format_report(result)
+    assert "Confirmed for" in doctor.format_report(result)
 
 
 def test_points_to_the_missing_traces_guide_whether_or_not_the_check_passed(calls):
@@ -68,14 +78,95 @@ def test_reports_the_project_traces_land_in(calls):
     result = doctor.run_doctor(api_key=KEY)
     project = next(c for c in result["checks"] if c["id"] == "project")
     assert project["status"] == "ok" and project["message"] == "Traces will land in: My agent"
-    whoami = next(c for c in calls if c[1].endswith("/api/sdk/whoami"))
+    whoami = next(c for c in calls if c[1].endswith(f"/api/sdk/whoami?agentRun=1"))
     assert whoami[2]["Authorization"] == f"Bearer {KEY}"
 
 
 def test_skips_the_project_check_when_the_server_does_not_say(calls):
+    calls.fake(whoami=None)
+    result = doctor.run_doctor(api_key=KEY)
+    assert status(result, "project") is None and status(result, "trace") == "ok"
+    assert status(result, "agent") == "fail" and not result["ok"]
+
+
+@pytest.mark.parametrize("send", [True, False])
+@pytest.mark.parametrize("extra,message", [
+    ({"agentRun": None}, "no run from it has arrived"),
+    ({}, "could not say"),
+    ({"agentRun": agent_run(minutes=61)}, "ended more than an hour ago"),
+    ({"agentRun": agent_run(bareCall=True, steps=2)}, "single model call"),
+    ({"agentRun": agent_run(missingTools=True, toolSteps=0)}, "holds a tool result but no tool step"),
+    ({"agentRun": agent_run(modelSteps=0)}, "holds no model call"),
+])
+def test_does_not_pass_without_a_whole_run_from_the_agent(calls, extra, message, send):
+    calls.fake(whoami={"projectId": "proj_1", "projectName": "My agent", **extra})
+    result = doctor.run_doctor(api_key=KEY, send=send)
+    agent = result["checks"][-1]
+    assert not result["ok"] and agent["id"] == "agent" and agent["status"] == "fail"
+    assert message in agent["message"] and "run your agent" in agent["hint"].lower()
+    text = doctor.format_report(result)
+    assert "Not confirmed yet" in text and "Confirmed for" not in text
+    assert doctor.main(["--key", KEY] + ([] if send else ["--no-send"])) == 1
+
+
+def test_names_another_agents_run_instead_of_passing_on_it(calls, capsys):
+    calls.fake(whoami={"projectId": "proj_1", "agentRun": None, "otherRun": {"name": "billing", "startedAt": agent_run()["startedAt"]}})
+    agent = doctor.run_doctor(api_key=KEY)["checks"][-1]
+    assert agent["status"] == "fail" and "made from this folder" in agent["message"] and '"billing", 2 minutes ago' in agent["message"]
+    assert "--agent" in agent["hint"]
+    assert doctor.main(["--key", KEY, "--agent", "my support"]) == 1
+    assert 'no run named "my support"' in capsys.readouterr().out
+    assert any(c[1].endswith("?agentRun=1&agent=my+support") for c in calls)
+
+
+def listed(run_id, steps, minutes=2):
+    started = (datetime.now(timezone.utc) - timedelta(minutes=minutes)).strftime("%Y-%m-%d %H:%M:%S")
+    return {"runId": run_id, "name": run_id, "startedAt": started, "durationMs": 1000, "spanCount": steps}
+
+
+@pytest.mark.parametrize("runs,expected,message", [
+    ([listed("doctor_1", 1, 0), listed("mine", 5)], "warn", '"mine", 2 minutes ago, 5 steps'),
+    ([listed("title", 2, 1), listed("mine", 5)], "warn", '"mine"'),
+    ([listed("mine", 2)], "fail", "too small to hold"),
+    ([listed("ancient", 5, 120)], "fail", "more than an hour ago"),
+    ([listed("theirs", 9)], "fail", 'The newest run in this project is "theirs"'),
+    ([listed("doctor_1", 1), listed("test_trace_1", 3)], "fail", "no run from it has arrived"),
+    ([listed(f"theirs_{i}", 5) for i in range(20)], "fail", "could not say"),
+    (None, "fail", "could not say"),
+])
+def test_reads_the_runs_list_of_a_server_from_before_this_check(calls, monkeypatch, runs, expected, message):
+    calls.fake()
+    monkeypatch.setattr(doctor, "recent_runs", lambda: (["mine", "title", "ancient"], False))
+    monkeypatch.setattr(doctor, "_get_json", lambda url, timeout, headers=None: {"projectId": "p1"} if "/whoami" in url else runs and {"runs": runs})
+    result = doctor.run_doctor(api_key=KEY)
+    agent = result["checks"][-1]
+    assert (agent["id"], agent["status"]) == ("agent", expected) and message in agent["message"]
+    assert result["ok"] == (expected == "warn")
+    text = doctor.format_report(result)
+    assert ("Its steps are not checked yet" if result["ok"] else "Not confirmed yet") in text and "Confirmed for" not in text
+
+
+def test_asks_about_the_runs_made_from_this_folder(calls, monkeypatch):
+    calls.fake()
+    monkeypatch.setattr(doctor, "recent_runs", lambda: (["run_2", "run,1 é"], False))
+    assert doctor.run_doctor(api_key=KEY)["ok"]
+    whoami = next(c for c in calls if "/api/sdk/whoami" in c[1])
+    # Not in the address, because addresses end up in server logs.
+    assert whoami[1].endswith("?agentRun=1") and whoami[2]["X-Uncoil-Runs"] == "run_2,run%2C1%20%C3%A9"
+
+
+def test_does_not_pass_on_an_older_run_when_nothing_was_recorded_since_the_last_start(calls, monkeypatch):
+    calls.fake(whoami={"projectId": "proj_1", "agentRun": None, "otherRun": {"name": "billing", "startedAt": agent_run()["startedAt"]}})
+    monkeypatch.setattr(doctor, "recent_runs", lambda: ([], True))
+    result = doctor.run_doctor(api_key=KEY)
+    assert not result["ok"] and "recorded no run since" in result["checks"][-1]["message"]
+
+
+def test_passes_on_the_agents_own_recent_run_and_names_it(calls):
     calls.fake()
     result = doctor.run_doctor(api_key=KEY)
-    assert status(result, "project") is None and result["ok"]
+    assert result["ok"] and '"support", 2 minutes ago, 7 steps' in result["checks"][-1]["message"]
+    assert "Confirmed for the run named above, and only for that run." in doctor.format_report(result)
 
 
 def test_reads_key_from_environment(calls, monkeypatch):
@@ -101,7 +192,7 @@ def test_key_in_env_file_is_used_without_printing_it(calls, monkeypatch, tmp_pat
     (tmp_path / ".env.local").write_text(f"OTHER=1\nexport UNCOIL_API_KEY={KEY}\n")
     report = doctor.format_report(doctor.run_doctor())
     assert "No API key" not in report
-    assert KEY not in report and "abcdefghijklmnop" not in report
+    assert KEY not in report and "mnop" not in report
 
 
 def test_region_mismatch_is_caught(calls):
@@ -252,10 +343,8 @@ def test_get_json_gives_none_for_errors_redirects_and_non_objects(local_server):
     assert doctor._get_json("http://127.0.0.1:1/json", 1) is None
 
 
-def test_key_region_and_masking():
+def test_key_region():
     assert doctor._key_region("uncoil_sk_live_us_abc") == "us"
     assert doctor._key_region("uncoil_sk_live_eu_abc") == "eu"
     assert doctor._key_region("uncoil_sk_live_abc") == "eu"
     assert doctor._key_region("sk-other") is None
-    assert doctor.mask_key("short") == "***"
-    assert "abcdefghijkl" not in doctor.mask_key("uncoil_sk_live_eu_abcdefghijklmnop")

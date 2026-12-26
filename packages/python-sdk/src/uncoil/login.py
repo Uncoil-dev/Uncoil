@@ -199,7 +199,7 @@ def run_login(
             message = f'Connected to project "{name}" ({chosen.upper()}). Key saved to {env_file}.' + (f" Added {os.path.basename(env_file)} to .gitignore." if ignored else "")
             say("connected", message, projectId=str(data.get("projectId")), projectName=name, envFile=env_file)
             if not as_json:
-                out("Next: run `uncoil doctor` to send a test trace.")
+                out("Next: call uncoil.init() once at startup and run your agent, then run `uncoil doctor` to confirm its run arrived.")
             return {"ok": True, "message": message, "projectId": str(data.get("projectId")), "projectName": name, "envFile": env_file}
     return {"ok": False, "message": "Timed out waiting for the browser. Run the command again with --no-browser and open the printed address yourself."}
 

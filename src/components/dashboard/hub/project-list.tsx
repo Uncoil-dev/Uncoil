@@ -126,7 +126,7 @@ function ProjectRow({ project, numbers: own, overview, sentence, tight }: { proj
   const text = sentenceText(sentence, overview);
   const title = sentence?.kind === "alert" ? sentence.text : undefined;
   const cost = costText(own.costUsd, own.unknownCostSteps, money);
-  const failedHref = homeTracingHref(project._id, RANGE_DAYS[range], { status: "error" });
+  const failedHref = homeTracingHref(project._id, RANGE_DAYS[range], { failedOnly: "1" });
   const last = own.last;
   const state = last && STATE[last.state];
   const words = last && state ? (last.state === "running" ? `Running, step ${last.steps}` : `${state.word} ${ago(last.at, now)}`) : "";

@@ -7,6 +7,8 @@ export type FeedGroup = {
   id: string; tool: string; errorType: string; message: string; traces: number; users: number; firstSeen: string; lastSeen: string;
   /** The newest run with this error, one that ended failed when there is one. */
   sampleRunId?: string;
+  /** Runs that hit the error but got past it, and runs still going. Neither ended failed. */
+  recoveredTraces?: number; runningTraces?: number;
   resolved?: boolean; cameBack?: boolean;
   fixCheck?: { status: string; since: string; runsAfter: number; failedAfter: number };
 };
@@ -31,10 +33,27 @@ function sentence(message: string) {
   return /[.!?…]$/.test(text) ? text : `${text}.`;
 }
 
+/**
+ * Error groups as problems: `traces` counts only the runs that ended failed, and an open group with none is left out,
+ * because an agent that is still running or got past the error does not need fixing first.
+ */
+export function failingGroups(groups: FeedGroup[]): FeedGroup[] {
+  return groups.flatMap((g) => {
+    const failed = g.traces - (g.recoveredTraces ?? 0) - (g.runningTraces ?? 0);
+    if (g.resolved) return [g];
+    return failed > 0 ? [{ ...g, traces: failed }] : [];
+  });
+}
+
+/** The runs a problem counts. Failed runs only when others hit the same error, so the list matches the number. */
+export function groupFilters(g: FeedGroup): Record<string, string> {
+  return { errorGroup: g.id, ...(!g.resolved && (g.recoveredTraces || g.runningTraces) ? { failedOnly: "1" } : {}) };
+}
+
 /** The way into a problem: the run itself when there is only one, else the list of them. */
 const openRuns = (g: FeedGroup, runs: (filters: Record<string, string>) => string, many: string) => ({
   label: g.traces === 1 ? "Open the run" : many,
-  href: runs({ errorGroup: g.id, ...(g.traces === 1 && g.sampleRunId ? { trace: g.sampleRunId } : {}) }),
+  href: runs({ ...groupFilters(g), ...(g.traces === 1 && g.sampleRunId ? { trace: g.sampleRunId } : {}) }),
 });
 
 /** What changed in a project since `since`: new, returning and fixed errors, prompt changes and cost or speed alerts. */
@@ -81,7 +100,7 @@ export function buildFeed({ projectId, since, groups, versions, alerts, firstVis
     items.push({ id: "older", at: Math.max(...ranked.slice(3).map((g) => parseTime(g.lastSeen))), tone: "warn",
       title: `${ranked.length - 3} more older problem${ranked.length - 3 === 1 ? "" : "s"} still happening`,
       detail: ranked.slice(3, 6).map((g) => `${g.tool || g.errorType} (${plural(count(g.traces), "run")})`).join(", "),
-      actions: [{ label: "Open failed runs", href: runs({ status: "error" }) }] });
+      actions: [{ label: "Open failed runs", href: runs({ failedOnly: "1" }) }] });
   }
 
   for (const agent of versions) {

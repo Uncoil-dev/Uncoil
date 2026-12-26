@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildFeed, feedSince, hoursFromBuckets, isFirstVisit, type FeedGroup } from "./home-feed";
+import { buildFeed, failingGroups, feedSince, hoursFromBuckets, isFirstVisit, type FeedGroup } from "./home-feed";
 
 const now = Date.parse("2026-12-12T12:00:00Z");
 const since = Date.parse("2026-12-12T03:00:00Z");
@@ -28,6 +28,19 @@ describe("buildFeed", () => {
     expect(feed({ groups: [{ ...one, firstSeen: "2026-12-10 09:00:00" }] })[0].actions[0]).toEqual({ label: "Open the run", href });
     expect(feed({ groups: [group({ sampleRunId: "r1" })] })[0].actions[0].href).not.toContain("trace=");
     expect(feed({ groups: [group({ traces: 1 })] })[0].actions[0]).toEqual({ label: "Open the run", href: "/dashboard/p1/tracing?errorGroup=g1&environment=all&range=7d" });
+  });
+
+  it("counts only runs that ended failed, and leaves out errors that no run failed on", () => {
+    const groups = failingGroups([
+      group({ id: "live", traces: 1, runningTraces: 1 }),
+      group({ id: "saved", traces: 2, recoveredTraces: 2 }),
+      group({ id: "mixed", traces: 5, recoveredTraces: 1, runningTraces: 1 }),
+      group({ id: "fixed", traces: 1, recoveredTraces: 1, resolved: true }),
+    ]);
+    expect(groups.map((g) => [g.id, g.traces])).toEqual([["mixed", 3], ["fixed", 1]]);
+    const [item] = feed({ groups });
+    expect(item.detail).toContain("3 runs failed this way");
+    expect(item.actions[0]).toEqual({ label: "Open the 3 runs", href: "/dashboard/p1/tracing?errorGroup=mixed&failedOnly=1&environment=all&range=7d" });
   });
 
   it("keeps a field name as written and does not double the full stop", () => {

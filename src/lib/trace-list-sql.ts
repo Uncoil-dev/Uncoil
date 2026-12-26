@@ -49,23 +49,45 @@ export const DURATION_EXPR = `if(countIf(parentSpanId = '') > 0, maxIf(latencyMs
  */
 export const ERROR_COUNT_EXPR = `arrayCount(id -> NOT has(groupArrayIf(parentSpanId, ${IS_ERROR}), id), groupArrayIf(spanId, ${IS_ERROR}))`;
 /**
- * The run's closing step that ends last is run_end, not error. Part of RECOVERED_EXPR, for queries that already know the run hit an error.
+ * The run's closing step that ends last is run_end, not error. Part of GOT_PAST_ERRORS, for queries that already know the run hit an error.
  * createdAt is stored in whole seconds, so the root of an OpenTelemetry run can seem to end up to a second before a step
  * inside it. That root gets the second back.
  */
 export const ENDED_WITH_RUN_END = `(argMaxIf(spanType, toUnixTimestamp(createdAt) * 1000 + latencyMs + if(parentSpanId = '' AND startsWith(runId, 'otel_'), 1000, 0), spanType IN ('run_end', 'error')) = 'run_end')`;
+const END_MS = `(toUnixTimestamp(createdAt) * 1000 + latencyMs)`;
 /**
- * A run that hit errors but whose closing step that ends last is run_end: a retry saved it. This is the same rule
- * as the stored run summary, so the trace list and the run page agree. A run with no closing step yet stays failed.
+ * A step that ends its run: run_end, or an error step. OpenTelemetry stores any failed step as an error step, so one
+ * inside a run (it has a parent and OpenTelemetry's 16-digit hex id) does not end it.
  */
-export const RECOVERED_EXPR = `(${ERROR_COUNT_EXPR} > 0 AND ${ENDED_WITH_RUN_END})`;
-/** Over lean rows: a run that ended failed. Recovered runs keep their error count but are not failures. */
-export const FAILED_RUN = `(errorCount > 0 AND NOT recovered)`;
+export const CLOSES_RUN = `(spanType = 'run_end' OR (spanType = 'error' AND NOT (parentSpanId != '' AND match(spanId, '^[0-9a-fA-F]{16}$'))))`;
+/** Nothing ended in the last five minutes. An end far in the future is a wrong clock and does not keep a run open. */
+const QUIET = `(countIf(${END_MS} BETWEEN (toUnixTimestamp(now()) - 300) * 1000 AND (toUnixTimestamp(now()) + 300) * 1000) = 0)`;
+/**
+ * No closing step yet, and heard from in the last five minutes. A step is stored when it ends, so a stored step without
+ * a parent means the outermost work is over: a single model call outside an agent is never shown as running. The SDK
+ * setup check and the onboarding connection test are not either.
+ */
+export const RUNNING_EXPR = `(countIf(${CLOSES_RUN}) = 0 AND countIf(parentSpanId = '') = 0 AND NOT ${QUIET} AND NOT startsWith(runId, 'doctor_') AND NOT startsWith(runId, 'onboarding-'))`;
+/**
+ * No run_end or error step, and a step that went well ended after the last failed one. Starts are stored in whole
+ * seconds, so ends less than a second apart cannot be ordered and the run then counts as failed. A quiet OpenTelemetry run
+ * with an error step stays failed, as in its stored run summary.
+ */
+const WENT_ON = `(countIf(spanType IN ('run_end', 'error')) = 0 AND maxIf(${END_MS}, NOT ${IS_ERROR} AND NOT timedOut) >= maxIf(${END_MS}, ${IS_ERROR} OR timedOut) + 1000)`;
+/** A run got past its errors: its closing step that ends last is run_end, or it never sent one and went on after the error. */
+export const GOT_PAST_ERRORS = `(${ENDED_WITH_RUN_END} OR ${WENT_ON})`;
+/**
+ * How a run stands, for any query with one row per run; FAILED_RUN reads these columns. A run is running, failed or
+ * recovered, never two of them. Without a closing step nothing proves that a quiet run is over: it may be slow or waiting for a person.
+ */
+export const RUN_OUTCOME = `${ERROR_COUNT_EXPR} AS errorCount, ${RUNNING_EXPR} AS running, (${ERROR_COUNT_EXPR} > 0 AND NOT ${RUNNING_EXPR} AND ${GOT_PAST_ERRORS}) AS recovered`;
+/** Over lean rows: a run that ended failed. Running and recovered runs keep their error count but are not failures. */
+export const FAILED_RUN = `(errorCount > 0 AND NOT recovered AND NOT running)`;
 
 /** Run ids with a terminal failure in the supplied project and time scope. */
 export function failedRunIdsSql(scope: string) {
   return `SELECT runId FROM (
-    SELECT runId, ${ERROR_COUNT_EXPR} AS errorCount, ${RECOVERED_EXPR} AS recovered
+    SELECT runId, ${RUN_OUTCOME}
     FROM spans WHERE ${scope} GROUP BY runId
   ) AS runOutcomes WHERE ${FAILED_RUN}`;
 }
@@ -122,8 +144,7 @@ export const LEAN_AGGREGATE = `
   max(createdAt) AS lastSeenAt,
   ${DURATION_EXPR} AS durationMs,
   count() AS spanCount,
-  ${ERROR_COUNT_EXPR} AS errorCount,
-  ${RECOVERED_EXPR} AS recovered,
+  ${RUN_OUTCOME},
   sum(costUsd) AS totalCostUsd,
   sum(inputTokens) AS inputTokens,
   sum(outputTokens) AS outputTokens`;
@@ -165,7 +186,7 @@ export function errorStepsSql(scope: string, where: string, having: string) {
   // A span stored twice (an SDK resend) is one failure.
   return `FROM ${uniqueSpans(`${scope} AND ${IS_ERROR}`)} INNER JOIN (
     SELECT runId, groupArrayIf(parentSpanId, ${IS_ERROR}) AS failedParents,
-      ${RECOVERED_EXPR} AS runRecovered, ${ERROR_COUNT_EXPR} AS errorCount,
+      ${RUN_OUTCOME}, recovered AS runRecovered, running AS runRunning,
       ${DURATION_EXPR} AS durationMs, sum(costUsd) AS totalCostUsd,
       sum(inputTokens) AS inputTokens, sum(outputTokens) AS outputTokens
     FROM ${uniqueSpans(where)} GROUP BY runId

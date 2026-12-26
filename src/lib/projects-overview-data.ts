@@ -9,7 +9,7 @@ import { effectiveRetentionDays } from "./retention";
 import { TEST_TRACE_TAG } from "./span-pipeline";
 import { hideErrorSecrets, hideListSecrets } from "./stored-secrets";
 import { ERROR_GROUP_ID, ERROR_TOOL, FINISHED_EXPR, getRunSummary, getSpansForRun, getStepsForRun, INPUT_PREVIEW_EXPR, IS_ERROR, sqlString, tinybirdRows, traceAgentVersions } from "./tinybird";
-import { FAILED_RUN, LEAN_AGGREGATE, RECOVERED_EXPR, ERROR_COUNT_EXPR, RUN_NAME, UNKNOWN_COST_STEPS } from "./trace-list-sql";
+import { FAILED_RUN, LEAN_AGGREGATE, RUN_OUTCOME, RUN_NAME, UNKNOWN_COST_STEPS } from "./trace-list-sql";
 
 export type OverviewProject = { _id: string; planTier?: string; retentionDays?: number };
 
@@ -108,7 +108,7 @@ async function readFailures(ids: string[], from: number, now: number) {
       argMax(runId, tuple(createdAt, runId)) AS sampleRunId, argMax(spanId, tuple(createdAt, runId)) AS sampleSpanId
     FROM ${spansOf(`${where} AND ${IS_ERROR}`)} INNER JOIN (
       SELECT projectId, runId, groupArrayIf(parentSpanId, ${IS_ERROR}) AS failedParents, argMinIf(endUserId, createdAt, endUserId != '') AS runUser,
-        ${ERROR_COUNT_EXPR} AS errorCount, ${RECOVERED_EXPR} AS recovered
+        ${RUN_OUTCOME}
       FROM ${spansOf(where)} GROUP BY projectId, runId HAVING ${FAILED_RUN} AND countIf(${IS_TEST}) = 0
     ) AS failedRuns USING (projectId, runId)
     WHERE NOT has(failedParents, spanId)

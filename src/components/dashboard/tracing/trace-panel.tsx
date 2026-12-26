@@ -11,7 +11,7 @@ import { buildSpanTree, type SpanTreeNode } from "@/lib/uncoil-ports/treeBuildin
 import { criticalSteps, slowestStep } from "@/lib/trace-critical-path";
 import { failedStepIds } from "@/lib/failed-steps";
 import { endingFailure } from "@/lib/ending-failure";
-import { runRecovered, argKeyDrift, type ArgKeyDrift, chatMessages, compactNumber, costNote, costText, imageDataUrl, missingImageNote, parseImageAttachments, type ImageAttachment, contentNotRecorded, questionStepId, listPriced, LIST_PRICE_NOTE, unknownCostStep, NO_PRICE_NOTE, hiddenErrorReason, downloadFile, formatCost, formatDuration, formatTime, parsePayload, traceJson, traceLinkUrl, editorRunUrl, isMalformedJson, finishReason, costShareLabel, firstProblemSpan, type ProblemReason, agentPrefixedName, unchangedPrefix, toolSchemaEstimate, detectPersonalData, tokenSplit, runTokenSplit } from "./format";
+import { runRecovered, runRunning, runEndedFailed, argKeyDrift, type ArgKeyDrift, chatMessages, compactNumber, costNote, costText, imageDataUrl, missingImageNote, parseImageAttachments, type ImageAttachment, contentNotRecorded, questionStepId, listPriced, LIST_PRICE_NOTE, unknownCostStep, NO_PRICE_NOTE, hiddenErrorReason, downloadFile, formatCost, formatDuration, formatTime, parsePayload, traceJson, traceLinkUrl, editorRunUrl, isMalformedJson, finishReason, costShareLabel, firstProblemSpan, type ProblemReason, agentPrefixedName, unchangedPrefix, toolSchemaEstimate, detectPersonalData, tokenSplit, runTokenSplit } from "./format";
 
 
 import { STATUS_LABELS } from "./status-cell";
@@ -56,7 +56,7 @@ type Span = {
   environment?: string; release?: string; promptVersionId?: string; endUserId?: string; sessionId?: string; tags?: string[];
   stackTrace?: string; timedOut?: boolean; attachments?: string;
 };
-type Summary = { traceName: string; durationMs: number; totalCostUsd: number; unknownCostSteps?: number; inputTokens: number; outputTokens: number; endUserId: string; sessionId: string; tags: string[]; errorCount: number; recovered?: number | boolean; status?: string; ok?: boolean } | undefined;
+type Summary = { traceName: string; durationMs: number; totalCostUsd: number; unknownCostSteps?: number; inputTokens: number; outputTokens: number; endUserId: string; sessionId: string; tags: string[]; errorCount: number; recovered?: number | boolean; running?: number | boolean; status?: string; ok?: boolean } | undefined;
 
 const STEP_FILTERS = [
   { id: "all", label: "All" }, { id: "llm", label: "LLM" }, { id: "tool", label: "Tools" }, { id: "error", label: "Errors" },
@@ -175,6 +175,7 @@ export async function copyWithFlag(text: string, setFlag: (on: boolean) => void)
 export function traceStatusLabel(summary: Summary): string | null {
   if (!summary) return null;
   const status = (summary.status ?? "").trim().replace(/[_-]+/g, " ");
+  if (runRunning(summary)) return summary.errorCount > 0 ? `${STATUS_LABELS.running} · ${STATUS_LABELS.failedSteps(summary.errorCount)}` : STATUS_LABELS.running;
   if (summary.errorCount > 0 && runRecovered(summary)) return STATUS_LABELS.failedSteps(summary.errorCount);
   if (summary.errorCount > 0 || summary.ok === false) return STATUS_LABELS.errors(Math.max(1, summary.errorCount));
   if (status) return status.toLowerCase() === "completed" ? STATUS_LABELS.completed : status.toLowerCase();
@@ -307,7 +308,7 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
   const isDemo = projectId === DEMO_PROJECT_ID;
   const [side, setSide] = useState<"step" | "ask">(askQuestion && isDemo ? "ask" : "step");
   const asked = useRef<string | null>(null);
-  const assistantRun = useRef<OpenRun>({ projectId, id: runId, name: summary?.traceName || "Run", failed: Boolean(summary?.errorCount) && !summary?.recovered });
+  const assistantRun = useRef<OpenRun>({ projectId, id: runId, name: summary?.traceName || "Run", failed: Boolean(summary && runEndedFailed(summary)) });
   useEffect(() => {
     if (!askQuestion || isDemo || asked.current === askQuestion) return;
     asked.current = askQuestion;
@@ -461,8 +462,8 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
   const problemId = problem?.spanId ?? null;
   const firstError = problemId ? bySpanId.get(problemId) : undefined;
   const firstReason = problem?.reason ?? "error";
-  // Without recorded inputs no single step can be proven retried, but the run itself still got past the failure.
-  const finishedAnyway = useMemo(() => firstReason === "error" && runEndedWell((spans ?? []).map((span) => ({ ...span, createdAt: toIso(span.createdAt) }))), [spans, firstReason]);
+  // Without recorded inputs no single step can be proven retried, but the run itself got past the failure or is still going.
+  const finishedAnyway = useMemo(() => firstReason === "error" && (Boolean(summary && (runRunning(summary) || runRecovered(summary))) || runEndedWell((spans ?? []).map((span) => ({ ...span, createdAt: toIso(span.createdAt) })))), [spans, firstReason, summary]);
   const tone = finishedAnyway ? "text-[#E6E9EE]" : "text-[#FFB4B4]";
   const button = `${tone} ${finishedAnyway ? "border-[#262C35] hover:bg-[#1A1F27]" : "border-[#5A2A2A] hover:bg-[#2A1719]"}`;
   // Opens a coding agent on the failure; the prompt is redacted and the person still presses Enter there.

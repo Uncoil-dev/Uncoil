@@ -14,6 +14,8 @@ describe("StatusCell vocabulary", () => {
     expect(text(html({ row: { errorCount: 2 } }))).toBe("2 errors");
     expect(text(html({ row: { errorCount: 1 } }))).toBe("1 error");
     expect(text(html({ row: { errorCount: 2, recovered: true } }))).toBe("2 failed steps");
+    expect(text(html({ row: { errorCount: 1, running: 1 } }))).toBe("running · 1 failed step");
+    expect(text(html({ row: { errorCount: 0, running: 1 }, checksLoaded: false }))).toBe("running");
     expect(text(html({ failedCheck: "accuracy" }))).toBe("check failed");
     expect(text(html({ checksIncomplete: true }))).toBe("check partial");
     expect(text(html({ passedChecks: ["accuracy"] }))).toBe("checks passed");

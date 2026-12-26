@@ -4,7 +4,7 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { groupDetail, listGroups } from "./tinybird-groups";
 import { parseGroupFilters } from "./group-filters";
-import { costBreakdown, deleteRunAnalytics, findSubjectErrorGroups, findSubjectRuns, getCostByUser, getDailyCosts, listTraces, traceAgentTable, traceFacets, traceHistogram, traceStats, traceSteps, traceErrorGroups, traceTopicInputs, errorGroupLimit, ERROR_GROUP_MAX_LIMIT } from "./tinybird";
+import { traceGroupComparison, traceAgentPaths, traceActivity, getRunSummary, costBreakdown, deleteRunAnalytics, findSubjectErrorGroups, findSubjectRuns, getCostByUser, getDailyCosts, listTraces, traceAgentTable, traceFacets, traceHistogram, traceStats, traceSteps, traceErrorGroups, traceTopicInputs, errorGroupLimit, ERROR_GROUP_MAX_LIMIT } from "./tinybird";
 import { parseTraceFilters } from "./trace-filters";
 import { suggestGroupFix } from "./error-group-fix";
 import { traceCsv } from "./trace-csv";
@@ -732,5 +732,77 @@ describe.skipIf(!url)("unknown cost against ClickHouse", () => {
     expect(listed.rows.map((r) => r.unknownCostSteps).sort()).toEqual([0, 0, 0, 1, 1]);
     const grouped = await traceSteps(U, filters, true);
     expect(grouped.rows.reduce((sum, r) => sum + (r.unknownCostSteps ?? 0), 0)).toBe(2);
+  });
+});
+
+describe.skipIf(!url)("running, quiet and ended runs against ClickHouse", () => {
+  const project = "running_fixture";
+  const second = Math.floor(Date.now() / 1000);
+  const filters = (extra: Record<string, string> = {}) => parseTraceFilters(new URLSearchParams({ from: String((second - 3600) * 1000), to: String((second + 60) * 1000), ...extra }), (second + 60) * 1000);
+  const hex = (n: number) => n.toString(16).padStart(16, "0");
+  // [run, seconds ago it started, type, parent, error, latency ms, span id]
+  const steps: Array<[string, number, string, string, string, number, string]> = [
+    // Still going: an SDK tool step failed, and an OpenTelemetry step failed inside its run.
+    ["sdk-live", 60, "tool", "root", "Boom", 100, "a1"], ["sdk-live", 30, "llm", "root", "", 900, "a2"],
+    ["otel-live", 60, "error", hex(1), "Boom", 100, hex(2)], ["otel-live", 30, "llm", hex(1), "", 900, hex(3)],
+    // The last step failed, but nothing says the run is over yet.
+    ["just-failed", 20, "tool", "root", "Boom", 100, "b1"],
+    // A clean run that is going.
+    ["clean-live", 20, "llm", "root", "", 100, "c1"],
+    // One failed call outside an agent, and one a second try outside an agent got past. Neither has anything around it still to end.
+    ["lone-failed", 20, "llm", "", "Boom", 100, "l1"], ["lone-saved", 20, "llm", "", "Boom", 100, "m1"], ["lone-saved", 15, "llm", "", "", 100, "m2"],
+    // Ended with an error seconds ago: an SDK root, an SDK error step that ends its run, an OpenTelemetry root.
+    ["root-failed", 20, "error", "", "Boom", 100, "d1"], ["sdk-stopped", 20, "error", "root", "Boom", 100, "e1"], ["otel-failed", 20, "error", "", "Boom", 100, hex(4)],
+    // Quiet: died on a failed step, or went on after one and then stopped sending.
+    ["died", 900, "llm", "root", "", 100, "f1"], ["died", 890, "tool", "root", "Boom", 100, "f2"],
+    ["went-on", 900, "tool", "root", "Boom", 100, "g1"], ["went-on", 890, "llm", "root", "", 100, "g2"],
+    // Both ends fall in the same second, so the order is unknown and the failure is kept.
+    ["unclear", 900, "tool", "root", "Boom", 100, "h1"], ["unclear", 900, "llm", "root", "", 800, "h2"],
+    // An OpenTelemetry run that went quiet without its root is stored as failed, and stays so here.
+    ["otel-died", 900, "error", hex(1), "Boom", 100, hex(5)], ["otel-died", 890, "llm", hex(1), "", 100, hex(6)],
+    // The failed step started long ago and ended a minute ago, so the run was heard from recently.
+    ["slow-step", 660, "tool", "root", "Boom", 600_000, "i1"],
+    // A step stamped far in the future does not keep a quiet run open.
+    ["wrong-clock", 900, "tool", "root", "Boom", 86_400_000, "j1"],
+    ["saved", 30, "tool", "k2", "Boom", 100, "k1"], ["saved", 31, "run_end", "", "", 9000, "k2"],
+  ];
+  const failed = ["died", "lone-failed", "otel-died", "otel-failed", "root-failed", "sdk-stopped", "unclear", "wrong-clock"];
+  const running = ["clean-live", "just-failed", "otel-live", "sdk-live", "slow-step"];
+  beforeAll(async () => {
+    await run(`ALTER TABLE spans DELETE WHERE projectId = '${project}' SETTINGS mutations_sync = 2`);
+    await run(`INSERT INTO spans (spanId,runId,projectId,spanType,input,output,latencyMs,costUsd,modelId,toolName,parentSpanId,sessionId,endUserId,environment,release,tags,traceName,metadata,inputTokens,outputTokens,errorType,createdAt) VALUES ${steps.map(([id, ago, type, parent, err, latency, span]) =>
+      `('${span}','${id}','${project}','${type}','in','out',${latency},0,'m','t','${parent}','s','u','prod','v1',[],'agent','{}',1,1,'${err}',toDateTime(${second - ago}))`).join(",")}`);
+  });
+
+  it("gives each run one state in the list and counts it once in the totals", async () => {
+    const { rows } = await listTraces(project, filters({ pageSize: "50" }));
+    const state = (row: (typeof rows)[number]) => [row.running, row.recovered, Number(row.errorCount) > 0 && !Number(row.running) && !Number(row.recovered)].filter(Boolean).length;
+    expect(rows.filter((row) => Number(row.running)).map((row) => row.runId).sort()).toEqual(running);
+    expect(rows.filter((row) => Number(row.recovered)).map((row) => row.runId).sort()).toEqual(["lone-saved", "saved", "went-on"]);
+    expect(rows.map(state)).toEqual(rows.map(() => 1));
+    expect(rows.find((row) => row.runId === "otel-live")).toMatchObject({ errorCount: 1 });
+    expect(await getRunSummary(project, "otel-live")).toMatchObject({ running: 1, errorCount: 1 });
+    expect(await traceStats(project, filters())).toMatchObject({ traces: 16, errors: 8, recovered: 3, runningTraces: 5 });
+  });
+
+  it("uses the same failed runs everywhere they are listed or counted", async () => {
+    expect((await listTraces(project, filters({ failedOnly: "1", pageSize: "50" }))).rows.map((row) => row.runId).sort()).toEqual(failed);
+    expect((await listTraces(project, filters({ status: "error", pageSize: "50" }))).total).toBe(15);
+    expect((await traceHistogram(project, filters())).buckets.reduce((sum, bucket) => sum + bucket.errors, 0)).toBe(8);
+    expect((await traceActivity(project, filters(), "UTC")).reduce((sum, day) => sum + day.errors, 0)).toBe(8);
+    expect((await traceAgentTable(project, filters()))[0]).toMatchObject({ runs: 16, failedRuns: 8 });
+    expect((await traceGroupComparison(project, filters(), "release"))[0]).toMatchObject({ runs: 16, failedRuns: 8 });
+    expect((await costBreakdown(project, filters())).totals).toMatchObject({ erroredTraces: 8 });
+    expect((await traceTopicInputs(project, filters())).traces.filter((trace) => trace.hasError).map((trace) => trace.runId).sort()).toEqual(failed);
+    const { paths } = await traceAgentPaths(project, filters());
+    expect(Math.round(paths.reduce((sum, path) => sum + path.runs * (1 - path.successRate), 0))).toBe(8);
+    const sessions = await listGroups(project, "session", parseGroupFilters(new URLSearchParams({ from: String((second - 3600) * 1000), to: String((second + 60) * 1000) }), (second + 60) * 1000));
+    expect(sessions.rows).toMatchObject([{ runs: 16, failedRuns: 8 }]);
+  });
+
+  it("says how many runs behind an error are still going, and shows a failed one as the example", async () => {
+    const { groups } = await traceErrorGroups(project, filters());
+    expect(groups).toMatchObject([{ traces: 15, recoveredTraces: 3, runningTraces: 4 }]);
+    expect(failed).toContain(groups[0]!.sampleRunId);
   });
 });

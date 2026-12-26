@@ -250,6 +250,9 @@ it("distinguishes recovered errors from failures even with cached AI advice", ()
   expect(topFailure([retry])).toBeUndefined();
   expect(topFailure([retry, mixed])).toBe(mixed);
   expect(whyFailingAnswer(mixed, 2)).toContain("1 recovered");
+  const live = { ...group("live", "2026-11-26", "l"), runningTraces: 2 };
+  expect(topFailure([live])).toBeUndefined();
+  expect(whyFailingAnswer({ ...live, runningTraces: 1 }, 2)).toContain("1 still running");
   expect(fixQuestion(retry)).toContain("How did it recover");
   const html = renderToStaticMarkup(createElement(ErrorGroupsPanel, {
     data: { total: 1, groups: [retry] }, open: true, loading: false, clock,

@@ -26,6 +26,7 @@ describe("traceStatusLabel", () => {
     expect(traceStatusLabel({ ...base, status: "timed_out" })).toBe("timed out");
     expect(traceStatusLabel({ ...base, errorCount: 2 })).toBe("2 errors");
     expect(traceStatusLabel({ ...base, errorCount: 1, recovered: 1 })).toBe("1 failed step");
+    expect(traceStatusLabel({ ...base, errorCount: 2, running: 1 })).toBe("running · 2 failed steps");
     expect(traceStatusLabel({ ...base, ok: false })).toBe("1 error");
     expect(traceStatusLabel({ ...base, ok: true })).toBe("completed");
     expect(traceStatusLabel(base)).toBe("completed");

@@ -376,7 +376,8 @@ leaves unknown models at zero. Supply `calculateCost({provider, model, inputToke
 using your own current rate card to record your exact USD cost, which is never changed. Missing provider usage remains unknown, not an
 estimated token count. None of these wrappers publishes your key or changes provider billing.
 
-Anthropic total input tokens include uncached input plus cache reads and cache writes; the original
+Anthropic total input tokens include uncached input plus cache reads and cache writes, also through
+LangChain or the Claude Agent SDK; the original
 usage breakdown remains in metadata for rate-card calculations. See the [provider’s token breakdown](https://platform.claude.com/docs/en/build-with-claude/prompt-caching).
 
 ## Framework one-liners

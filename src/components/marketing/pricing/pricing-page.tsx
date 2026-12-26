@@ -31,7 +31,7 @@ const FACTS: readonly Fact[] = [
   { icon: COIN, big: "$0", text: `Free for ${free.spanLimit.toLocaleString("en-US")} spans a month. No card, no trial clock.`, href: "/docs/plans-and-limits" },
   { icon: CALENDAR, big: free.retention, text: `of history on Free. ${pro.name} and ${team.name} keep ${pro.retention}.`, href: "/docs/plans-and-limits" },
   { icon: PEOPLE, big: "No seats", text: `A flat price per plan. Room for ${free.members} on Free, ${team.members} on ${team.name}.`, href: "#compare" },
-  { icon: CODE, big: "MIT", text: "The code is open and free to self-host. The Free plan's limits apply there too.", href: "https://github.com/Uncoil-dev/Uncoil" },
+  { icon: CODE, big: "MIT", text: "The code is open and free to self-host, with no span, project or member limits.", href: "https://github.com/Uncoil-dev/Uncoil" },
 ];
 
 /**

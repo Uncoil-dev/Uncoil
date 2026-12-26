@@ -84,7 +84,7 @@ def run_check(api_key: Optional[str] = None, region: Optional[str] = None, host:
         load_uncoil_env()
     key = (api_key or os.environ.get("UNCOIL_API_KEY") or "").strip()
     if not key:
-        raise RuntimeError("No API key was found. Set UNCOIL_API_KEY or pass --key.")
+        raise RuntimeError("No API key was found. Set UNCOIL_API_KEY, run `uncoil login`, or pass --key.")
     env_region = (os.environ.get("UNCOIL_REGION") or "").strip().lower()
     wanted = region or (env_region if env_region in REGION_HOSTS else "") or _key_region(key) or "eu"
     target = (host or os.environ.get("UNCOIL_HOST") or REGION_HOSTS[wanted]).rstrip("/")

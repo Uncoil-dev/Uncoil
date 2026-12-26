@@ -16,6 +16,10 @@ Public pages use the canonical origin https://www.uncoil.dev. Every docs page is
 - [Pydantic AI tracing](https://www.uncoil.dev/docs/pydantic-ai): Add the Uncoil capability to a Pydantic AI agent to record each run, model request and tool call as steps in one trace.
 - [Claude Agent SDK tracing](https://www.uncoil.dev/docs/claude-agent-sdk): Trace Claude Agent SDK runs from Python with tool hooks and the message stream.
 - [Mastra tracing](https://www.uncoil.dev/docs/mastra): Send Mastra agent, workflow, model and tool traces to Uncoil with an observability exporter.
+- [Retell](https://www.uncoil.dev/docs/retell): Pass finished Retell calls to Uncoil and see bookings that failed.
+- [Vapi](https://www.uncoil.dev/docs/vapi): Send finished Vapi calls to Uncoil through the assistant's server URL.
+- [LiveKit voice agents](https://www.uncoil.dev/docs/livekit): Send LiveKit Agents calls to Uncoil over OpenTelemetry.
+- [Pipecat voice agents](https://www.uncoil.dev/docs/pipecat): Send Pipecat calls to Uncoil over OpenTelemetry.
 - [What is in a trace](https://www.uncoil.dev/docs/trace-anatomy): The fields on every run and span.
 - [Feedback and scores](https://www.uncoil.dev/docs/feedback-and-scores): Attach end-user feedback and typed scores to traces.
 - [Troubleshoot your first trace](https://www.uncoil.dev/docs/troubleshooting): Fix missing runs, zero cost and duplicate calls.

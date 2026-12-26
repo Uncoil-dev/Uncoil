@@ -741,6 +741,57 @@ def test_unfinished_work_of_an_agent_stays_under_its_limits_after_it_has_ended(s
     assert done == [0, 1]
 
 
+def test_what_an_inner_agent_does_after_the_outer_one_ended_does_not_use_up_the_outer_guard(sent):
+    done = []
+
+    @uncoil.trace_agent(client=new_client(), name="inner")
+    async def inner():
+        await asyncio.sleep(0.005)
+        for i in range(5):
+            with uncoil.span("work", type="llm", input=i) as step: step.set(cost_usd=1)
+
+    async def left_over(job):
+        await job
+        with uncoil.span("last"): done.append("last")
+
+    async def main():
+        left = []
+
+        @uncoil.trace_agent(client=new_client(), name="outer", guard=uncoil.GuardPolicy(max_steps=3, max_cost_usd=2))
+        async def outer(): left.append(asyncio.ensure_future(left_over(asyncio.ensure_future(inner()))))
+
+        await outer()
+        await left[0]
+
+    asyncio.run(main())
+    assert done == ["last"] and len(named(sent, "work")) == 5
+
+
+def test_a_call_to_an_inner_agent_that_its_guard_stops_at_the_end_reaches_the_outer_guard_once(sent):
+    @uncoil.trace_agent(client=new_client(), name="inner", guard=uncoil.GuardPolicy(max_steps=1))
+    def inner():
+        uncoil.current_guard().kill("enough")
+        return "ignored the stop"
+
+    @uncoil.trace_agent(client=new_client(), name="outer", guard=uncoil.GuardPolicy(max_steps=9))
+    def outer():
+        with pytest.raises(uncoil.GuardStopError): inner()
+        return [entry["name"] for entry in uncoil.current_guard()._trail]
+
+    assert outer() == ["inner"]
+
+
+def test_an_agent_without_tags_gets_those_of_the_run_and_not_of_the_agent_that_called_it(sent):
+    @uncoil.trace_agent(client=new_client(), name="last")
+    def last(): return 1
+
+    @uncoil.trace_agent(client=new_client(), name="middle", tags=["middle"])
+    def middle(): return last()
+
+    uncoil.trace_agent(client=new_client(), name="outer", tags=["run"])(lambda: middle())()
+    assert [named(sent, name)[0]["tags"] for name in ("outer", "middle", "last")] == [["run"], ["middle"], ["run"]]
+
+
 def test_a_nested_agent_that_fails_or_reaches_its_own_limit_does_not_end_the_run(sent):
     @uncoil.trace_agent(client=new_client(), name="limited", max_steps=1)
     def limited():

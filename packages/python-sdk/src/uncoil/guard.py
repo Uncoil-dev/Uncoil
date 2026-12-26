@@ -476,7 +476,7 @@ class SpendGuard:
         if step.agent is None: step.agent = _current_agent.get()
         with self._lock:
             reserve = self._check_step(step)
-            self._steps += 1
+            if not self._lets_go(self._agent_of(step)): self._steps += 1
             self._reserved += reserve
         if self._outer:
             outer_reserve = self._outer.before_step(step)
@@ -494,13 +494,16 @@ class SpendGuard:
         self._check_step(step)
         if self._outer: self._outer.check(step)
 
+    def _lets_go(self, agent: Any) -> bool:
+        """An agent still running after the one around it has ended is no longer held to that one's limits, nor counted for
+        them. Work the ended agent left behind itself still is."""
+        return self._closed and agent is not (self._owner or self)
+
     def _check_step(self, step: GuardStep) -> float:
         with self._lock:
             if self._receipt:
                 raise GuardStopError(self._receipt)
-            # An agent still running after the one around it has ended is no longer held to that one's limits. Work the ended
-            # agent left behind itself still is.
-            if self._closed and self._agent_of(step) is not (self._owner or self): return 0.0
+            if self._lets_go(self._agent_of(step)): return 0.0
             primitive = "kill_switch"
             try:
                 remote = self.policy.remote
@@ -557,27 +560,29 @@ class SpendGuard:
 
     def record(self, step: GuardStep, result: Optional[Dict[str, Any]] = None) -> None:
         """Count a step a framework only reported once it was under way. Nothing is checked here: the next `check` decides."""
-        self._count_recorded()
+        self._count_recorded(step)
         self.after_step(step, result)
 
-    def _count_recorded(self) -> None:
+    def _count_recorded(self, step: GuardStep) -> None:
         with self._lock:
-            self._steps += 1
-        if self._outer: self._outer._count_recorded()
+            if not self._lets_go(self._agent_of(step)): self._steps += 1
+        if self._outer: self._outer._count_recorded(step)
 
     def add_spend(self, cost: float, tokens: int, step_cost: Optional[float] = None) -> None:
         """Add spend to a step that was already recorded. `step_cost` is what that step has cost in total."""
         if self._outer: self._outer.add_spend(cost, tokens, step_cost)
-        self._spend(cost, tokens, step_cost)
+        self._spend(cost, tokens, step_cost, _current_agent.get())
 
-    def _spend(self, cost: float, tokens: int, step_cost: Optional[float] = None) -> None:
+    def _spend(self, cost: float, tokens: int, step_cost: Optional[float] = None, agent: Any = None) -> None:
         """Counts spend here only. The guard around this one is told by the caller."""
         with self._lock:
-            self._tokens += tokens
+            counts = not self._lets_go(agent or self._owner or self)
+            if counts: self._tokens += tokens
             if cost <= 0:
                 return
-            self._cost += cost
-            self._max_step_cost = max(self._max_step_cost, cost if step_cost is None else step_cost)
+            if counts:
+                self._cost += cost
+                self._max_step_cost = max(self._max_step_cost, cost if step_cost is None else step_cost)
             now = _now_ms()
             if self.user_id is not None and self.policy.max_cost_per_user_usd is not None and not self._added_outside("user_id", "max_cost_per_user_usd"):
                 _user_spend.add(self.user_id, cost, self.policy.user_window_ms, now)
@@ -619,7 +624,7 @@ class SpendGuard:
         with self._lock:
             self._reserved = max(0.0, self._reserved - reserved)
             counts = (result.get(key) for key in ("input_tokens", "output_tokens"))
-            self._spend(cost, sum(int(value) for value in counts if isinstance(value, (int, float)) and math.isfinite(value)))
+            self._spend(cost, sum(int(value) for value in counts if isinstance(value, (int, float)) and math.isfinite(value)), agent=self._agent_of(step))
             self._trail = (self._trail + [entry])[-TRAIL_SIZE:]
             if self.policy.loop is not False and not step.nested_agent:
                 size = (self.policy.loop or {}).get("window", 20) if isinstance(self.policy.loop, dict) else 20

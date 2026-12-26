@@ -13,7 +13,7 @@ import { isFinalStatus, sendUnsentSpans, unsentSpans, type UnsentSpan } from "./
 import { noteStart, notesAreOff, rememberRun } from "./recent-runs";
 import * as signals from "./signals";
 import { redactNumericParts } from "./diagnostic-tokens";
-import { GuardStopError, SpendGuard, describeStop, resolveGuard, setCurrentAgent, type GuardPolicy, type GuardReceipt } from "./guard";
+import { GuardStopError, SpendGuard, describeStop, resolveGuard, setCurrentAgent, type GuardPolicy, type GuardReceipt, type GuardStepResult } from "./guard";
 
 export { StepLimitError };
 export { GuardStopError, SAFE_GUARD, resetGuardSpend, SpendGuard, fingerprint, killAgent, killAll, killRun, resumeAgent, resumeAll, type KillScope, type RemoteKillSwitch, type GuardPolicy, type GuardPrimitive, type GuardReceipt, type GuardStep, type GuardTrailEntry } from "./guard";
@@ -1570,11 +1570,13 @@ export async function span<T>(name: string, fn: (step: Step) => T | Promise<T>, 
   const guardPolicy = isAgent ? resolveGuard(options.guard) : undefined;
   // `guard` checks this step: a root has nothing around it. `ownGuard` is the one this agent brings for the steps inside it.
   const guard = outer?.guard;
-  const ownGuard = guardPolicy ? startGuard(guardPolicy, name, context, client, guard) : undefined;
+  let ownGuard: SpendGuard | undefined;
   context.stepLimit = isAgent ? createStepLimit(options.maxSteps, !options.root, outer?.stepLimit, context.agent) : outer?.stepLimit;
-  context.guard = ownGuard ?? guard;
+  context.guard = guard;
   const guardStep = { name, type: step.type, input: options.input, agent: outer?.agent, nestedAgent: options.nested };
-  let reserved = 0;
+  let reserved = 0, reported = false;
+  // The guard hears of this step once, also when a stop turns its good end into an error.
+  const report = (result: GuardStepResult) => { if (!reported) guard?.afterStep(guardStep, result, reserved); reported = true; };
   const finish = (error?: unknown, alreadySent = false) => {
     const failed = error !== undefined;
     if (isAgent) {
@@ -1622,7 +1624,6 @@ export async function span<T>(name: string, fn: (step: Step) => T | Promise<T>, 
   return stepContext.run(context, async () => {
     if (!options.root) {
       try { countStep(outer?.stepLimit, outer?.agent); } catch (limitError) {
-        ownGuard?.close();
         // Record why the run stopped before the error unwinds, so the trace shows the cause.
         client.ingest({
           spanId: createId(), runId, parentSpanId: parent?.spanId, toolName: 'loop_aborted',
@@ -1637,10 +1638,11 @@ export async function span<T>(name: string, fn: (step: Step) => T | Promise<T>, 
     }
     // The guard checks before the step runs; a stop throws here, so the step's own code never starts.
     if (guard) {
-      try { reserved = guard.beforeStep(guardStep); } catch (stop) { ownGuard?.close(); markFailedStep(stop, name); throw stop; }
+      try { reserved = guard.beforeStep(guardStep); } catch (stop) { markFailedStep(stop, name); throw stop; }
     }
+    if (guardPolicy) context.guard = ownGuard = startGuard(guardPolicy, name, context, client, guard);
     const deadline = ownGuard && guardPolicy?.maxDurationMs !== undefined
-      ? setTimeout(() => ownGuard.enforceDeadline(), guardPolicy!.maxDurationMs) : undefined;
+      ? setTimeout(() => ownGuard?.enforceDeadline(), guardPolicy!.maxDurationMs) : undefined;
     (deadline as { unref?: () => void } | undefined)?.unref?.();
     try {
       // A run whose agent was killed earlier refuses to start until someone resumes that agent.
@@ -1648,7 +1650,7 @@ export async function span<T>(name: string, fn: (step: Step) => T | Promise<T>, 
       if (ownGuard?.stopped) throw new GuardStopError(ownGuard.stopped);
       const result = await fn(step);
       if (step.output === undefined) step.setOutput(result);
-      guard?.afterStep(guardStep, { ...step.fields, output: step.output }, reserved);
+      report({ ...step.fields, output: step.output });
       // A run stopped during its last step, or in a step that ignored the abort signal, still ends as stopped. The
       // exception is a framework that never saw the stop and finished the run: its answer is not thrown away.
       if (ownGuard?.stopped && !ownGuard.ranPastStop(result)) throw new GuardStopError(ownGuard.stopped);
@@ -1661,7 +1663,7 @@ export async function span<T>(name: string, fn: (step: Step) => T | Promise<T>, 
       // An abort caused by the guard surfaces as GuardStopError, so callers always get the receipt.
       const stopping = ownGuard?.stopped ? ownGuard : guard;
       const error = stopping?.stopped && !stopping.ranPastStop() && !(caught instanceof GuardStopError) ? new GuardStopError(stopping.stopped) : caught;
-      guard?.afterStep(guardStep, { ...step.fields, error: caught ?? 'Unknown error' }, reserved);
+      report({ ...step.fields, error: caught ?? 'Unknown error' });
       finish(error ?? new Error('Unknown error'));
       throw error;
     } finally {

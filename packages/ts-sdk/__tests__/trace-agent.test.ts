@@ -524,6 +524,32 @@ describe("a traced agent called inside another one", () => {
     expect(done).toBe(2);
   });
 
+  it("does not use up the guard of an outer agent that has ended", async () => {
+    const sent = recordFetch() as Array<Record<string, any>>;
+    const inner = traceAgent(async function inner() {
+      await new Promise((r) => setTimeout(r, 5));
+      for (let i = 0; i < 5; i++) await span("work", (step) => { step.set({ costUsd: 1 }); }, { type: "llm", input: i });
+    }, { apiKey });
+    let left!: Promise<string>;
+    await traceAgent(async function outer() { left = (async () => { await inner(); return span("last", () => "last"); })(); }, { apiKey, guard: { maxSteps: 3, maxCostUsd: 2 } })();
+    await expect(left).resolves.toBe("last");
+    expect(named(sent, "work")).toHaveLength(5);
+  });
+
+  it("reaches the outer guard once when its own guard stops it at the end, and gives its tags to no other agent", async () => {
+    const sent = recordFetch() as Array<Record<string, any>>;
+    const stopped = traceAgent(async function stopped() { currentGuard()!.kill("enough"); return "ignored the stop"; }, { apiKey, guard: { maxSteps: 1 } });
+    const last = traceAgent(async function last() { return 1; }, { apiKey });
+    const middle = traceAgent(async function middle() { return last(); }, { apiKey, tags: ["middle"] });
+    const trail = await traceAgent(async function outer() {
+      await expect(stopped()).rejects.toThrow();
+      currentGuard()!.kill("done");
+    }, { apiKey, guard: { maxSteps: 9 } })().catch((stop) => stop.receipt.trail);
+    expect(trail).toMatchObject([{ name: "stopped" }]);
+    await traceAgent(async function run() { await middle(); }, { apiKey, tags: ["run"] })();
+    expect(["run", "middle", "last"].map((name) => named(sent, name)[0]!.tags)).toEqual([["run"], ["middle"], ["run"]]);
+  });
+
   it("does not end or fail the run when it fails or reaches its own step limit and the outer agent goes on", async () => {
     const sent = recordFetch() as Array<Record<string, any>>;
     const limited = traceAgent(async function limited() { await span("a", () => 1); await span("b", () => 2); }, { apiKey, maxSteps: 1 });

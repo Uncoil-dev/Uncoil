@@ -1854,7 +1854,10 @@ def span(name: str, type: str = "span", input: Any = None, metadata: Optional[Di
     outer_agent = None if root else _current_agent.get()
     agent = outer_agent
     if is_agent:
-        agent = _AgentScope(outer_agent.client if outer_agent else _client(client), {**_run_fields_of(_client(client)), **_trace_fields.get()}, nested)
+        run_fields = {**_run_fields_of(_client(client)), **_trace_fields.get()}
+        # An agent's own tags stay on its own steps; the agents it calls get those of the run.
+        if outer_agent and outer_agent.fields.get("tags"): run_fields["tags"] = outer_agent.fields["tags"]
+        agent = _AgentScope(outer_agent.client if outer_agent else _client(client), run_fields, nested)
     agent_token = _current_agent.set(agent)
     own_guard = _start_guard(guard, current_run_id(), name, current.id, _client(client), agent, guard_state) if agent and is_agent and guard else None
     inner_guard = own_guard or guard_state
@@ -1938,6 +1941,7 @@ def span(name: str, type: str = "span", input: Any = None, metadata: Optional[Di
             restore(_current_client, client_token, step_client)
             restore(_current_trace, trace_token, trace_name)
 
+    reported = False  # the guard hears of this step once, also when a stop turns its good end into an error
     try:
         # A run whose agent was killed earlier refuses to start until someone resumes that agent.
         if own_guard:
@@ -1945,6 +1949,7 @@ def span(name: str, type: str = "span", input: Any = None, metadata: Optional[Di
             if own_guard.stopped: raise GuardStopError(own_guard.stopped)
         yield current
         if guard_state:
+            reported = True
             guard_state.after_step(guard_step, {"cost_usd": current.fields.get("costUsd"), "input_tokens": current.fields.get("inputTokens"), "output_tokens": current.fields.get("outputTokens"), "output": current.output}, reserved)
         # A run stopped during its last step, or in a step that ignored the stop, still ends as stopped. The exception
         # is a framework that never saw the stop and finished the run: its answer is not thrown away.
@@ -1955,7 +1960,7 @@ def span(name: str, type: str = "span", input: Any = None, metadata: Optional[Di
             error = exc
         # Read before `Place.run`, whose context does not know when a stream was left.
         ended_after = elapsed_ms(started)
-        if guard_state:
+        if guard_state and not reported:
             result = {"cost_usd": current.fields.get("costUsd"), "input_tokens": current.fields.get("inputTokens"), "output_tokens": current.fields.get("outputTokens"), "error": exc,
                       "shown_error": exc.__class__.__name__ if current.hides_error and not current.all_text else None}
             place.run(functools.partial(guard_state.after_step, guard_step, result, reserved))

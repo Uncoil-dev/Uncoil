@@ -450,7 +450,7 @@ export class SpendGuard {
   beforeStep(step: GuardStep): number {
     this.keepAgent(step);
     const reserve = this.checkStep(step);
-    this.steps += 1;
+    if (!this.letsGo(this.agentOf(step))) this.steps += 1;
     this.reservedUsd += reserve;
     if (this.outer) this.outerReserves.set(step, this.outer.beforeStep(step));
     return reserve;
@@ -474,11 +474,15 @@ export class SpendGuard {
     return outer !== undefined && ((outer[id] === this[id] && outer.policy[cap] !== undefined) || outer.addedOutside(id, cap));
   }
 
+  /**
+   * An agent still running after the one around it has ended is no longer held to that one's limits, nor counted for them.
+   * Work the ended agent left behind itself still is.
+   */
+  private letsGo(agent: object): boolean { return this.closed && agent !== this.owner; }
+
   private checkStep(step: GuardStep): number {
     if (this.receipt) throw new GuardStopError(this.receipt);
-    // An agent still running after the one around it has ended is no longer held to that one's limits. Work the ended agent
-    // left behind itself still is.
-    if (this.closed && this.agentOf(step) !== this.owner) return 0;
+    if (this.letsGo(this.agentOf(step))) return 0;
     let primitive: GuardPrimitive = "kill_switch";
     try {
       const remote = this.policy.remote;
@@ -525,31 +529,32 @@ export class SpendGuard {
 
   /** Count a step a framework only reported once it was under way. Nothing is checked here: the next `check` decides. */
   record(step: GuardStep, result: GuardStepResult = {}) {
-    this.countRecorded();
+    this.countRecorded(step);
     this.afterStep(step, result);
   }
 
-  private countRecorded() {
-    this.steps += 1;
-    this.outer?.countRecorded();
+  private countRecorded(step: GuardStep) {
+    if (!this.letsGo(this.agentOf(step))) this.steps += 1;
+    this.outer?.countRecorded(step);
   }
 
   /** Add spend to a step that was already recorded. `stepCostUsd` is what that step has cost in total. */
   addSpend(costUsd: number, tokens: number, stepCostUsd = costUsd) {
     this.outer?.addSpend(costUsd, tokens, stepCostUsd);
-    this.spend(costUsd, tokens, stepCostUsd);
+    this.spend(costUsd, tokens, stepCostUsd, currentAgent());
   }
 
   /** Counts spend here only. The guard around this one is told by the caller. */
-  private spend(costUsd: number, tokens: number, stepCostUsd: number) {
+  private spend(costUsd: number, tokens: number, stepCostUsd: number, agent: object = this.owner) {
+    const counts = !this.letsGo(agent);
     if (costUsd > 0) {
-      this.costUsd += costUsd;
+      if (counts) this.costUsd += costUsd;
       const now = Date.now();
       if (this.userId !== undefined && this.policy.maxCostPerUserUsd !== undefined && !this.addedOutside("userId", "maxCostPerUserUsd")) userSpend.add(this.userId, costUsd, this.policy.userWindowMs ?? DAY_MS, now);
       if (this.sessionId !== undefined && this.policy.maxCostPerSessionUsd !== undefined && !this.addedOutside("sessionId", "maxCostPerSessionUsd")) sessionSpend.add(this.sessionId, costUsd, Infinity, now);
-      this.maxStepCost = Math.max(this.maxStepCost, stepCostUsd);
+      if (counts) this.maxStepCost = Math.max(this.maxStepCost, stepCostUsd);
     }
-    this.tokens += tokens;
+    if (counts) this.tokens += tokens;
   }
 
   /** Record what a step cost and returned. Spend is counted even when the guard has already stopped the run. */
@@ -561,7 +566,7 @@ export class SpendGuard {
       console.warn("Uncoil Warning: this run has a dollar cap, but its model calls report no cost, so the cap cannot stop them. Pass calculateCost to the provider wrapper, or call step.set({ costUsd }).");
     }
     this.reservedUsd = Math.max(0, this.reservedUsd - reserved);
-    this.spend(cost, (Number(result.inputTokens) || 0) + (Number(result.outputTokens) || 0), cost);
+    this.spend(cost, (Number(result.inputTokens) || 0) + (Number(result.outputTokens) || 0), cost, this.agentOf(step));
     const error = result.error === undefined ? undefined : errorText(result.error);
     // Calls whose input or result was not recorded may all be different, so they never count as repeats across model turns.
     const unknownInput = step.input === undefined || step.input === null || step.input === "";

@@ -1,7 +1,7 @@
 // Runs sent by setup checks rather than by the user's agent: the onboarding
 // connection test (`onboarding-<uuid>`), the SDK setup check (`doctor_<id>`) and
 // the sample run of the SDK `test-trace` command (`test_trace_<id>`).
-const SETUP_CHECK_PREFIXES = ["onboarding-", "doctor_", "test_trace_"];
+export const SETUP_CHECK_PREFIXES = ["onboarding-", "doctor_", "test_trace_"];
 
 export function isSetupCheckRun(runId: string): boolean {
   return SETUP_CHECK_PREFIXES.some((prefix) => runId.startsWith(prefix));

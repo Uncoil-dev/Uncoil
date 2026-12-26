@@ -596,7 +596,7 @@ const ERROR_MESSAGE_KEY = `leftUTF8(trimBoth(replaceRegexpAll(replaceRegexpAll(r
   '[[:space:]]+', ' ')), 120)`;
 /** Id of an error group: the same failure (step, error type, cleaned message) gets the same id. */
 export const ERROR_GROUP_ID = `lower(hex(cityHash64(${ERROR_TOOL}, errorType, ${ERROR_MESSAGE_KEY})))`;
-const STEP_TYPE = `transform(lower(spanType), [${Object.keys(TYPE_ALIASES).map((key) => `'${key}'`).join(",")}], [${Object.values(TYPE_ALIASES).map((key) => `'${key}'`).join(",")}], lower(spanType))`;
+export const STEP_TYPE = `transform(lower(spanType), [${Object.keys(TYPE_ALIASES).map((key) => `'${key}'`).join(",")}], [${Object.values(TYPE_ALIASES).map((key) => `'${key}'`).join(",")}], lower(spanType))`;
 const STEP_NAME = `multiIf(toolName != '', toolName, modelId != '', modelId, traceName != '', traceName, spanType != '', spanType, 'span')`;
 /** A step that does work itself: not the run's root and not an agent/chain step that only wraps other steps (its time includes theirs). */
 const WORK_STEP = `(parentSpanId != '' AND ${STEP_TYPE} != 'agent')`;

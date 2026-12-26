@@ -88,6 +88,13 @@ export async function copyPlanToProjects(ctx: MutationCtx, account: Doc<"billing
   await copyPlanToWorkspaces(ctx, account.ownerId);
 }
 
+/** Every project in the workspaces a person owns, whoever made it and whichever plan it is on. */
+export async function ownedWorkspaceProjects(ctx: QueryCtx, ownerId: string) {
+  const found = [];
+  for (const organizationId of await ownedWorkspaces(ctx, ownerId)) found.push(...(await ctx.db.query("projects").withIndex("by_clerkOrgId", (q) => q.eq("clerkOrgId", organizationId)).collect()));
+  return found;
+}
+
 /** Refreshes the projects of every workspace a person owns. */
 export async function copyPlanToWorkspaces(ctx: MutationCtx, ownerId: string) {
   for (const organizationId of await ownedWorkspaces(ctx, ownerId)) await refreshWorkspacePlan(ctx, organizationId);

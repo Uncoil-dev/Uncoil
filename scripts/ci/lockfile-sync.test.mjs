@@ -57,7 +57,6 @@ test("diffVersions reports mismatches clearly", () => {
 // (a stale entry fails the test), and never add new ones: regenerate both lockfiles instead.
 const KNOWN_DRIFT = new Set([
   "@radix-ui/react-slot",
-  "inngest",
   "vitest",
 ]);
 

@@ -11,7 +11,7 @@ import { slackPayload, webhookPayload, type AlertEvent, siteBase } from "./alert
 import { runUrl } from "./spendMetrics";
 import { inQuietHours, isValidTimezone } from "./quietHours";
 import { ALERT_COOLDOWN_MS, describeBreach, lookbackMs, meetsRunFloor, metricAt, metricSeries, replayRule, topRunIdsAt, type SpikeRun } from "./alertMetrics";
-import { loadStats, loadTopRuns } from "./alertStats";
+import { catchUp, loadStats, loadTopRuns } from "./alertStats";
 import { projectPlanTier } from "../src/lib/past-due-grace";
 import { INTERNAL_TEST_SENDS_NOTHING, isInternalProject } from "../src/lib/internal-test";
 import { isInternalHost } from "../src/lib/public-host";
@@ -386,7 +386,7 @@ export const measure = internalQuery({
 
 /** Acts on one measured rule. Opens an alert when it first goes over its limit and closes it when it recovers. */
 export const evaluate = internalMutation({
-  args: { ruleId: v.id("alertRules"), value: v.number(), over: v.boolean(), runs: v.array(v.object({ runId: v.string(), costUsd: v.number(), status: v.string() })) },
+  args: { ruleId: v.id("alertRules"), value: v.number(), over: v.boolean(), runs: v.array(v.object({ runId: v.string(), costUsd: v.number(), unknownCostSteps: v.optional(v.number()), status: v.string() })) },
   handler: async (ctx, { ruleId, value, over, runs }): Promise<{ fired: true; silenced?: "snoozed" | "quiet_hours"; message: string; emailTo: string[]; slackUrl?: string; webhookUrl?: string; webhookSecret?: string; name: string; metric: string; value: number; threshold: number; projectId: string; projectName: string; environment?: string; runs: SpikeRun[] } | { fired: false; resolved?: { silent?: boolean; message: string; slackUrl?: string; webhookUrl?: string; webhookSecret?: string; name: string; metric: string; value: number; threshold: number; projectId: string; projectName: string } }> => {
     const rule = await ctx.db.get(ruleId);
     if (!rule || !rule.enabled) return { fired: false };
@@ -466,8 +466,7 @@ export const checkAll = internalAction({
       let readings: Reading[];
       try {
         // The first check of a project counts its stored runs before it judges anything.
-        while (!(await ctx.runMutation(internal.alertStats.backfillStep, { projectId })).done);
-        while (!(await ctx.runMutation(internal.alertStats.foldStep, { projectId })).done);
+        await catchUp(ctx, projectId);
         readings = await ctx.runQuery(internal.alertRules.measure, { projectId, ruleIds });
       } catch (error) {
         console.error("[alerts] could not read a project's counters", projectId, error);

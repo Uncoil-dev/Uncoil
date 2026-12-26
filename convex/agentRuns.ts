@@ -67,7 +67,7 @@ export const announceFailureIfStillFailed = internalMutation({
 });
 
 /** Changes a run and keeps the counters behind alert rules in step with it. */
-async function patchRun(ctx: MutationCtx, run: Doc<"agentRuns">, patch: Partial<Doc<"agentRuns">>, step?: { at: number; costUsd: number; failedSteps: number }) {
+async function patchRun(ctx: MutationCtx, run: Doc<"agentRuns">, patch: Partial<Doc<"agentRuns">>, step?: { at: number; costUsd: number; failedSteps: number; unknownCostSteps: number }) {
   await ctx.db.patch(run._id, patch);
   await countForAlerts(ctx, run, { ...run, ...patch }, step);
 }
@@ -90,6 +90,7 @@ async function upsertRunSummary(
     latencyMs?: number;
     stepFailed?: boolean;
     closesRun?: boolean;
+    costUnknown?: boolean;
   },
 ) {
   const sessionId = args.sessionId?.trim() || undefined;
@@ -142,11 +143,12 @@ async function upsertRunSummary(
       errorCount: isFailed ? 1 : undefined,
       failedSteps: failedStep || undefined,
       failedRoots: failedRoot || undefined,
+      unknownCostSteps: args.costUnknown ? 1 : undefined,
       failedAt,
     });
     await countSpan(ctx, args.projectId, { createdAt: args.createdAt, creationTime: Number.MAX_SAFE_INTEGER }, args.testTrace);
     const run = (await ctx.db.get(id))!;
-    await countForAlerts(ctx, null, run, { at: Date.parse(endsAt), costUsd: args.costUsd, failedSteps: failedStepTotal(run) });
+    await countForAlerts(ctx, null, run, { at: Date.parse(endsAt), costUsd: args.costUsd, failedSteps: failedStepTotal(run), unknownCostSteps: args.costUnknown ? 1 : 0 });
     if (status === "failed") await ctx.db.patch(id, { failureCheck: await scheduleFailureCheck(ctx, id, undefined) });
     return { id, created: true };
   }
@@ -182,6 +184,7 @@ async function upsertRunSummary(
     status: nextStatus,
     spanCount: existing.spanCount + 1,
     totalCostUsd: existing.totalCostUsd + args.costUsd,
+    unknownCostSteps: args.costUnknown ? (existing.unknownCostSteps ?? 0) + 1 : existing.unknownCostSteps,
     startedAt: args.createdAt < existing.startedAt ? args.createdAt : existing.startedAt,
     lastSpanAt: isLater ? args.createdAt : existing.lastSpanAt,
     finishedAt: isLaterTerminal ? finishedAt : existing.finishedAt,
@@ -195,7 +198,7 @@ async function upsertRunSummary(
     updatedAt: isLater ? args.createdAt : existing.updatedAt,
     recentSpanIds,
     guardStop: existing.guardStop ?? args.guardStop,
-  }, { at: Date.parse(endsAt), costUsd: args.costUsd, failedSteps: failedStepTotal({ ...existing, ...failures }) - failedStepTotal({ ...existing, errorCount: priorErrors }) });
+  }, { at: Date.parse(endsAt), costUsd: args.costUsd, failedSteps: failedStepTotal({ ...existing, ...failures }) - failedStepTotal({ ...existing, errorCount: priorErrors }), unknownCostSteps: args.costUnknown ? 1 : 0 });
 
   await countSpan(ctx, args.projectId, { createdAt: existing.createdAt ?? existing.startedAt, creationTime: existing._creationTime }, existing.testTrace);
   return { id: existing._id, created: false };
@@ -221,6 +224,8 @@ export const upsertRunFromSpan = mutation({
     stepFailed: v.optional(v.boolean()),
     // An `error` step with no parent. It closes the run and repeats a failure recorded inside it.
     closesRun: v.optional(v.boolean()),
+    // The step's cost is not known, so its costUsd of 0 does not mean free.
+    costUnknown: v.optional(v.boolean()),
   },
   handler: async (ctx, { serverSecret, ...args }) => {
     requireServer(serverSecret);

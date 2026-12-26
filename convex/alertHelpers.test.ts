@@ -74,6 +74,12 @@ test("alert payloads list the runs behind a spike with links to their traces", (
   assert.match(text, /\nRuns behind it:\n• <https:\/\/www\.uncoil\.dev\/dashboard\/proj_1\/runs\/run_%3Ca%3E%7Cb\|run_&lt;a&gt;b> · \$4\.50 · failed\n• <https:\/\/www\.uncoil\.dev\/dashboard\/proj_1\/runs\/run_2\|run_2> · \$0\.25 · completed$/);
 });
 
+test("a run behind an alert never shows an unknown cost as $0", () => {
+  const runs = [{ ...spikeRuns[0], costUsd: 0, unknownCostSteps: 2 }, { ...spikeRuns[1], unknownCostSteps: 1 }];
+  const text = (slackPayload({ ...info, runs }).blocks[0] as { text: { text: string } }).text.text;
+  assert.match(text, /cost unknown · failed\n.*\$0\.25 \+ unknown · completed$/);
+});
+
 test("the run list survives a long alert message within Slack's limit", () => {
   const text = (slackPayload({ ...info, message: "x".repeat(5000), runs: spikeRuns }).blocks[0] as { text: { text: string } }).text.text;
   assert.ok(text.length <= 3000);

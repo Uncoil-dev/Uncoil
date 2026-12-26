@@ -66,6 +66,12 @@ async function retryOnConflict<T>(write: () => Promise<T>, attempts = 4): Promis
   }
 }
 
+/** The rule of UNKNOWN_COST in trace-list-sql.ts: a step without a model that only repeats the tokens of its model calls is not unknown. */
+function costIsUnknown(span: SpanEvent) {
+  const repeatsTokens = !span.modelId && span.spanType !== "llm_call" && (span.inputTokens ?? 0) + (span.outputTokens ?? 0) > 0;
+  return !span.costUsd && !repeatsTokens && (span.metadata as { costSource?: unknown } | null | undefined)?.costSource === "none";
+}
+
 export async function recordRunSummary(span: SpanEvent) {
   return retryOnConflict(() => getConvexClient().mutation(api.agentRuns.upsertRunFromSpan, {
     serverSecret: process.env.EVALUATION_INTERNAL_SECRET ?? "",
@@ -76,6 +82,7 @@ export async function recordRunSummary(span: SpanEvent) {
     testTrace: span.tags?.includes(TEST_TRACE_TAG) || undefined,
     stepFailed: Boolean(span.errorType) || Boolean(span.timedOut) || undefined,
     closesRun: (span.spanType === "error" && !span.parentSpanId) || undefined,
+    costUnknown: costIsUnknown(span) || undefined,
   }));
 }
 

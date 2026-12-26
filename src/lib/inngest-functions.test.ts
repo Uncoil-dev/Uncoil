@@ -201,6 +201,16 @@ test("a failed-run alert carries the step's own error, so the failure email can 
   assert.equal(sends.sent.at(-1)?.data.message, "WarehouseError: Warehouse PLANT_WH is suspended");
 });
 
+test("a failed-run alert hides a password before the text is cut, and keeps the reason", async () => {
+  const sends = (globalThis as unknown as { __sends: { sent: { data: { message: string } }[]; failNext: boolean } }).__sends;
+  const filler = "retry ".repeat(78);
+  await processSpan.handler({ event: { data: { spanId: "s10", runId: "run-10", projectDocId: "p10", spanType: "error", errorType: "AuthError", errorMessage: `${filler}password=Hunter2Blue9Sky4Lamp7River3Stone8`, persisted: true } }, step });
+  const message = String(sends.sent.at(-1)?.data.message);
+  assert.match(message, /^AuthError: retry retry/);
+  assert.doesNotMatch(message, /Hunter2/);
+  assert.ok(message.length <= 500);
+});
+
 test("a slim follow-up event is graded on the span text read back from storage", async () => {
   const env = process.env;
   const realFetch = globalThis.fetch;

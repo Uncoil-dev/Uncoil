@@ -1,7 +1,8 @@
 import { convexTest } from "convex-test";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { api, internal } from "./_generated/api";
+import { api, components, internal } from "./_generated/api";
 import { FAILURE_ANNOUNCE_DELAY_MS } from "./agentRuns";
+import authSchema from "./betterAuth/schema";
 import type { Id } from "./_generated/dataModel";
 import schema from "./schema";
 
@@ -154,6 +155,34 @@ test("a new failed-run alert posts to the project's Slack and Teams channels exa
   expect(JSON.stringify(slackBody.blocks)).toContain(`/dashboard/${projectId}/runs/run-1`);
   const teamsBody = JSON.parse(String(calls.find(([target]) => target === teams)![1].body));
   expect(teamsBody.text).toBe("a <b> & c");
+});
+
+test("Discord, Slack, Teams and the failure email get the error without keys or passwords, also when redaction is off", async () => {
+  vi.stubEnv("RESEND_API_KEY", "re_test");
+  vi.stubEnv("UNCOIL_API_KEY_HASH_SECRET", "test-secret");
+  const fetchMock = vi.fn<(url: string, init: { body: string }) => Promise<Response>>(async () => new Response(null, { status: 200 }));
+  vi.stubGlobal("fetch", fetchMock);
+  const { t, projectId } = await setup();
+  t.registerComponent("betterAuth", authSchema, import.meta.glob("./betterAuth/**/*.ts"));
+  const now = Date.now();
+  const user = (await t.mutation(components.betterAuth.adapter.create, {
+    input: { model: "user", data: { name: "Owner", email: "owner@example.com", emailVerified: true, createdAt: now, updatedAt: now } },
+  } as never)) as { _id: string };
+  await t.run((ctx) => ctx.db.patch(projectId, {
+    ownerId: user._id, redactionEnabled: false, discordWebhookUrl: "https://discord.com/api/webhooks/1/abc",
+    slackWebhookUrl: "https://hooks.slack.com/services/T0/B0/xyz", teamsWebhookUrl: "https://acme.webhook.office.com/webhookb2/abc",
+  }));
+
+  // The alert is stored as it was before this text was cleaned, so only the sending step can hide it.
+  const alertId = await t.run((ctx) => ctx.db.insert("alerts", { projectId, runId: "run-secret", type: "run_failed", message: "AuthError: login failed for ana@example.com, password=Hunter2Blue9 at https://db.example.com", triggeredAt: "2026-01-01T00:00:00.000Z", state: "active" }));
+  await t.mutation(internal.alerts.deliverIfStillFailed, { alertId });
+  await t.finishAllScheduledFunctions(vi.runAllTimers);
+
+  const sent = (host: string) => fetchMock.mock.calls.filter(([url]) => String(url).includes(host)).map(([, init]) => String(init.body)).join("");
+  for (const host of ["discord.com", "hooks.slack.com", "office.com", "api.resend.com/emails"]) {
+    expect(sent(host), host).toContain("login failed for ana@example.com");
+    expect(sent(host), host).not.toContain("Hunter2Blue9");
+  }
 });
 
 test("no Discord post is made when the project has no Discord link", async () => {

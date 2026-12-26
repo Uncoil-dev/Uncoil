@@ -33,7 +33,7 @@ const VIEWS: readonly ReactNode[] = [
     <Shot src={ALERTS} w={2000} h={952} crop={{ x: 26, y: 160, w: 1540, h: 280 }} mark={{ x: 30, y: 382, w: 1532, h: 56 }} alt="Alert rules, including daily spend over $12 sent to a finance webhook." className="border-2 border-[#eceae3]/25" />
     <pre className="relative -mb-8 ml-auto mt-6 w-[78%] overflow-x-auto border-2 border-[#090909] bg-[#eceae3] p-5 font-mono text-[14px] leading-7 text-[#090909] shadow-[8px_8px_0_0_#f4d44d] md:-mr-6">{`traceAgent(run, {
   name: "support-agent",
-  guard: "safe", // $5 a run, 100 steps
+  guard: "safe", // 100 steps a run
 });`}</pre>
   </div>,
 ];
@@ -41,7 +41,7 @@ const VIEWS: readonly ReactNode[] = [
 const QUESTIONS = [
   { tag: "Per run", q: "What did this run cost?", a: "Every model call is priced as it happens and added to its run, so a run's cost sits next to its steps." },
   { tag: "Per agent", q: "Which agent eats the bill?", a: "Split spend by agent, model or day, with what one run costs in each." },
-  { tag: "Spend guard", q: "Can it stop a run that loops?", a: "One option turns on the guard: a run that passes its cap or repeats itself ends before it spends more. A spend rule tells you when a day costs too much." },
+  { tag: "Spend guard", q: "Can it stop a run that loops?", a: "Yes, with the guard on. A run that repeats itself ends before its next wrapped OpenAI or Anthropic call. Dollar caps need your prices. A spend rule tells you when a day costs too much." },
 ] as const;
 
 /** Drafting dots on the dark block behind the window, fading toward the left. */

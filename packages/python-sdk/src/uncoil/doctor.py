@@ -106,7 +106,7 @@ def run_doctor(api_key: Optional[str] = None, region: Optional[str] = None, host
     add("sdk", "SDK", "ok", f"uncoil-sdk {_sdk_version()}")
 
     if not key:
-        add("key", "API key", "fail", "No API key was found.", "Set the UNCOIL_API_KEY environment variable, add it to .env or .env.local in this folder, or run with --key. Create a key on the API keys page of your dashboard." + where_env_was_looked_for())
+        add("key", "API key", "fail", "No API key was found.", "Run `uncoil login` in this folder to save your key, or set the UNCOIL_API_KEY environment variable, add it to .env or .env.local in this folder, or run with --key. Create a key on the API keys page of your dashboard." + where_env_was_looked_for())
         return report()
     if not re.match(r"^(uncoil|tracify)_sk_", key):
         add("key", "API key", "fail", f"{mask_key(key)} does not look like an Uncoil key (they start with uncoil_sk_).", "Copy the key again from the API keys page; make sure no other service's key was pasted by mistake.")

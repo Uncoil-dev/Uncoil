@@ -21,6 +21,9 @@ export function periodBounds(period: BudgetPeriod, now: number) {
   return { start, end: start + 7 * DAY, key: new Date(start).toISOString().slice(0, 10) };
 }
 
+/** The earliest moment any budget counts from: the start of the month, or of a week that began before it. */
+export const earliestPeriodStart = (now: number) => Math.min(periodBounds("month", now).start, periodBounds("week", now).start);
+
 /** What a project spent on one UTC day in one environment. */
 export type SpendDay = { day: number; environment: string; costUsd: number; unknownSteps: number };
 

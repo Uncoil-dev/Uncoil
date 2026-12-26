@@ -3,7 +3,7 @@ import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { ActionCtx, MutationCtx, QueryCtx } from "./_generated/server";
 import { internalAction, internalMutation, internalQuery } from "./functions";
-import type { SpendDay } from "./spendMetrics";
+import { earliestPeriodStart, type SpendDay } from "./spendMetrics";
 import { MINUTE, addDuration, mergeTop, type AlertMetric, type MinuteStats, type SpikeRun, type TopRuns } from "./alertMetrics";
 
 /**
@@ -21,8 +21,6 @@ export const KEEP_MS = 9 * 24 * 60 * MINUTE;
 const DAY = 24 * 60 * MINUTE;
 /** A monthly budget looks back 31 days at most. */
 export const SPEND_KEEP_MS = 40 * DAY;
-/** Stored runs this old are counted when a project's counters are built. */
-const BACKFILL_MS = 32 * DAY;
 /** Most day rows one read loads, well under what one function may read. */
 const MAX_SPEND_ROWS = 15_000;
 /** Runs read per backfill step. Run documents are large, so a step stays far below the 16 MB read limit. */
@@ -35,8 +33,6 @@ const MAX_WAITING_CHARS = 1_500_000;
 const FOLD_PAGE = 1_000;
 /** Events this fresh wait for the next check, so adding them up never collides with steps arriving right now. */
 export const FOLD_DELAY_MS = 5_000;
-/** Old counter rows deleted per table and step when a project's counters are built again. */
-const RESET_PAGE = 500;
 /** Runs used for a project whose counters are not built yet. */
 const FALLBACK_RUNS = 2_000;
 
@@ -231,20 +227,7 @@ export const backfillStep = internalMutation({
     const now = Date.now();
     const state = await stateOf(ctx, projectId);
     if (!state) {
-      await ctx.db.insert("alertStatsState", { projectId, since: new Date(now - BACKFILL_MS).toISOString(), complete: false, countsSpend: true });
-      return { done: false };
-    }
-    if (!state.countsSpend) {
-      // Built before daily spend was kept. Nothing is counted while the old numbers go; then it starts from the stored runs.
-      await ctx.db.patch(state._id, { since: "", complete: false, cursorCreatedAt: undefined, cursorCreationTime: undefined });
-      const old = [
-        await ctx.db.query("alertEvents").withIndex("by_projectId", (q) => q.eq("projectId", projectId)).take(RESET_PAGE),
-        await ctx.db.query("alertStats").withIndex("by_projectId_and_start_and_environment", (q) => q.eq("projectId", projectId)).take(RESET_PAGE),
-        await ctx.db.query("alertDurations").withIndex("by_projectId_and_start_and_environment", (q) => q.eq("projectId", projectId)).take(RESET_PAGE),
-      ];
-      for (const row of old.flat()) await ctx.db.delete(row._id);
-      if (old.some((rows) => rows.length === RESET_PAGE)) return { done: false };
-      await ctx.db.delete(state._id);
+      await ctx.db.insert("alertStatsState", { projectId, since: new Date(Math.min(now - KEEP_MS, earliestPeriodStart(now))).toISOString(), complete: false });
       return { done: false };
     }
     if (state.complete) return { done: true };
@@ -292,7 +275,7 @@ async function waitingChanges(ctx: QueryCtx, projectId: Id<"projects">) {
  */
 export async function loadSpend(ctx: QueryCtx, projectId: Id<"projects">, since: number): Promise<{ days: SpendDay[]; truncated: boolean } | null> {
   const state = await stateOf(ctx, projectId);
-  if (!state?.complete || !state.countsSpend) return null;
+  if (!state?.complete) return null;
   const days: SpendDay[] = await ctx.db.query("spendDays").withIndex("by_projectId_and_day_and_environment", (q) => q.eq("projectId", projectId).gte("day", since)).order("desc").take(MAX_SPEND_ROWS);
   const { changes, cutAt } = await waitingChanges(ctx, projectId);
   return { days: [...days, ...byDay(changes, Date.now())], truncated: days.length === MAX_SPEND_ROWS || cutAt !== undefined };

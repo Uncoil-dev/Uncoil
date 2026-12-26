@@ -112,7 +112,8 @@ export const overview = query({
     const now = Date.now();
     const rules = await ctx.db.query("alertRules").withIndex("by_projectId", (q) => q.eq("projectId", projectId)).take(MAX_RULES_PER_PROJECT);
     // The chart shows 24 hours, and each point looks back as far as its rule does.
-    const { minutes } = await loadStats(ctx, projectId, now - 24 * 60 * 60_000 - Math.max(0, ...rules.map((rule) => lookbackMs(rule.metric, rule.windowMinutes))), rules.some((rule) => rule.metric === "slow_p95_seconds"));
+    const since = now - 24 * 60 * 60_000 - Math.max(0, ...rules.map((rule) => lookbackMs(rule.metric, rule.windowMinutes)));
+    const minutes = rules.length > 0 ? (await loadStats(ctx, projectId, since, rules.some((rule) => rule.metric === "slow_p95_seconds"))).minutes : [];
     const history = await ctx.db.query("alerts").withIndex("by_projectId", (q) => q.eq("projectId", projectId)).order("desc").take(30);
     const deliveries = await ctx.db.query("alertDeliveries").withIndex("by_projectId", (q) => q.eq("projectId", projectId)).order("desc").take(200);
     const latest = (ruleId: Id<"alertRules">, channel: "slack" | "webhook") => {

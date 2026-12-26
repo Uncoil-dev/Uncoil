@@ -10,7 +10,7 @@ import { catchUp, loadSpend } from "./alertStats";
 import { EMAIL_PATTERN, cleanSlackUrl, cleanWebhookUrl } from "./alertRules";
 import { budgetSlackPayload, siteBase } from "./alertMessages";
 import { escapeHtml, postJson, sendEmail } from "./notify";
-import { budgetLevel, describeBudget, describeUnknown, periodBounds, projectSpend, spendBetween, spendInDays } from "./spendMetrics";
+import { budgetLevel, describeBudget, describeUnknown, earliestPeriodStart, periodBounds, projectSpend, spendBetween, spendInDays } from "./spendMetrics";
 import { isInternalProject } from "../src/lib/internal-test";
 import { maskEmail } from "../src/lib/mask-address";
 
@@ -37,9 +37,6 @@ export function budgetSpend(budget: Pick<Doc<"costBudgets">, "period" | "environ
   const inPeriod = scoped.filter((run) => { const t = Date.parse(run.startedAt); return t >= bounds.start && t < bounds.end; });
   return { spent: spendBetween(inPeriod, bounds.start, bounds.end), unknownSteps: inPeriod.reduce((sum, run) => sum + (run.unknownCostSteps ?? 0), 0) };
 }
-
-/** The earliest moment any budget counts from: the start of the month, or of a week that began before it. */
-const earliestStart = (now: number) => Math.min(periodBounds("month", now).start, periodBounds("week", now).start);
 
 async function requireProject(ctx: QueryCtx, projectId: Id<"projects">) {
   const identity = await ctx.auth.getUserIdentity();
@@ -68,8 +65,8 @@ export const overview = query({
     if (!project || !canAccessProject(project, identity)) return null;
     const now = Date.now();
     const budgets = await ctx.db.query("costBudgets").withIndex("by_projectId", (q) => q.eq("projectId", projectId)).take(MAX_BUDGETS_PER_PROJECT);
-    const spend = await loadSpend(ctx, projectId, earliestStart(now));
-    const { runs, truncated } = spend || budgets.length === 0 ? { runs: [], truncated: false } : await runsSince(ctx, projectId, earliestStart(now));
+    const spend = budgets.length > 0 ? await loadSpend(ctx, projectId, earliestPeriodStart(now)) : null;
+    const { runs, truncated } = spend || budgets.length === 0 ? { runs: [], truncated: false } : await runsSince(ctx, projectId, earliestPeriodStart(now));
     return {
       now,
       truncated: spend?.truncated ?? truncated,
@@ -185,8 +182,8 @@ const cents = (usd: number) => Math.round(usd * 100) / 100;
 /** Run documents are large, so a page stays far below the 16 MB read limit. */
 const RUNS_PER_PAGE = 1_000;
 const SESSIONS_PER_READ = 1_000;
-/** Beyond this many pages (200,000 runs) the message goes out without names instead of naming someone from part of the runs. */
-const MAX_RUN_PAGES = 200;
+/** Beyond this many pages (20,000 runs) the message goes out without names: naming someone would take too much reading, or be a guess from part of the runs. */
+const MAX_RUN_PAGES = 20;
 
 /** One page of what each run cost, newest first. */
 export const runCosts = internalQuery({
@@ -270,7 +267,7 @@ export const measure = internalQuery({
   args: { projectId: v.id("projects"), budgetIds: v.array(v.id("costBudgets")) },
   handler: async (ctx, { projectId, budgetIds }) => {
     const now = Date.now();
-    const spend = await loadSpend(ctx, projectId, earliestStart(now));
+    const spend = await loadSpend(ctx, projectId, earliestPeriodStart(now));
     if (!spend) return [];
     if (spend.truncated) console.warn("[budgets] too many environments to read in one check; oldest days left out", projectId);
     const budgets = (await Promise.all(budgetIds.map((budgetId) => ctx.db.get(budgetId)))).filter((budget) => budget !== null);

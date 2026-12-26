@@ -131,23 +131,6 @@ test("steps with no known cost are named next to the total, on the page and in m
   expect((await t.query(internal.weeklySummary.content, { summaryId }))?.budgets).toEqual([{ name: "Monthly spend", period: "month", limitUsd: 100, spent: 90, unknownSteps: 2 }]);
 });
 
-test("counters built before daily spend existed are built again, without counting anything twice", async () => {
-  const { t, projectId, owner, stored, step, check, shown } = await setup();
-  await stored([{ runId: "early", totalCostUsd: 40, startedAt: "2026-01-02T00:00:00.000Z" }]);
-  await t.run(async (ctx) => {
-    await ctx.db.insert("alertStatsState", { projectId, since: new Date(NOW - 9 * DAY).toISOString(), complete: true });
-    await ctx.db.insert("alertStats", { projectId, environment: "", start: NOW - 5 * 60_000, minutes: [{ m: 0, runs: 9, failedRuns: 9, failedSteps: 9, costUsd: 9, maxSteps: 9 }], top: { failedRuns: [], failedSteps: [], cost: [], steps: [] } });
-  });
-  await step(5);
-  await owner.mutation(api.budgets.create, { projectId, ...budget });
-  await check();
-  await step(1);
-  await check();
-  expect((await shown()).budgets?.[0].spent).toBe(46);
-  const rows = await t.run((ctx) => ctx.db.query("alertStats").collect());
-  expect(rows.flatMap((row) => row.minutes).reduce((sum, minute) => sum + minute.runs, 0)).toBe(2);
-});
-
 test("between two checks a busy project shows every waiting step, or says the total can be too low", async () => {
   const { t, projectId, owner, step, check, shown } = await setup();
   await owner.mutation(api.budgets.create, { projectId, ...budget, limitUsd: 1_200 });
@@ -194,8 +177,6 @@ test("every enabled budget is checked, past the first 500", async () => {
   } while (cursor);
   expect(found).toBe(520);
 });
-
-afterEach(() => vi.useRealTimers());
 
 test("names the user and the run behind the spend, with links to both", async () => {
   const { t, projectId, owner, stored, check } = await setup();

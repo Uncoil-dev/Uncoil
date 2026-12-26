@@ -299,8 +299,6 @@ export default defineSchema({
   // Projects whose alert counters are kept, and whether their stored runs are in alertStats yet. The cursor is the last run counted so far.
   alertStatsState: defineTable({
     projectId: v.id("projects"),
-    // Missing on counters built before spendDays existed; those are built again.
-    countsSpend: v.optional(v.boolean()),
     since: v.string(),
     complete: v.boolean(),
     cursorCreatedAt: v.optional(v.string()),

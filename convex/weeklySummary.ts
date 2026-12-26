@@ -9,7 +9,7 @@ import { EMAIL_PATTERN, cleanSlackUrl } from "./alertRules";
 import { MAX_RUNS_SCANNED, budgetSpend, runsSince } from "./budgets";
 import { catchUp, loadSpend } from "./alertStats";
 import { postJson, sendEmail } from "./notify";
-import { buildWeeklySummary, costliestRunSlackLines, mergeTallies, periodBounds, renderSummaryEmail, summaryFrom, summaryLines, tallyWeek } from "./spendMetrics";
+import { buildWeeklySummary, costliestRunSlackLines, earliestPeriodStart, mergeTallies, periodBounds, renderSummaryEmail, summaryFrom, summaryLines, tallyWeek } from "./spendMetrics";
 import type { BudgetLine, WeekTally } from "./spendMetrics";
 import { siteBase } from "./alertMessages";
 import { createUnsubscribeToken, unsubscribeUrl } from "./emailUnsubscribe";
@@ -36,15 +36,12 @@ async function requireChanger(ctx: QueryCtx, projectId: Id<"projects">) {
   return found;
 }
 
-/** The earliest moment a budget line counts from. */
-const budgetStart = (now: number) => Math.min(periodBounds("month", now).start, periodBounds("week", now).start);
-
 /** What each enabled budget has spent, for the budget lines of the summary. `stored` saves reading the newest runs twice. */
 async function budgetLines(ctx: QueryCtx, projectId: Id<"projects">, now: number, stored?: Awaited<ReturnType<typeof runsSince>>): Promise<BudgetLine[]> {
   const budgets = (await ctx.db.query("costBudgets").withIndex("by_projectId", (q) => q.eq("projectId", projectId)).take(10)).filter((budget) => budget.enabled);
   if (budgets.length === 0) return [];
-  const spend = await loadSpend(ctx, projectId, budgetStart(now));
-  const { runs, truncated } = spend ? { runs: [], truncated: spend.truncated } : stored ?? (await runsSince(ctx, projectId, budgetStart(now)));
+  const spend = await loadSpend(ctx, projectId, earliestPeriodStart(now));
+  const { runs, truncated } = spend ? { runs: [], truncated: spend.truncated } : stored ?? (await runsSince(ctx, projectId, earliestPeriodStart(now)));
   return budgets.map((budget) => ({ name: budget.name, period: budget.period, limitUsd: budget.limitUsd, ...budgetSpend(budget, spend, runs, now), ...(truncated ? { partial: true } : {}) }));
 }
 
@@ -63,7 +60,7 @@ export const get = query({
     const now = Date.now();
     const settings = await ctx.db.query("weeklySummaries").withIndex("by_projectId", (q) => q.eq("projectId", projectId)).unique();
     // The preview is one live read, so it stops at the newest runs. The message that is sent counts them all.
-    const stored = await runsSince(ctx, projectId, Math.min(now - 14 * DAY, budgetStart(now)));
+    const stored = await runsSince(ctx, projectId, Math.min(now - 14 * DAY, earliestPeriodStart(now)));
     const summary = buildWeeklySummary(stored.runs, now);
     return {
       enabled: settings?.enabled ?? false,

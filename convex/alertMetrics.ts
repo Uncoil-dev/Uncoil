@@ -159,11 +159,10 @@ export function topRunIdsAt(minutes: MinuteStats[], metric: AlertMetric, windowM
   return [...best].sort((a, b) => b[1] - a[1]).map(([runId]) => runId);
 }
 
-/** `points` evenly spaced values across the last `spanMinutes`, oldest first. */
-export function metricSeries(minutes: MinuteStats[], metric: AlertMetric, windowMinutes: number, now: number, environment?: string, points = 30, spanMinutes = 24 * 60) {
+/** `points` evenly spaced values across the last `spanMinutes`, oldest first. Moments before `from` are left out. `minutes` are sorted by time. */
+export function metricSeries(minutes: MinuteStats[], metric: AlertMetric, windowMinutes: number, now: number, environment?: string, { points = 30, spanMinutes = 24 * 60, from = -Infinity } = {}) {
   const slowest = metric === "slow_p95_seconds" ? slowestOver(minutes.filter((minute) => !environment || minute.environment === environment), windowMinutes) : undefined;
-  return Array.from({ length: points }, (_, index) => {
-    const at = points > 1 ? now - ((points - 1 - index) * spanMinutes * MINUTE) / (points - 1) : now;
+  return Array.from({ length: points }, (_, index) => (points > 1 ? now - ((points - 1 - index) * spanMinutes * MINUTE) / (points - 1) : now)).filter((at) => at >= from).map((at) => {
     return slowest ? slowest(at) : metricAt(minutes, metric, windowMinutes, at, environment);
   });
 }

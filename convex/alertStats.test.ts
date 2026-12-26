@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { api, internal } from "./_generated/api";
 import type { Doc } from "./_generated/dataModel";
 import { metricAt, topRunIdsAt } from "./alertMetrics";
-import { BACKFILL_PAGE, FOLD_DELAY_MS, KEEP_MS, MAX_CATCH_UP_PAGES, MAX_READ_BYTES, MAX_READ_ROWS, ROW_MS, loadStats, minutesFromRuns } from "./alertStats";
+import { BACKFILL_PAGE, FOLD_DELAY_MS, KEEP_MS, MAX_CATCH_UP_PAGES, MAX_READ_BYTES, MAX_READ_ROWS_WITH_DURATIONS, ROW_MS, loadStats, minutesFromRuns } from "./alertStats";
 import schema from "./schema";
 
 const modules = import.meta.glob("./**/*.ts");
@@ -42,7 +42,7 @@ async function setup(rule?: { metric: Metric; threshold: number; windowMinutes?:
     vi.advanceTimersByTime(FOLD_DELAY_MS + 1_000);
     while (!(await t.mutation(internal.alertStats.foldStep, { projectId })).done);
   };
-  const stats = () => t.run(async (ctx) => (await loadStats(ctx, projectId, 0, { durations: true, tops: true, environments: ["production", "staging"] })).minutes);
+  const stats = () => t.run(async (ctx) => (await loadStats(ctx, projectId, 0, { durationsFrom: 0, tops: true, environments: ["production", "staging"] })).minutes);
   return { t, projectId, owner, step, check, lastValue, stats, fold };
 }
 
@@ -310,14 +310,14 @@ test("a project with many environments never reads more rows than its limit", as
   const { t, projectId } = await setup({ metric: "slow_p95_seconds", threshold: 20 });
   const now = Date.now();
   await t.run(async (ctx) => {
-    for (let i = 0; i < MAX_READ_ROWS / 2 + 1; i++) {
+    for (let i = 0; i < MAX_READ_ROWS_WITH_DURATIONS / 2 + 1; i++) {
       const row = { projectId, environment: `e${i % 10}`, start: (Math.floor(now / ROW_MS) - Math.floor(i / 10)) * ROW_MS };
       await ctx.db.insert("alertStats", { ...row, minutes: [{ m: 0, runs: 1, failedRuns: 0, failedSteps: 0, costUsd: 0, maxSteps: 1 }], top: { failedRuns: [], failedSteps: [], cost: [], steps: [] } });
       await ctx.db.insert("alertDurations", { ...row, minutes: [{ m: 0, counts: { "1000": 1 } }] });
     }
   });
-  const stats = await t.run((ctx) => loadStats(ctx, projectId, 0, { durations: true, environments: Array.from({ length: 10 }, (_, i) => `e${i}`) }));
-  expect(stats.minutes).toHaveLength(MAX_READ_ROWS / 2);
+  const stats = await t.run((ctx) => loadStats(ctx, projectId, 0, { durationsFrom: 0, environments: Array.from({ length: 10 }, (_, i) => `e${i}`) }));
+  expect(stats.minutes).toHaveLength(MAX_READ_ROWS_WITH_DURATIONS / 2);
   expect(stats.completeSince).toBeGreaterThan(0);
 }, 30_000);
 
@@ -345,7 +345,7 @@ test("a very busy project never makes one read take more than its limit", async 
         return typeof value === "function" ? (...args: unknown[]) => { const result = value.apply(target, args); return result && typeof result === "object" && !(result instanceof Promise) ? counted(result) : result; } : value;
       },
     });
-    const stats = await loadStats({ ...ctx, db: counted(ctx.db) }, projectId, now - KEEP_MS, { durations: true, environments: [] });
+    const stats = await loadStats({ ...ctx, db: counted(ctx.db) }, projectId, now - KEEP_MS, { durationsFrom: 0, environments: [] });
     return { bytes, stats };
   });
   expect(read.bytes).toBeGreaterThan(MAX_READ_BYTES / 2);
@@ -379,6 +379,27 @@ test("the preview sees every waiting step of a project whose rules are paused, o
   await wait(12_000, 0);
   expect((await preview())?.truncated).toBe(true);
 });
+
+test("one-day rules are judged in a project with many environments, and the page shows no value from a window read in part", async () => {
+  const { t, projectId, owner, check } = await setup({ metric: "cost_change_pct", threshold: 50, windowMinutes: 1_440 });
+  await owner.mutation(api.alertRules.create, { projectId, name: "Slow", metric: "slow_p95_seconds", threshold: 20, windowMinutes: 60, emailTo: ["me@example.com"] });
+  // Fourteen environments with a run every five minutes for four days. Spend is level, then ten times as high.
+  const fill = (now: number, costUsd: (ago: number) => number) => t.run(async (ctx) => {
+    for (const table of ["alertStats", "alertDurations"] as const) for (const row of await ctx.db.query(table).collect()) await ctx.db.delete(row._id);
+    for (let i = 0; i < 4 * 288; i++) for (let e = 0; e < 14; e++) {
+      const row = { projectId, environment: `e${e}`, start: (Math.floor(now / ROW_MS) - i) * ROW_MS };
+      await ctx.db.insert("alertStats", { ...row, minutes: [{ m: 0, runs: 1, failedRuns: 0, failedSteps: 0, costUsd: costUsd(i / 288), maxSteps: 1 }], top: { failedRuns: [], failedSteps: [], cost: [], steps: [] } });
+      await ctx.db.insert("alertDurations", { ...row, minutes: [{ m: 0, counts: { "1000": 1 } }] });
+    }
+  });
+  await fill(Date.now(), () => 1);
+  expect(await check()).toBe(0);
+  const page = (await owner.query(api.alertRules.overview, { projectId }))!.rules;
+  expect(page.map((rule) => Math.abs(rule.value))).toEqual([expect.closeTo(0, -1), 1]);
+  expect(Math.max(...page[0].series)).toBeLessThan(20);
+  await fill(Date.now(), (ago) => (ago < 1 ? 10 : 1));
+  expect(await check()).toBe(1);
+}, 60_000);
 
 test("a run whose next try never came counts as failed when that is found out, and no more once it goes on", async () => {
   const { t, projectId, step, stats, fold } = await setup({ metric: "failed_runs", threshold: 0 });

@@ -78,10 +78,10 @@ test("metricAt reports whole minutes since the minute of the latest run ended", 
 
 test("metricSeries returns ordered points and handles empty input", () => {
   const runs = [run({ status: "failed", startedAt: minutesAgo(5) })];
-  const series = metricSeries(count(runs), "failed_runs", 60, AT, undefined, 3, 120);
+  const series = metricSeries(count(runs), "failed_runs", 60, AT, undefined, { points: 3, spanMinutes: 120 });
   expect(series).toEqual([0, 0, 1]);
   expect(metricSeries([], "cost_usd", 60, AT).length).toBe(30);
-  expect(metricSeries([], "cost_usd", 60, AT, undefined, 0)).toEqual([]);
+  expect(metricSeries([], "cost_usd", 60, AT, undefined, { points: 0 })).toEqual([]);
 });
 
 test("max_steps_per_run takes the largest run in the window and describes the breach", () => {
@@ -94,7 +94,7 @@ test("max_steps_per_run takes the largest run in the window and describes the br
 
 test("metricSeries with a single point returns the current value instead of NaN times", () => {
   const runs = [run({ status: "failed", startedAt: minutesAgo(5) })];
-  expect(metricSeries(count(runs), "failed_runs", 60, AT, undefined, 1)).toEqual([1]);
+  expect(metricSeries(count(runs), "failed_runs", 60, AT, undefined, { points: 1 })).toEqual([1]);
 });
 
 test("metricAt handles window edges, future runs and unparsable times", () => {
@@ -173,6 +173,6 @@ test("the slowest-runs chart gives the same values as looking at each moment on 
   for (const environment of [undefined, "dev"]) {
     const alone = Array.from({ length: 30 }, (_, i) => metricAt(minutes, "slow_p95_seconds", 20, AT - ((29 - i) * 180 * 60_000) / 29, environment));
     expect(new Set(alone).size).toBeGreaterThan(5);
-    expect(metricSeries(minutes, "slow_p95_seconds", 20, AT, environment, 30, 180)).toEqual(alone);
+    expect(metricSeries(minutes, "slow_p95_seconds", 20, AT, environment, { spanMinutes: 180 })).toEqual(alone);
   }
 });

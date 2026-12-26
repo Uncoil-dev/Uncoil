@@ -11,7 +11,7 @@ import { slackPayload, webhookPayload, type AlertEvent, siteBase } from "./alert
 import { runUrl, spendText } from "./spendMetrics";
 import { inQuietHours, isValidTimezone } from "./quietHours";
 import { ALERT_COOLDOWN_MS, describeBreach, lookbackMs, meetsRunFloor, metricAt, metricSeries, replayRule, hasTopRuns, topRunIdsAt, type SpikeRun } from "./alertMetrics";
-import { MAX_CHECK_ROWS, catchUp, loadStats, loadTopRuns } from "./alertStats";
+import { MAX_CHECK_ROWS, catchUp, completeFor, loadStats, loadTopRuns } from "./alertStats";
 import { projectPlanTier } from "../src/lib/past-due-grace";
 import { INTERNAL_TEST_SENDS_NOTHING, isInternalProject } from "../src/lib/internal-test";
 import { isInternalHost } from "../src/lib/public-host";
@@ -32,8 +32,13 @@ const metricValidator = v.union(
 
 const SITE = siteBase(process.env.SITE_URL);
 const MAX_DELIVERIES_PER_RULE = 20;
-/** What these rules read from the counters. */
-const needsOf = (rules: Pick<Doc<"alertRules">, "metric" | "environment">[]) => ({ durations: rules.some((rule) => rule.metric === "slow_p95_seconds"), environments: rules.map((rule) => rule.environment || undefined) });
+/** How far back these rules look. */
+const lookbackOf = (rules: Pick<Doc<"alertRules">, "metric" | "windowMinutes">[]) => Math.max(0, ...rules.map((rule) => lookbackMs(rule.metric, rule.windowMinutes)));
+/** Reads what these rules need from the counters to judge them at every moment since `from`. */
+const statsFor = (ctx: QueryCtx, projectId: Id<"projects">, rules: Pick<Doc<"alertRules">, "metric" | "windowMinutes" | "environment">[], from: number, more?: { tops?: boolean; maxRows?: number }) => {
+  const slow = rules.filter((rule) => rule.metric === "slow_p95_seconds");
+  return loadStats(ctx, projectId, from - lookbackOf(rules), { ...more, durationsFrom: slow.length > 0 ? from - lookbackOf(slow) : undefined, environments: rules.map((rule) => rule.environment || undefined) });
+};
 const MAX_RULES_PER_PROJECT = 25;
 export const EMAIL_PATTERN = /^[^\s@•]+@[^\s@]+\.[^\s@]+$/;
 
@@ -114,8 +119,7 @@ export const overview = query({
     const now = Date.now();
     const rules = await ctx.db.query("alertRules").withIndex("by_projectId", (q) => q.eq("projectId", projectId)).take(MAX_RULES_PER_PROJECT);
     // The chart shows 24 hours, and each point looks back as far as its rule does.
-    const since = now - 24 * 60 * 60_000 - Math.max(0, ...rules.map((rule) => lookbackMs(rule.metric, rule.windowMinutes)));
-    const minutes = rules.length > 0 ? (await loadStats(ctx, projectId, since, needsOf(rules))).minutes : [];
+    const stats = rules.length > 0 ? await statsFor(ctx, projectId, rules, now - 24 * 60 * 60_000) : undefined;
     const history = await ctx.db.query("alerts").withIndex("by_projectId", (q) => q.eq("projectId", projectId)).order("desc").take(30);
     const deliveries = await ctx.db.query("alertDeliveries").withIndex("by_projectId", (q) => q.eq("projectId", projectId)).order("desc").take(200);
     const latest = (ruleId: Id<"alertRules">, channel: "slack" | "webhook") => {
@@ -129,7 +133,9 @@ export const overview = query({
       planTier: projectPlanTier(project, now),
       quietHours: quiet ? { enabled: quiet.enabled, startMinute: quiet.startMinute, endMinute: quiet.endMinute, timezone: quiet.timezone, activeNow: inQuietHours(quiet, now) } : null,
       rules: rules.map(({ slackUrl, webhookUrl, webhookSecret, ...rule }) => {
-        const series = metricSeries(minutes, rule.metric, rule.windowMinutes, now, rule.environment);
+        // Moments whose window was not read in full are left out. Without this moment, the last check says where the rule stands.
+        const from = stats ? completeFor(stats, rule.metric) + lookbackMs(rule.metric, rule.windowMinutes) : 0;
+        const series = metricSeries(stats?.minutes ?? [], rule.metric, rule.windowMinutes, now, rule.environment, { from });
         return {
           ...rule,
           emailTo: roleCanChange(project, identity) ? rule.emailTo : rule.emailTo.map(maskEmail),
@@ -139,7 +145,7 @@ export const overview = query({
           hasSlack: Boolean(slackUrl),
           webhookHost: webhookUrl ? maskHost(new URL(webhookUrl).hostname) : undefined,
           // The last point of the chart is this moment.
-          value: series[series.length - 1],
+          value: series.at(-1) ?? rule.lastValue ?? 0,
           series,
         };
       }),
@@ -172,11 +178,12 @@ export const preview = query({
     const windowMinutes = Math.min(Math.max(Math.round(args.windowMinutes), 5), 1440);
     const lookback = lookbackMs(args.metric, windowMinutes);
     const weekAgo = now - 7 * 24 * 60 * 60_000;
-    const { minutes, completeSince } = await loadStats(ctx, args.projectId, weekAgo - lookback, needsOf([args]));
+    const stats = await statsFor(ctx, args.projectId, [{ ...args, windowMinutes }], weekAgo);
+    const completeSince = completeFor(stats, args.metric);
     const truncated = completeSince + lookback > weekAgo;
     const from = truncated ? Math.min(completeSince + lookback, now) : weekAgo;
     const environment = args.environment || undefined;
-    return { ...replayRule(minutes, { metric: args.metric, threshold: args.threshold, windowMinutes, minRuns: args.minRuns, environment }, from, now), from, truncated };
+    return { ...replayRule(stats.minutes, { metric: args.metric, threshold: args.threshold, windowMinutes, minRuns: args.minRuns, environment }, from, now), from, truncated };
   },
 });
 
@@ -375,23 +382,29 @@ const TOTAL_METRICS = new Set<Doc<"alertRules">["metric"]>(["failed_runs", "fail
 
 /**
  * Where a project's rules stand right now. A query, so it never collides with arriving steps as a mutation would.
+ * `unread` are rules whose window was not read in full, so they could not be judged.
  */
 export const measure = internalQuery({
   args: { projectId: v.id("projects"), ruleIds: v.array(v.id("alertRules")) },
   handler: async (ctx, { projectId, ruleIds }) => {
     const now = Date.now();
     const rules = (await Promise.all(ruleIds.map((ruleId) => ctx.db.get(ruleId)))).filter((rule) => rule !== null);
-    if (rules.length === 0) return [];
-    const { minutes, completeSince } = await loadStats(ctx, projectId, now - Math.max(...rules.map((rule) => lookbackMs(rule.metric, rule.windowMinutes))), { ...needsOf(rules), maxRows: MAX_CHECK_ROWS });
-    if (completeSince > 0) console.warn("[alerts] too much to read in one check; older minutes left out", projectId);
-    return rules.flatMap((rule) => {
+    if (rules.length === 0) return { readings: [], unread: [] };
+    const stats = await statsFor(ctx, projectId, rules, now, rules.length > 1 ? { maxRows: MAX_CHECK_ROWS } : {});
+    const { minutes } = stats;
+    const unread: Id<"alertRules">[] = [];
+    const readings = rules.flatMap((rule) => {
       const value = metricAt(minutes, rule.metric, rule.windowMinutes, now, rule.environment);
       const over = value > rule.threshold && meetsRunFloor(minutes, rule.minRuns, rule.windowMinutes, now, rule.environment);
       // With part of the window missing, only a total that is over its limit already says something for certain.
-      const partial = completeSince > now - lookbackMs(rule.metric, rule.windowMinutes);
-      if (partial && !(over && TOTAL_METRICS.has(rule.metric))) return [];
+      const partial = completeFor(stats, rule.metric) > now - lookbackMs(rule.metric, rule.windowMinutes);
+      if (partial && !(over && TOTAL_METRICS.has(rule.metric))) {
+        unread.push(rule._id);
+        return [];
+      }
       return [{ ruleId: rule._id, value, over, opens: over && rule.state === "ok" }];
     });
+    return { readings, unread };
   },
 });
 
@@ -402,7 +415,7 @@ export const runsBehind = internalQuery({
     const rule = await ctx.db.get(ruleId);
     if (!rule || !hasTopRuns(rule.metric)) return [];
     const now = Date.now();
-    const { minutes } = await loadStats(ctx, rule.projectId, now - lookbackMs(rule.metric, rule.windowMinutes), { tops: true, environments: [rule.environment], maxRows: MAX_CHECK_ROWS });
+    const { minutes } = await statsFor(ctx, rule.projectId, [rule], now, { tops: true });
     return await loadTopRuns(ctx, rule.projectId, rule.metric, topRunIdsAt(minutes, rule.metric, rule.windowMinutes, now, rule.environment));
   },
 });
@@ -486,14 +499,21 @@ export const checkAll = internalAction({
     // Rules of one project share one read of its counters.
     const groups = [...byProject].flatMap(([projectId, ids]) => Array.from({ length: Math.ceil(ids.length / RULES_PER_READ) }, (_, i) => ({ projectId, ruleIds: ids.slice(i * RULES_PER_READ, (i + 1) * RULES_PER_READ) })));
     for (const { projectId, ruleIds } of groups) {
-      let readings: Reading[];
+      const readings: Reading[] = [];
       try {
         // The first check of a project counts its stored runs before it judges anything.
         await catchUp(ctx, projectId);
-        readings = await ctx.runQuery(internal.alertRules.measure, { projectId, ruleIds });
+        const shared: Measured = await ctx.runQuery(internal.alertRules.measure, { projectId, ruleIds });
+        readings.push(...shared.readings);
+        if (ruleIds.length === 1 && shared.unread.length > 0) console.warn("[alerts] too much to read for one rule", shared.unread[0]);
+        // Alone, a rule may read more: only its own window and what its metric needs.
+        for (const ruleId of ruleIds.length > 1 ? shared.unread : []) {
+          const alone: Measured = await ctx.runQuery(internal.alertRules.measure, { projectId, ruleIds: [ruleId] });
+          readings.push(...alone.readings);
+          if (alone.unread.length > 0) console.warn("[alerts] too much to read for one rule", ruleId);
+        }
       } catch (error) {
         console.error("[alerts] could not read a project's counters", projectId, error);
-        continue;
       }
       for (const reading of readings) await act(ctx, reading);
     }
@@ -501,6 +521,7 @@ export const checkAll = internalAction({
 });
 
 type Reading = { ruleId: Id<"alertRules">; value: number; over: boolean; opens: boolean };
+type Measured = { readings: Reading[]; unread: Id<"alertRules">[] };
 
 /** Records one reading and sends whatever it calls for. */
 async function act(ctx: ActionCtx, reading: Reading) {

@@ -14,6 +14,7 @@ const field =
 
 type PrivacyProject = {
   planTier?: string;
+  historyPlanTier?: string;
   redactionEnabled?: boolean;
   redactionRules?: string[];
   retentionDays?: number;
@@ -52,13 +53,13 @@ function PrivacyForm({ projectId, project }: { projectId: string; project: Priva
     project.redactionRules?.length ? project.redactionRules : [...DEFAULT_REDACTION_RULES],
   );
   const [retentionDays, setRetentionDays] = useState(
-    String(effectiveRetentionDays(project.planTier, project.retentionDays) ?? 365),
+    String(effectiveRetentionDays(project.historyPlanTier, project.retentionDays) ?? 365),
   );
   const [experimentDays, setExperimentDays] = useState(project.experimentRetentionDays ? String(project.experimentRetentionDays) : "");
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const planDays = planRetentionDays(project.planTier);
+  const planDays = planRetentionDays(project.historyPlanTier);
   // Locked windows are read-only for anyone who is not an organization admin, and are left out of their saves.
   const readOnly = project.retentionLocked === true && !project.canLockRetention;
 
@@ -86,7 +87,7 @@ function PrivacyForm({ projectId, project }: { projectId: string; project: Priva
   }
 
   async function save() {
-    const parsed = validatePrivacySettings({ redactionEnabled, redactionRules, retentionDays, experimentRetentionDays: experimentDays, planTier: project.planTier });
+    const parsed = validatePrivacySettings({ redactionEnabled, redactionRules, retentionDays, experimentRetentionDays: experimentDays, planTier: project.historyPlanTier });
     setNotice(null);
     if (!parsed.ok) {
       setError(parsed.error);
@@ -122,6 +123,7 @@ function PrivacyForm({ projectId, project }: { projectId: string; project: Priva
       <RedactionRuleTable enabled={redactionEnabled} rules={redactionRules} onChange={changeRules} />
       <RetentionPanel
         planDays={planDays}
+        held={project.historyPlanTier !== project.planTier}
         traceDays={retentionDays}
         experimentDays={experimentDays}
         locked={project.retentionLocked === true}
@@ -144,6 +146,8 @@ const label = "font-mono text-[10px] uppercase tracking-[0.16em] text-[#8B93A1]"
 /** Two retention windows side by side and the admin lock. Inputs turn read-only when locked for this person. */
 export function RetentionPanel(props: {
   planDays: number | null;
+  /** The plan dropped, and its earlier, longer history is kept for now. */
+  held?: boolean;
   traceDays: string;
   experimentDays: string;
   locked: boolean;
@@ -157,7 +161,9 @@ export function RetentionPanel(props: {
   return (
     <div className="uncoil-settings-panel grid gap-4 border border-[#262C35] bg-[#0B0D10] p-4 text-[12px] text-[#E6E9EE]">
       <p id="retention-help" className="text-[13px] text-[#8B93A1]">
-        {planDays === null
+        {props.held
+          ? "Your plan dropped, so this project keeps its earlier plan's history for a while. A lower number here deletes older data the next night, and it cannot be brought back."
+          : planDays === null
           ? "Your plan sets no limit. Anything older than these windows is deleted every day and cannot be brought back."
           : `Your plan keeps data for ${planDays} days at most. Anything older is deleted every day and cannot be brought back.`}
       </p>

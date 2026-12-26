@@ -119,3 +119,21 @@ test("the review lists everyone in the workspace who would gain access", async (
   expect(review).toMatchObject({ more: false, nameTaken: false });
   expect(review!.people.map(({ email, role }) => [email, role]).sort()).toEqual([["bo@acme.com", "member"], ["boss@acme.com", "owner"], ["vi@acme.com", "viewer"]]);
 });
+
+test("a project moved into a workspace whose creator has Team runs on that plan, while the plan has room", async () => {
+  const s = await setup("admin");
+  const ids = { projectId: s.projectId, organizationId: s.orgId };
+  const teamProjects = await s.t.run(async (ctx) => {
+    await ctx.db.insert("billingAccounts", { ownerId: s.boss, planTier: "team", updatedAt: 1 });
+    return Promise.all(Array.from({ length: 10 }, (_, i) => ctx.db.insert("projects", { name: `Team ${i}`, clerkUserId: s.boss, ownerId: s.boss, clerkOrgId: s.orgId, planTier: "team", createdAt: 1, updatedAt: 1 })));
+  });
+
+  expect(await s.me.query(api.projectMoves.review, ids)).toMatchObject({ covered: true, limitProblem: expect.stringContaining("up to 10 projects") });
+  await expect(s.me.mutation(api.projectMoves.move, ids)).rejects.toThrow(/up to 10 projects/);
+  expect((await s.read())?.clerkOrgId).toBeUndefined();
+
+  await s.t.run((ctx) => ctx.db.delete(teamProjects[0]));
+  expect(await s.me.query(api.projectMoves.review, ids)).toMatchObject({ covered: true, limitProblem: null });
+  await s.me.mutation(api.projectMoves.move, ids);
+  expect(await s.t.query(api.projects.getProjectByApiKey, { apiKeyHash: "hash" })).toMatchObject({ ownerId: s.boss, planTier: "team" });
+});

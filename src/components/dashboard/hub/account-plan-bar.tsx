@@ -5,6 +5,7 @@ import { useQuery } from "convex/react";
 import { useSearchParams } from "next/navigation";
 import type { FunctionReturnType } from "convex/server";
 import { api } from "convex/_generated/api";
+import { BillingPortalButton } from "@/components/dashboard/billing-portal-button";
 import { SELF_HOSTED_TIER } from "@/lib/self-hosted";
 import { planById, plans, type PlanId } from "@/lib/pricing-plans";
 
@@ -46,7 +47,12 @@ export function AccountPlanBarView({ usage, justPaid }: { usage: Usage; justPaid
   const plan = planById(tier);
   const limit = tier === "free" ? plans[0].spanLimit : plan.spanLimit;
   const share = Math.min(1, usage.spans / limit);
+  // Without a project there is no billing page, so the bar opens the billing portal itself.
+  const portal = !usage.billingProjectId && usage.hasCustomer;
+  const upgrade = tier === "free" && !(portal && usage.hasSubscription);
   const billing = usage.billingProjectId ? `/dashboard/${usage.billingProjectId}/billing` : "/pricing";
+  const leftOn = !justPaid && usage.projects === 0 && usage.hasSubscription && !usage.cancelAtPeriodEnd;
+  const link = "font-mono text-[11px] text-[#F4D44D] hover:underline";
 
   return (
     <section aria-label="Your plan" className="border border-[#1F242C] bg-[#0E1115]">
@@ -59,8 +65,19 @@ export function AccountPlanBarView({ usage, justPaid }: { usage: Usage; justPaid
           <span className="font-mono text-[11px] text-[#C9CED6]">{usage.spans.toLocaleString("en-US")} / {limit.toLocaleString("en-US")} spans this month, shared</span>
         </span>
         <span className="font-mono text-[11px] text-[#8B93A1]">{usage.projects}{usage.maxProjects ? ` of ${usage.maxProjects}` : ""} projects</span>
-        <Link href={tier === "free" ? "/pricing" : billing} className="font-mono text-[11px] text-[#F4D44D] hover:underline">{tier === "free" ? "Upgrade" : "Billing"} →</Link>
+        {portal ? <BillingPortalButton label="Billing →" className={link} /> : null}
+        {upgrade || !portal ? <Link href={upgrade ? "/pricing" : billing} className={link}>{upgrade ? "Upgrade" : "Billing"} →</Link> : null}
       </div>
+      {usage.workspaceTier ? (
+        <p className="border-t border-[#1F242C] px-3 py-2.5 text-[12px] leading-5 text-[#E6E9EE]">
+          Projects in this workspace are on its owner&apos;s {planById(usage.workspaceTier as PlanId).name} plan. They don&apos;t count toward yours.
+        </p>
+      ) : null}
+      {leftOn ? (
+        <p className="border-t border-[#1F242C] px-3 py-2.5 text-[12px] leading-5 text-[#E6E9EE]">
+          You have no project, but your {tier === "free" ? "paid plan" : `${plan.name} plan`} stays on and you keep being charged until you cancel it in billing.
+        </p>
+      ) : null}
     </section>
   );
 }

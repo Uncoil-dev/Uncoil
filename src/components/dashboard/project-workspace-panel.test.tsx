@@ -34,6 +34,17 @@ describe("moving a project into a workspace", () => {
     expect(paying).toContain("extra monthly AI checks under Billing first");
   });
 
+  it("says when the project moves to the plan of the workspace's creator, and blocks it when that plan is full", () => {
+    const covered = { people: [], more: false, nameTaken: false, paysForChecks: false, covered: true, limitProblem: null };
+    const html = review(covered);
+    expect(html).toContain("moves to the plan of the person who created Acme");
+    expect(html).not.toContain("your plan");
+    expect(moveButton(html)).not.toContain('disabled=""');
+    const full = review({ ...covered, limitProblem: "All projects are used." });
+    expect(full).toContain("All projects are used.");
+    expect(moveButton(full)).toContain('disabled=""');
+  });
+
   it("points to workspace settings for a project that is already in a workspace", () => {
     state.result = undefined;
     const html = renderToStaticMarkup(createElement(ProjectWorkspacePanel, { projectId: "p1", projectName: "Bot", workspaceId: "o1" }));

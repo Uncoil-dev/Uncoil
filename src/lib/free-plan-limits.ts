@@ -14,3 +14,8 @@ export function projectLimitMessage(tier: string | undefined, limit: number): st
   const plan = (tier ?? "free") === "free" ? "The Free plan" : `Your ${tier![0].toUpperCase()}${tier!.slice(1)} plan`;
   return `${plan} includes up to ${limit} projects. Upgrade your plan or delete a project you no longer use.`;
 }
+
+/** For someone whose project would go on the plan of the workspace's owner. */
+export function workspaceProjectLimitMessage(tier: string, limit: number): string {
+  return `This workspace is on its owner's ${tier[0].toUpperCase()}${tier.slice(1)} plan, which includes up to ${limit} projects, and all are used. Delete one you no longer use, or ask the owner to upgrade.`;
+}

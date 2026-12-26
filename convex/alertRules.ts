@@ -28,6 +28,7 @@ const metricValidator = v.union(
   v.literal("max_steps_per_run"),
   v.literal("failed_runs_change_pct"),
   v.literal("cost_change_pct"),
+  v.literal("flagged_runs"),
 );
 
 const SITE = siteBase(process.env.SITE_URL);
@@ -104,6 +105,7 @@ const WATCHED: Record<Doc<"alertRules">["metric"], string> = {
   max_steps_per_run: "steps in one run",
   failed_runs_change_pct: "percent more failed runs",
   cost_change_pct: "percent more cost",
+  flagged_runs: "answers that look wrong",
 };
 
 /** A rule for the audit log: what it watches, never the name, environment or addresses someone typed. */
@@ -431,7 +433,7 @@ export const enabledRuleIds = internalQuery({
 
 const RULES_PER_READ = 25;
 /** Metrics that only go up as more of the window is read. */
-const TOTAL_METRICS = new Set<Doc<"alertRules">["metric"]>(["failed_runs", "failed_steps", "cost_usd", "max_steps_per_run"]);
+const TOTAL_METRICS = new Set<Doc<"alertRules">["metric"]>(["failed_runs", "failed_steps", "flagged_runs", "cost_usd", "max_steps_per_run"]);
 
 /**
  * Where a project's rules stand right now. A query, so it never collides with arriving steps as a mutation would.

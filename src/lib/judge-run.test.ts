@@ -1,8 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { MAX_JUDGE_STEPS, judgeRun } from "./judge-steps";
 
-const store = vi.hoisted(() => ({ spans: [] as object[], labels: [] as Array<Record<string, unknown>> }));
+const store = vi.hoisted(() => ({ spans: [] as object[], labels: [] as Array<Record<string, unknown>>, flagged: [] as unknown[] }));
 vi.mock("@/lib/inngest", () => ({ inngest: { createFunction: () => ({}), send: async () => {} } }));
+vi.mock("@/lib/convex", () => ({ getConvexClient: () => ({ mutation: async (_name: unknown, args: { runIds: string[] }) => { store.flagged.push(...args.runIds); } }) }));
 vi.mock("@/lib/tinybird", () => ({ getSpansForRun: async () => store.spans, storedStepCount: async () => 7, insertRunLabels: async (rows: Array<Record<string, unknown>>) => { store.labels.push(...rows); } }));
 const { MAX_RUN_TO_GRADE_BYTES, reportWrongAnswer, runToGrade } = await import("./judge-run");
 
@@ -59,18 +60,19 @@ describe("runToGrade", () => {
 });
 
 describe("reportWrongAnswer", () => {
-  beforeEach(() => { store.labels = []; });
+  beforeEach(() => { store.labels = []; store.flagged = []; });
 
-  it("puts the run on the Failures page as a possible wrong answer", async () => {
+  it("puts the run on the Failures page and counts it for the alert", async () => {
     store.spans = run('{"status":"ok"}');
     await reportWrongAnswer("p1", "r1", "The refund step never finished.");
     expect(store.labels).toEqual([expect.objectContaining({ runId: "r1", failureType: "possible_wrong_answer", failureSource: "ai_check", evidenceSpanId: "end", evidence: "Your AI check: The refund step never finished.", steps: 7 })]);
+    expect(store.flagged).toEqual(["r1"]);
   });
 
-  it("keeps the type the rules gave a run, and hides what a reason quotes", async () => {
+  it("counts a run the rules gave another type, keeps that type, and hides what a reason quotes", async () => {
     store.spans = run('{"status":"ok"}').map((item) => (item.spanId === "t1" ? { ...item, errorType: "HTTPError", errorMessage: "503" } : item));
     await reportWrongAnswer("p1", "r3", "Said done.");
-    expect(store.labels).toEqual([]);
+    expect([store.labels, store.flagged]).toEqual([[], ["r3"]]);
     store.spans = run('{"status":"ok"}');
     await reportWrongAnswer("p1", "r4", "It wrote to ana@example.com.");
     expect(store.labels[0]!.evidence).toBe("Your AI check: It wrote to [REDACTED_EMAIL].");
@@ -79,6 +81,6 @@ describe("reportWrongAnswer", () => {
   it("leaves a run that failed with an error as it is", async () => {
     store.spans = [span("e", "error", 0, { errorType: "TimeoutError", errorMessage: "timed out" })];
     await reportWrongAnswer("p1", "r2", "No answer.");
-    expect(store.labels).toEqual([]);
+    expect([store.labels, store.flagged]).toEqual([[], []]);
   });
 });

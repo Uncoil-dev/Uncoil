@@ -22,14 +22,14 @@ export const SIGN_UP_STEPS: readonly { title: string; note: string; at: string; 
     note: "Your coding agent installs the SDK and adds your key.",
     at: "0:00",
     icon: ["............", "############", "#..........#", "#.#........#", "#..#.......#", "#...#......#", "#..#.......#", "#.#..yyyy..#", "#..........#", "############", "............", "............"],
-    mark: { x: 8, y: 80, w: 1232, h: 50 },
+    mark: { x: 8, y: 80, w: 1246, h: 50 },
   },
   {
     title: "Run your agent once",
     note: "Every model call, tool and cost lands as one run.",
     at: "2 min",
     icon: ["............", "..#.........", "..##........", "..#y#.......", "..#yy#......", "..#yyy#.....", "..#yyy#.....", "..#yy#......", "..#y#.......", "..##........", "..#.........", "............"],
-    mark: { x: 8, y: 400, w: 1058, h: 292 },
+    mark: { x: 8, y: 400, w: 1058, h: 298 },
   },
   {
     title: "See the step that broke",

@@ -37,7 +37,7 @@ const ALERTS = {
   w: 2000,
   h: 952,
   crop: { x: 0, y: 90, w: 2000, h: 360 },
-  alt: "Uncoil alert rules for a failing tool, error rate, slow answers and daily spend, all still watching",
+  alt: "Uncoil alert rules for failing steps, failed runs, slow answers and daily spend, all still watching",
 };
 
 /** The forgot-password and reset-password pages: the stage picks the words and the lit stop on the step track. */

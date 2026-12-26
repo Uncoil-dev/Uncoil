@@ -27,8 +27,8 @@ function Slack({ clear = false }: { clear?: boolean }) {
   return (
     <div className="w-[min(100%,22rem)] border-2 border-[#090909] bg-[#eceae3] p-4 text-[#090909] shadow-[8px_8px_0_0_#f4d44d]">
       <p className="font-mono text-[12px] text-black/55">#support-ops · Uncoil</p>
-      <p className="mt-1.5 font-medium">{clear ? "Back to normal: Failed runs above 10" : "Alert: Failed runs above 10"}</p>
-      <p className="mt-0.5 text-[14px] text-black/70">{clear ? "1 failed run in the last hour." : "34 failed runs in the last hour."}</p>
+      <p className="mt-1.5 font-medium">{clear ? "Back to normal: Failing steps" : "Alert: Failing steps"}</p>
+      <p className="mt-0.5 text-[14px] text-black/70">{clear ? "9 failed steps in the last 24 hours." : "51 failed steps in the last 24 hours."}</p>
     </div>
   );
 }
@@ -53,7 +53,7 @@ const VIEWS: readonly { at: string; title: string; text: string; body: ReactNode
     text: "Your rule fires once, in Slack, email or a webhook, with a link to the runs.",
     body: (
       <div className="relative pb-10">
-        <Shot src={ALERTS} w={2000} h={952} crop={{ x: 0, y: 0, w: 2000, h: 440 }} mark={{ x: 28, y: 270, w: 1944, h: 56 }} alt="Alerts: rules in plain words, where each one sends, and their status." />
+        <Shot src={ALERTS} w={2000} h={952} crop={{ x: 0, y: 0, w: 2000, h: 440 }} mark={{ x: 28, y: 214, w: 1944, h: 56 }} alt="Alerts: rules in plain words, where each one sends, and their status." />
         <div className="absolute -bottom-2 right-3 md:right-8"><Slack /></div>
       </div>
     ),

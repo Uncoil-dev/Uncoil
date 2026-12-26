@@ -1,0 +1,355 @@
+import { v } from "convex/values";
+import { internal } from "./_generated/api";
+import type { Doc, Id } from "./_generated/dataModel";
+import type { MutationCtx, QueryCtx } from "./_generated/server";
+import { internalAction, internalMutation, internalQuery } from "./functions";
+import { MINUTE, addDuration, mergeTop, type AlertMetric, type MinuteStats, type SpikeRun, type TopRuns } from "./alertMetrics";
+
+/**
+ * Small per-project counters that alert rules read instead of run documents. One row covers five minutes of one
+ * environment and keeps its numbers per minute, so a rule sees every run however busy the project is.
+ *
+ * Only projects that have had an alert rule are counted. An arriving step inserts one small alertEvents row, which
+ * never collides with other steps; the scheduled check adds those rows to the counters before it judges the rules.
+ */
+export const ROW_MS = 5 * MINUTE;
+/** The preview replays 7 days with up to two one-day windows before them. */
+export const KEEP_MS = 9 * 24 * 60 * MINUTE;
+/** Runs read per backfill step. Run documents are large, so a step stays far below the 16 MB read limit. */
+export const BACKFILL_PAGE = 1_000;
+/** Most one table's counters may take in a single read. Two of these and the waiting events stay under the 16 MB read limit. */
+const MAX_READ_CHARS = 7_000_000;
+/** Most the waiting events may take, about 6,000 steps. */
+const MAX_WAITING_CHARS = 1_500_000;
+/** Events added to the counters per step. */
+const FOLD_PAGE = 1_000;
+/** Events this fresh wait for the next check, so adding them up never collides with steps arriving right now. */
+export const FOLD_DELAY_MS = 5_000;
+/** Runs used for a project whose counters are not built yet. */
+const FALLBACK_RUNS = 2_000;
+
+type Run = Pick<Doc<"agentRuns">, "runId" | "status" | "spanCount" | "totalCostUsd" | "errorCount" | "startedAt" | "finishedAt" | "failedAt" | "failedSteps" | "failedRoots" | "environment">;
+type Step = { at: number; costUsd: number; failedSteps: number };
+/** One change to the counters. Everything is added, so taking something back is a negative number. */
+type Change = Doc<"alertEvents">["changes"][number];
+type Row = { minutes: Doc<"alertStats">["minutes"]; top: TopRuns };
+
+const finite = (value: number | undefined) => (Number.isFinite(value) ? (value as number) : 0);
+
+/** Failed steps of a run. The step that closes a failed run repeats the failure inside it, so it only counts when nothing else failed. */
+export function failedStepTotal(run: Pick<Run, "failedSteps" | "failedRoots" | "errorCount">) {
+  if (run.failedSteps === undefined && run.failedRoots === undefined) return finite(run.errorCount);
+  const steps = run.failedSteps ?? 0;
+  const roots = run.failedRoots ?? 0;
+  return steps > 0 ? steps + Math.max(0, roots - 1) : roots;
+}
+
+/** What a run's own fields put in the counters: its start, its failure and how long it took. */
+function runChanges(run: Run, sign: 1 | -1): Change[] {
+  const base = { environment: run.environment ?? "", runId: run.runId };
+  const startedAt = Date.parse(run.startedAt);
+  const finishedAt = run.finishedAt ? Date.parse(run.finishedAt) : NaN;
+  const changes: Change[] = [{ ...base, at: startedAt, runs: sign }];
+  if (run.status === "failed") {
+    const at = run.failedAt ?? (Number.isFinite(finishedAt) ? finishedAt : startedAt);
+    changes.push({ ...base, at, failedRuns: sign, ...(sign > 0 ? { top: { failedRuns: at } } : { dropFailed: true }) });
+  }
+  // A cancelled run ends when someone presses the button, which says nothing about how slow it was.
+  if (run.status !== "cancelled" && finishedAt >= startedAt) changes.push({ ...base, at: finishedAt, durationMs: finishedAt - startedAt, durations: sign });
+  return changes;
+}
+
+/** What a run's totals put in the counters at one moment. */
+function totalChanges(run: Run, at: number, step: Omit<Step, "at">): Change {
+  return {
+    environment: run.environment ?? "", at, runId: run.runId, costUsd: finite(step.costUsd), failedSteps: step.failedSteps, maxSteps: finite(run.spanCount),
+    top: { steps: finite(run.spanCount), ...(step.costUsd > 0 ? { cost: finite(run.totalCostUsd) } : {}), ...(step.failedSteps > 0 ? { failedSteps: failedStepTotal(run) } : {}) },
+  };
+}
+
+/** Everything a stored run adds. Its steps are not kept one by one, so cost and failed steps go to the run's start. */
+const wholeRun = (run: Run) => [...runChanges(run, 1), totalChanges(run, Date.parse(run.startedAt), { costUsd: run.totalCostUsd, failedSteps: failedStepTotal(run) })];
+
+const emptyRow = (): Row => ({ minutes: [], top: { failedRuns: [], failedSteps: [], cost: [], steps: [] } });
+
+/** Applies a change to its row. Returns whether the row has to be written. */
+function applyTo(row: Row, change: Change) {
+  const m = Math.floor(change.at / MINUTE) % 5;
+  let minute = row.minutes.find((entry) => entry.m === m);
+  const longer = (change.maxSteps ?? 0) > (minute?.maxSteps ?? 0);
+  if (!change.runs && !change.failedRuns && !change.failedSteps && !change.costUsd && !longer) return false;
+  if (!minute) row.minutes.push((minute = { m, runs: 0, failedRuns: 0, failedSteps: 0, costUsd: 0, maxSteps: 0 }));
+  minute.runs += change.runs ?? 0;
+  minute.failedRuns += change.failedRuns ?? 0;
+  minute.failedSteps += change.failedSteps ?? 0;
+  minute.costUsd += change.costUsd ?? 0;
+  minute.maxSteps = Math.max(minute.maxSteps, change.maxSteps ?? 0);
+  if (change.dropFailed) row.top.failedRuns = row.top.failedRuns.filter((entry) => entry.runId !== change.runId);
+  for (const [name, n] of Object.entries(change.top ?? {}) as [keyof TopRuns, number | undefined][]) if (n !== undefined) row.top[name] = mergeTop([...row.top[name], { runId: change.runId, n }]);
+  return true;
+}
+
+const rowStart = (at: number) => Math.floor(at / ROW_MS) * ROW_MS;
+
+/** Changes grouped by the row they belong to. Moments too old for any rule are left out. */
+function byRow(changes: Change[], now: number) {
+  const groups = new Map<string, { environment: string; start: number; changes: Change[] }>();
+  for (const change of changes) {
+    if (!(change.at > now - KEEP_MS)) continue;
+    const start = rowStart(change.at);
+    const key = `${start} ${change.environment}`;
+    const group = groups.get(key) ?? { environment: change.environment, start, changes: [] };
+    group.changes.push(change);
+    groups.set(key, group);
+  }
+  return [...groups.values()];
+}
+
+async function write(ctx: MutationCtx, projectId: Id<"projects">, changes: Change[], now: number) {
+  for (const { environment, start, changes: group } of byRow(changes, now)) {
+    const counts = group.filter((change) => !change.durations);
+    if (counts.length > 0) {
+      const stored = await ctx.db.query("alertStats").withIndex("by_projectId_and_start_and_environment", (q) => q.eq("projectId", projectId).eq("start", start).eq("environment", environment)).unique();
+      const row = stored ? { minutes: stored.minutes.map((minute) => ({ ...minute })), top: { ...stored.top } } : emptyRow();
+      const changed = counts.map((change) => applyTo(row, change)).some(Boolean);
+      if (changed && stored) await ctx.db.patch(stored._id, { minutes: row.minutes, top: row.top });
+      else if (changed) await ctx.db.insert("alertStats", { projectId, environment, start, ...row });
+    }
+    const durations = group.filter((change) => change.durations);
+    if (durations.length > 0) {
+      const stored = await ctx.db.query("alertDurations").withIndex("by_projectId_and_start_and_environment", (q) => q.eq("projectId", projectId).eq("start", start).eq("environment", environment)).unique();
+      const minutes = (stored?.minutes ?? []).map((minute) => ({ ...minute }));
+      addDurations(minutes, durations);
+      if (stored) await ctx.db.patch(stored._id, { minutes });
+      else await ctx.db.insert("alertDurations", { projectId, environment, start, minutes });
+    }
+  }
+}
+
+/** Counters for a list of changes, built in memory. Durations are left to byMinute. */
+function countChanges(changes: Change[], now: number) {
+  return byRow(changes, now).map(({ environment, start, changes }) => {
+    const row = emptyRow();
+    for (const change of changes) if (!change.durations) applyTo(row, change);
+    return { environment, start, ...row };
+  });
+}
+
+function addDurations(minutes: Doc<"alertDurations">["minutes"], changes: Change[]) {
+  for (const { at, durationMs, durations } of changes) {
+    const m = Math.floor(at / MINUTE) % 5;
+    let minute = minutes.find((entry) => entry.m === m);
+    if (!minute) minutes.push((minute = { m, counts: {} }));
+    minute.counts = addDuration(minute.counts, durationMs ?? 0, durations ?? 0);
+  }
+}
+
+type Position = { createdAt: string; creationTime: number };
+const beforeOrAt = (a: Position, b: Position) => a.createdAt < b.createdAt || (a.createdAt === b.createdAt && a.creationTime <= b.creationTime);
+
+const stateOf = (ctx: QueryCtx, projectId: Id<"projects">) => ctx.db.query("alertStatsState").withIndex("by_projectId", (q) => q.eq("projectId", projectId)).unique();
+
+/**
+ * Notes one change to a run for the counters. Called wherever a run's status, times or totals change.
+ * While stored runs are still being counted, a run the backfill has not reached yet is left for it, so nothing is
+ * counted twice or missed.
+ */
+export async function countForAlerts(ctx: MutationCtx, before: Doc<"agentRuns"> | null, after: Doc<"agentRuns">, step?: Step) {
+  const now = Date.now();
+  const { projectId } = after;
+  const state = await stateOf(ctx, projectId);
+  if (!state) return;
+  const position = { createdAt: after.createdAt ?? after.startedAt, creationTime: after._creationTime };
+  const reached = state.complete || position.createdAt < state.since || (state.cursorCreatedAt !== undefined && state.cursorCreationTime !== undefined && beforeOrAt(position, { createdAt: state.cursorCreatedAt, creationTime: state.cursorCreationTime }));
+  if (!reached) return;
+  const was = before ? runChanges(before, -1) : [];
+  const is = runChanges(after, 1);
+  // Only what differs is written: most steps leave the run's start, failure and duration alone.
+  const same = (a: Change, b: Change) => a.environment === b.environment && a.at === b.at && Math.abs(a.runs ?? 0) === Math.abs(b.runs ?? 0) && Math.abs(a.failedRuns ?? 0) === Math.abs(b.failedRuns ?? 0) && a.durationMs === b.durationMs;
+  const changes = [...was.filter((a) => !is.some((b) => same(a, b))), ...is.filter((b) => !was.some((a) => same(a, b)))];
+  if (step) {
+    const at = Math.min(step.at, now);
+    changes.push(totalChanges(after, at, step));
+    // The environment can arrive after the first steps. What the run counted so far moves over in one minute,
+    // so the project total stays the same.
+    if (before && before.environment !== after.environment) {
+      const sofar = { costUsd: before.totalCostUsd, failedSteps: failedStepTotal(before) };
+      changes.push(totalChanges(after, at, sofar), { environment: before.environment ?? "", at, runId: before.runId, costUsd: -finite(sofar.costUsd), failedSteps: -sofar.failedSteps });
+    }
+  }
+  if (changes.length > 0) await ctx.db.insert("alertEvents", { projectId, changes });
+}
+
+/** Adds waiting events to the counters, oldest first. */
+export const foldStep = internalMutation({
+  args: { projectId: v.id("projects") },
+  handler: async (ctx, { projectId }) => {
+    const now = Date.now();
+    const events = await ctx.db.query("alertEvents").withIndex("by_projectId", (q) => q.eq("projectId", projectId).lt("_creationTime", now - FOLD_DELAY_MS)).take(FOLD_PAGE);
+    await write(ctx, projectId, events.flatMap((event) => event.changes), now);
+    for (const event of events) await ctx.db.delete(event._id);
+    return { done: events.length < FOLD_PAGE };
+  },
+});
+
+/** Counts the stored runs of one project a page at a time. The scheduled check calls it until it is done. */
+export const backfillStep = internalMutation({
+  args: { projectId: v.id("projects") },
+  handler: async (ctx, { projectId }) => {
+    const now = Date.now();
+    const state = await stateOf(ctx, projectId);
+    if (!state) {
+      await ctx.db.insert("alertStatsState", { projectId, since: new Date(now - KEEP_MS).toISOString(), complete: false });
+      return { done: false };
+    }
+    if (state.complete) return { done: true };
+    const cursor = state.cursorCreatedAt !== undefined && state.cursorCreationTime !== undefined ? { createdAt: state.cursorCreatedAt, creationTime: state.cursorCreationTime } : null;
+    const runs = () => ctx.db.query("agentRuns");
+    // Resume inside the cursor's timestamp by _creationTime, then fill the page from strictly later timestamps.
+    const page = cursor
+      ? await runs().withIndex("by_projectId_createdAt", (q) => q.eq("projectId", projectId).eq("createdAt", cursor.createdAt).gt("_creationTime", cursor.creationTime)).take(BACKFILL_PAGE)
+      : await runs().withIndex("by_projectId_createdAt", (q) => q.eq("projectId", projectId).gte("createdAt", state.since)).take(BACKFILL_PAGE);
+    if (cursor && page.length < BACKFILL_PAGE) {
+      page.push(...(await runs().withIndex("by_projectId_createdAt", (q) => q.eq("projectId", projectId).gt("createdAt", cursor.createdAt)).take(BACKFILL_PAGE - page.length)));
+    }
+    await write(ctx, projectId, page.flatMap(wholeRun), now);
+    const last = page.at(-1);
+    if (page.length < BACKFILL_PAGE || !last) {
+      await ctx.db.patch(state._id, { complete: true, cursorCreatedAt: undefined, cursorCreationTime: undefined });
+      return { done: true };
+    }
+    await ctx.db.patch(state._id, { cursorCreatedAt: last.createdAt, cursorCreationTime: last._creationTime });
+    return { done: false };
+  },
+});
+
+export type LoadedStats = { minutes: MinuteStats[]; ready: boolean; /** Everything after this moment was read. */ completeSince: number };
+
+/** The project's counters since `since`, one entry per minute and environment. */
+export async function loadStats(ctx: QueryCtx, projectId: Id<"projects">, since: number, withDurations: boolean): Promise<LoadedStats> {
+  const rows: StatsRow[] = [];
+  const durations: DurationsRow[] = [];
+  let completeSince = -Infinity;
+  const ready = (await stateOf(ctx, projectId))?.complete === true;
+  if (ready) {
+    let size = 0;
+    for await (const row of ctx.db.query("alertStats").withIndex("by_projectId_and_start_and_environment", (q) => q.eq("projectId", projectId).gte("start", rowStart(since))).order("desc")) {
+      if ((size += JSON.stringify(row).length) > MAX_READ_CHARS) { completeSince = row.start + ROW_MS; break; }
+      rows.push(row);
+    }
+    if (withDurations) {
+      size = 0;
+      for await (const row of ctx.db.query("alertDurations").withIndex("by_projectId_and_start_and_environment", (q) => q.eq("projectId", projectId).gte("start", rowStart(since))).order("desc")) {
+        if ((size += JSON.stringify(row).length) > MAX_READ_CHARS) { completeSince = Math.max(completeSince, row.start + ROW_MS); break; }
+        durations.push(row);
+      }
+    }
+    // Steps not added up yet, newest first so that a cut leaves out the oldest.
+    const waiting: Doc<"alertEvents">[] = [];
+    size = 0;
+    for await (const event of ctx.db.query("alertEvents").withIndex("by_projectId", (q) => q.eq("projectId", projectId)).order("desc")) {
+      if ((size += JSON.stringify(event).length) > MAX_WAITING_CHARS) { completeSince = Math.max(completeSince, event._creationTime); break; }
+      waiting.push(event);
+    }
+    const fresh = waiting.reverse().flatMap((event) => event.changes);
+    rows.push(...countChanges(fresh, Date.now()));
+    return { minutes: byMinute(rows, durations, withDurations ? fresh : []), ready, completeSince };
+  } else {
+    const newest = await ctx.db.query("agentRuns").withIndex("by_projectId_createdAt", (q) => q.eq("projectId", projectId)).order("desc").take(FALLBACK_RUNS);
+    const oldest = newest.at(-1);
+    if (newest.length >= FALLBACK_RUNS && oldest) completeSince = Date.parse(oldest.createdAt ?? oldest.startedAt);
+    return { minutes: minutesFromRuns(newest, Date.now()), ready, completeSince };
+  }
+}
+
+type StatsRow = Pick<Doc<"alertStats">, "environment" | "start" | "minutes" | "top">;
+type DurationsRow = Pick<Doc<"alertDurations">, "environment" | "start" | "minutes">;
+
+/**
+ * One entry per minute and environment. Rows for the same minute are added up. Durations of `changes` come last,
+ * because a change can take back a duration that is already stored.
+ */
+function byMinute(rows: StatsRow[], durations: DurationsRow[], changes: Change[] = []): MinuteStats[] {
+  const minutes = new Map<string, MinuteStats & { durations: Record<string, number> }>();
+  const entry = (row: { environment: string; start: number }, m: number) => {
+    const at = row.start + m * MINUTE;
+    const key = `${at} ${row.environment}`;
+    const found = minutes.get(key) ?? { at, environment: row.environment, runs: 0, failedRuns: 0, failedSteps: 0, costUsd: 0, maxSteps: 0, durations: {}, tops: [] };
+    minutes.set(key, found);
+    return found;
+  };
+  for (const row of rows) for (const counts of row.minutes) {
+    const total = entry(row, counts.m);
+    for (const field of ["runs", "failedRuns", "failedSteps", "costUsd"] as const) total[field] += counts[field];
+    total.maxSteps = Math.max(total.maxSteps, counts.maxSteps);
+    total.tops.push(row.top);
+  }
+  for (const row of durations) for (const { m, counts } of row.minutes) {
+    const total = entry(row, m).durations;
+    for (const ms in counts) total[ms] = (total[ms] ?? 0) + counts[ms];
+  }
+  for (const { environment, at, durationMs, durations: count } of changes) {
+    if (!count || !Number.isFinite(at)) continue;
+    const total = entry({ environment, start: rowStart(at) }, Math.floor(at / MINUTE) % 5);
+    total.durations = addDuration(total.durations, durationMs ?? 0, count);
+  }
+  return [...minutes.values()].sort((a, b) => a.at - b.at);
+}
+
+/** What rules would see if these runs were all a project has. */
+export function minutesFromRuns(runs: Run[], now: number) {
+  const changes = runs.flatMap(wholeRun).filter((change) => change.at > now - KEEP_MS);
+  return byMinute(countChanges(changes, now), [], changes);
+}
+
+/** The runs behind an alert, worst first. A run that has recovered since, or was deleted, is left out. */
+export async function loadTopRuns(ctx: QueryCtx, projectId: Id<"projects">, metric: AlertMetric, runIds: string[], limit = 3): Promise<SpikeRun[]> {
+  const found: SpikeRun[] = [];
+  for (const runId of runIds) {
+    if (found.length >= limit) break;
+    const run = await ctx.db.query("agentRuns").withIndex("by_projectId_and_runId", (q) => q.eq("projectId", projectId).eq("runId", runId)).unique();
+    if (!run || (metric.startsWith("failed_runs") && run.status !== "failed")) continue;
+    found.push({ runId, costUsd: Math.round(finite(run.totalCostUsd) * 100) / 100, status: run.status });
+  }
+  return found;
+}
+
+const PRUNE_BATCH = 500;
+
+/** Deletes counters too old for any rule. Schedules itself again while a full batch was removed. Run daily by crons.ts. */
+export const pruneOld = internalMutation({
+  args: {},
+  handler: async (ctx) => {
+    const cutoff = Date.now() - KEEP_MS - ROW_MS;
+    let removed = 0;
+    for (const table of ["alertStats", "alertDurations"] as const) {
+      const old = await ctx.db.query(table).withIndex("by_start", (q) => q.lt("start", cutoff)).take(PRUNE_BATCH);
+      for (const row of old) await ctx.db.delete(row._id);
+      removed = Math.max(removed, old.length);
+    }
+    if (removed === PRUNE_BATCH) await ctx.scheduler.runAfter(0, internal.alertStats.pruneOld, {});
+    return removed;
+  },
+});
+
+/** Projects whose counters are complete, a page at a time. */
+export const countedProjects = internalQuery({
+  args: { cursor: v.union(v.string(), v.null()) },
+  handler: async (ctx, { cursor }) => {
+    const page = await ctx.db.query("alertStatsState").paginate({ cursor, numItems: 200 });
+    return { projectIds: page.page.map((state) => state.projectId), nextCursor: page.isDone ? null : page.continueCursor };
+  },
+});
+
+/** Adds up the events of projects whose rules are all paused or gone, which the scheduled check skips. Run daily by crons.ts. */
+export const foldAll = internalAction({
+  args: {},
+  handler: async (ctx) => {
+    let cursor: string | null = null;
+    do {
+      const page: { projectIds: Id<"projects">[]; nextCursor: string | null } = await ctx.runQuery(internal.alertStats.countedProjects, { cursor });
+      for (const projectId of page.projectIds) while (!(await ctx.runMutation(internal.alertStats.foldStep, { projectId })).done);
+      cursor = page.nextCursor;
+    } while (cursor !== null);
+  },
+});

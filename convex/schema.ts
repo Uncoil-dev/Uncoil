@@ -3,6 +3,8 @@ import { v } from "convex/values";
 import { widgetConfigValidator, widgetLayoutValidator } from "./dashboardWidgetConfig";
 import { apiKeyScopeValidator } from "./apiKeyAccess";
 
+const topRunsValidator = v.array(v.object({ runId: v.string(), n: v.number() }));
+
 export default defineSchema({
   projects: defineTable({
     name: v.string(),
@@ -205,6 +207,11 @@ export default defineSchema({
     guardStop: v.optional(v.string()),
     // Error spans counted into this run. A completed run with errors recovered through a retry.
     errorCount: v.optional(v.number()),
+    // Steps that failed, whatever their type, for alerts. A failed step that closes the run is counted in failedRoots.
+    failedSteps: v.optional(v.number()),
+    failedRoots: v.optional(v.number()),
+    // When the run failed, in epoch ms. Unset once it recovers.
+    failedAt: v.optional(v.number()),
     // Number of the latest scheduled "a run fails" check; only that check may announce the failure.
     failureCheck: v.optional(v.number()),
     // Epoch ms until which this run is kept past the plan's history window; set when someone keeps the run.
@@ -229,6 +236,59 @@ export default defineSchema({
     cursorCreatedAt: v.optional(v.string()),
     cursorCreationTime: v.optional(v.number()),
   }).index("by_projectId_and_monthStart", ["projectId", "monthStart"]),
+
+  // Counters that alert rules read instead of run documents. One row per project, environment ("" when a run has
+  // none) and five minutes, with numbers per minute (`m` is 0 to 4). Only projects that have had an alert rule. Kept 9 days.
+  alertStats: defineTable({
+    projectId: v.id("projects"),
+    environment: v.string(),
+    start: v.number(),
+    minutes: v.array(v.object({ m: v.number(), runs: v.number(), failedRuns: v.number(), failedSteps: v.number(), costUsd: v.number(), maxSteps: v.number() })),
+    // Up to three runs behind each kind of alert, highest first.
+    top: v.object({ failedRuns: topRunsValidator, failedSteps: topRunsValidator, cost: topRunsValidator, steps: topRunsValidator }),
+  })
+    .index("by_projectId_and_start_and_environment", ["projectId", "start", "environment"])
+    .index("by_start", ["start"]),
+
+  // Changes to runs that are not in alertStats yet. Each arriving step inserts one row and the next alert check
+  // adds it to the counters and deletes it, so steps never wait for a shared row.
+  alertEvents: defineTable({
+    projectId: v.id("projects"),
+    changes: v.array(v.object({
+      runId: v.string(),
+      environment: v.string(),
+      at: v.number(),
+      runs: v.optional(v.number()),
+      failedRuns: v.optional(v.number()),
+      failedSteps: v.optional(v.number()),
+      costUsd: v.optional(v.number()),
+      maxSteps: v.optional(v.number()),
+      durationMs: v.optional(v.number()),
+      durations: v.optional(v.number()),
+      // The run's place in the lists of worst runs, and whether to take it out of the failed ones.
+      top: v.optional(v.object({ failedRuns: v.optional(v.number()), failedSteps: v.optional(v.number()), cost: v.optional(v.number()), steps: v.optional(v.number()) })),
+      dropFailed: v.optional(v.boolean()),
+    })),
+  }).index("by_projectId", ["projectId"]),
+
+  // How long finished runs took: per minute, how many runs per duration in milliseconds. Only slow-run rules read it.
+  alertDurations: defineTable({
+    projectId: v.id("projects"),
+    environment: v.string(),
+    start: v.number(),
+    minutes: v.array(v.object({ m: v.number(), counts: v.record(v.string(), v.number()) })),
+  })
+    .index("by_projectId_and_start_and_environment", ["projectId", "start", "environment"])
+    .index("by_start", ["start"]),
+
+  // Projects whose alert counters are kept, and whether their stored runs are in alertStats yet. The cursor is the last run counted so far.
+  alertStatsState: defineTable({
+    projectId: v.id("projects"),
+    since: v.string(),
+    complete: v.boolean(),
+    cursorCreatedAt: v.optional(v.string()),
+    cursorCreationTime: v.optional(v.number()),
+  }).index("by_projectId", ["projectId"]),
 
   // One small row per kept run, so counting and listing kept runs never reads the large run documents.
   // Mirrors agentRuns.keepUntil; keptRuns.keepRun writes both and the daily purge clears lapsed ones.

@@ -64,6 +64,11 @@ const PURGE_ONLY_TABLES = {
   // Mirrors agentRuns.keepUntil, which the export already carries.
   keptRuns: "by_projectId_and_keepUntil",
   waitingFeedback: "by_projectId_and_shard",
+  // Counters behind alert rules, derived from agentRuns.
+  alertStats: "by_projectId_and_start_and_environment",
+  alertDurations: "by_projectId_and_start_and_environment",
+  alertEvents: "by_projectId",
+  alertStatsState: "by_projectId",
   // When data last arrived, for live dashboard refresh.
   projectActivity: "by_projectId",
 } as const;

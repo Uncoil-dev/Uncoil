@@ -20,7 +20,7 @@ const MAX_PAGES = 50;
 /** Fetches the release's runs from the v1 runs API and evaluates them against the thresholds. Throws an Error with a plain message when a request is rejected. */
 export async function runCheck(options: CheckOptions): Promise<CheckResult> {
   const apiKey = (options.apiKey || process.env.UNCOIL_API_KEY || "").trim();
-  if (!apiKey) throw new Error("No API key was found. Set UNCOIL_API_KEY or pass --key.");
+  if (!apiKey) throw new Error("No API key was found. Set UNCOIL_API_KEY, run `npx @uncoil.dev/sdk login`, or pass --key.");
   const region = options.region ?? (/^uncoil_sk_live_us_/.test(apiKey) ? "us" : "eu");
   const host = (options.host || process.env.UNCOIL_HOST || UNCOIL_REGION_HOSTS[region]).replace(/\/$/, "");
   const runs: ApiRun[] = [];

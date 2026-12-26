@@ -7,4 +7,6 @@ export const GUIDE_MODELS = {
   deepseek: "deepseek-flash",
   gemini: "gemini-3.8-flash",
   groq: "openai/gpt-oss-120b",
+  /** In Chat Completions this model takes tools only with reasoning_effort "none". The Responses API has no such rule. */
+  openai: "gpt-6-luna",
 } as const;

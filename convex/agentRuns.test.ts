@@ -1,7 +1,7 @@
 import { convexTest } from "convex-test";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { api, internal } from "./_generated/api";
-import { FAILURE_ANNOUNCE_DELAY_MS } from "./agentRuns";
+import { FAILURE_ANNOUNCE_DELAY_MS, NEXT_TRY_WAIT_MS } from "./agentRuns";
 import schema from "./schema";
 import * as agentRuns from "./agentRuns";
 const modules = import.meta.glob("./**/*.ts");
@@ -194,6 +194,132 @@ describe("a failed run waits for a retry before automations hear about it", () =
     await send("error", 3);
     await waitOut(FAILURE_ANNOUNCE_DELAY_MS);
     expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("a run whose failed model call must be followed by another try", () => {
+  afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
+
+  const MINUTE = 60_000;
+  const setup = async () => {
+    vi.useFakeTimers({ now: new Date("2026-01-01T12:00:00.000Z") });
+    const fetchMock = vi.fn(async () => new Response("ok"));
+    vi.stubGlobal("fetch", fetchMock);
+    const t = convexTest(schema, modules);
+    const projectId = await t.run((ctx) => ctx.db.insert("projects", { name: "Test", clerkOrgId: "org", clerkUserId: "owner" }));
+    await t.run((ctx) => ctx.db.insert("automations", {
+      projectId, name: "Page me", eventSource: "run.failed", actionType: "webhook", destination: "https://example.com/hook",
+      active: true, createdBy: "owner", createdAt: 0, updatedAt: 0,
+    }));
+    let count = 0;
+    /** Sends a step that ended just now after running for `latencyMs`. */
+    const send = (spanType: string, { failedTry = false, latencyMs = 1000, endedAgo = 0 } = {}) =>
+      t.mutation(api.agentRuns.upsertRunFromSpan, {
+        serverSecret, runId: "r1", projectId, costUsd: 0, spanType, spanId: `step-${++count}`, latencyMs,
+        createdAt: new Date(Date.now() - endedAgo - latencyMs).toISOString(), nextTryExpected: failedTry || undefined,
+      });
+    const pass = async (minutes: number) => {
+      for (let i = 0; i < minutes; i++) {
+        vi.advanceTimersByTime(MINUTE);
+        await t.finishInProgressScheduledFunctions();
+      }
+    };
+    const run = () => t.run((ctx) => ctx.db.query("agentRuns").first());
+    const alerts = () => t.run((ctx) => ctx.db.query("alerts").collect());
+    return { send, pass, run, alerts, fetchMock };
+  };
+  const WAIT = NEXT_TRY_WAIT_MS / MINUTE;
+
+  test("fails and is announced once when the agent is stopped before that try", async () => {
+    const { send, pass, run, fetchMock } = await setup();
+    await send("llm_call", { failedTry: true });
+    await pass(WAIT - 1);
+    expect(await run()).toMatchObject({ status: "running" });
+    await pass(200);
+    expect(await run()).toMatchObject({ status: "failed", finishedAt: "2026-01-01T12:00:00.000Z" });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  test("fails also when the model client inside the try is recorded as its own step", async () => {
+    for (const nestedFirst of [true, false]) {
+      const { send, pass, run } = await setup();
+      const nested = () => send("llm_call", { latencyMs: 900, endedAgo: 50 });
+      if (nestedFirst) await nested();
+      await send("llm_call", { failedTry: true });
+      if (!nestedFirst) await nested();
+      await pass(WAIT + 5);
+      expect(await run()).toMatchObject({ status: "failed" });
+    }
+  });
+
+  test("records one failed-run alert, which email and chat messages are sent from", async () => {
+    const { send, pass, alerts } = await setup();
+    await send("llm_call", { failedTry: true });
+    await pass(WAIT - 1);
+    expect(await alerts()).toHaveLength(0);
+    await pass(200);
+    expect(await alerts()).toMatchObject([{ type: "run_failed", state: "active", failureCheck: 1 }]);
+    expect(await alerts()).toHaveLength(1);
+  });
+
+  test("is left alone while a slow agent is alive", async () => {
+    const { send, pass, run, fetchMock } = await setup();
+    await send("llm_call", { failedTry: true });
+    await pass(WAIT - 5);
+    await send("llm_call", { latencyMs: (WAIT - 5) * MINUTE });
+    // The agent then waits for hours, for a person or a slow tool, and sends nothing.
+    await pass(300);
+    expect(await run()).toMatchObject({ status: "running" });
+    await send("run_end", { latencyMs: (WAIT + 295) * MINUTE });
+    await pass(5);
+    expect(await run()).toMatchObject({ status: "completed" });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  test("each failed try starts the wait again", async () => {
+    const { send, pass, run, fetchMock } = await setup();
+    await send("llm_call", { failedTry: true });
+    await pass(WAIT - 5);
+    await send("llm_call", { failedTry: true });
+    await pass(WAIT - 5);
+    expect(await run()).toMatchObject({ status: "running" });
+    await pass(10);
+    expect(await run()).toMatchObject({ status: "failed" });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  test("goes on when the try arrives after all, and can complete", async () => {
+    const { send, pass, run } = await setup();
+    await send("llm_call", { failedTry: true });
+    await pass(WAIT + 30);
+    expect(await run()).toMatchObject({ status: "failed" });
+    await send("llm_call", { latencyMs: 1000 });
+    const resumed = await run();
+    expect(resumed?.status).toBe("running");
+    expect(resumed?.finishedAt).toBeUndefined();
+    await send("run_end", { latencyMs: (WAIT + 30) * MINUTE });
+    expect(await run()).toMatchObject({ status: "completed" });
+    expect((await run())?.errorCount).toBeUndefined();
+  });
+
+  test("is left alone when the answer was stored before the failed try", async () => {
+    const { send, pass, run, fetchMock } = await setup();
+    await send("llm_call");
+    await send("llm_call", { failedTry: true, endedAgo: 1000 });
+    await pass(200);
+    expect(await run()).toMatchObject({ status: "running" });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  test("is left alone when the run already ended, or is imported history", async () => {
+    for (const ended of [true, false]) {
+      const { send, pass, run, fetchMock } = await setup();
+      if (ended) await send("run_end");
+      await send("llm_call", { failedTry: true, endedAgo: ended ? 100 : 25 * 60 * MINUTE });
+      await pass(200);
+      expect(await run()).toMatchObject({ status: ended ? "completed" : "running" });
+      expect(fetchMock).not.toHaveBeenCalled();
+    }
   });
 });
 

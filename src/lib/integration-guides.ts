@@ -550,7 +550,7 @@ llm = uncoil.wrap_openai(OpenAI(
 ))
 
 reply = llm.chat.completions.create(
-    model="gpt-6.2-sol",
+    model="${GUIDE_MODELS.openai}",
     messages=[{"role": "user", "content": "Hello"}],
 )` },
       { title: "Option C: litellm.completion in your code", body: "If you call the LiteLLM library directly, the same callback works there. Install the OpenTelemetry exporter (pip install litellm opentelemetry-exporter-otlp), set the same three environment variables and turn the callback on in code.", language: "python", code: `import litellm
@@ -812,7 +812,7 @@ class UncoilCallback(BaseCallback):
                 break
         call.__exit__(None, None, None)
 
-dspy.configure(lm=dspy.LM("openai/gpt-4o-mini"), callbacks=[UncoilCallback()])
+dspy.configure(lm=dspy.LM("openai/${GUIDE_MODELS.openai}"), callbacks=[UncoilCallback()])
 
 program = dspy.ChainOfThought("question -> answer")
 
@@ -855,7 +855,7 @@ class UncoilCallback(BaseCallback):
                 break
         call.__exit__(None, None, None)
 
-dspy.configure(lm=dspy.LM("openai/gpt-4o-mini"), callbacks=[UncoilCallback()])` },
+dspy.configure(lm=dspy.LM("openai/${GUIDE_MODELS.openai}"), callbacks=[UncoilCallback()])` },
       { title: "Wrap the program call", body: "trace_agent turns each call into one run. The model calls made inside it join that run.", language: "python", code: `program = dspy.ChainOfThought("question -> answer")
 
 @uncoil.trace_agent(name="dspy-qa")
@@ -1073,7 +1073,7 @@ from agno.models.openai import OpenAIChat
 
 uncoil.init()  # once, at startup
 
-agent = Agent(model=OpenAIChat(id="gpt-4o-mini"))
+agent = Agent(model=OpenAIChat(id="${GUIDE_MODELS.openai}", reasoning_effort="none"))
 
 @uncoil.trace_agent(name="agno-support")
 def ask(question: str) -> str:
@@ -1096,8 +1096,9 @@ def get_order(order_id: str) -> str:
 
 tools = uncoil.trace_tools({"get_order": get_order})
 
+# OpenAI needs reasoning_effort="none" when an agent has tools
 agent = Agent(
-    model=OpenAIChat(id="gpt-4o-mini"),
+    model=OpenAIChat(id="${GUIDE_MODELS.openai}", reasoning_effort="none"),
     tools=[tools["get_order"]],
     instructions="Answer in one sentence.",
 )
@@ -1132,7 +1133,7 @@ import { openai } from "@ai-sdk/openai";
 import { streamText, wrapLanguageModel } from "ai";
 import { traceAgent, uncoilMiddleware } from "@uncoil.dev/sdk";
 
-const model = wrapLanguageModel({ model: openai("gpt-6-luna"), middleware: uncoilMiddleware() as never });
+const model = wrapLanguageModel({ model: openai("${GUIDE_MODELS.openai}"), middleware: uncoilMiddleware() as never });
 
 const handle = traceAgent(async (prompt: string) => {
   const result = streamText({ model, prompt });
@@ -1153,7 +1154,7 @@ import { streamText, wrapLanguageModel } from "ai";
 import { traceAgent, uncoilMiddleware } from "@uncoil.dev/sdk";
 
 const model = wrapLanguageModel({
-  model: openai("gpt-6-luna"),
+  model: openai("${GUIDE_MODELS.openai}"),
   middleware: uncoilMiddleware() as never,
 });
 
@@ -1202,7 +1203,7 @@ const openai = new OpenAI();
 
 const ask = traceAgent(async (question: string) => {
   const reply = await openai.chat.completions.create({
-    model: "gpt-4o-mini",
+    model: "${GUIDE_MODELS.openai}",
     messages: [{ role: "user", content: question }],
   });
   return reply.choices[0].message.content;

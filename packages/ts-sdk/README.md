@@ -394,7 +394,7 @@ init();
 import { wrapLanguageModel } from "ai";
 import { uncoilMiddleware, traceTools } from "@uncoil.dev/sdk";
 
-const model = wrapLanguageModel({ model: openai("gpt-6.2-sol"), middleware: uncoilMiddleware() }); // Vercel AI SDK
+const model = wrapLanguageModel({ model: openai("gpt-6-luna"), middleware: uncoilMiddleware() }); // Vercel AI SDK
 const tools = traceTools({ searchDocs, sendEmail });   // any functions or { execute } tool objects
 ```
 

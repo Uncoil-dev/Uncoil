@@ -35,10 +35,10 @@ const VIEWS: readonly ReactNode[] = [
   name: "support-agent",
 `}
       {/* On phones the comment sits on its own line, so the code fits without scrolling. */}
-      <span className="md:hidden">{`  // $5 a run, 100 steps
+      <span className="md:hidden">{`  // 100 steps a run
 `}</span>
       {`  guard: "safe",`}
-      <span className="max-md:hidden">{` // $5 a run, 100 steps`}</span>
+      <span className="max-md:hidden">{` // 100 steps a run`}</span>
       {`
 });`}
     </pre>
@@ -48,7 +48,7 @@ const VIEWS: readonly ReactNode[] = [
 const QUESTIONS = [
   { tag: "Per run", q: "What did this run cost?", a: "Every model call is priced as it happens and added to its run, so a run's cost sits next to its steps." },
   { tag: "Per agent", q: "Which agent eats the bill?", a: "Split spend by agent, model or day, with what one run costs in each." },
-  { tag: "Spend guard", q: "Can it stop a run that loops?", a: "One option turns on the guard: a run that passes its cap or repeats itself ends before it spends more. A spend rule tells you when a day costs too much." },
+  { tag: "Spend guard", q: "Can it stop a run that loops?", a: "Yes, with the guard on. A run that repeats itself ends before its next wrapped OpenAI or Anthropic call. Dollar caps need your prices. A spend rule tells you when a day costs too much." },
 ] as const;
 
 /** Drafting dots on the dark block behind the window, fading toward the left. */

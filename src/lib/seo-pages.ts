@@ -1,4 +1,5 @@
 import { integrationGuides, KEY_STEP, verify } from "./integration-guides";
+import { GUIDE_MODELS } from "./guide-models.ts";
 import { plans } from "./pricing-plans";
 /**
  * Content for the /compare and /integrations/[slug] landing pages.
@@ -572,15 +573,18 @@ def run_crew(topic: str):
 
 uncoil.init()`, time: "1 min" },
       { title: "Wrap the crew run", body: "trace_agent turns one kickoff into one run. The model calls of every agent in the crew appear inside it, in order.", language: "python", code: `import uncoil
-from crewai import Agent, Task, Crew
+from crewai import LLM, Agent, Task, Crew
 
 uncoil.init()
+
+# OpenAI needs reasoning_effort="none" as soon as an agent has tools
+llm = LLM(model="${GUIDE_MODELS.openai}", reasoning_effort="none")
 
 researcher = Agent(
     role="Researcher",
     goal="Find facts about {topic}",
     backstory="You check sources before you answer.",
-    llm="gpt-4o-mini",
+    llm=llm,
 )
 task = Task(description="Research {topic}", expected_output="One short paragraph", agent=researcher)
 crew = Crew(agents=[researcher], tasks=[task])
@@ -600,7 +604,7 @@ def web_search(query: str) -> str:
     """Search the web."""
     return run_search(query)
 
-researcher = Agent(role="Researcher", goal="Find facts", backstory="...", tools=[web_search])`, time: "1 min" },
+researcher = Agent(role="Researcher", goal="Find facts", backstory="...", llm=llm, tools=[web_search])`, time: "1 min" },
       verify("Your crew"),
     ],
     notes: [
@@ -651,7 +655,7 @@ import { openai } from "@ai-sdk/openai";
 import { traceAgent, uncoilMiddleware } from "@uncoil.dev/sdk";
 
 const model = wrapLanguageModel({
-  model: openai("gpt-6-luna"),
+  model: openai("${GUIDE_MODELS.openai}"),
   middleware: uncoilMiddleware() as never,
 });`,
     steps: [
@@ -662,7 +666,7 @@ import { wrapLanguageModel } from "ai";
 import { uncoilMiddleware } from "@uncoil.dev/sdk";
 
 export const model = wrapLanguageModel({
-  model: openai("gpt-6-luna"),
+  model: openai("${GUIDE_MODELS.openai}"),
   middleware: uncoilMiddleware() as never,
 });`, time: "1 min" },
       { title: "Wrap the call in a run", body: "traceAgent turns one call into one run, so the model calls of a multi-step generation sit together in the trace.", language: "typescript", code: `import { generateText } from "ai";
@@ -788,7 +792,12 @@ tools = uncoil.trace_tools({"get_order": get_order})
 
 support = AssistantAgent(
     "support",
-    model_client=OpenAIChatCompletionClient(model="gpt-4o-mini"),
+    model_client=OpenAIChatCompletionClient(
+        model="${GUIDE_MODELS.openai}",
+        reasoning_effort="none",  # OpenAI needs this when an agent has tools
+        # AutoGen does not know this model yet, so describe it
+        model_info={"vision": True, "function_calling": True, "json_output": True, "structured_output": True, "family": "unknown"},
+    ),
     tools=list(tools.values()),
     reflect_on_tool_use=True,
 )
@@ -816,7 +825,12 @@ tools = uncoil.trace_tools({"get_order": get_order})
 
 support = AssistantAgent(
     "support",
-    model_client=OpenAIChatCompletionClient(model="gpt-4o-mini"),
+    model_client=OpenAIChatCompletionClient(
+        model="${GUIDE_MODELS.openai}",
+        reasoning_effort="none",  # OpenAI needs this when an agent has tools
+        # AutoGen does not know this model yet, so describe it
+        model_info={"vision": True, "function_calling": True, "json_output": True, "structured_output": True, "family": "unknown"},
+    ),
     tools=list(tools.values()),
     reflect_on_tool_use=True,
 )
@@ -920,7 +934,7 @@ from pydantic_ai import Agent
 
 uncoil.init()
 
-agent = Agent("openai:gpt-4o-mini", instructions="Answer in one sentence.")
+agent = Agent("openai:${GUIDE_MODELS.openai}", instructions="Answer in one sentence.")
 
 @uncoil.trace_agent(name="pydantic-agent")
 async def ask(question: str):
@@ -933,7 +947,7 @@ def get_order(order_id: str) -> str:
     return lookup(order_id)
 
 traced = uncoil.trace_tools({"get_order": get_order})
-agent = Agent("openai:gpt-4o-mini", tools=[traced["get_order"]])`, time: "1 min" },
+agent = Agent("openai:${GUIDE_MODELS.openai}", tools=[traced["get_order"]])`, time: "1 min" },
       verify("Your agent"),
     ],
     notes: [
@@ -994,7 +1008,7 @@ from agents import Agent, Runner
 
 uncoil.init()
 
-agent = Agent(name="Support", instructions="Answer in one sentence.", model="gpt-6-luna")
+agent = Agent(name="Support", instructions="Answer in one sentence.", model="${GUIDE_MODELS.openai}")
 
 @uncoil.trace_agent(name="support-triage")
 async def triage(message: str):
@@ -1011,7 +1025,7 @@ def lookup_order(order_id: str) -> str:
     """Look up an order by id."""
     return fetch_order(order_id)
 
-agent = Agent(name="Support", instructions="Use tools.", model="gpt-6-luna", tools=[lookup_order])`, time: "1 min" },
+agent = Agent(name="Support", instructions="Use tools.", model="${GUIDE_MODELS.openai}", tools=[lookup_order])`, time: "1 min" },
       verify("Your agent run"),
     ],
     notes: [

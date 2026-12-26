@@ -3,6 +3,7 @@ import { convexTest, type TestConvex } from "convex-test";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { api, internal } from "../../convex/_generated/api";
 import type { Id } from "../../convex/_generated/dataModel";
+import authSchema from "../../convex/betterAuth/schema";
 import schema from "../../convex/schema";
 import type { AiCall } from "./ai-cost";
 import { AI_ACCOUNT_USD_PER_MONTH, BOUGHT_CHECK_MAX_USD, AI_BUDGET_USD_PER_MONTH, AI_SITE_CHAT_USD_PER_MONTH, FREE_AI_CHECKS_PER_DAY, FREE_DAILY_AI_USD, monthKey, utcDay } from "./plan-limits";
@@ -27,6 +28,8 @@ beforeEach(() => {
   vi.stubEnv("EVALUATION_INTERNAL_SECRET", "test-secret");
   vi.spyOn(console, "error").mockImplementation(() => {});
   t = convexTest(schema, modules);
+  // Making a project looks up who owns the workspace.
+  t.registerComponent("betterAuth", authSchema, import.meta.glob("../../convex/betterAuth/**/*.ts"));
   owner = t.withIdentity({ subject: "owner", orgId: "org" });
   backend.client = t;
 });

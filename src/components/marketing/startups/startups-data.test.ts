@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import { plans } from "@/lib/pricing-plans";
 import { APPLY_FIELDS, APPLY_HREF, PROGRAMS, planAnswers } from "./startups-data";
 import { StartupsPrograms } from "./startups-programs";
+import { StartupsSteps } from "./startups-steps";
 
 describe("startups programs", () => {
   it("halves the list price for startups and zeroes it for the free programs", () => {
@@ -23,6 +24,12 @@ describe("startups programs", () => {
     expect(html).toContain(oss.who);
     expect(html).toContain(oss.small!);
     expect(html.match(/Smaller project/g)).toHaveLength(1);
+  });
+
+  it("promises no reply time, because small projects are checked by hand", () => {
+    const html = renderToStaticMarkup(createElement(StartupsSteps));
+    expect(html).toContain("One email.");
+    expect(html).not.toMatch(/\b(two|\d+) (business )?(days?|hours?)\b/i);
   });
 
   it("builds the apply link from the form fields", () => {

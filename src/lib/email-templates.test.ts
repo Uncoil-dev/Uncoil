@@ -145,6 +145,16 @@ test("alert email escapes names, and with no run to blame it opens the list the 
   assert.ok(!/<x>/.test(renderAlertEmail({ ...args, runs: [{ runId: "<x>", url: "https://www.uncoil.dev/r", about: "$0.50, failed" }] }).html));
 });
 
+test("alert email leads with the run whose error is known, with its likely fix, escaped", () => {
+  const error = "OpenAI 429: rate limit reached for <x>";
+  const run = (runId: string, error?: string) => ({ runId, url: `${origin}/r/${runId}`, about: "$0.50, failed", error });
+  const email = renderAlertEmail({ projectName: "Bot", projectId: "p1", ruleName: "Failures", message: "Failures: 3 failed runs.", runs: [run("r1"), run("r2", error), run("r3", error)], runsLink: { label: "Open the failed runs", href: "/dashboard/p1/tracing" }, origin });
+  assert.ok(!email.html.includes("<x>") && email.html.includes("Why it failed"));
+  assert.match(email.text, /Run behind it: r2: \$0\.50, failed\nError: OpenAI 429: rate limit reached for <x>\n/);
+  assert.match(email.text, /Open the run to fix it: https:\/\/www\.uncoil\.dev\/r\/r2\n/);
+  assert.match(email.text, /\$0\.50, failed\nhttps:.*r1\n\$0\.50, failed\. Same error\nhttps:.*r3/);
+});
+
 test("key paused email says why, links the API keys page and escapes the project name", () => {
   const email = renderKeyPausedEmail({ projectName: "<b>Bot</b>", projectId: "p 1", pausedKey: `the extra key "<i>laptop</i>" (ending 1234)`, origin });
   const keys = `${origin}/dashboard/p%201/settings?tab=API+Keys`;

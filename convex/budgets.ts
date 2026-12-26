@@ -7,14 +7,13 @@ import { canAccessProject } from "./alerts";
 import { roleCanChange } from "./memberRoles";
 import { recordAudit } from "./settingsAccess";
 import { catchUp, loadSpend } from "./alertStats";
-import { EMAIL_PATTERN, cleanSlackUrl, cleanWebhookUrl } from "./alertRules";
+import { EMAIL_PATTERN, MAX_BUDGETS_PER_PROJECT, cleanSlackUrl, cleanWebhookUrl } from "./alertRules";
 import { budgetSlackPayload, siteBase } from "./alertMessages";
 import { escapeHtml, postJson, sendEmail } from "./notify";
 import { budgetLevel, describeBudget, describeSpender, describeUnknown, earliestPeriodStart, periodBounds, projectSpend, spendBetween, spendInDays } from "./spendMetrics";
 import { isInternalProject } from "../src/lib/internal-test";
 import { maskEmail } from "../src/lib/mask-address";
 
-const MAX_BUDGETS_PER_PROJECT = 10;
 /** Newest runs read by the weekly summary, and by a budget in its first minutes, before its spend is added up. */
 export const MAX_RUNS_SCANNED = 5000;
 

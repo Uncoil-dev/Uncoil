@@ -16,7 +16,7 @@ import { SetupBrokeNotice } from "../setup-broke-notice";
 import { FailOpenAlert } from "../fail-open-alert";
 import { HelpUsCard } from "./help-us-card";
 import { limitFeed } from "./feed-limit";
-import { buildFeed, failingGroups, FEED_DAYS, feedSince, groupFilters, groupName, hoursFromBuckets, isFirstVisit, type FeedGroup, type FeedItem } from "./home-feed";
+import { buildFeed, calmLine, failingGroups, FEED_DAYS, feedSince, groupFilters, groupName, hoursFromBuckets, isFirstVisit, type FeedGroup, type FeedItem } from "./home-feed";
 import { DayChart, LatestRuns, versionPins, type LatestRun } from "./day-chart";
 import { buildTiles, feedTag, latestVersions, topFailures, type DayStats, type Previous } from "./home-strip";
 
@@ -43,6 +43,7 @@ async function getJson<T>(url: string): Promise<T> {
 export function ProjectHome({ projectId }: { projectId: string }) {
   const project = useQuery(api.projects.getProject, { projectId: projectId as Id<"projects"> });
   const alerts = useQuery(api.alerts.listByProject, { projectId: projectId as Id<"projects"> });
+  const firing = useQuery(api.alertRules.firing, { projectId: projectId as Id<"projects"> });
   // The stored visit only changes when this page records one (Mark all seen, or leaving), so it is read on render;
   // the server has none and shows the loading state.
   const stored = useSyncExternalStore(noSubscribe, () => readLocalStorage(seenKey(projectId)), () => undefined);
@@ -94,16 +95,18 @@ export function ProjectHome({ projectId }: { projectId: string }) {
     return () => { cancelled = true; };
   }, [projectId, attempt, liveTick]);
 
-  const items = useMemo(() => (data && since !== null
-    ? buildFeed({ projectId, since, groups: data.groups, versions: data.versions, alerts: alerts ?? [], firstVisit: isFirstVisit(stored ?? null) })
-    : null), [data, since, alerts, projectId, stored]);
+  const items = useMemo(() => (data && since !== null && firing
+    ? buildFeed({ projectId, since, groups: data.groups, versions: data.versions, alerts: alerts ?? [], firing, firstVisit: isFirstVisit(stored ?? null) })
+    : null), [data, since, alerts, firing, projectId, stored]);
   const markSeen = () => { writeLocalStorage(seenKey(projectId), String(Date.now())); setNow(Date.now()); };
   const first = items?.find((item) => item.tone === "bad" || item.tone === "warn") ?? null;
   const rest = items?.filter((item) => item !== first) ?? null;
+  const openProblems = data?.groups.filter((g) => !g.resolved).length ?? 0;
+  const openCapped = data?.openCapped ?? false;
   const tiles = data ? buildTiles({
     projectId, stats: data.day.stats, previous: data.money?.previous ?? null,
-    openProblems: data.groups.filter((g) => !g.resolved).length,
-    openCapped: data.openCapped,
+    openProblems,
+    openCapped,
     newProblems: items?.filter((item) => item.id.startsWith("new:")).length ?? 0,
     lastRun: data.day.rows[0] ? relativeTime(data.day.rows[0].startedAt, now) : "never",
   }) : null;
@@ -115,7 +118,7 @@ export function ProjectHome({ projectId }: { projectId: string }) {
         <p className={`mr-auto min-w-0 truncate font-mono text-[11px] ${dim}`}>
           {project?.name ?? " "}{since === null ? "" : isFirstVisit(stored ?? null) ? " · first visit · last 24 hours vs the day before" : ` · last here ${relativeTime(new Date(since).toISOString(), now)} · last 24 hours vs the day before`}
         </p>
-        <button type="button" onClick={markSeen} disabled={!items?.length}
+        <button type="button" onClick={markSeen} disabled={!items?.some((item) => !item.id.startsWith("rule:"))}
           className="h-8 max-sm:h-10 border border-[#262C35] bg-[#0E1115] px-2.5 font-mono text-[11px] text-[#C9CED6] hover:border-[#F4D44D] focus-visible:border-[#F4D44D] focus-visible:outline-none disabled:opacity-40">
           Mark all seen
         </button>
@@ -139,7 +142,7 @@ export function ProjectHome({ projectId }: { projectId: string }) {
 
         <div className="grid items-start gap-3 lg:grid-cols-[minmax(0,1fr)_340px]">
           <div className="grid min-w-0 gap-3">
-            <FirstThing item={first} loading={!items && !failed} failed={failed && !data} retry={() => setAttempt((n) => n + 1)} hasRuns={Boolean(data?.day.stats.traces || project?.apiKeyLastUsedAt)} projectId={projectId} />
+            <FirstThing item={first} calm={calmLine(projectId, openProblems, openCapped)} loading={!items && !failed} failed={failed && !data} retry={() => setAttempt((n) => n + 1)} hasRuns={Boolean(data?.day.stats.traces || project?.apiKeyLastUsedAt)} projectId={projectId} />
             {data ? (
               <RailPanel title="Runs, last 24 hours" href={homeTracingHref(projectId, 1)} page="Tracing">
                 <DayChart hours={hoursFromBuckets(data.day.histogram.buckets, data.windowStart)} windowStart={data.windowStart} since={since}
@@ -167,15 +170,15 @@ export function ProjectHome({ projectId }: { projectId: string }) {
 }
 
 /** The single most important change, with its main action. A calm line when nothing needs attention. */
-function FirstThing({ item, loading, failed, retry, hasRuns, projectId }: { item: FeedItem | null; loading: boolean; failed: boolean; retry: () => void; hasRuns: boolean; projectId: string }) {
+function FirstThing({ item, loading, failed, retry, hasRuns, calm, projectId }: { item: FeedItem | null; loading: boolean; failed: boolean; retry: () => void; hasRuns: boolean; calm: ReturnType<typeof calmLine>; projectId: string }) {
   if (failed) return <p className={`${panel} px-3 py-4 text-[13px] ${dim}`}>Could not load the numbers for this project. <button type="button" onClick={retry} className={rowLink}>Try again</button></p>;
   if (loading) return <div className="h-[92px] animate-pulse border border-[#1F242C] bg-[#111418]" aria-hidden />;
   const body: { title: string; detail: string; actions: { label: string; href: string }[] } = item ?? (hasRuns
-    ? { title: "Nothing needs you right now", detail: "No new problems, prompt changes or alerts since you were last here.", actions: [{ label: "Open Tracing", href: homeTracingHref(projectId, 1) }] }
+    ? calm
     : { title: "Send your first run", detail: "Once a run arrives, this is where you see what broke, what it cost and what to fix first.", actions: [{ label: "Connect your agent", href: `/dashboard/${projectId}/quickstart` }] });
   return (
     <section className={panel} aria-labelledby="first-title">
-      <div className={head}><h2 className="text-[13px] font-medium">{item ? "Do this first" : "All clear"}</h2></div>
+      <div className={head}><h2 className="text-[13px] font-medium">{item ? "Do this first" : hasRuns ? calm.heading : "Start here"}</h2></div>
       <div className="flex flex-wrap items-start justify-between gap-3 px-3 py-3 shadow-[inset_3px_0_0_#F4D44D]">
         <div className="min-w-0 flex-1 basis-[320px]">
           <h3 id="first-title" className="text-[15px] font-medium [overflow-wrap:anywhere]">{body.title}</h3>

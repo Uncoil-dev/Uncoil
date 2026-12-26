@@ -203,23 +203,26 @@ export function renderLatePaymentEmail(args: { state: PaymentState; now: number;
 }
 
 /**
- * Tells the addresses on an alert rule what went over its limit and in which project, with a button to the run behind it.
- * A rule with no single run to blame opens the list of runs it looked at.
+ * Tells the addresses on an alert rule what went over its limit and in which project, with a button to the run behind it,
+ * and its error when the rule sends error text. A rule with no single run to blame opens the list of runs it looked at.
  */
-export function renderAlertEmail(args: { projectName: string; projectId: string; ruleName: string; message: string; runs: { runId: string; url: string; about: string }[]; runsLink: { label: string; href: string }; origin: string; assets?: string }): RenderedEmail {
+export function renderAlertEmail(args: { projectName: string; projectId: string; ruleName: string; message: string; runs: { runId: string; url: string; about: string; error?: string }[]; runsLink: { label: string; href: string }; origin: string; assets?: string }): RenderedEmail {
   const project = args.projectName.trim().slice(0, 80) || "your project";
   const alerts = `${args.origin}/dashboard/${encodeURIComponent(args.projectId)}/alerts`;
   const all = { label: args.runsLink.label, url: `${args.origin}${args.runsLink.href}` };
-  const [first, ...others] = args.runs;
-  const main = first ? { label: "Open the run", url: first.url } : all;
+  const first = args.runs.find((run) => run.error) ?? args.runs[0];
+  const others = args.runs.filter((run) => run !== first);
+  const fix = first?.error ? suggestGroupFix({ message: first.error }) : null;
+  const main = first ? { label: fix ? "Open the run to fix it" : "Open the run", url: first.url } : all;
+  const about = (run: (typeof args.runs)[number]) => (run.error ? `${run.about}. ${run.error === first?.error ? "Same error" : run.error}` : run.about);
   const short = (runId: string) => (runId.length > 60 ? `${runId.slice(0, 59)}…` : runId);
   const link = (label: string, url: string) => `<a href="${escapeHtml(url)}" style="color:${INK};font-weight:700;">${escapeHtml(label)}</a>`;
   const paragraph = (html: string) => `<p style="margin:16px 0 0;font-family:${SANS};font-size:15px;line-height:25px;color:#33332f;word-break:break-word;">${html}</p>`;
-  const more = others.length ? paragraph(`Also behind this alert:${others.map((run) => `<br>${link(short(run.runId), run.url)}: ${escapeHtml(run.about)}`).join("")}`) : "";
-  const content = `${first ? codePanel("Run behind it", [`${short(first.runId)}: ${first.about}`], true) : ""}<div style="height:16px;"></div>${button(main.label, main.url)}<div style="height:12px;"></div>${more}${first ? paragraph(link(all.label, all.url)) : ""}${signoff()}`;
+  const more = others.length ? paragraph(`Also behind this alert:${others.map((run) => `<br>${link(short(run.runId), run.url)}: ${escapeHtml(about(run))}`).join("")}`) : "";
+  const content = `${first ? codePanel("Run behind it", [`${short(first.runId)}: ${first.about}`, ...(first.error ? [first.error] : [])], true) : ""}${fix ? fixPanel(fix) : ""}<div style="height:16px;"></div>${button(main.label, main.url)}<div style="height:12px;"></div>${more}${first ? paragraph(link(all.label, all.url)) : ""}${signoff()}`;
   const why = `You get this because your address is on the alert rule "${args.ruleName}".`;
   const html = shell({ tag: "Alert", hero: "no-trace-hero.png", heroAlt: "A trace waterfall with one yellow bar where the run stopped.", assets: args.assets ?? args.origin, greeting: "Heads up", heading: `An alert ${mark("fired.")}`, intro: `A rule in <strong>${escapeHtml(project)}</strong> went over its limit. ${escapeHtml(args.message)}`, content, footer: `${escapeHtml(why)} Change or pause it on the <a href="${escapeHtml(alerts)}" style="color:${YELLOW};">Alerts page</a>. Questions? <a href="mailto:kb@uncoil.dev" style="color:${YELLOW};">kb@uncoil.dev</a>.` });
-  const text = `An alert fired in "${project}".\n\n${args.message}${first ? `\n\nRun behind it: ${short(first.runId)}: ${first.about}` : ""}\n\n${main.label}: ${main.url}${others.length ? `\n\nAlso behind this alert:\n${others.map((run) => `${run.about}\n${run.url}`).join("\n")}` : ""}${first ? `\n\n${all.label}: ${all.url}` : ""}\n\n${why} Change or pause it: ${alerts}\n\nKristoffer\nFounder, Uncoil`;
+  const text = `An alert fired in "${project}".\n\n${args.message}${first ? `\n\nRun behind it: ${short(first.runId)}: ${first.about}${first.error ? `\nError: ${first.error}` : ""}` : ""}${fix ? `\n\nWhy it failed: ${fix.cause}\nFix: ${fix.fix}` : ""}\n\n${main.label}: ${main.url}${others.length ? `\n\nAlso behind this alert:\n${others.map((run) => `${about(run)}\n${run.url}`).join("\n")}` : ""}${first ? `\n\n${all.label}: ${all.url}` : ""}\n\n${why} Change or pause it: ${alerts}\n\nKristoffer\nFounder, Uncoil`;
   return { subject: `Uncoil alert: ${args.ruleName} in ${project}`, html, text };
 }
 

@@ -85,6 +85,25 @@ test("a new lead is emailed to the founder with the visitor as reply-to", async 
   }
 });
 
+test("a self-hosted copy without its own inbox stores the lead and does not mail Uncoil", async () => {
+  vi.useFakeTimers();
+  vi.stubEnv("RESEND_API_KEY", "re_test");
+  vi.stubEnv("SITE_URL", "https://traces.acme.example");
+  const fetched = vi.fn(async () => new Response("{}", { status: 200 }));
+  vi.stubGlobal("fetch", fetched);
+  try {
+    const t = convexTest(schema, modules);
+    const id = await t.mutation(api.leads.submit, { ...lead, message: "Hello" });
+    await t.finishAllScheduledFunctions(vi.runAllTimers);
+    expect(fetched).not.toHaveBeenCalled();
+    expect((await t.run((ctx) => ctx.db.get(id)))?.internalEmailStatus).toBe("failed");
+  } finally {
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+    vi.useRealTimers();
+  }
+});
+
 test("leads from reserved test domains are stored but never emailed", async () => {
   const t = convexTest(schema, modules);
   for (const email of ["lead-1@example.com", "x@qa.example.org", "a@b.test", "c@d.invalid"]) {
@@ -93,6 +112,17 @@ test("leads from reserved test domains are stored but never emailed", async () =
   }
   const scheduled = await t.run((ctx) => ctx.db.system.query("_scheduled_functions").collect());
   expect(scheduled).toHaveLength(0);
+});
+
+test("a lead sent straight to the backend has the same limits as the form", async () => {
+  const t = convexTest(schema, modules);
+  await expect(t.mutation(api.leads.submit, { ...lead, message: "a".repeat(4001) })).rejects.toThrow("Message is too long");
+  await expect(t.mutation(api.leads.submit, { ...lead, email: "not an address" })).rejects.toThrow("valid email");
+  await expect(t.mutation(api.leads.submit, { ...lead, dedupeKey: "a".repeat(65) })).rejects.toThrow("Invalid request");
+  expect(await t.run((ctx) => ctx.db.query("leadSubmissions").collect())).toEqual([]);
+  // Blank space around a short text is not stored.
+  await t.mutation(api.leads.submit, { ...lead, message: `hi${" ".repeat(5000)}` });
+  expect((await t.run((ctx) => ctx.db.query("leadSubmissions").collect())).map((row) => row.message)).toEqual(["hi"]);
 });
 
 test("one sender is cut off after five leads in an hour", async () => {

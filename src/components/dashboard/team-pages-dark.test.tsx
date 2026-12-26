@@ -32,12 +32,14 @@ vi.mock("@radix-ui/react-dropdown-menu", async (importOriginal) => {
     Portal: ({ children }: { children?: ReactNode }) => createElement(Fragment, null, children),
   };
 });
-vi.mock("convex/react", () => ({ useQuery: () => [{ _id: "p1", name: "Support agent", planTier: "free" }] }));
+vi.mock("convex/react", () => ({ useQuery: () => Object.assign([{ _id: "p1", name: "Support agent", planTier: "free" }], { limit: 10 }), useQueries: () => ({}) }));
+vi.mock("./dashboard-topbar", () => ({ DashboardTopbar: () => null }));
 // The join-by-domain cards have their own Convex queries; these tests cover the page shell.
 vi.mock("./domain-join", () => ({ DomainJoinSetting: () => null, DomainJoinOffer: () => null }));
 vi.mock("./saml-sso", () => ({ SamlSetting: () => null, SamlLink: () => null }));
 
 import { ProjectMembers, RoleStrip, TeamHeader, runTeamCall } from "./project-members";
+import MembersPage from "@/app/(frontend)/dashboard/members/page";
 import { OrganizationSettings } from "./organization-settings";
 import { ProjectSwitcher } from "./project-switcher";
 import { workspaceSlug } from "@/lib/workspace-slug";
@@ -50,6 +52,16 @@ describe("team and organization pages", () => {
     expect(html).toContain("Bo");
     expect(html).toContain("#0E1115");
     expect(html).not.toMatch(LIGHT);
+  });
+
+  it.each(["owner", "admin", "member", "viewer"])("the Members page offers team changes to owners and admins only: %s", (role) => {
+    const [me, teammate] = organization.members;
+    organization.members = [{ ...me, role }, teammate];
+    const html = renderToStaticMarkup(createElement(MembersPage));
+    organization.members = [me, teammate];
+    const manages = role === "owner" || role === "admin";
+    expect([html.includes("Invite by email"), html.includes("Role for Bo"), html.includes("Remove Bo"), html.includes("2 of 10 seats used")]).toEqual([manages, manages, manages, manages]);
+    expect(html.includes("Only owners and admins can change the team")).toBe(!manages);
   });
 
   it("shows the counters and explains only the roles the team page offers", () => {
@@ -70,7 +82,7 @@ describe("team and organization pages", () => {
 
   it("project picker names the team workspace and lists workspaces for people in a team", () => {
     const html = renderToStaticMarkup(createElement(ProjectSwitcher));
-    expect(html).toMatch(/>Acme<\/span><span[^>]*>Support agent</);
+    expect(html).toMatch(/>Workspace<\/span><span[^>]*>Acme<[^]*>Project<\/span><span[^>]*>Support agent</);
     expect(html).toContain("Workspace settings");
     expect(html).toContain(">Personal<");
   });

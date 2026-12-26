@@ -1,12 +1,13 @@
 import { roleCanChange } from "./memberRoles";
 import { v } from "convex/values";
-import { internalMutation, mutation, query } from "./_generated/server";
+import { internalMutation, mutation, query } from "./functions";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx } from "./_generated/server";
 import { requireServer } from "./serverAuth";
 import { internal } from "./_generated/api";
 import { FAILURE_ANNOUNCE_DELAY_MS } from "./agentRuns";
 import { isInternalProject } from "../src/lib/internal-test";
+import { redactErrorText } from "../src/lib/redaction";
 
 function getOrgId(identity: unknown) {
   const orgId = (identity as { orgId?: unknown; org_id?: unknown }).orgId ??
@@ -25,14 +26,18 @@ export function canAccessProject(
   return project.clerkUserId === identity.subject;
 }
 
-/** Sends an alert to the project's Discord, Slack and Teams channels, whichever are set up. */
+/**
+ * Sends an alert to the project's Discord, Slack and Teams channels, whichever are set up, and emails the owner about failures.
+ * Keys, passwords and tokens are always hidden here, whatever the project's redaction setting: people outside the project can read these channels.
+ */
 async function scheduleDelivery(
   ctx: MutationCtx,
   alert: { projectId: Id<"projects">; runId: string; type: string; message: string },
   failingStep?: string,
 ) {
   const project = await ctx.db.get(alert.projectId);
-  const { projectId, runId, type, message } = alert;
+  const { projectId, runId, type } = alert;
+  const message = redactErrorText(alert.message);
   if (isInternalProject(project)) return;
   if (project?.discordWebhookUrl) {
     await ctx.scheduler.runAfter(0, internal.discordAlerts.deliver, { projectId, runId, type, message, failingStep });
@@ -111,7 +116,7 @@ export async function recordAlert(
     const refailed =
       run?.status === "failed" && run.failureCheck !== undefined && run.failureCheck !== duplicate.failureCheck;
     if (!refailed || duplicate.state === "muted") return { alertId: duplicate._id, created: false };
-    await ctx.db.patch(duplicate._id, { state: "active", resolvedAt: undefined, failureCheck: run.failureCheck, triggeredAt: args.triggeredAt });
+    await ctx.db.patch(duplicate._id, { state: "active", resolvedAt: undefined, failureCheck: run.failureCheck, triggeredAt: args.triggeredAt, message: args.message });
     await scheduleFailedRunDelivery(ctx, duplicate._id, run.failureCheck, failingStep);
     return { alertId: duplicate._id, created: false };
   }

@@ -7,6 +7,7 @@ export type ProjectStats = {
   modelCosts: Array<{
     modelId: string;
     totalCostUsd: number;
+    unknownCostSteps?: number;
     spanCount: number;
     avgLatencyMs?: number;
     p50LatencyMs?: number;
@@ -18,6 +19,7 @@ export type ProjectStats = {
   toolCosts?: Array<{
     toolName: string;
     totalCostUsd: number;
+    unknownCostSteps?: number;
     spanCount: number;
     avgLatencyMs?: number;
   }>;

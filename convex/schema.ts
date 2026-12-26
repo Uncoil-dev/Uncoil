@@ -23,6 +23,7 @@ export default defineSchema({
     aiCheckLevel: v.optional(v.number()), // extra AI checks per month bought on top of a paid plan (one of AI_CHECK_LEVELS)
     aiCheckLevelSubscriptionId: v.optional(v.string()), // the Stripe subscription that pays for aiCheckLevel, separate from the plan's
     aiCheckLevelEventAt: v.optional(v.number()), // Stripe event time of the last level change applied, so late events are dropped
+    hostedAi: v.optional(v.object({ provider: v.string(), by: v.string(), at: v.number() })), // who agreed to AI on Uncoil's key, when, and for which AI (HOSTED_AI.id); unset means off
     aiCheckAlertsOff: v.optional(v.boolean()), // owner turned off the AI check emails at 80% and at zero
     stripeCustomerId: v.optional(v.string()),
     stripeSubscriptionId: v.optional(v.string()),
@@ -54,7 +55,9 @@ export default defineSchema({
     // Set by hand on Uncoil's own test projects: left out of admin totals and never given AI checks on Uncoil's model key.
     isInternalTest: v.optional(v.boolean()),
     usageReachedMonth: v.optional(v.string()),
+    // Last use of the main key only. Extra keys keep their own time, and the newest of those is copied to extraKeyLastUsedAt.
     apiKeyLastUsedAt: v.optional(v.number()),
+    extraKeyLastUsedAt: v.optional(v.number()),
     // When the owner was sent the one setup reminder for a project that had received no trace.
     nudgedAt: v.optional(v.number()),
     onboardingStep: v.optional(v.union(v.literal("project"), v.literal("api-key"), v.literal("install"), v.literal("waiting"), v.literal("success"))),
@@ -74,7 +77,7 @@ export default defineSchema({
     // When true, only an organization admin can change either retention window.
     retentionLocked: v.optional(v.boolean()),
     // The project's own model prices (dollars per million tokens). Ingest uses them only when a step reports no cost.
-    modelPrices: v.optional(v.array(v.object({ pattern: v.string(), inputPerM: v.number(), outputPerM: v.number(), note: v.optional(v.string()) }))),
+    modelPrices: v.optional(v.array(v.object({ pattern: v.string(), inputPerM: v.number(), outputPerM: v.number(), cacheReadPerM: v.optional(v.number()), cacheWritePerM: v.optional(v.number()), cacheWriteLongPerM: v.optional(v.number()), note: v.optional(v.string()) }))),
     runtimePolicy: v.optional(v.object({
       enforcementMode: v.union(v.literal("observe"), v.literal("enforce")),
       maxCostPerRun: v.optional(v.number()),
@@ -112,11 +115,34 @@ export default defineSchema({
     cancelAtPeriodEnd: v.optional(v.boolean()),
     lastStripeEventAt: v.optional(v.number()),
     lastStripeEventBySubscription: v.optional(v.record(v.string(), v.number())),
+    // The pastDueSince of the failed payment the person was last emailed about, so each failure sends one email.
+    latePaymentEmailFor: v.optional(v.number()),
     updatedAt: v.number(),
   })
     .index("by_ownerId", ["ownerId"])
+    .index("by_stripeSubscriptionStatus", ["stripeSubscriptionStatus"])
     .index("by_stripeCustomerId", ["stripeCustomerId"])
     .index("by_stripeSubscriptionId", ["stripeSubscriptionId"]),
+
+  // Extra API keys of a project, beside the main key stored on the project. Only the hash is kept, as for the main key.
+  // Revoking a key deletes its row; the audit log keeps the name and last four characters.
+  projectApiKeys: defineTable({
+    projectId: v.id("projects"),
+    name: v.string(),
+    hash: v.string(),
+    prefix: v.string(),
+    last4: v.string(),
+    // Unset means full access and never expires, as on the project.
+    scope: v.optional(apiKeyScopeValidator),
+    expiresAt: v.optional(v.number()),
+    createdAt: v.number(),
+    createdBy: v.string(),
+    createdByEmail: v.optional(v.string()),
+    lastUsedAt: v.optional(v.number()),
+  })
+    .index("by_hash", ["hash"])
+    .index("by_createdBy", ["createdBy"])
+    .index("by_projectId", ["projectId"]),
 
   // Terminal sign-in (`npx @uncoil.dev/sdk login`). The key is encrypted to the CLI's own public key, so the server never keeps a usable key.
   deviceLogins: defineTable({
@@ -135,6 +161,17 @@ export default defineSchema({
     .index("by_deviceCodeHash", ["deviceCodeHash"])
     .index("by_userCode", ["userCode"])
     .index("by_expiresAt", ["expiresAt"]),
+
+  // People whose membership of a workspace ended at some point. They need a new invitation to come back, and their
+  // sign-in token's workspace is checked against their current membership.
+  endedMemberships: defineTable({
+    organizationId: v.string(), userId: v.string(), endedAt: v.number(),
+  }).index("by_organizationId_and_userId", ["organizationId", "userId"]),
+
+  // The workspace someone was last in, so signing in again opens it. No organizationId means their personal space.
+  lastWorkspaces: defineTable({
+    userId: v.string(), organizationId: v.optional(v.string()),
+  }).index("by_userId", ["userId"]),
 
   savedViews: defineTable({
     projectId: v.id("projects"), ownerId: v.string(), name: v.string(),
@@ -191,6 +228,9 @@ export default defineSchema({
     guardStop: v.optional(v.string()),
     // Error spans counted into this run. A completed run with errors recovered through a retry.
     errorCount: v.optional(v.number()),
+    // End of a failed model call that another try must follow, until a step that starts after it arrives. A failed run
+    // that still has it was marked failed because that try never came.
+    waitingForTry: v.optional(v.string()),
     // Number of the latest scheduled "a run fails" check; only that check may announce the failure.
     failureCheck: v.optional(v.number()),
     // Epoch ms until which this run is kept past the plan's history window; set when someone keeps the run.
@@ -402,6 +442,10 @@ export default defineSchema({
     revokedAt: v.optional(v.number()),
     expiresAt: v.optional(v.number()),
     hideContent: v.optional(v.boolean()),
+    /** Leaves cost and token counts off the public page. */
+    hideCost: v.optional(v.boolean()),
+    /** Shows the names of steps. Links made before the page had them lack it, so they never show more than they did. */
+    showNames: v.optional(v.boolean()),
   })
     .index("by_token", ["token"])
     .index("by_projectId_and_runId", ["projectId", "runId"])
@@ -418,6 +462,7 @@ export default defineSchema({
     modelCosts: v.array(v.object({
       modelId: v.string(),
       totalCostUsd: v.number(),
+      unknownCostSteps: v.optional(v.number()),
       spanCount: v.number(),
       avgLatencyMs: v.optional(v.number()),
       p50LatencyMs: v.optional(v.number()),
@@ -429,6 +474,7 @@ export default defineSchema({
     toolCosts: v.optional(v.array(v.object({
       toolName: v.string(),
       totalCostUsd: v.number(),
+      unknownCostSteps: v.optional(v.number()),
       spanCount: v.number(),
       avgLatencyMs: v.optional(v.number()),
     }))),
@@ -519,11 +565,13 @@ export default defineSchema({
     .index("by_projectId", ["projectId"])
     .index("by_enabled", ["enabled"]),
 
-  // Last failed-run email per project, so the owner gets at most one an hour.
+  // Last failed-run email per project, so the owner gets at most one an hour, and how many went out on `day` (UTC) for the owner's daily limit.
   failureEmails: defineTable({
     projectId: v.id("projects"),
     sentAt: v.number(),
-  }).index("by_projectId", ["projectId"]).index("by_sentAt", ["sentAt"]),
+    day: v.optional(v.string()),
+    sentToday: v.optional(v.number()),
+  }).index("by_projectId", ["projectId"]),
 
   // Owners who unsubscribed from an email kind. A row means "do not send"; the id is the Better Auth user id.
   emailOptOuts: defineTable({
@@ -531,6 +579,12 @@ export default defineSchema({
     scope: v.union(v.literal("setup"), v.literal("alerts")),
     createdAt: v.number(),
   }).index("by_ownerId_scope", ["ownerId", "scope"]),
+
+  // Month (UTC, "2026-11") in which a Free account was last emailed that it hit the daily span limit. One row per account, so deleting a project never brings a second email.
+  dayLimitEmails: defineTable({
+    ownerId: v.string(),
+    month: v.string(),
+  }).index("by_ownerId", ["ownerId"]),
 
   // One weekly email (and optional Slack post) per project, sent Monday morning UTC.
   weeklySummaries: defineTable({
@@ -677,10 +731,13 @@ export default defineSchema({
     adjudicatedBy: v.optional(v.string()),
     createdBy: v.string(),
     createdAt: v.number(),
+    // When the item last joined the waiting line. Rows from before this field have none and sort first.
+    queuedAt: v.optional(v.number()),
     completedAt: v.optional(v.number()),
   })
     .index("by_projectId", ["projectId"])
     .index("by_projectId_and_status", ["projectId", "status"])
+    .index("by_projectId_and_status_and_queuedAt", ["projectId", "status", "queuedAt"])
     .index("by_projectId_and_traceId", ["projectId", "traceId"]),
 
   annotationReviews: defineTable({
@@ -717,8 +774,8 @@ export default defineSchema({
   // "Your setup broke" notices: one row per problem. Closed automatically when the problem goes away.
   setupNotices: defineTable({
     projectId: v.id("projects"),
-    kind: v.union(v.literal("export_failed"), v.literal("evaluator_off"), v.literal("no_data")),
-    // Which thing is broken (automation or evaluator id); empty for the project-wide "no data" notice.
+    kind: v.union(v.literal("export_failed"), v.literal("evaluator_off"), v.literal("no_data"), v.literal("feedback_dropped")),
+    // Which thing is broken (automation or evaluator id); empty for the project-wide notices.
     subject: v.string(),
     message: v.string(),
     createdAt: v.number(),
@@ -842,20 +899,32 @@ export default defineSchema({
     costUsd: v.optional(v.number()),
     error: v.optional(v.string()),
     dedupeKey: v.optional(v.string()),
+    // Where the graded step belongs, saved while a monitor measures by it. Tags can be several.
+    groups: v.optional(v.object({ environment: v.optional(v.string()), model: v.optional(v.string()), prompt_version: v.optional(v.string()), tag: v.optional(v.array(v.string())) })),
+    runAt: v.optional(v.number()), // last step of the graded run; monitors leave out grades given to runs from before their window
     createdAt: v.number(),
   })
     .index("by_projectId", ["projectId"])
     .index("by_jobId", ["jobId"])
     .index("by_projectId_and_traceId", ["projectId", "traceId"])
     .index("by_evaluatorId", ["evaluatorId"])
+    .index("by_evaluatorId_and_status", ["evaluatorId", "status"])
     .index("by_dedupeKey", ["dedupeKey"]),
 
   // AI checks a project has used per UTC day; only kept for plans with a daily limit.
   aiCheckUsage: defineTable({
     projectId: v.id("projects"),
+    ownerId: v.optional(v.string()), // the project's owner that day; the row outlives the project, so a remade project does not start over
     day: v.string(),
     used: v.number(),
-  }).index("by_projectId_and_day", ["projectId", "day"]),
+    // What the project's own prompts cost that day in millionths of a dollar, including open reservations; see FREE_DAILY_AI_USD.
+    promptsMicroUsd: v.optional(v.number()),
+    testsMicroUsd: v.optional(v.number()),
+    // Checks given back that day after a call that may have cost Uncoil money although no answer came; see UNANSWERED_CHECKS_PER_DAY.
+    returned: v.optional(v.number()),
+  })
+    .index("by_projectId_and_day", ["projectId", "day"])
+    .index("by_ownerId_and_day", ["ownerId", "day"]),
 
   // AI checks a paid project has used on Uncoil's model key per UTC month, against its included checks plus level.
   aiCheckMonthlyUsage: defineTable({
@@ -880,6 +949,8 @@ export default defineSchema({
     projectId: v.id("projects"),
     checks: v.number(),
     remaining: v.number(),
+    kept: v.optional(v.number()), // set by a refund: how many of the checks the kept part of the payment covers
+    owed: v.optional(v.number()), // checks used beyond `kept` at the refund; a check given back pays this off before it can be used again
     createdAt: v.number(),
     expiresAt: v.number(),
     stripeCheckoutSessionId: v.optional(v.string()),
@@ -889,17 +960,37 @@ export default defineSchema({
     .index("by_stripeCheckoutSessionId", ["stripeCheckoutSessionId"])
     .index("by_stripePaymentIntentId", ["stripePaymentIntentId"]),
 
-  // What free AI use on Uncoil's model key has cost per UTC month, in millionths of a dollar, including open reservations.
+  // What all AI use on Uncoil's model key has cost per UTC month, in millionths of a dollar, including open reservations.
   aiCheckBudget: defineTable({
     month: v.string(),
     microUsd: v.optional(v.number()),
+    failures: v.optional(v.number()), // server errors of the AI service in a row, across all projects
+    downUntil: v.optional(v.number()), // no calls until then, after several of those
+    returnedMicroUsd: v.optional(v.number()), // no longer written; rows from an earlier version can still have it
     used: v.optional(v.number()), // a count of checks, on months from before the budget was kept in money
   }).index("by_month", ["month"]),
 
-  // Money set aside for free AI calls that are still running. The row goes when the real cost is known.
+  // How much of that month each account has used: the project owner's id, or "site" for the chat on the public website.
+  aiAccountBudget: defineTable({
+    month: v.string(),
+    account: v.string(),
+    microUsd: v.number(),
+  }).index("by_month_and_account", ["month", "account"]),
+
+  // AI calls that are still running: the money set aside for them, and the AI check to give back when no answer comes.
+  // The row goes when the call ends, so a call is settled and a check given back only once.
   aiBudgetHolds: defineTable({
     month: v.string(),
     microUsd: v.number(),
+    account: v.optional(v.string()), // whose share it counts toward; unset on calls that began before shares
+    bought: v.optional(v.boolean()), // a check of a project that bought checks: outside the budget and the account's share
+    daily: v.optional(v.object({ projectId: v.id("projects"), day: v.string(), use: v.union(v.literal("prompts"), v.literal("tests")) })), // set when the call also counts toward that project's day
+    check: v.optional(v.object({
+      projectId: v.id("projects"),
+      day: v.string(),
+      kind: v.union(v.literal("judge"), v.literal("tests")),
+      from: v.union(v.literal("free"), v.literal("month"), v.literal("unlimited"), v.id("aiCheckTopups")), // where the check was taken from
+    })),
   }),
 
   evaluationMonitors: defineTable({
@@ -971,12 +1062,16 @@ export default defineSchema({
   evaluationMonitorState: defineTable({
     projectId: v.id("projects"),
     monitorId: v.id("evaluationMonitors"),
+    group: v.optional(v.string()), // the environment, model, prompt version or tag this row is about; unset for scores without one
     breached: v.boolean(),
     measured: v.number(),
     sampleCount: v.number(),
+    told: v.optional(v.boolean()), // a message went out for the crossing that is open now
+    alertedAt: v.optional(v.number()), // last crossing message, for the cooldown
     updatedAt: v.number(),
   })
-    .index("by_monitorId", ["monitorId"])
+    .index("by_monitorId_and_group", ["monitorId", "group"])
+    .index("by_monitorId_and_told", ["monitorId", "told"])
     .index("by_projectId", ["projectId"]),
 
   evaluationFeedback: defineTable({
@@ -994,6 +1089,13 @@ export default defineSchema({
     .index("by_projectId", ["projectId"])
     .index("by_projectId_and_traceId", ["projectId", "traceId"])
     .index("by_dedupeKey", ["dedupeKey"]),
+
+  // How much feedback of a project waits for its run. Split over many rows so parallel agents rarely write the same one.
+  waitingFeedback: defineTable({
+    projectId: v.id("projects"),
+    shard: v.number(),
+    count: v.number(),
+  }).index("by_projectId_and_shard", ["projectId", "shard"]),
 
   leadSubmissions: defineTable({
     name: v.string(),

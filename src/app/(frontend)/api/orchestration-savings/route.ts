@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { denyProjectAccess } from "@/lib/project-route-access";
 import { getOrchestrationSavings } from "@/lib/tinybird";
 
 export async function GET(request: NextRequest) {
@@ -8,6 +9,8 @@ export async function GET(request: NextRequest) {
   if (!projectId) {
     return NextResponse.json({ error: "projectId is required" }, { status: 400 });
   }
+  const denied = await denyProjectAccess(request, projectId);
+  if (denied) return denied;
 
   try {
     const savings = await getOrchestrationSavings(projectId, days);

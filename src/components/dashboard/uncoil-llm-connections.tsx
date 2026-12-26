@@ -7,7 +7,9 @@ import { api } from "../../../convex/_generated/api";
 import type { Id } from "../../../convex/_generated/dataModel";
 import { PROVIDER_PRESETS, presetFor } from "@/lib/llm-providers";
 import { CONNECT_PROMPT, NO_PLAN_SIGN_IN, claudeCodeLink, gradePrompt } from "@/lib/own-plan-grading";
+import { HostedAiSettings } from "./hosted-ai-switch";
 import { Button, Notice, PanelHeading, card, cleanError, eyebrow, field, label } from "./settings-kit";
+import { RoleNote, useProjectAccess } from "@/components/dashboard/project-access";
 
 const OPENROUTER_RESULTS: Record<string, { text: string; bad?: boolean }> = {
   connected: { text: "Signed in with OpenRouter. AI checks in this project now run on your OpenRouter account." },
@@ -21,6 +23,7 @@ const OPENROUTER_RESULTS: Record<string, { text: string; bad?: boolean }> = {
 /** The project's own model keys. AI judges and experiments use the default one instead of the shared platform key. */
 export function UncoilLlmConnections({ projectId }: { projectId: string }) {
   const id = projectId as Id<"projects">;
+  const { canAdmin, known } = useProjectAccess(projectId);
   const connections = useQuery(api.llmConnections.list, { projectId: id });
   const setDefault = useMutation(api.llmConnections.setDefault);
   const remove = useMutation(api.llmConnections.remove);
@@ -81,10 +84,13 @@ export function UncoilLlmConnections({ projectId }: { projectId: string }) {
 
   return (
     <div className="uncoil-settings-panel grid gap-5">
+      <HostedAiSettings projectId={projectId} />
+
       <section className={`${card} p-6`}>
         <PanelHeading kicker="Project settings / Providers" title="Bring your own model key.">
           Sign in with OpenRouter, or paste a key from OpenAI, Anthropic, Google, xAI Grok, OpenCode or any OpenAI-compatible service. AI judges and experiments in this project then run on your key and your bill, not ours. The default connection is the one used.
         </PanelHeading>
+        {known && !canAdmin ? <RoleNote need="admin" className="mb-4" /> : null}
 
         {ready === false ? (
           <div className="mb-5 border border-[#F4D44D]/40 p-4 text-[12px] leading-5 text-[#F4D44D]">
@@ -93,7 +99,7 @@ export function UncoilLlmConnections({ projectId }: { projectId: string }) {
           </div>
         ) : null}
 
-        {connections.length === 0 ? <p className="border border-dashed border-[#262C35] p-5 text-[13px] leading-6 text-[#8B93A1]">No connections yet. Add one below.</p> : (
+        {connections.length === 0 ? <p className="border border-dashed border-[#262C35] p-5 text-[13px] leading-6 text-[#8B93A1]">No connections yet.{canAdmin ? " Add one below." : ""}</p> : (
           <ul className="grid gap-3">
             {connections.map((connection) => (
               <li key={connection._id} className="grid gap-4 border border-[#262C35] bg-[#0B0D10] p-4 md:grid-cols-[1fr_auto] md:items-center">
@@ -107,11 +113,11 @@ export function UncoilLlmConnections({ projectId }: { projectId: string }) {
                     {connection.lastTestOk === undefined ? "Not tested yet" : `${connection.lastTestMessage ?? (connection.lastTestOk ? "Works" : "Failed")} · ${new Date(connection.lastTestedAt ?? 0).toLocaleString()}`}
                   </p>
                 </div>
-                <div className="flex flex-wrap gap-2">
+                {canAdmin ? <div className="flex flex-wrap gap-2">
                   <Button disabled={busy === connection._id || ready === false} onClick={() => void test(connection._id)}><Zap className="size-3.5" />{busy === connection._id ? "Testing…" : "Test"}</Button>
                   {!connection.isDefault ? <Button onClick={() => void setDefault({ projectId: id, connectionId: connection._id }).catch((error) => setNotice({ text: cleanError(error, "Could not change the default."), bad: true }))}><Star className="size-3.5" />Make default</Button> : null}
                   <Button tone="danger" aria-label={`Remove ${connection.label}`} onClick={() => { if (window.confirm(`Remove "${connection.label}"? Judges fall back to the next connection or the shared key.`)) void remove({ projectId: id, connectionId: connection._id }).catch((error) => setNotice({ text: cleanError(error, "Could not remove it."), bad: true })); }}><Trash2 className="size-3.5" /></Button>
-                </div>
+                </div> : null}
               </li>
             ))}
           </ul>
@@ -121,7 +127,7 @@ export function UncoilLlmConnections({ projectId }: { projectId: string }) {
 
       <OwnPlanGrading />
 
-      <section className={`${card} p-6`}>
+      {canAdmin ? <><section className={`${card} p-6`}>
         <p className={eyebrow}>Use your own AI account</p>
         <p className="mt-3 max-w-2xl text-[13px] leading-6 text-[#8B93A1]">Sign in on OpenRouter and approve. You get a key on your own OpenRouter account, with your own credit and spend limit, and it works with Claude, GPT, Gemini, Grok and hundreds of other models. You can delete it on OpenRouter at any time.</p>
         <div className="mt-4">
@@ -144,7 +150,7 @@ export function UncoilLlmConnections({ projectId }: { projectId: string }) {
         </div>
         <p className="mt-4 max-w-2xl text-[12px] leading-5 text-[#8B93A1]">The key is locked on our server before it is stored. It is never shown again, only its last four characters. Only project administrators can add or remove connections.</p>
         <div className="mt-4"><Button tone="primary" disabled={!form.apiKey.trim() || ready === false || busy === "add"} onClick={() => void add()}><Plus className="size-3.5" />{busy === "add" ? "Saving…" : "Save connection"}</Button></div>
-      </section>
+      </section></> : null}
     </div>
   );
 }

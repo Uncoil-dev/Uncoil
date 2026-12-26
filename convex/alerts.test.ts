@@ -1,7 +1,8 @@
 import { convexTest } from "convex-test";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { api, internal } from "./_generated/api";
+import { api, components, internal } from "./_generated/api";
 import { FAILURE_ANNOUNCE_DELAY_MS } from "./agentRuns";
+import authSchema from "./betterAuth/schema";
 import type { Id } from "./_generated/dataModel";
 import schema from "./schema";
 
@@ -156,6 +157,34 @@ test("a new failed-run alert posts to the project's Slack and Teams channels exa
   expect(teamsBody.text).toBe("a <b> & c");
 });
 
+test("Discord, Slack, Teams and the failure email get the error without keys or passwords, also when redaction is off", async () => {
+  vi.stubEnv("RESEND_API_KEY", "re_test");
+  vi.stubEnv("UNCOIL_API_KEY_HASH_SECRET", "test-secret");
+  const fetchMock = vi.fn<(url: string, init: { body: string }) => Promise<Response>>(async () => new Response(null, { status: 200 }));
+  vi.stubGlobal("fetch", fetchMock);
+  const { t, projectId } = await setup();
+  t.registerComponent("betterAuth", authSchema, import.meta.glob("./betterAuth/**/*.ts"));
+  const now = Date.now();
+  const user = (await t.mutation(components.betterAuth.adapter.create, {
+    input: { model: "user", data: { name: "Owner", email: "owner@example.com", emailVerified: true, createdAt: now, updatedAt: now } },
+  } as never)) as { _id: string };
+  await t.run((ctx) => ctx.db.patch(projectId, {
+    ownerId: user._id, redactionEnabled: false, discordWebhookUrl: "https://discord.com/api/webhooks/1/abc",
+    slackWebhookUrl: "https://hooks.slack.com/services/T0/B0/xyz", teamsWebhookUrl: "https://acme.webhook.office.com/webhookb2/abc",
+  }));
+
+  // The alert is stored as it was before this text was cleaned, so only the sending step can hide it.
+  const alertId = await t.run((ctx) => ctx.db.insert("alerts", { projectId, runId: "run-secret", type: "run_failed", message: "AuthError: login failed for ana@example.com, password=Hunter2Blue9 at https://db.example.com", triggeredAt: "2026-01-01T00:00:00.000Z", state: "active" }));
+  await t.mutation(internal.alerts.deliverIfStillFailed, { alertId });
+  await t.finishAllScheduledFunctions(vi.runAllTimers);
+
+  const sent = (host: string) => fetchMock.mock.calls.filter(([url]) => String(url).includes(host)).map(([, init]) => String(init.body)).join("");
+  for (const host of ["discord.com", "hooks.slack.com", "office.com", "api.resend.com/emails"]) {
+    expect(sent(host), host).toContain("login failed for ana@example.com");
+    expect(sent(host), host).not.toContain("Hunter2Blue9");
+  }
+});
+
 test("no Discord post is made when the project has no Discord link", async () => {
   const fetchMock = vi.fn(async () => new Response(null, { status: 204 }));
   vi.stubGlobal("fetch", fetchMock);
@@ -238,9 +267,9 @@ async function slackProjectWithFailedRun() {
       await t.finishInProgressScheduledFunctions();
     }
   };
-  const refail = async (second: number) => {
+  const refail = async (second: number, message = "boom") => {
     await send("error", second);
-    await t.mutation(api.alerts.createFromServer, { serverSecret, projectId, runId: "run-1", type: "run_failed", message: "boom", triggeredAt: "2026-01-01T00:00:01.000Z" });
+    await t.mutation(api.alerts.createFromServer, { serverSecret, projectId, runId: "run-1", type: "run_failed", message, triggeredAt: "2026-01-01T00:00:01.000Z" });
   };
   return { t, send, refail, stateOf, waitOut, fetchMock };
 }
@@ -313,10 +342,11 @@ test("a resolved alert whose run fails again later goes back to active and posts
   await send("run_end", 2);
   await waitOut();
   expect(await stateOf()).toBe("resolved");
-  await refail(3);
+  await refail(3, "a new problem");
   await refail(4); // a second error span in the same failure
   await waitOut();
   expect(slackPosts(fetchMock)).toBe(1);
+  expect(JSON.stringify(fetchMock.mock.calls)).toContain("a new problem");
   expect(await stateOf()).toBe("active");
 });
 
@@ -366,7 +396,7 @@ test("an internal test project sends no Slack, Discord, email or automation mess
       await ctx.db.insert("automations", { projectId, name: "A", eventSource: "run.failed", actionType: "webhook", destination: "https://example.test/h", active: true, createdBy: "owner", createdAt: Date.now(), updatedAt: Date.now() } as never);
     }
   });
-  expect(await t.query(internal.chatAlerts.webhooksForProject, { projectId: flagged })).toEqual({ slack: null, teams: null });
+  expect(await t.query(internal.chatAlerts.webhooksForProject, { projectId: flagged })).toMatchObject({ slack: null, teams: null });
   expect((await t.query(internal.chatAlerts.webhooksForProject, { projectId: real })).slack).toBe("https://hooks.slack.test/x");
   expect(await t.query(internal.discordAlerts.webhookForProject, { projectId: flagged })).toBeNull();
   expect(await t.query(internal.discordAlerts.webhookForProject, { projectId: real })).not.toBeNull();

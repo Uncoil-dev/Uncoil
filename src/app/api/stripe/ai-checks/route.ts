@@ -2,11 +2,22 @@ import { NextResponse } from "next/server";
 import { api } from "convex/_generated/api";
 import type { Id } from "convex/_generated/dataModel";
 import { getAuthedConvexClient } from "@/lib/convex-server";
+import { aiChecksForSale } from "@/lib/ai-checks-sale";
+import { isAuthenticated } from "@/lib/auth-server";
 import { getStripe } from "@/lib/stripe";
+import { createAccountCustomer } from "@/lib/stripe-checkout";
 import { getDeploymentRegion } from "@/lib/regions";
 import { getPublicOrigin } from "@/lib/public-origin";
-import { AI_CHECK_LEVEL_PRICES, aiCheckLevelForCents, aiCheckPack } from "@/lib/ai-check-packs";
+import { AI_CHECK_LEVEL_PRICES, AI_CHECKS_ON_SALE, aiCheckLevelForCents, aiCheckPack } from "@/lib/ai-check-packs";
 import { AI_CHECK_LEVELS } from "@/lib/plan-limits";
+
+const notForSale = () => NextResponse.json({ error: AI_CHECKS_ON_SALE ? "AI checks can't be bought right now because Uncoil's AI isn't answering. That's a problem on our side, not your limit." : "AI checks aren't for sale right now." }, { status: 503 });
+
+/** Whether AI checks can be bought now. Billing asks this when it opens. */
+export async function GET() {
+  if (!(await isAuthenticated())) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  return NextResponse.json({ forSale: await aiChecksForSale() });
+}
 
 const AI_TAX_CODE = "txcd_10105002"; // AI as a service, business use: a product tax code Managed Payments accepts.
 
@@ -42,6 +53,7 @@ export async function POST(request: Request) {
           // Higher: charged in full now and a new month starts, but only once that invoice is paid.
           // Lower: applies at once and bills at the lower price from the next month.
           if (level > aiCheckLevelForCents(item.price.unit_amount)) {
+            if (!(await aiChecksForSale())) return notForSale();
             await stripe.subscriptions.update(current.id, { items, proration_behavior: "none", billing_cycle_anchor: { type: "now" }, payment_behavior: "pending_if_incomplete" });
           } else {
             await stripe.subscriptions.update(current.id, { items, proration_behavior: "none" });
@@ -51,13 +63,15 @@ export async function POST(request: Request) {
       }
     }
     if (level === 0) return NextResponse.json({ ok: true });
+    // Never take money for checks that can't run. Lowering and stopping a level above always work.
+    if (!(await aiChecksForSale())) return notForSale();
 
     const region = getDeploymentRegion();
     // Payments go to the buyer's own Stripe customer, the same one their plan uses.
     const account = await client.query(api.billing.getMyBillingAccount, {});
-    let customer = account?.stripeCustomerId ?? project.stripeCustomerId ?? undefined;
+    let customer = account?.stripeCustomerId ?? undefined;
     if (!customer && account) {
-      customer = (await stripe.customers.create({ metadata: { ownerId: account.ownerId, uncoilRegion: region } })).id;
+      customer = await createAccountCustomer(stripe, account.ownerId, region);
       await client.mutation(api.billing.attachCustomer, { syncSecret: process.env.STRIPE_SYNC_SECRET ?? "", ownerId: account.ownerId, stripeCustomerId: customer });
     }
     const origin = getPublicOrigin(request);

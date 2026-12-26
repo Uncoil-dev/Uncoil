@@ -1,4 +1,5 @@
 "use client";
+import { UnpricedNote } from "../costs/unpriced-note";
 import { EXPORT_PAGE_SIZE, collectExportRows } from "./export-pages";
 import { PageTitle } from "@/components/dashboard/page-title";
 import { useStarred } from "./starred";
@@ -21,7 +22,8 @@ import { MeaningResults } from "./meaning-results";
 import { FeedbackCell, failedCheckLabel, failedChecksFor, useFeedback, type FeedbackState } from "./feedback";
 import { RANGES, TimeRangePicker } from "./time-range-picker";
 import { EnvironmentSwitch } from "../environment-switch";
-import { withRememberedEnvironment } from "@/lib/dashboard-environment";
+import { addressQuery, withRememberedEnvironment, withoutAllEnvironments } from "@/lib/dashboard-environment";
+import { clearTimeWindow, withRememberedTimeRange, writeTimeRange } from "@/lib/dashboard-time-range";
 import { traceShortcut } from "./shortcuts";
 import { ShortcutHelpDialog } from "./shortcut-help-dialog";
 import { ColumnsMenu, DEFAULT_COLUMNS, columnLabel, extraCell, extraIdsFor, isKnownColumn, metaKeysFor, orderColumns, type TraceRowExtras } from "./trace-columns";
@@ -39,12 +41,14 @@ import { LiveToggle, useTracingLive } from "./live-toggle";
 import { TraceMoreMenu } from "./trace-more-menu";
 import { TRACE_VIEWS, TracePanel, type TraceView } from "./trace-panel";
 import { neighbourRunIds, prefetchSpans } from "./span-prefetch";
-import { compactNumber, costOutlier, quickFilterThresholds, downloadFile, emptyTracesState, errorRateHint, errorRateShare, formatCost, formatDuration, fullTimestamp, parseTime, previewText, relativeTime, runRecovered, startingQuery, traceRowLabel, traceTotals } from "./format";
-import { StatusCell } from "./status-cell";
+import { MEANING_SEARCH_ON } from "@/lib/hosted-ai";
+import { compactNumber, costNote, costOutlier, costText, quickFilterThresholds, downloadFile, emptyTracesState, errorRateHint, errorRateShare, formatCost, formatDuration, fullTimestamp, parseTime, previewText, relativeTime, runRecovered, startingQuery, traceRowLabel, traceTotals } from "./format";
+import { STATUS_LABELS, StatusCell } from "./status-cell";
 import { PHONE_BOX_CLASS, PHONE_IDS, PhoneListBar, phoneCellClass, phoneRowClass } from "./phone-trace-row";
 import { OLDER_CHECKS_NOT_READ } from "@/lib/run-verdict";
 import { EmptyNotice } from "../empty/empty-notice";
 import { SampleDataBanner } from "./sample-data-controls";
+import { SAMPLE_ENVIRONMENT, SAMPLE_TAG } from "@/lib/demo/sample-markers";
 import { markColdLoad } from "../cold-load-marks";
 import { loadErrorMessage, readJson } from "@/lib/safe-json";
 import { CachedFetchError, dashboardCache, isAbortError } from "@/lib/client-cache";
@@ -58,10 +62,10 @@ import { earlyTracesNow, takeEarlyTraces, writeLastList } from "./early-traces";
 
 type TraceRow = TraceRowExtras & {
   runId: string; traceName: string; startedAt: string; durationMs: number; spanCount: number; errorCount: number; recovered?: number | boolean;
-  totalCostUsd: number; inputTokens: number; outputTokens: number; modelId: string; endUserId: string;
+  totalCostUsd: number; unknownCostSteps?: number; inputTokens: number; outputTokens: number; modelId: string; endUserId: string;
   sessionId: string; environment: string; release: string; tags: string[]; inputPreview: string; outputPreview: string;
 };
-type Stats = { traces: number; errors: number; recovered?: number; p50DurationMs: number; p95DurationMs: number; p99DurationMs: number; totalCostUsd: number; inputTokens: number; outputTokens: number; runningTraces: number };
+type Stats = { traces: number; errors: number; recovered?: number; p50DurationMs: number; p95DurationMs: number; p99DurationMs: number; totalCostUsd: number; unknownCostSteps?: number; inputTokens: number; outputTokens: number; runningTraces: number };
 type ListResponse = {
   rows: TraceRow[]; total: number; page: number; pageSize: number;
   /** The topic filter was worked out from the newest traces only. */
@@ -94,7 +98,7 @@ const ERROR_GROUP_SIZES = [20, 50, 100];
 /** Convex returns at most this many saved explanations per request. */
 const MAX_EXPLANATION_SIGNATURES = 50;
 /** URL keys that change the view, not the data, so they are not sent to the API. */
-const VIEW_KEYS = ["range", "from", "to", "trace", "mode", "view", "columns", "savedView", "step", "ask"];
+const VIEW_KEYS = ["range", "from", "to", "trace", "mode", "view", "columns", "savedView", "step", "ask", "panel"];
 const EDGE_SEPARATOR = "\u2192";
 const HOVER_PREFETCH_MS = 120;
 const KEPT_VIEW_MAX_AGE_MS = 10 * 60_000;
@@ -248,7 +252,11 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
   // Next.js syncs our history.replaceState calls into its router and can remount this page with the search
   // params it was first rendered with. The live URL is authoritative in the browser: merging stale server
   // params back in would resurrect removed filters or map mode after Show traces.
-  const [query, setQuery] = useState<TraceQuery>(() => ({ range: "90d", ...(typeof window === "undefined" ? initialQuery : withRememberedEnvironment(projectId, withPathTrace(startingQuery(window.location.pathname, currentUrlQuery(), initialQuery), initialQuery))) }));
+  const [query, setQuery] = useState<TraceQuery>(() => {
+    if (typeof window === "undefined") return { range: "90d", ...initialQuery };
+    const opened = withPathTrace(startingQuery(window.location.pathname, currentUrlQuery(), initialQuery), initialQuery);
+    return { range: "90d", ...withRememberedEnvironment(projectId, withRememberedTimeRange(projectId, opened)) };
+  });
   const [helpOpen, setHelpOpen] = useState(false);
   const [loaded, setData] = useState<ListResponse | null>(null);
   const [loadedFacets, setFacets] = useState<{ identity: string; counts: FacetCounts } | null>(null);
@@ -273,7 +281,7 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
   const [fresh, setFresh] = useState<Set<string>>(() => new Set());
   const [starredOnly, setStarredOnly] = useState(false);
   const starredIds = useStarred();
-  const [errorsOpen, setErrorsOpen] = useState(() => readsChoicesOnFirstRender(projectId) && readErrorsOpen());
+  const [errorsOpen, setErrorsOpen] = useState(() => readsChoicesOnFirstRender(projectId) && (query.panel === "errors" || readErrorsOpen()));
   // Label of the last clicked error group, for its chip when the group is not in the current list.
   const [pickedGroup, setPickedGroup] = useState<{ id: string; label: string } | null>(null);
   const [pathsOpen, setPathsOpen] = usePathsOpen();
@@ -309,7 +317,7 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
   useEffect(() => { if (window.matchMedia("(max-width: 767px)").matches) setFiltersOpen(false); }, []);
   // The error-groups panel's open/closed choice is remembered per browser.
   // eslint-disable-next-line react-hooks/set-state-in-effect
-  useEffect(() => { if (readErrorsOpen()) setErrorsOpen(true); }, []);
+  useEffect(() => { if (currentUrlQuery().panel === "errors" || readErrorsOpen()) setErrorsOpen(true); }, []);
   // Relative start times ("2m ago") stay correct between data refreshes.
   useEffect(() => { const timer = setInterval(() => setClock(Date.now()), 10_000); return () => clearInterval(timer); }, []);
 
@@ -337,13 +345,13 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
     if (intent && previous && !previous.trace && query.trace) {
       try { saveListScroll(window.sessionStorage, locationKey(window), document.getElementById("trace-rows")?.scrollTop ?? 0); } catch {}
     }
-    syncTraceUrl(window, query, previous, intent);
-  }, [query, pushIntent]);
+    syncTraceUrl(window, addressQuery(projectId, query), previous && addressQuery(projectId, previous), intent);
+  }, [query, pushIntent, projectId]);
 
   // Back and Forward: the address bar is authoritative. Rebuild the state from it without writing history again.
   useEffect(() => {
     function onPopState() {
-      const next: TraceQuery = { range: "90d", ...currentUrlQuery() };
+      const next: TraceQuery = { range: "90d", ...withoutAllEnvironments(currentUrlQuery()) };
       pushIntent.clear();
       if (!next.trace) { try { pendingScroll.current = takeListScroll(window.sessionStorage, locationKey(window)); } catch { pendingScroll.current = null; } }
       setQuery(next);
@@ -553,6 +561,7 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
 
   const rows = useMemo(() => (data?.rows ?? []).filter((row) => !starredOnly || starredIds.includes(row.runId)), [data, starredOnly, starredIds]);
   const totals = useMemo(() => traceTotals(rows), [rows]);
+  const totalErrors = [totals.errors || !totals.failedSteps ? STATUS_LABELS.errors(totals.errors) : "", totals.failedSteps ? STATUS_LABELS.failedSteps(totals.failedSteps) : ""].filter(Boolean).join(", ");
   useEffect(() => { if (rows.length) markColdLoad("first-rows-committed"); }, [rows.length]);
   const feedback = useFeedback(projectId, useMemo(() => rows.map((row) => row.runId), [rows]), projectId !== DEMO_PROJECT_ID && (columns.includes("feedback") || columns.includes("status")));
   const stats = data?.stats;
@@ -668,9 +677,19 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
     }
   }
 
+  /** A custom range or a chart zoom: a fixed window, never past now. */
+  function pickWindow(from: number, to: number) {
+    const current = Date.now();
+    const picked = { from: String(from), to: String(Math.min(to, current)) };
+    setNow(current);
+    writeTimeRange(projectId, picked);
+    update(picked);
+  }
+
   function toggleErrors() {
     const next = !errorsOpen;
     setErrorsOpen(next);
+    if (query.panel) update({ panel: "" }, false, "replace");
     try { window.localStorage.setItem(ERRORS_STORAGE, next ? "open" : "closed"); } catch {}
   }
 
@@ -793,18 +812,18 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
           <svg aria-hidden="true" viewBox="0 0 24 24" className="size-4 text-[#8B93A1]" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" /></svg>
           <label htmlFor="trace-search" className="sr-only">Search traces</label>
           <SearchBox id="trace-search" inputRef={searchRef} value={searchDraft} onChange={(value) => { setSearchDraft(value); setSearchError(""); }}
-            onApply={(patch) => update(patch)} onMeaning={projectId === DEMO_PROJECT_ID ? undefined : (text) => setMeaning({ text, params: apiParams.toString() })} facets={facets} query={query} error={searchError}
-            placeholder="Search text, errors or stack traces, or filter: model:gpt-5  status:error  latency:>2s" />
+            onApply={(patch) => update(patch)} onMeaning={!MEANING_SEARCH_ON || projectId === DEMO_PROJECT_ID ? undefined : (text) => setMeaning({ text, params: apiParams.toString() })} facets={facets} query={query} error={searchError}
+            placeholder="Search text, errors or stack traces, or filter: model:sonnet  status:error  latency:>2s" />
           {looksLikeSentence(searchDraft) ? <button type="button" disabled={wordsBusy} onClick={() => void askPlainWords()} title="Turn this sentence into filters. Uses one AI check on Uncoil's model; your own model key is not limited." className="shrink-0 rounded border border-[#4A5260] px-1.5 py-0.5 text-xs text-[#E6E9EE] hover:border-[#F4D44D] disabled:opacity-50">{wordsBusy ? "Working…" : "Words to filters"}</button> : null}
           {query.q ? <button type="button" className="text-xs text-[#8B93A1] hover:text-white" onClick={() => { setSearchDraft(""); update({ q: "" }); }}>Clear</button> : <kbd className="hidden rounded border border-[#262C35] px-1.5 font-mono text-[10px] text-[#6B7380] sm:block" aria-hidden="true">/</kbd>}
         </form>
-        {/* Phones keep environment, range, Live and Refresh on one row that shares the width, so nothing scrolls sideways. */}
-        <div data-testid="trace-header-controls" className="contents max-sm:flex max-sm:w-full max-sm:flex-nowrap max-sm:items-center max-sm:gap-1.5">
+        {/* Phones keep environment, range, Live and Refresh on one row that shares the width; a fixed window gets its own row so its dates fit. */}
+        <div data-testid="trace-header-controls" className="contents max-sm:flex max-sm:w-full max-sm:flex-wrap max-sm:items-center max-sm:gap-1.5">
         <EnvironmentSwitch className="max-sm:min-w-0 max-sm:flex-[1.5]" projectId={projectId} value={decodeValues(query.environment).join(", ")} onChange={(environment) => update({ environment: environment ? encodeValues([environment]) : "" })} />
-        <TimeRangePicker className={query.from ? "max-sm:min-w-0 max-sm:flex-[2]" : "max-sm:min-w-0 max-sm:flex-[1.2]"} range={query.range ?? "90d"} from={query.from ? Number(query.from) : undefined} to={query.to ? Number(query.to) : undefined} now={now}
-          onPreset={(id) => { setNow(Date.now()); update({ range: id, from: "", to: "" }); }}
-          onCustom={(from, to) => { const current = Date.now(); setNow(current); update({ from: String(from), to: String(Math.min(to, current)) }); }}
-          onReset={() => update({ from: "", to: "" })} />
+        <TimeRangePicker className={query.from ? "max-sm:order-1 max-sm:min-w-0 max-sm:basis-full" : "max-sm:min-w-0 max-sm:flex-[1.2]"} range={query.range ?? "90d"} from={query.from ? Number(query.from) : undefined} to={query.to ? Number(query.to) : undefined} now={now}
+          onPreset={(id) => { setNow(Date.now()); writeTimeRange(projectId, { range: id }); update({ range: id, from: "", to: "" }); }}
+          onCustom={pickWindow}
+          onReset={() => { clearTimeWindow(projectId); update({ from: "", to: "" }); }} />
         <LiveToggle className="max-sm:min-w-0 max-sm:flex-1" live={live} fixedWindow={Boolean(query.from || query.to)} onToggle={() => { if (!live) setNow(Date.now()); setLive(!live); }} />
         <button type="button" onClick={() => setNow(Date.now())} className="h-8 rounded-md border border-[#262C35] px-2.5 text-xs text-[#C9CED6] hover:border-[#4A5260] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F4D44D] max-sm:h-10 max-sm:min-w-10 max-sm:flex-1 max-sm:truncate max-sm:px-1.5">Refresh</button>
         </div>
@@ -882,9 +901,10 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
           </div>
 
           <StatsStrip stats={stats} loading={!data} onErrors={() => update({ status: "error" })} />
+          {stats?.unknownCostSteps && projectId !== DEMO_PROJECT_ID ? <div className="mx-4 mt-2 max-sm:mx-2"><UnpricedNote projectId={projectId} unknownSteps={stats.unknownCostSteps} /></div> : null}
 
           {/* Phones keep the chart behind the Chart toggle so the first screen shows traces. */}
-          {chartMode ? null : <div className="max-sm:hidden"><TracesOverTime histogram={data?.histogram} range={data?.range} onZoom={(from, to) => update({ from: String(from), to: String(to) })} /></div>}
+          {chartMode ? null : <div className="max-sm:hidden"><TracesOverTime histogram={data?.histogram} range={data?.range} onZoom={pickWindow} /></div>}
 
           {meaning && !chartMode ? (
             <MeaningResults key={`${meaning.text}\n${meaning.params}`} projectId={projectId} query={meaning.text} params={meaning.params}
@@ -908,28 +928,28 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
           </div>
           )}
 
-          {!chartMode && projectId !== DEMO_PROJECT_ID && rows.some((row) => row.environment === "sample") ? <SampleDataBanner projectId={projectId} onDone={() => setRefreshKey((key) => key + 1)} /> : null}
+          {!chartMode && projectId !== DEMO_PROJECT_ID && rows.some((row) => row.environment === SAMPLE_ENVIRONMENT && row.tags?.includes(SAMPLE_TAG)) ? <SampleDataBanner projectId={projectId} onDone={() => setRefreshKey((key) => key + 1)} /> : null}
 
           <div id="trace-rows" tabIndex={-1} className={`${chartMode ? "min-h-0" : TABLE_REGION} flex-1 overflow-auto px-4 outline-none max-sm:px-2`}>
             {error ? (
               <LoadError message={error} onRetry={() => setNow(Date.now())} />
             ) : chartMode ? (
-              <TraceCharts projectId={projectId} filterParams={activityParams} histogram={data?.histogram} range={data?.range} onZoom={(from, to) => update({ from: String(from), to: String(to) })} />
+              <TraceCharts projectId={projectId} filterParams={activityParams} histogram={data?.histogram} range={data?.range} onZoom={pickWindow} />
             ) : !loading && rows.length === 0 && emptyState.kind === "setup" && projectId !== DEMO_PROJECT_ID ? (
               <FirstTraceEmpty projectId={projectId} onSampleLoaded={() => setRefreshKey((key) => key + 1)} title="Every run of your agent will land here" description="Each trace shows the steps, the model calls, what it cost and where it failed. Send one and this page fills in within seconds." />
             ) : !loading && rows.length === 0 && emptyState.kind === "range" ? (
               <div className="my-10"><EmptyNotice art="filtered" title={emptyState.title} description="Older traces may still be in this project. Widen the time range to see them."
-                action="Show 90 days" onClick={() => { setNow(Date.now()); update({ range: "90d", from: "", to: "" }); }} /></div>
+                action="Show 90 days" onClick={() => { setNow(Date.now()); writeTimeRange(projectId, { range: "90d" }); update({ range: "90d", from: "", to: "" }); }} /></div>
             ) : !loading && rows.length === 0 ? (
               <div className="my-10"><EmptyNotice art="filtered" title="No traces in this range" description={activeFilters.length || query.q ? "Try removing a filter or widening the time range." : "Send traces with the Uncoil SDK and they appear here within seconds."}
                 {...(activeFilters.length || query.q
-                  ? { action: "Clear filters and show 30 days", onClick: () => { setSearchDraft(""); update({ ...Object.fromEntries(activeFilters.map((f) => [f.key, ""])), q: "", range: "30d" }); } }
+                  ? { action: "Clear filters and show 30 days", onClick: () => { setSearchDraft(""); writeTimeRange(projectId, { range: "30d" }); update({ ...Object.fromEntries(activeFilters.map((f) => [f.key, ""])), q: "", range: "30d" }); } }
                   : { action: projectId === DEMO_PROJECT_ID ? "Back to the overview" : "Open quickstart", href: projectId === DEMO_PROJECT_ID ? `${DEMO_BASE_PATH}` : `/dashboard/${projectId}/quickstart` })} /></div>
             ) : (
               <>
               {feedback.failed ? <p role="alert" className="mt-3 text-xs text-[#FF8A8A]">{feedback.failed}</p> : null}
               {projectId !== DEMO_PROJECT_ID && ticked.length > 0 ? <BatchBar projectId={projectId} runIds={ticked} onClear={() => setPicked([])} /> : null}
-              <PhoneListBar totals={`${totals.errors} error${totals.errors === 1 ? "" : "s"}, p50 ${formatDuration(totals.p50Ms)}`} columns={columns}
+              <PhoneListBar totals={`${totalErrors}, p50 ${formatDuration(totals.p50Ms)}`} columns={columns}
                 sort={query.sort ?? "startedAt"} dir={(query.dir ?? "desc") === "asc" ? "asc" : "desc"} onSort={sortBy} />
               <table className="mt-3 w-full min-w-[900px] border-separate border-spacing-0 text-[13px] max-sm:mt-0 max-sm:block max-sm:min-w-0">
                 <thead className="sticky top-0 z-10 bg-[#0B0D10] max-sm:hidden">
@@ -950,8 +970,8 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
                     {columns.map((id, index) => (
                       <td key={id} className="whitespace-nowrap border-b border-[#1F242C] bg-[#10141A] px-2.5 py-1.5">
                         {index === 0 ? <span className="whitespace-nowrap" title={`Totals for the ${totals.count} traces listed on this page, after filters`}>Totals</span>
-                          : id === "status" ? `${totals.errors} error${totals.errors === 1 ? "" : "s"}`
-                          : id === "cost" ? formatCost(totals.costUsd)
+                          : id === "status" ? totalErrors
+                          : id === "cost" ? costText(totals.costUsd, totals.unknownCostSteps)
                           : id === "latency" ? `p50 ${formatDuration(totals.p50Ms)}` : null}
                       </td>
                     ))}
@@ -1038,8 +1058,8 @@ export function cell(id: string, row: TraceRow, update: (patch: TraceQuery, rese
       const high = value > 0 && costScale.median > 0 && value >= costScale.median * 3;
       const outlier = row.traceName ? costOutlier(value, costsByAgent.get(row.traceName) ?? []) : null;
       return (
-        <span className="flex min-w-[96px] flex-col gap-1 max-sm:min-w-0" title={high ? "Costs 3× or more than the typical run on this page" : undefined}>
-          <span className={`font-mono text-xs ${high ? "font-bold text-[#F4D44D]" : ""}`}>{formatCost(value)}{high ? " ▲" : ""}</span>
+        <span className="flex min-w-[96px] flex-col gap-1 max-sm:min-w-0" title={costNote(row.unknownCostSteps) ?? (high ? "Costs 3× or more than the typical run on this page" : undefined)}>
+          <span className={`font-mono text-xs ${high ? "font-bold text-[#F4D44D]" : ""}`}>{costText(value, row.unknownCostSteps)}{high ? " ▲" : ""}</span>
           {outlier ? <span className="w-fit rounded bg-[#3A331A] max-sm:hidden px-1.5 py-0.5 font-mono text-[10px] text-[#F4D44D]" title={`${outlier.toFixed(1)}x the median cost of ${row.traceName} runs on this page`}>{Math.floor(outlier)}x median</span> : null}
           <span aria-hidden="true" className="block h-[3px] w-full max-sm:hidden bg-[#1A1F27]"><span className={`block h-full ${high ? "bg-[#F4D44D]" : "bg-[#4A5260]"}`} style={{ width: `${costScale.max > 0 ? Math.max(2, Math.round((value / costScale.max) * 100)) : 0}%` }} /></span>
         </span>
@@ -1075,7 +1095,7 @@ function StatsStrip({ stats, loading, onErrors }: { stats?: Stats; loading: bool
     { label: "Latency p50", value: stats && stats.traces > stats.runningTraces ? formatDuration(stats.p50DurationMs) : "—", hint: stats?.runningTraces ? `${compactNumber(stats.runningTraces)} running` : undefined },
     { label: "Latency p95", value: stats && stats.traces > stats.runningTraces ? formatDuration(stats.p95DurationMs) : "—", hint: stats?.runningTraces ? `${compactNumber(stats.runningTraces)} running` : undefined },
     { label: "Latency p99", value: stats && stats.traces > stats.runningTraces ? formatDuration(stats.p99DurationMs) : "—", hint: stats?.runningTraces ? `${compactNumber(stats.runningTraces)} running` : undefined },
-    { label: "Total cost", value: stats ? formatCost(stats.totalCostUsd) : "—", hint: stats?.traces ? `${formatCost(stats.totalCostUsd / stats.traces)} per trace` : undefined },
+    { label: "Total cost", value: stats ? costText(stats.totalCostUsd, stats.unknownCostSteps) : "—", hint: stats?.unknownCostSteps ? "some costs are unknown" : stats?.traces ? `${formatCost(stats.totalCostUsd / stats.traces)} per trace` : undefined },
     { label: "Tokens", value: stats ? compactNumber(stats.inputTokens + stats.outputTokens) : "—", hint: stats ? `${compactNumber(stats.inputTokens)} in · ${compactNumber(stats.outputTokens)} out` : undefined },
   ];
   return (

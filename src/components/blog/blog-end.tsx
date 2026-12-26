@@ -48,7 +48,7 @@ export function BlogEnd({ next = [] }: { next?: readonly ListPost[] }) {
             <span className="block text-[#eceae3]/45">Free to start.</span>
           </h2>
           <p className={`max-w-[30rem] text-[#eceae3]/75 ${BODY}`}>
-            Add two lines to your agent and Uncoil records every step it takes, then points at the one that caused a failure and what it cost.
+            Add two lines to your agent and Uncoil records every step it takes. When a run fails, it opens on the step that failed, with the error and what it cost.
           </p>
         </div>
 

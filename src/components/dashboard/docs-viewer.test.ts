@@ -9,6 +9,9 @@ import { DocsCode, docsSections } from "./docs-viewer";
 describe("docsSections", () => {
   it("links the quickstart to the project's tracing page and includes the key step", () => {
     const quickstart = docsSections("p1").quickstart.content;
+    // The setup code marks the tools too: the agent alone would arrive without them.
+    expect(quickstart).toContain('@uncoil.observe(type="tool")');
+    expect(quickstart).toContain('{ type: "tool" }');
     expect(quickstart).toContain("(/dashboard/p1/tracing)");
     expect(quickstart).not.toContain("(/dashboard/runs)");
     expect(quickstart).toContain("UNCOIL_API_KEY");

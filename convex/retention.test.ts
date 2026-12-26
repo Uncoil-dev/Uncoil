@@ -287,6 +287,8 @@ test("the job learns which projects keep runs and gets exactly their kept run id
   await expect(t.query(api.retention.listKeptRunIds, { jobSecret: "wrong", projectId })).rejects.toThrow("unauthorized");
 });
 
+const setExperimentWindow = (t: T, projectId: Id<"projects">) => t.run((ctx) => ctx.db.patch(projectId, { experimentRetentionDays: 14 }));
+
 async function addExperiment(t: T, projectId: Id<"projects">, createdAt: number, results: number) {
   return t.run(async (ctx) => {
     const datasetId = await ctx.db.insert("datasets", { projectId, name: `d${createdAt}`, createdBy: "owner", createdAt, updatedAt: createdAt });
@@ -301,6 +303,7 @@ const rows = (t: T, table: "experiments" | "experimentResults") => t.run(async (
 test("old experiments go with their results; newer ones, other projects and suites stay", async () => {
   const { t, projectId } = await setup();
   const other = await t.run((ctx) => ctx.db.insert("projects", { name: "Other", clerkUserId: "x" }));
+  await setExperimentWindow(t, projectId);
   const old = await addExperiment(t, projectId, CUTOFF - 1, 3);
   await addExperiment(t, projectId, CUTOFF, 2);
   await addExperiment(t, other, CUTOFF - 1, 1);
@@ -319,6 +322,7 @@ test("old experiments go with their results; newer ones, other projects and suit
 
 test("a large experiment is removed over several rounds, results before the experiment", async () => {
   const { t, projectId } = await setup();
+  await setExperimentWindow(t, projectId);
   await addExperiment(t, projectId, CUTOFF - 1, 501);
   const first = await t.mutation(api.retention.purgeExperiments, { projectId, olderThan: CUTOFF, jobSecret: SECRET });
   expect(first).toEqual({ deleted: 500, hasMore: true });
@@ -377,4 +381,43 @@ test("on a personal project the owner may lock retention", async () => {
   const personal = await t.run((ctx) => ctx.db.insert("projects", { name: "Mine", clerkUserId: "solo" }));
   await t.withIdentity({ subject: "solo" }).mutation(api.projects.setRetentionLock, { projectId: personal, locked: true });
   expect(await t.run((ctx) => ctx.db.get(personal))).toMatchObject({ retentionLocked: true });
+});
+
+test("a plan or window that changed after the job listed the projects counts when runs and experiments are deleted", async () => {
+  const day = 86_400_000;
+  const when = Date.now() - 40 * day;
+  const olderThan = Date.now() - 30 * day;
+  const changes: [string, { planTier: "free" | "pro" | "enterprise"; retentionDays?: number; experimentRetentionDays?: number }, { runs: number; experiments: number }][] = [
+    ["moved to Pro with a longer window for experiments", { planTier: "pro", experimentRetentionDays: 60 }, { runs: 1, experiments: 1 }],
+    ["no limit any more", { planTier: "enterprise", experimentRetentionDays: undefined }, { runs: 1, experiments: 1 }],
+    ["a longer window of its own", { planTier: "enterprise", retentionDays: 60 }, { runs: 1, experiments: 0 }],
+    ["still Free", { planTier: "free" }, { runs: 0, experiments: 0 }],
+  ];
+  for (const [label, change, left] of changes) {
+    const { t, projectId } = await setup();
+    await t.run((ctx) => ctx.db.patch(projectId, { planTier: "free", experimentRetentionDays: 30 }));
+    await addRun(t, projectId, "old", { createdAt: iso(when), startedAt: iso(when) });
+    await addSession(t, projectId, "s", iso(when));
+    await addExperiment(t, projectId, when, 2);
+    await t.run((ctx) => ctx.db.patch(projectId, change));
+    await t.mutation(api.retention.purgeProjectData, { projectId, olderThan, jobSecret: SECRET });
+    await t.mutation(api.retention.purgeExperiments, { projectId, olderThan, jobSecret: SECRET });
+    expect({ runs: await count(t, "agentRuns"), experiments: await rows(t, "experiments") }, label).toEqual(left);
+    expect(await count(t, "sessions"), label).toBe(left.runs);
+  }
+  // A window that got shorter since waits for the next job.
+  const { t, projectId } = await setup();
+  await t.run((ctx) => ctx.db.patch(projectId, { retentionDays: 1 }));
+  await addRun(t, projectId, "recent", { createdAt: iso(Date.now() - 5 * day), startedAt: iso(Date.now() - 5 * day) });
+  await t.mutation(api.retention.purgeProjectData, { projectId, olderThan, jobSecret: SECRET });
+  expect(await count(t, "agentRuns")).toBe(1);
+});
+
+test("the current settings need the job secret and leave out projects that are gone", async () => {
+  const { t, projectId } = await setup();
+  const gone = await t.run((ctx) => ctx.db.insert("projects", { name: "Gone", clerkUserId: "x" }));
+  await t.run((ctx) => ctx.db.delete(gone));
+  await t.run((ctx) => ctx.db.patch(projectId, { planTier: "team", retentionDays: 45 }));
+  await expect(t.withIdentity({ subject: "owner" }).query(api.retention.currentRetentionSettings, { projectIds: [projectId], jobSecret: "wrong" })).rejects.toThrow("Retention job unauthorized");
+  expect(await t.query(api.retention.currentRetentionSettings, { projectIds: [gone, projectId], jobSecret: SECRET })).toMatchObject([{ projectId, planTier: "team", retentionDays: 45, hasKeptRuns: false }]);
 });

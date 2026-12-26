@@ -4,34 +4,39 @@ import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { motion, useInView } from "framer-motion";
 import { ArrowRight } from "lucide-react";
-import { AI_CHECK_LEVEL_PRICES, AI_CHECK_PACKS } from "@/lib/ai-check-packs";
-import { FREE_AI_CHECKS_PER_DAY, INCLUDED_AI_CHECKS_PER_MONTH } from "@/lib/plan-limits";
+import { AI_CHECK_LEVEL_PRICES, AI_CHECK_PACKS, AI_CHECKS_ON_SALE } from "@/lib/ai-check-packs";
+import { BOUGHT_CHECK_MAX_USD, AI_ACCOUNT_USD_PER_MONTH, AI_BUDGET_USD_PER_MONTH, FREE_AI_CHECKS_PER_DAY, INCLUDED_AI_CHECKS_PER_MONTH } from "@/lib/plan-limits";
 import { Shot } from "@/components/marketing/home/rounds/shot";
 import { Corners } from "@/components/marketing/home/rounds/broke-simple";
 import { useCalm } from "@/components/marketing/home/use-calm";
 import { EASE, LABEL } from "@/components/marketing/home/ui";
 
-const PIC = "/images/product-screens/ai-checks-2.webp";
-const W = 2048;
-const H = 1474;
-const CROP = { x: 0, y: 0, w: W, h: 1090 };
+/** The real Billing page, with and without the parts for buying checks. */
+const SHOT = AI_CHECKS_ON_SALE
+  ? { src: "/images/product-screens/ai-checks-2.webp", w: 2048, h: 1474, crop: { x: 0, y: 0, w: 2048, h: 1090 }, alt: "The AI checks part of the Billing page: 5,960 of 7,000 checks used this month, 1,040 left on the plan, 8,420 top-up checks left, a monthly level of 5,000 more for $5, one-time packs of 10,000, 30,000 and 70,000, and checks per day over the last 30 days." }
+  : { src: "/images/product-screens/ai-checks-included.webp", w: 2048, h: 830, crop: { x: 0, y: 0, w: 2048, h: 830 }, alt: "The AI checks part of the Billing page: 1,460 of 2,000 included checks used this month, 540 left on the plan, reset on the 1st of next month, and checks per day over the last 30 days." };
+const CROP = SHOT.crop;
 const n = (v: number) => v.toLocaleString("en-US");
 const dollars = (cents: number) => `$${cents / 100}`;
 
 /** What each plan gets on our model, from the billing constants. */
 const ALLOWANCE = [
-  { big: String(FREE_AI_CHECKS_PER_DAY), unit: "a day", who: "Free" },
-  { big: n(INCLUDED_AI_CHECKS_PER_MONTH.pro), unit: "a month", who: "Pro" },
-  { big: n(INCLUDED_AI_CHECKS_PER_MONTH.team), unit: "a month", who: "Team" },
+  { big: String(FREE_AI_CHECKS_PER_DAY), unit: "a day at most", who: "Free" },
+  { big: n(INCLUDED_AI_CHECKS_PER_MONTH.pro), unit: "a month at most", who: "Pro" },
+  { big: n(INCLUDED_AI_CHECKS_PER_MONTH.team), unit: "a month at most", who: "Team" },
   { big: "No cap", unit: "$0 from us", who: "Your own AI key" },
 ] as const;
 
-/** The three notes; each moves the yellow frame to its part of the real Billing page. */
-const NOTES = [
+/** The notes; each moves the yellow frame to its part of the real Billing page. */
+const NOTES = AI_CHECKS_ON_SALE ? [
   { title: "Included", text: "Your plan's checks come first. The meter shows what is left and when it resets.", box: { x: 49, y: 102, w: 1950, h: 165 } },
   { title: "Monthly level", text: `On Pro or Team, add more each month: ${Object.entries(AI_CHECK_LEVEL_PRICES).map(([c, p]) => `${n(Number(c))} for ${dollars(p)}`).join(", ")}.`, box: { x: 49, y: 540, w: 952, h: 176 } },
   { title: "Top-ups", text: `One-time packs: ${AI_CHECK_PACKS.map((p) => `${n(p.checks)} for ${dollars(p.priceCents)}`).join(", ")}. Good for 12 months.`, box: { x: 1046, y: 532, w: 952, h: 205 } },
-] as const;
+] : [
+  { title: "Included", text: "Every plan comes with AI checks. The meter shows how many you have used.", box: { x: 38, y: 218, w: 1972, h: 60 } },
+  { title: "When they run out", text: "Checks pause and come back by themselves: at midnight UTC on Free, on the 1st on Pro and Team. There is no bill.", box: { x: 38, y: 300, w: 1972, h: 194 } },
+  { title: "Our monthly limit", text: "All AI on our model shares one monthly budget. If it runs out, it pauses until the 1st and none of your checks are used. Your own AI key carries on.", box: { x: 38, y: 36, w: 760, h: 160 } },
+];
 
 /** The panel's own texture: short vertical ticks, like a meter's scale. */
 const TICKS = {
@@ -70,11 +75,11 @@ export function PricingChecks() {
         <Corners />
         <div className="relative grid items-end gap-8 lg:grid-cols-[minmax(0,6fr)_minmax(0,6fr)]">
           <h2 id="checks-title" className="font-pixel text-[clamp(2.4rem,4.2vw,4.25rem)] leading-[0.9] tracking-[-0.06em] text-balance">
-            AI checks, paid up front.
+            {AI_CHECKS_ON_SALE ? "AI checks, paid up front." : "AI checks, included."}
             <span className="block text-[#eceae3]/40">Never billed after.</span>
           </h2>
           <p className="max-w-[44ch] text-lg leading-8 text-[#eceae3]/80 lg:pb-2">
-            AI judges and AI test grades run on our model. Each plan includes some. When they run out, checks pause until you add more. Code checks are always free.
+            AI judges, test grades and explanations run on our model, once an owner or admin turns it on for the project. Each project gets an allowance from your plan. When they run out, checks pause until {AI_CHECKS_ON_SALE ? "you add more" : "they reset"}. They can also pause sooner: all AI on our model shares ${AI_BUDGET_USD_PER_MONTH} a month, and one account can use up to ${AI_ACCOUNT_USD_PER_MONTH} of it. {AI_CHECKS_ON_SALE ? `Checks you bought don't count toward either, unless a single one could cost more than $${BOUGHT_CHECK_MAX_USD}. ` : ""}On Free, test sets on costlier models or with very long rows can stop sooner. Code checks are always free.
           </p>
         </div>
 
@@ -118,7 +123,7 @@ export function PricingChecks() {
             transition={{ duration: 0.7, ease: EASE }}
             className="relative -mb-24 self-end shadow-[10px_10px_0_0_#f4d44d] md:-mb-28"
           >
-            <Shot src={PIC} w={W} h={H} crop={CROP} alt="The AI checks part of the Billing page: 5,960 of 7,000 checks used this month, 1,040 left on the plan, 8,420 top-up checks left, a monthly level of 5,000 more for $5, one-time packs of 10,000, 30,000 and 70,000, and checks per day over the last 30 days." />
+            <Shot src={SHOT.src} w={SHOT.w} h={SHOT.h} crop={CROP} alt={SHOT.alt} />
             <span
               aria-hidden="true"
               className="absolute border-[3px] border-[#f4d44d] transition-all duration-500 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none"

@@ -144,3 +144,20 @@ test("a new prompt can start with labels, but not production", async () => {
   expect((await versions(owner, projectId))[0]!.labels.sort()).toEqual(["latest", "staging"]);
   await expect(owner.mutation(api.prompts.create, { projectId, name: "b", type: "text", content: "x", labels: ["production"] })).rejects.toThrow("release gate");
 });
+
+test.each(["viewer", "annotator"])("the %s role reads prompts and cannot change one", async (role) => {
+  const { t, owner, projectId } = await setup();
+  const promptId = await firstPrompt(owner, projectId);
+  const [v1] = await versions(owner, projectId);
+  const as = t.withIdentity({ subject: "teammate", org_id: "org", org_role: role });
+  const changes = [
+    () => as.mutation(api.prompts.create, { projectId, name: "mine", type: "text", content: "Hi" }),
+    () => as.mutation(api.prompts.createVersion, { projectId, promptId, content: "Hi" }),
+    () => as.mutation(api.prompts.update, { projectId, promptId, name: "renamed" }),
+    () => as.mutation(api.prompts.updateLabels, { projectId, versionId: v1!._id, labels: ["staging"] }),
+  ];
+  for (const change of changes) await expect(change()).rejects.toThrow("Developer access required");
+  expect(await versions(as, projectId)).toMatchObject([{ version: 1, labels: ["latest"] }]);
+  await t.withIdentity({ subject: "teammate", org_id: "org", org_role: "member" }).mutation(api.prompts.createVersion, { projectId, promptId, content: "Hi" });
+  expect(await versions(as, projectId)).toHaveLength(2);
+});

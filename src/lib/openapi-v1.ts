@@ -122,7 +122,7 @@ export const openApiV1 = {
         summary: "One run's summary",
         parameters: [{ name: "runId", in: "path", required: true, schema: { type: "string", maxLength: 200 } }],
         responses: {
-          "200": { description: "The run.", content: { "application/json": { schema: { type: "object", properties: { run: { $ref: "#/components/schemas/Run" }, failure: { oneOf: [{ $ref: "#/components/schemas/Failure" }, { type: "null" }], description: "The first failing step; null when the run did not fail." }, known_fix: { type: ["object", "null"], description: "The newest fix note saved for the same failure in this project; null when there is none.", properties: { note: { type: "string" }, runId: { type: ["string", "null"] }, createdAt: { type: "string" } } } }, required: ["run", "failure", "known_fix"] }, example: { run: exampleRun, failure: exampleFailure, known_fix: null } } } },
+          "200": { description: "The run.", content: { "application/json": { schema: { type: "object", properties: { run: { $ref: "#/components/schemas/Run" }, failure: { oneOf: [{ $ref: "#/components/schemas/Failure" }, { type: "null" }], description: "The step whose error ended the run. For a run that recovered, its first failing step; null when no step failed." }, known_fix: { type: ["object", "null"], description: "The newest fix note saved for the same failure in this project; null when there is none.", properties: { note: { type: "string" }, runId: { type: ["string", "null"] }, createdAt: { type: "string" } } } }, required: ["run", "failure", "known_fix"] }, example: { run: exampleRun, failure: exampleFailure, known_fix: null } } } },
           "401": { $ref: "#/components/responses/Error" },
           "404": { $ref: "#/components/responses/Error" },
           "503": { $ref: "#/components/responses/Error" },
@@ -169,7 +169,7 @@ export const openApiV1 = {
         description: "Stores a short note about how a failure was fixed for the key's own project. Notes pass through the project's redaction rules.",
         requestBody: {
           required: true,
-          content: { "application/json": { schema: { type: "object", properties: { fingerprint: { type: "string", maxLength: 200 }, note: { type: "string", maxLength: 500 }, runId: { type: "string", maxLength: 200 }, release: { type: "string", maxLength: 200 } }, required: ["note"], description: "Send a fingerprint, or a runId that failed and the fingerprint is taken from its first failing step."  } } },
+          content: { "application/json": { schema: { type: "object", properties: { fingerprint: { type: "string", maxLength: 200 }, note: { type: "string", maxLength: 500 }, runId: { type: "string", maxLength: 200 }, release: { type: "string", maxLength: 200 } }, required: ["note"], description: "Send a fingerprint, or a runId that failed and the fingerprint is taken from the step whose error ended the run."  } } },
         },
         responses: {
           "201": { description: "The saved note.", content: { "application/json": { schema: { type: "object", properties: { fix: { $ref: "#/components/schemas/Fix" } }, required: ["fix"] }, example: { fix: exampleFix } } } },
@@ -185,7 +185,7 @@ export const openApiV1 = {
       get: {
         operationId: "checkFix",
         summary: "Did a fix work?",
-        description: "Counts runs that failed the same way as a failed run (or an error group) since a fix, against the same length of time before it (up to 30 days). A run is counted on the side where it started. status, checked in this order: no_baseline or still_failing when it did not fail this way before; still_failing (2 or more failures since at half the earlier rate or more); too_early (under 20 runs since); still_failing (any failure since at half the earlier rate or more, the half rate included); came_back (2 or more failures in the last 24 hours at half the earlier rate or more, or, checked right after no_baseline, a return after a clean stretch: the runs from the fix to its first failure since would alone have read fixed, and from that failure on 2 or more runs failed at half the earlier rate or more; returned is then true); weak_baseline (the earlier rate rests on under 20 runs or under 3 failures, or is too low to expect 3 failures since, so no improvement can be shown); fixed (no failures since); better (under half the earlier rate); recovered (in place of better, still_failing or came_back: every run that failed this way since was saved by a retry and ended with run_end, and the same rules applied to runs that ended on the error would say fixed); or not_comparable (the failing step names no trace and no tool or model, so no runs can be matched to it). latestRunFailed reports a recurrence as a fact whatever the status.",
+        description: "Counts runs that failed the same way as a failed run (or an error group) since a fix, against the same length of time before it (up to 30 days). When that stretch holds under 20 runs, the last 30 days before the fix are used instead. A run is counted on the side where it started. status, checked in this order: no_baseline or still_failing when it did not fail this way before; still_failing (2 or more failures since at half the earlier rate or more, or every run since failed and there were under 20 runs before); too_early (under 20 runs since); still_failing (any failure since at half the earlier rate or more, the half rate included); came_back (2 or more failures in the last 24 hours at half the earlier rate or more, or, checked right after no_baseline, a return after a clean stretch: the runs from the fix to its first failure since would alone have read fixed, and from that failure on 2 or more runs failed at half the earlier rate or more; returned is then true); weak_baseline (the earlier runs are too few, or the error too rare in them, for the runs since to show an improvement; with under 20 earlier runs, fixed needs at least 3 earlier failures and enough clean runs that luck explains them at most 5% of the time, and better is never given); fixed (no failures since, in any setup); error_gone (in place of fixed: no failures since, but a tool that came back empty in the runs that failed still does, see emptyStep, so read one of those runs); better (under half the earlier rate); recovered (in place of better, still_failing or came_back: every run that failed this way since was saved by a retry and ended with run_end, and the same rules applied to runs that ended on the error would say fixed); or not_comparable (the failing step names no trace and no tool or model, so no runs can be matched to it). Any run since that failed this way in a setup other than the compared one turns every status but better and came_back into still_failing; when a retry saved all of those runs, only fixed changes, to recovered. latestRunFailed reports a recurrence as a fact whatever the status.",
         parameters: [
           { name: "runId", in: "query", required: false, schema: { type: "string", maxLength: 200 }, description: "A failed run. Send this or group." },
           { name: "group", in: "query", required: false, schema: { type: "string", pattern: "^[0-9a-fA-F]{1,32}$" }, description: "An error group id from the Tracing page. Needs since." },
@@ -241,13 +241,29 @@ export const openApiV1 = {
         properties: {
           groupId: { type: "string" },
           since: { type: "string", description: "When the fix took effect (ISO time)." },
-          status: { type: "string", enum: ["fixed", "better", "still_failing", "too_early", "no_baseline", "came_back", "weak_baseline", "not_comparable", "recovered"] },
+          status: { type: "string", enum: ["fixed", "better", "still_failing", "too_early", "no_baseline", "came_back", "weak_baseline", "not_comparable", "recovered", "error_gone"] },
           runsBefore: { type: "integer" }, failedBefore: { type: "integer" },
           runsAfter: { type: "integer" }, failedAfter: { type: "integer" },
           recoveredBefore: { type: "integer", description: "Runs before the fix that failed this way but were saved by a retry (they still ended with run_end)." },
           recoveredAfter: { type: "integer", description: "The same, for runs since the fix." },
           cleanRunsAfter: { type: "integer", description: "Runs since the fix that started before the first one that failed this way (all of them when none did)." },
           runsSinceReturn: { type: "integer", description: "Runs from the first one since the fix that failed this way onward." },
+          otherErrorsAfter: { type: "integer", description: "Runs since the fix that did not fail this way, but where the same step failed with a different error." },
+          runsNeeded: { type: ["integer", "null"], description: "About how many more clean runs would show the fix worked. 0 when they are in, null when it failed again or when more runs cannot show it (under 3 earlier failures)." },
+          runsWithoutStep: { type: "integer", description: "Only present when no run since the fix reached the failing step: runs since in the same environment and trace name that did not reach it." },
+          failedElsewhere: { type: "integer", description: "Runs since the fix that failed this way in a setup other than the compared one. Any of them rules out fixed." },
+          recoveredElsewhere: { type: "integer", description: "Of the runs in failedElsewhere, how many a retry saved." },
+          quietRunsBefore: { type: "integer", description: "Only present when the last 30 days were compared: runs right before the fix, after the last failure. Showing a fix takes at least twice as many clean runs." },
+          emptyStep: {
+            type: "object",
+            description: "Only present when status is error_gone: a tool that came back empty (such as [] or {\"count\":0,\"orders\":[]}) in the runs that failed, hardly ever in good ones, and still does since the fix.",
+            properties: {
+              toolName: { type: "string" }, failedBefore: { type: "integer" }, emptyBefore: { type: "integer", description: "Of failedBefore, the runs where the tool came back empty." },
+              runsAfter: { type: "integer", description: "Every ended run of the same agent since the fix, also those that did not reach the step that failed." }, emptyAfter: { type: "integer", description: "Of runsAfter, the runs where the tool came back empty and the step that failed did not go through after it: it did not run, failed in another way, or returned an error as its result. When the step that failed is a model call, every run where the tool came back empty counts." },
+              lastRunId: { type: "string", description: "The newest run since the fix where the tool came back empty." },
+            },
+            required: ["toolName", "failedBefore", "emptyBefore", "runsAfter", "emptyAfter", "lastRunId"],
+          },
           returned: { type: "boolean", description: "True when status is came_back because the fix held for a clean stretch and the failure then returned." },
           latestRunFailed: { type: "boolean", description: "The newest run since the fix, in the compared setup, failed this way. Independent of status: a check can read better while this is true." },
           lastFailedRunId: { type: ["string", "null"], description: "Newest run that still failed this way after the fix." },
@@ -278,7 +294,7 @@ export const openApiV1 = {
       },
       Failure: {
         type: "object",
-        description: "The first failing step of a run, with its error message trimmed to 500 characters and redacted. No payload bodies.",
+        description: "The step whose error ended a run, with its error message trimmed to 500 characters and redacted. No payload bodies.",
         properties: {
           stepId: { type: "string" },
           stepName: { type: "string", description: "Tool name, else model id, else span type." },

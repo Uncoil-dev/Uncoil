@@ -1,6 +1,7 @@
 import { buildDigest, type AskSpan } from "./ask-ai.ts";
 import { isUncertainDelivery } from "./delivery-uncertainty.ts";
 import { UNCERTAIN_WRITE_ADVICE, VERIFY_WRITE } from "./error-group-fix.ts";
+import { redactErrorText } from "./redaction.ts";
 
 /** Why one group of similar errors happens and what to change, written once per group by a model and kept for the whole project. */
 export type GroupExplanation = { cause: string; fix: string };
@@ -26,7 +27,7 @@ Reply with JSON only: {"cause": "...", "fix": "..."}.
 
 /** The user message: the error the group is about, then the steps of its example run. */
 export function groupExplainPrompt(group: { tool?: string; errorType?: string; message?: string }, spans: AskSpan[]) {
-  const what = [group.tool, group.errorType, group.message].filter(Boolean).join(": ").replace(/\s+/g, " ").slice(0, 300);
+  const what = redactErrorText([group.tool, group.errorType, group.message].filter(Boolean).join(": ")).replace(/\s+/g, " ").slice(0, 300);
   return `Repeated error: ${what || "unknown"}\n\nExample run:\n${buildDigest(spans)}`;
 }
 

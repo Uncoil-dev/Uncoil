@@ -7,6 +7,7 @@
  */
 import { createHash } from "node:crypto";
 import type { AiCall } from "./ai-cost.ts";
+import { SELF_HOSTED_TIER } from "./self-hosted.ts";
 
 export const EMBEDDING_MODEL = "text-embedding-3-small";
 export const EMBEDDING_DIMENSIONS = 256;
@@ -20,8 +21,9 @@ export const CANDIDATE_CHARS = 1000;
 export const MIN_SIMILARITY = 0.2;
 const BATCH = 256;
 
-/** Searches per project per UTC day: Free projects get a small daily allowance, paid plans a larger one. */
+/** Searches per project per UTC day: Free projects get a small daily allowance, paid plans a larger one, and a self-hosted copy pays for its own. */
 export function meaningSearchesPerDay(planTier: string | undefined) {
+  if (planTier === SELF_HOSTED_TIER) return Number.MAX_SAFE_INTEGER;
   return (planTier ?? "free") === "free" ? 20 : 200;
 }
 
@@ -77,7 +79,7 @@ export function rankByMeaning<T extends { vector: number[] }>(query: number[], i
     .slice(0, top);
 }
 
-/** The embedding work for some texts as one planned call, for the free AI budget. */
+/** The embedding work for some texts as one planned call, for the AI budget. */
 export function embeddingCall(texts: string[]): AiCall {
   return { model: EMBEDDING_MODEL, input: texts, maxOutputTokens: 0, price: { inputPerM: EMBEDDING_USD_PER_M_TOKENS, outputPerM: 0 } };
 }
@@ -94,7 +96,7 @@ export async function embedTexts(apiKey: string, texts: string[], fetchImpl: typ
       body: JSON.stringify({ model: EMBEDDING_MODEL, dimensions: EMBEDDING_DIMENSIONS, input }),
       signal: AbortSignal.timeout(20_000),
     });
-    if (!response.ok) throw new Error(`Embedding request failed: ${response.status}`);
+    if (!response.ok) throw Object.assign(new Error(`Embedding request failed: ${response.status}`), { status: response.status });
     const data = (await response.json()) as { data?: Array<{ index: number; embedding: number[] }>; usage?: { prompt_tokens?: number } };
     inputTokens = inputTokens === undefined || typeof data.usage?.prompt_tokens !== "number" ? undefined : inputTokens + data.usage.prompt_tokens;
     const rows = [...(data.data ?? [])].sort((a, b) => a.index - b.index);

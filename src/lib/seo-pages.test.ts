@@ -80,17 +80,35 @@ test("every setup guide has a title and at least one step with code and a langua
   }
 });
 
+test("setup guides put observe under the framework's tool decorator, or the tool call is not recorded", () => {
+  const code = [...integrationPages, ...integrationGuides].flatMap((page) => [page.code, ...(page.steps ?? []).map((s) => s.code ?? "")]);
+  const traced = code.flatMap((text) => text.match(/@uncoil\.observe\(type="tool"[^\n]*\n[^\n]*/g) ?? []);
+  expect(traced.length).toBeGreaterThan(2);
+  for (const lines of traced) expect(lines).toMatch(/\n(async )?def /);
+});
+
 test("the shared key step uses the placeholder live key prefix, not a real key", () => {
   expect(KEY_STEP.code).toContain('UNCOIL_API_KEY="uncoil_sk_live_..."');
 });
 
-test("Python integration pages that promise model calls switch on init() in their code", () => {
+test("Python integration pages that promise model calls record them in their code", () => {
   for (const page of integrationPages) {
-    if (page.language !== "python" || !page.captures.some((c) => /model calls/i.test(c))) continue;
+    if (page.language !== "python" || !page.captures.some((c) => /(model|anthropic) calls?/i.test(c))) continue;
     const code = [page.code, ...(page.steps ?? []).filter((s) => s.language === "python").map((s) => s.code ?? "")].join("\n");
     // A framework hook records the model calls itself; adding init() as well would record each call twice.
-    expect(code, page.slug).toMatch(/uncoil\.(init|llamaindex_instrument)\(/);
+    expect(code, page.slug).toMatch(/uncoil\.(init|llamaindex_instrument|smolagents_callback)\(|callbacks=\[UncoilCallback\(\)\]/);
   }
+});
+
+test("the Gemini guide starts with the wrapper for Google's own library", () => {
+  const guide = integrationGuides.find((g) => g.slug === "google-gemini")!;
+  const code = (guide.steps ?? []).find((s) => s.language === "python")?.code ?? "";
+  for (const text of [guide.code, code]) expect(text).toMatch(/uncoil\.wrap_google_genai\(genai\.Client\(\)\)[^]*uncoil\.flush\(\)/);
+  expect(code).toMatch(/@uncoil\.observe\(type="tool"\)[^]*@uncoil\.trace_agent\(/);
+});
+
+test("the shared key step has a line for Windows PowerShell", () => {
+  expect(KEY_STEP.code).toContain('$env:UNCOIL_API_KEY="uncoil_sk_live_..."');
 });
 
 test("Python integration pages only call functions the Python SDK defines", () => {
@@ -156,5 +174,31 @@ test("compare rows describe Uncoil alerts with the channels on the pricing page"
     expect(ours, slug).toMatch(/email/i);
     expect(ours, slug).toMatch(/slack/i);
     if (!/webhook/i.test(paid)) expect(ours, slug).not.toMatch(/webhook/i);
+  }
+});
+
+test("the Next.js guide shows what init() needs: the next.config line and one call at startup in instrumentation.ts", () => {
+  const code = integrationGuides.find((g) => g.slug === "nextjs")?.steps?.map((step) => step.code ?? "").join("\n");
+  expect(code).toMatch(/serverExternalPackages: \["@uncoil\.dev\/sdk", "openai", "@anthropic-ai\/sdk"\]/);
+  expect(code).toMatch(/\/\/ instrumentation\.ts\nexport async function register\(\)[\s\S]*NEXT_RUNTIME === "nodejs"[\s\S]*await init\(\)\.ready;/);
+});
+
+test("AI SDK samples build in a new Next.js app with the published SDK", () => {
+  // Up to SDK 0.8.1 the return type of uncoilMiddleware() does not fit wrapLanguageModel, so a sample without the cast fails `next build`.
+  const samples = integrationPages.flatMap((p) => [p.code, ...(p.steps ?? []).map((s) => s.code)]).filter((c) => c?.includes("middleware: uncoilMiddleware("));
+  expect(samples.length).toBeGreaterThan(0);
+  for (const code of samples) expect(code).toMatch(/middleware: uncoilMiddleware\([^)]*\) as never/);
+  // A new Next.js app has cacheComponents on, and then a route that sets `runtime` stops the build.
+  const next = integrationPages.find((p) => p.slug === "nextjs");
+  expect([next?.code, ...(next?.steps ?? []).map((s) => s.code)].join("\n")).not.toContain("export const runtime");
+});
+
+test("setup guides name models a new reader can still call, and install what they import", () => {
+  // Shut down, closed to new users or shut down on January 14, 2027, from each provider's deprecation page.
+  const gone = /"(?:(?:openai[:/])?gpt-4(?:o|\.1)(?:-mini)?|llama-3\.3-70b-versatile|llama-3\.1-8b-instant|deepseek-(?:chat|reasoner)|gemini-(?:1|2)\.[^"]*|anthropic\/claude-sonnet-4-5)"/;
+  for (const page of integrationPages) {
+    const code = [page.code, ...(page.steps ?? []).map((s) => s.code)].join("\n");
+    expect(code.match(gone)?.[0], page.slug).toBeUndefined();
+    if (code.includes("from google import genai")) expect(code, page.slug).toMatch(/pip install .*google-genai/);
   }
 });

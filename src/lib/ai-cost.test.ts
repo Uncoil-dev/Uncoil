@@ -2,7 +2,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { costMicroUsd, HIGHEST_LIST_PRICE, maxCostMicroUsd, totalMaxCostMicroUsd } from "./ai-cost";
-import { LIST_PRICES } from "./list-prices";
+import { listPricesAt } from "./list-prices";
 
 const call = { model: "gpt-4o-mini", input: ["hello"], maxOutputTokens: 100 };
 
@@ -16,7 +16,7 @@ describe("the most a call can cost", () => {
 
   it("is unknown for the whole group when one model has no price", () => {
     expect(totalMaxCostMicroUsd([call, call])).toBe(maxCostMicroUsd(call)! * 2);
-    expect(totalMaxCostMicroUsd([call, { ...call, model: "gpt-5.5-pro" }])).toBeNull();
+    expect(totalMaxCostMicroUsd([call, { ...call, model: "a-model-without-a-price" }])).toBeNull();
   });
 
   it("is unknown for an old version that costs more than the model it is named after", () => {
@@ -25,7 +25,7 @@ describe("the most a call can cost", () => {
   });
 
   it("uses a stand-in price no listed model is above", () => {
-    for (const price of LIST_PRICES) {
+    for (const price of listPricesAt(Date.now())) {
       expect(price.inputPerM).toBeLessThanOrEqual(HIGHEST_LIST_PRICE.inputPerM);
       expect(price.outputPerM).toBeLessThanOrEqual(HIGHEST_LIST_PRICE.outputPerM);
     }
@@ -50,7 +50,8 @@ function sources(dir: string): string[] {
 
 it("every file that calls a model on Uncoil's key reserves its cost first", () => {
   const paid = /completeWithFallback\(|streamWithFallback\(|embedTexts\(|https:\/\/api\.(openai|anthropic)\.com\/v1\/(chat|messages|embeddings)/;
-  const callers = [...sources(join(process.cwd(), "src/app")).filter((path) => path.endsWith("route.ts")), ...sources(join(process.cwd(), "src/lib")).filter((path) => !/(llm-chain|meaning-search)\.ts$/.test(path))].filter((path) => paid.test(readFileSync(path, "utf8")));
+  // ai-probe asks one fixed question of a few tokens, at most once a minute, so it has nothing to reserve.
+  const callers = [...sources(join(process.cwd(), "src/app")).filter((path) => path.endsWith("route.ts")), ...sources(join(process.cwd(), "src/lib")).filter((path) => !/(llm-chain|meaning-search|ai-probe)\.ts$/.test(path))].filter((path) => paid.test(readFileSync(path, "utf8")));
   expect(callers.length).toBeGreaterThanOrEqual(11);
   expect(callers.filter((path) => !/startAi\(/.test(readFileSync(path, "utf8")))).toEqual([]);
 });

@@ -40,10 +40,14 @@ describe("buildPlanCards", () => {
     expect(price(id, interval)).toBe(expected);
   });
 
-  it("shows no per-month note on Free and lists Prompt versions on Pro", () => {
+  it("shows no per-month note on Free and lists the kill switch on Pro", () => {
     const cards = buildPlanCards("monthly");
     expect(cards.find((c) => c.id === "free")?.note).toBeUndefined();
-    expect(cards.find((c) => c.id === "pro")?.features).toContain("Prompt versions");
+    expect(cards.find((c) => c.id === "pro")?.features).toContain("Remote kill switch");
+  });
+
+  it("says Team includes Pro, so it does not read as a plan without alerts", () => {
+    expect(buildPlanCards("monthly").find((c) => c.id === "team")?.features).toContain("Everything in Pro, plus");
   });
 
   it("keeps the span limit casing and Enterprise card", () => {
@@ -66,6 +70,10 @@ describe("subscriptionLine", () => {
     expect(subscriptionLine("Pro", { stripeSubscriptionStatus: "active", cancelAtPeriodEnd: false, subscriptionCurrentPeriodEnd: end })).toBeNull();
     expect(subscriptionLine("Pro", { stripeSubscriptionStatus: "canceled", cancelAtPeriodEnd: true, subscriptionCurrentPeriodEnd: end })).toBeNull();
   });
+
+  it("says the payment failed instead of promising the plan until the end of an unpaid period", () => {
+    for (const cancelAtPeriodEnd of [false, true]) expect(subscriptionLine("Pro", { stripeSubscriptionStatus: "past_due", cancelAtPeriodEnd, subscriptionCurrentPeriodEnd: end })).toBe("Payment failed");
+  });
 });
 
 describe("change plan popup", () => {
@@ -75,9 +83,8 @@ describe("change plan popup", () => {
       { label: "History", from: "30 days", to: "90 days" },
       { label: "Projects", from: "2", to: "3" },
       { label: "People", from: "2", to: "3" },
-      { label: "AI checks", from: "50 a day", to: "2,000 a month" },
+      { label: "AI checks", from: "up to 50 a day", to: "up to 2,000 a month" },
       { label: "Trace API calls a minute", from: "300", to: "6,000" },
-      { label: "Meaning searches a day", from: "20", to: "200" },
     ]);
   });
 
@@ -88,13 +95,15 @@ describe("change plan popup", () => {
   it("lists Pro and Team extras when jumping from Free to Team, without repeating AI checks", () => {
     const extras = addedFeatures("free", "team");
     expect(extras).toContain("Alerts (email + Slack)");
-    expect(extras).toContain("Release gates");
+    expect(extras).toContain("Company sign-in (SAML SSO)");
+    // Every plan has these, so an upgrade must not offer them as new.
+    expect(extras.filter((feature) => /Evaluations|Prompt versions|Release gates|reviews/.test(feature))).toEqual([]);
     expect(extras.some((feature) => feature.includes("AI checks"))).toBe(false);
   });
 
   it("charges nothing today during a trial and the full price without one", () => {
-    expect(dueLines("pro", "monthly", 7)).toEqual({ today: "$0, 7 days free", then: "$19 a month" });
-    expect(dueLines("team", "annual", 0)).toEqual({ today: "$372 at checkout", then: "$372 a year" });
+    expect(dueLines("pro", "monthly", 7)).toEqual({ today: "$0, 7 days free", then: "$19 a month, plus any tax" });
+    expect(dueLines("team", "annual", 0)).toEqual({ today: "$372 plus any tax", then: "$372 a year, plus any tax" });
   });
 
   it("sends people with a subscription to the billing portal instead of a second checkout", () => {

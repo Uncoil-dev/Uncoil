@@ -50,8 +50,8 @@ describe("FirstTraceSnippet", () => {
     (tsButton!.props.onClick as () => void)();
 
     const after = code(render());
-    expect(after).toContain('import { init } from "@uncoil.dev/sdk"');
-    expect(after).toContain("await init().ready");
+    expect(after).toContain('import { init, observe, traceAgent } from "@uncoil.dev/sdk"');
+    expect(after).toContain("await tracing.ready;");
     expect(after).not.toContain("import uncoil");
   });
 });

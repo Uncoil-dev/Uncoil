@@ -7,6 +7,10 @@ import { facetValues, parseTraceFilters } from "@/lib/trace-filters";
 export async function GET(request: NextRequest) {
   const search = request.nextUrl.searchParams;
   const filters = parseTraceFilters(search);
+  // Only the filter counts: the page loads them in their own request, as it does for real projects.
+  if (search.get("facets") === "only") {
+    return NextResponse.json({ facets: demoFacets(filters), range: { from: filters.fromMs, to: filters.toMs } });
+  }
   const runs = demoFilter(filters);
   return NextResponse.json({
     ...demoList(runs, filters, { extras: facetValues(search.get("extras")), meta: facetValues(search.get("meta")) }),

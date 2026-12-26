@@ -56,7 +56,7 @@ export async function POST(request: Request) {
   const runId = text("runId", MAX_FIELD, false);
   const release = text("release", MAX_FIELD, false);
   if (fingerprint === undefined && runId) {
-    // No fingerprint given: take it from the run's first failing step, the same way run detail looks it up.
+    // No fingerprint given: take it from the step whose error ended the run, the same way run detail looks it up.
     try {
       const failure = summarizeFailure(await getSpansForRun(runId, auth.projectId), auth.redactionRules);
       if (!failure) return privateJson({ error: "That run has no failed step, so there is no failure to attach a fix to." }, { status: 404 });

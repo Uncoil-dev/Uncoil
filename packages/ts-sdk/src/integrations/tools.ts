@@ -16,7 +16,7 @@ export function traceTools<T extends Record<string, any>>(tools: T, options: Int
     if (typeof tool === "function") traced[name] = wrapTool(name, tool as AnyFunction, options);
     else if (tool && typeof tool.execute === "function") {
       const copy = Object.create(Object.getPrototypeOf(tool), Object.getOwnPropertyDescriptors(tool));
-      copy.execute = wrapTool(name, tool.execute.bind(tool), options);
+      copy.execute = wrapTool(name, tool.execute.bind(tool), options, true);
       traced[name] = copy;
     } else traced[name] = tool;
   }
@@ -37,9 +37,21 @@ function finishTool(obs: ReturnType<typeof observation>, value: unknown) {
   obs.finish(value, mcpToolError(value));
 }
 
-function wrapTool(name: string, fn: AnyFunction, options: IntegrationOptions): AnyFunction {
+/**
+ * Frameworks call `execute(input, context)`. The context (call id, abort signal, the whole conversation so far) is not
+ * what the model asked the tool to do, and would be stored again with every call. Known by the keys the Vercel AI SDK,
+ * Mastra and the OpenAI Agents SDK put in it, so arguments of the app's own tools stay.
+ */
+function isCallContext(value: unknown) {
+  if (value === undefined) return true;
+  if (typeof value !== "object" || value === null) return false;
+  return ["toolCallId", "toolCall", "runtimeContext", "requestContext"].some((key) => key in value) || ("context" in value && "usage" in value);
+}
+
+function wrapTool(name: string, fn: AnyFunction, options: IntegrationOptions, framework = false): AnyFunction {
   return function (this: unknown, ...args: any[]) {
-    const obs = observation("tool", name, args.length > 1 ? args : args[0], options);
+    const inputs = framework ? args.filter((arg, place) => place === 0 || !isCallContext(arg)) : args;
+    const obs = observation("tool", name, inputs.length > 1 ? inputs : inputs[0], options);
     obs.data.spanType = "tool_call";
     obs.data.toolName = name;
     obs.data.modelId = undefined;

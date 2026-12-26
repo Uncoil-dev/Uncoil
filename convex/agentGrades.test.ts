@@ -2,6 +2,8 @@
 import { convexTest } from "convex-test";
 import { expect, test } from "vitest";
 import { api } from "./_generated/api";
+import type { Id } from "./_generated/dataModel";
+import { LOOKS_WRONG } from "./autoScoring";
 import schema from "./schema";
 const modules = import.meta.glob("./**/*.ts");
 
@@ -29,10 +31,21 @@ test("lists only AI checks, with the rubric the agent should grade by", async ()
   expect(await t.query(api.agentGrades.listChecks, { apiKeyHash: "nope" })).toBeNull();
 });
 
+test("a failed looks-wrong grade says so, and a check saved with the template's earlier text is graded by today's", async () => {
+  const { t, judgeId } = await setup();
+  const earlier = "This run finished without an error. Give 1 when the final answer really does what the input asked, and 0 when it looks wrong anyway: it is empty or cut off, refuses or says it could not do the task, claims work that the run shows no sign of doing, answers a different question, or contains an error message or placeholder text.";
+  await t.run(async (ctx) => {
+    const version = await ctx.db.query("evaluatorVersions").withIndex("by_evaluatorId", (q) => q.eq("evaluatorId", judgeId as Id<"evaluators">)).first();
+    await ctx.db.patch(version!._id, { config: { ...version!.config, template: "looks_wrong", prompt: earlier } });
+  });
+  expect((await t.query(api.agentGrades.listChecks, { apiKeyHash: "mine" }))![0]).toMatchObject({ rubric: LOOKS_WRONG.rubric, reads: expect.stringContaining("every tool step") });
+  expect(await t.mutation(api.agentGrades.saveGrade, { apiKeyHash: "mine", checkId: judgeId, runId: "run-1", score: 0, explanation: "The refund was refused." })).toMatchObject({ looksWrong: true });
+});
+
 test("a saved grade shows up like Uncoil's own, costs nothing and is kept only once", async () => {
   const { t, projectId, judgeId } = await setup();
   const grade = { apiKeyHash: "mine", checkId: judgeId, runId: "run-1", spanId: "s1", score: 0.4, explanation: "It answered a different question." };
-  expect(await t.mutation(api.agentGrades.saveGrade, grade)).toEqual({ saved: true, passed: false });
+  expect(await t.mutation(api.agentGrades.saveGrade, grade)).toEqual({ saved: true, passed: false, looksWrong: false });
   expect(await t.mutation(api.agentGrades.saveGrade, { ...grade, score: 1 })).toEqual({ saved: false, reason: "already_graded" });
   const stored = await t.run(async (ctx) => ({
     results: await ctx.db.query("evaluationResults").collect(),
@@ -44,6 +57,13 @@ test("a saved grade shows up like Uncoil's own, costs nothing and is kept only o
   expect(stored.results[0].explanation).toContain("Graded by your coding agent. It answered a different question.");
   expect(stored.scores[0]).toMatchObject({ name: "Answers the question", source: "llm", value: false });
   expect(stored.usage).toEqual([]);
+});
+
+test("a saved grade hides keys and email addresses the agent repeats", async () => {
+  const { t, judgeId } = await setup();
+  await t.mutation(api.agentGrades.saveGrade, { apiKeyHash: "mine", checkId: judgeId, runId: "run-1", score: 0.4, explanation: `Mailed ann@corp.example with sk-proj-${"Ab1".repeat(12)}, 1,204.50 too much.` });
+  const [result] = await t.run((ctx) => ctx.db.query("evaluationResults").collect());
+  expect(result.explanation).toBe("Graded by your coding agent. Mailed [REDACTED_EMAIL] with [REDACTED_API_KEY], 1,204.50 too much.");
 });
 
 test("refuses read-only keys, code checks, other runs and bad scores", async () => {

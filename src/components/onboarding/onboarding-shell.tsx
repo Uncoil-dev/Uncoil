@@ -3,6 +3,7 @@ import {
   onboardingSteps,
   type OnboardingStepId,
 } from "@/components/onboarding/onboarding-progress";
+import { ArrivedText } from "@/components/onboarding/arrived-text";
 import { OnboardingEscapeLink } from "@/components/onboarding/onboarding-escape-link";
 import { OnboardingBackButton } from "@/components/onboarding/onboarding-back-button";
 import { OnboardingStepViewed } from "@/components/onboarding/onboarding-step-viewed";
@@ -15,7 +16,7 @@ import { SetupRunsPanel } from "@/components/onboarding/setup-runs-panel";
 
 const stepPresentation = {
   project: { label: "Name your project", note: "One project per agent or product. Every run, tool call and cost lands in it." },
-  "api-key": { label: "Grab your key", note: "Your agent uses this key to talk to Uncoil. It is shown once, so save it now." },
+  "api-key": { label: "Grab your key", note: "Your agent uses this key to talk to Uncoil. The next step has it ready to copy." },
   install: { label: "Send your first run", note: "Follow the steps, then run your agent once. This page lights up the moment Uncoil hears it." },
   waiting: { label: "Send your first run", note: "Run your agent once. This page lights up the moment Uncoil hears it." },
   success: { label: "You're live", note: "Your first run arrived. Open it and see every step as a map." },
@@ -39,8 +40,8 @@ export function OnboardingShell({
       <OnboardingStepViewed step={currentStep} />
       <SetupPage
         eyebrow={activeIndex >= onboardingSteps.length ? "All steps done" : `Step ${activeIndex + 1} of ${onboardingSteps.length}`}
-        title={presentation.label}
-        purpose={presentation.note}
+        title={currentStep === "install" ? <ArrivedText waiting={presentation.label} arrived="Your first run is in" /> : presentation.label}
+        purpose={currentStep === "install" ? <ArrivedText waiting={presentation.note} arrived="Uncoil recorded every step it sent. Open it to see what your agent did." /> : presentation.note}
         scene={sideBySide ? undefined : <SetupScene kind={sceneFor[currentStep]} arrived={currentStep === "success"} />}
         aside={sideBySide ? <SetupRunsPanel hasProject={currentStep !== "project"} /> : undefined}
         progress={<PixelStepper activeIndex={activeIndex} />}

@@ -1,6 +1,8 @@
-import type { NextRequest } from "next/server";
+import { after, type NextRequest } from "next/server";
+import { labelRunsNow } from "@/inngest/run-labels";
 import { privateJson } from "@/lib/private-json";
 import { denyProjectAccess } from "@/lib/project-route-access";
+import { hideListSecrets } from "@/lib/stored-secrets";
 import { failureImpact } from "@/lib/tinybird";
 
 const DAY_MS = 86_400_000;
@@ -19,7 +21,10 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
   const to = Math.min(read("to", now), now);
   const from = Math.max(Math.min(read("from", to - DAY_MS), to - 60_000), to - MAX_RANGE_MS);
   try {
-    return privateJson({ from, to, ...(await failureImpact(projectId, from, to)) });
+    const impact = await failureImpact(projectId, from, to);
+    if (impact.pending.ready) after(() => labelRunsNow(projectId));
+    // Reasons can quote an error that was stored before secrets were hidden on arrival.
+    return privateJson({ from, to, ...impact, runs: await hideListSecrets(projectId, impact.runs) });
   } catch (error) {
     console.error("Failure impact failed", error);
     return privateJson({ error: "Failure types are temporarily unavailable. Try again." }, { status: 503 });

@@ -1,16 +1,19 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useConvex, useQuery } from "convex/react";
 import { useParams, usePathname, useRouter } from "next/navigation";
-import { ArrowUp, Bell, Check, ChevronDown, ChevronRight, Copy, Globe2, KeyRound, Maximize2, Minimize2, PanelLeft, Plus, Search, ShieldAlert, ShieldCheck, Square, ThumbsDown, ThumbsUp, UserPlus, Wallet, X } from "lucide-react";
+import { ArrowUp, Bell, Check, ChevronDown, ChevronRight, CircleAlert, Coins, Copy, Globe2, KeyRound, ListTree, Maximize2, Minimize2, PanelLeft, Plus, Search, ShieldAlert, ShieldCheck, Square, ThumbsDown, ThumbsUp, Timer, UserPlus, Wallet, Wrench, X } from "lucide-react";
 
 import { api } from "convex/_generated/api";
 import type { Id } from "convex/_generated/dataModel";
 import { authClient } from "@/lib/auth-client";
+import { HostedAiNotice } from "../hosted-ai-switch";
 import { projectCreateError } from "@/lib/project-errors";
-import { ASK_EVENT } from "@/lib/assistant-ask";
-import { describeAction, findByName, partialReply, partialThinking, TOOL_RISK, tracingHref, type AssistantAction, type AssistantContext, type AssistantTurn } from "@/lib/assistant";
+import { ASK_EVENT, type AskDetail } from "@/lib/assistant-ask";
+import { getOpenRun, readSavedRun, runQuestions, sameRun, subscribeOpenRun, type OpenRun } from "@/lib/open-run";
+import { chatContinues, describeAction, findByName, partialReply, partialThinking, TOOL_RISK, tracingHref, type AssistantAction, type AssistantContext, type AssistantTurn } from "@/lib/assistant";
+import { splitUpgradeUrl } from "@/lib/plan-limits";
 
 type Status = "pending" | "running" | "done" | "denied" | "failed";
 type Message =
@@ -25,19 +28,20 @@ const SUGGESTIONS = [
   { icon: UserPlus, title: "Invite a teammate", sub: "Share this workspace", prompt: "Invite a teammate" },
   { icon: Search, title: "Show failed traces", sub: "Jump to the last 7 days of errors", prompt: "Show me failed traces from the last 7 days" },
 ];
+const RUN_ICONS = { why: CircleAlert, before: ListTree, fix: Wrench, done: Check, summary: ListTree, check: Check, slow: Timer, cost: Coins };
 const greeting = () => { const hour = new Date().getHours(); return hour < 5 ? "Good evening" : hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening"; };
 const STORAGE_KEY = "uncoil.assistant.open";
 const REASONING_KEY = "uncoil.assistant.reasoning";
 const CHATS_KEY = "uncoil.assistant.chats";
 const MAX_CHATS = 30;
 
-type Chat = { id: string; title: string; updatedAt: number; messages: Message[] };
+type Chat = { id: string; title: string; updatedAt: number; messages: Message[]; run?: OpenRun; project?: string | null };
 
 /** Chats are kept in this browser only. Keys and invite links are never saved, and a card nobody answered is saved as "not allowed". */
 function loadChats(): Chat[] {
   try {
     const parsed = JSON.parse(window.localStorage.getItem(CHATS_KEY) ?? "[]") as Chat[];
-    return Array.isArray(parsed) ? parsed.filter((chat) => chat && typeof chat.id === "string" && Array.isArray(chat.messages)).slice(0, MAX_CHATS) : [];
+    return Array.isArray(parsed) ? parsed.filter((chat) => chat && typeof chat.id === "string" && Array.isArray(chat.messages)).slice(0, MAX_CHATS).map((chat) => ({ ...chat, run: readSavedRun(chat.run) ?? undefined })) : [];
   } catch { return []; }
 }
 function saveChats(chats: Chat[]) {
@@ -80,7 +84,11 @@ async function readReply(stream: ReadableStream<Uint8Array>, show: (text: string
   return final ?? {};
 }
 const newId = () => `c${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
-const chatTitle = (messages: Message[]) => { const first = messages.find((message) => message.kind === "user"); return first ? first.text.slice(0, 60) : "New conversation"; };
+/** A chat's name in the list: its first question, with the run's name in front so chats about different runs don't look the same. */
+function chatTitle(messages: Message[], run?: OpenRun | null) {
+  const first = messages.find((message) => message.kind === "user");
+  return first ? `${run ? `${run.name.slice(0, 40)}: ` : ""}${first.text.slice(0, 60)}` : "New conversation";
+}
 
 function groupChats(chats: Chat[]) {
   const now = Date.now();
@@ -121,7 +129,7 @@ function AssistantMark({ cell = 12, busy = false }: { cell?: number; busy?: bool
 }
 
 /** Types the greeting out one letter at a time (instantly for people who prefer less motion). */
-function Greeting({ text }: { text: string }) {
+function Greeting({ text, sub }: { text: string; sub: string }) {
   const [shown, setShown] = useState(0);
   useEffect(() => {
     if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) { setShown(text.length); return; } // eslint-disable-line react-hooks/set-state-in-effect
@@ -133,7 +141,24 @@ function Greeting({ text }: { text: string }) {
   return (
     <div className="text-center">
       <p aria-label={text} className="min-h-7 text-[17px] font-bold text-white">{text.slice(0, shown)}<span aria-hidden className={`ml-0.5 inline-block h-[1.1em] w-[2px] translate-y-[3px] bg-[#f4d44d] ${done ? "asst-caret" : ""}`} /></p>
-      <p className={`mt-1 text-[12px] text-white/55 transition-opacity duration-500 ${done ? "opacity-100" : "opacity-0"}`}>What are we doing today?</p>
+      <p className={`mt-1 text-[12px] text-white/55 transition-opacity duration-500 ${done ? "opacity-100" : "opacity-0"}`}>{sub}</p>
+    </div>
+  );
+}
+
+/** Names the run a chat is about. Stays above the messages, because every question in the chat is about that run. */
+function RunStrip({ run, onOpen, onLeave, disabled }: { run: OpenRun; onOpen?: () => void; onLeave: () => void; disabled: boolean }) {
+  return (
+    <div data-assistant-run={run.id} className="relative z-10 flex shrink-0 items-center gap-3 border-b border-white/10 bg-[#121212] px-4 py-2.5">
+      <div className="min-w-0 flex-1">
+        <p className="flex min-w-0 items-center gap-2 text-[12px] text-white"><span className="shrink-0 text-white/55">About run</span><span className="truncate font-bold" title={run.name}>{run.name}</span></p>
+        <p className="mt-0.5 flex min-w-0 items-center gap-2 text-[11px] text-white/55">
+          <span className="shrink-0" title={run.id}>{run.id.slice(0, 8)}</span>
+          {run.failed ? <span className="truncate text-red-300">{run.failedStep ? `Failed at ${run.failedStep}` : "Failed"}</span> : null}
+        </p>
+      </div>
+      {onOpen ? <button type="button" onClick={onOpen} className="asst-motion h-8 shrink-0 px-2 text-[11px] font-bold text-[#f4d44d] transition hover:underline">Open run</button> : null}
+      <button type="button" onClick={onLeave} disabled={disabled} title="Start a chat that isn't about this run" className="asst-motion h-8 shrink-0 px-2 text-[11px] text-white/55 transition hover:text-white disabled:opacity-40">General chat</button>
     </div>
   );
 }
@@ -149,7 +174,6 @@ export function DashboardAssistant() {
   const { data: organization, refetch: refetchOrganization } = authClient.useActiveOrganization();
   const currentId = (params?.projectId as string | undefined) ?? null;
   const projectsQuery = useQuery(api.projects.getProjectsByUserOrOrg, {});
-  const rules = useQuery(api.alertRules.overview, currentId ? { projectId: currentId as Id<"projects"> } : "skip");
   const views = useQuery(api.savedViews.list, currentId ? { projectId: currentId as Id<"projects"> } : "skip");
 
   const [open, setOpen] = useState(false);
@@ -170,6 +194,20 @@ export function DashboardAssistant() {
   const [readOnly, setReadOnly] = useState(false);
   const [menu, setMenu] = useState(false);
   const [rated, setRated] = useState<Record<number, "up" | "down">>({});
+  // A chat is about one run or about none. Until the first question it follows the run open on the page;
+  // after that it keeps its run, and `general` is the person's choice to talk about something else.
+  const openRun = useSyncExternalStore(subscribeOpenRun, getOpenRun, () => null);
+  const [chatRun, setChatRun] = useState<OpenRun | null>(null);
+  const [general, setGeneral] = useState(false);
+  // The project a chat about no run started in. In another project the next question starts a new chat, so nothing typed here reaches that project's AI.
+  const [chatProject, setChatProject] = useState<string | null | undefined>(undefined);
+  // The saved name and failure catch up with the open panel, which learns them once its steps have loaded.
+  if (openRun && chatRun !== openRun && sameRun(chatRun, openRun)) setChatRun(openRun);
+  const run = chatRun ?? (messages.length || general ? null : openRun);
+  // The project whose AI gets the next question.
+  const aiProject = run?.projectId ?? currentId;
+  const elsewhere = messages.length > 0 && !chatContinues({ aboutRun: chatRun !== null, project: chatProject }, currentId);
+  const waiting = useRef<AskDetail | null>(null);
   const openState = useRef({ open, menu, history: historyOpen, full });
   const end = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
@@ -195,11 +233,11 @@ export function DashboardAssistant() {
     if (!loaded || !messages.length) return;
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setChats((existing) => {
-      const next = [{ id: chatId, title: chatTitle(messages), updatedAt: Date.now(), messages }, ...existing.filter((chat) => chat.id !== chatId)].slice(0, MAX_CHATS);
+      const next = [{ id: chatId, title: chatTitle(messages, chatRun), updatedAt: Date.now(), messages, run: chatRun ?? undefined, project: chatProject }, ...existing.filter((chat) => chat.id !== chatId)].slice(0, MAX_CHATS);
       saveChats(next);
       return next;
     });
-  }, [messages, chatId, loaded]);
+  }, [messages, chatId, chatRun, chatProject, loaded]);
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "j") { event.preventDefault(); setOpen((value) => !value); }
@@ -211,13 +249,12 @@ export function DashboardAssistant() {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, []);
-  // Other parts of the dashboard (a run's "Ask about this run" button) open the Assistant with a question already sent.
-  const sendRef = useRef<(text: string) => void>(() => {});
+  // Other parts of the dashboard (a run's "Ask AI" button) open the Assistant, about a run or with a question already sent.
+  const askRef = useRef<(detail: AskDetail) => void>(() => {});
   useEffect(() => {
     function onAsk(event: Event) {
-      const question = (event as CustomEvent<{ question?: string }>).detail?.question;
       setOpen(true);
-      if (question) window.setTimeout(() => sendRef.current(question), 0);
+      askRef.current((event as CustomEvent<AskDetail | null>).detail ?? {});
     }
     window.addEventListener(ASK_EVENT, onAsk);
     return () => window.removeEventListener(ASK_EVENT, onAsk);
@@ -234,10 +271,17 @@ export function DashboardAssistant() {
     if (dots.current) dots.current.style.backgroundPosition = `${((x / box.width) - 0.5) * -10}px ${((y / box.height) - 0.5) * -10}px`;
   }
 
-  function context(): AssistantContext {
-    // The run open in the Tracing panel (its ?trace= value), so questions like "why did this fail?" are about that run.
-    const runId = typeof window === "undefined" ? null : new URLSearchParams(window.location.search).get("trace");
-    return { projectId: currentId, projectName: current?.name ?? null, projects, alerts: (rules?.rules ?? []).map((rule) => rule.name), views: (views ?? []).map((view) => view.name), page: pathname ?? "", runId };
+  /** Read when a question is sent, since only the model needs the names. */
+  async function alertNames(): Promise<string[]> {
+    if (!currentId) return [];
+    const rules = await convex.query(api.alertRules.overview, { projectId: currentId as Id<"projects"> }).catch(() => null);
+    return (rules?.rules ?? []).map((rule) => rule.name);
+  }
+
+  async function context(about: OpenRun | null): Promise<AssistantContext> {
+    // A chat keeps its run's own project, also after the person moves to another one.
+    if (about) return { projectId: about.projectId, projectName: null, projects: [], alerts: [], views: [], page: "", runId: about.id };
+    return { projectId: currentId, projectName: current?.name ?? null, projects, alerts: await alertNames(), views: (views ?? []).map((view) => view.name), page: pathname ?? "", runId: null };
   }
 
   function turns(list: Message[]): AssistantTurn[] {
@@ -245,10 +289,10 @@ export function DashboardAssistant() {
   }
 
   /** Asks the model and shows its words as they are written. Returns the finished message. `history` is what the model is told; the screen keeps whatever is already shown. */
-  async function reply(history: Message[]): Promise<Message> {
+  async function reply(history: Message[], about: OpenRun | null): Promise<Message> {
     setLive("");
     setLiveThinking("");
-    const response = await fetch("/api/assistant", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ messages: turns(history), context: context(), stream: true }) });
+    const response = await fetch("/api/assistant", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ messages: turns(history), context: await context(about), stream: true }) });
     if (!response.ok || !response.body) {
       const failed = await response.json().catch(() => ({})) as { error?: string };
       throw new Error(failed.error ?? "Something went wrong. Try again.");
@@ -259,17 +303,20 @@ export function DashboardAssistant() {
     return { kind: "assistant", text: body.reply, thinking: body.thinking, action: body.action ?? undefined, status: body.action ? "pending" : undefined };
   }
 
-  async function ask(history: Message[]) {
+  async function ask(history: Message[], about: OpenRun | null) {
     setBusy(true);
+    setChatRun(about);
+    setChatProject(about ? undefined : currentId);
     // The person's message shows at once; it should not wait for the answer.
     setMessages(history);
     try {
-      const message = await reply(history);
+      const message = await reply(history, about);
       const next = [...history, message];
       setMessages(next);
-      if (message.kind === "assistant" && message.action && TOOL_RISK[message.action.tool] === "none") await run(next, next.length - 1, message.action);
+      if (message.kind === "assistant" && message.action && TOOL_RISK[message.action.tool] === "none") await carryOut(next, next.length - 1, message.action);
     } catch (error) {
-      setMessages([...history, { kind: "result", text: error instanceof Error ? error.message : "Something went wrong. Try again.", ok: false }]);
+      const { text, upgrade } = splitUpgradeUrl(error instanceof Error ? error.message : "Something went wrong. Try again.");
+      setMessages([...history, { kind: "result", text, ok: false, ...(upgrade ? { href: currentId ? tracingHref(currentId, "billing") : "/pricing", linkLabel: "See plans" } : {}) }]);
     } finally {
       setBusy(false);
       setLive("");
@@ -277,15 +324,33 @@ export function DashboardAssistant() {
     }
   }
 
-  function send(text: string) {
+  function send(text: string, about = run, earlier = messages) {
     const clean = text.trim();
     if (!clean || busy) return;
     setDraft("");
+    if (elsewhere && !about) { emptyChat(); earlier = []; }
     // A card nobody answered counts as denied once the person moves on.
-    const settled = messages.map((message) => (message.kind === "assistant" && message.status === "pending" ? { ...message, status: "denied" as Status } : message));
-    void ask([...settled, { kind: "user", text: clean }]);
+    const settled = earlier.map((message) => (message.kind === "assistant" && message.status === "pending" ? { ...message, status: "denied" as Status } : message));
+    void ask([...settled, { kind: "user", text: clean }], about);
   }
-  useEffect(() => { sendRef.current = (text) => send(text); });
+
+  /** Ask AI pressed on a run: carries on that run's chat when it is the one on screen, and starts a new one otherwise. */
+  function openAsk({ question, run: about }: AskDetail) {
+    if (!about) { if (question) send(question); return; }
+    // An answer is still being written. It belongs to its own chat, so this one starts when it is done.
+    if (busy) { waiting.current = { question, run: about }; return; }
+    setGeneral(false);
+    const same = sameRun(chatRun, about);
+    if (!same && (messages.length || chatRun)) emptyChat();
+    if (question) send(question, about, same ? messages : []);
+  }
+  useEffect(() => { askRef.current = openAsk; });
+  useEffect(() => {
+    if (busy || !waiting.current) return;
+    const next = waiting.current;
+    waiting.current = null;
+    askRef.current(next);
+  }, [busy]);
 
   function projectFor(name?: string): { id: string; name: string } | string {
     if (!name) return current ?? "Open a project first, or tell me which one.";
@@ -369,10 +434,14 @@ export function DashboardAssistant() {
           const member = organization.members?.find((entry) => entry.user.email.toLowerCase() === action.email);
           if (!member) return fail(`${action.email} isn't on this team.`);
           if (member.role === "owner") return fail("The owner can't be removed.");
+          const keys = await convex.query(api.projects.listMemberKeys, { organizationId: organization.id, userId: member.userId });
           const result = await authClient.organization.removeMember({ memberIdOrEmail: member.id, organizationId: organization.id });
           if (result.error) return fail(result.error.message || "Could not remove them.");
           await refetchOrganization();
-          return { text: `${action.email} was removed.`, ok: true };
+          if (!keys) return { text: `${action.email} was removed. We could not check which API keys they made, so look on each project's API keys page.`, ok: true };
+          if (!keys.length) return { text: `${action.email} was removed.`, ok: true };
+          const names = keys.map((key) => `"${key.name}" in ${key.projectName}`).join(", ");
+          return { text: `${action.email} was removed. API keys they made still work: ${names}. Revoke them on each project's API keys page if nothing should use them.`, ok: true, href: `/dashboard/${keys[0].projectId}/settings?tab=API+Keys`, linkLabel: "Open API keys" };
         }
         case "delete_project": {
           const project = projectFor(action.project);
@@ -397,7 +466,7 @@ export function DashboardAssistant() {
     }
   }
 
-  async function run(list: Message[], index: number, action: AssistantAction) {
+  async function carryOut(list: Message[], index: number, action: AssistantAction) {
     const mark = (status: Status) => list.map((message, at) => (at === index && message.kind === "assistant" ? { ...message, status } : message));
     setMessages(mark("running"));
     const outcome = await execute(action);
@@ -408,7 +477,7 @@ export function DashboardAssistant() {
     if (TOOL_RISK[action.tool] !== "none") {
       setBusy(true);
       try {
-        const message = await reply(outcome.ok ? next : [...done, { kind: "result", text: `Failed: ${outcome.text}`, ok: false }]);
+        const message = await reply(outcome.ok ? next : [...done, { kind: "result", text: `Failed: ${outcome.text}`, ok: false }], null);
         setMessages((existing) => [...existing, message]);
       } catch { /* the result line above already told the person what happened */ }
       setBusy(false);
@@ -420,7 +489,11 @@ export function DashboardAssistant() {
   function decide(index: number, allow: boolean) {
     const message = messages[index];
     if (message?.kind !== "assistant" || !message.action || message.status !== "pending") return;
-    if (allow) { void run(messages, index, message.action); return; }
+    if (allow && elsewhere) {
+      setMessages([...messages.map((entry, at) => (at === index && entry.kind === "assistant" ? { ...entry, status: "denied" as Status } : entry)), { kind: "result", text: "This chat started in another project. Nothing was changed. Ask again here to do it.", ok: false }]);
+      return;
+    }
+    if (allow) { void carryOut(messages, index, message.action); return; }
     setMessages([...messages.map((entry, at) => (at === index && entry.kind === "assistant" ? { ...entry, status: "denied" as Status } : entry)), { kind: "result", text: "You said no. Nothing was changed.", ok: true }]);
   }
 
@@ -429,21 +502,26 @@ export function DashboardAssistant() {
   }
 
 
-  const title = chatTitle(messages);
+  const title = chatTitle(messages, chatRun);
   const grouped = useMemo(() => groupChats(chats.filter((chat) => !search.trim() || chat.title.toLowerCase().includes(search.trim().toLowerCase()))), [chats, search]);
 
-  function startChat() {
+  function emptyChat() {
+    setMessages([]); setChatId(newId()); setChatRun(null); setDraft(""); setRated({}); setHistoryOpen(false);
+  }
+  /** A new chat is about the run open on the page, if there is one, unless `aboutNothing` is set. */
+  function startChat(aboutNothing = false) {
     if (busy) return;
-    setMessages([]); setChatId(newId()); setDraft(""); setRated({}); setHistoryOpen(false);
+    emptyChat();
+    setGeneral(aboutNothing);
     input.current?.focus();
   }
   function openChat(chat: Chat) {
     if (busy) return;
-    setMessages(chat.messages); setChatId(chat.id); setRated({}); setHistoryOpen(false);
+    setMessages(chat.messages); setChatId(chat.id); setChatRun(chat.run ?? null); setChatProject(chat.project); setRated({}); setHistoryOpen(false);
   }
   function removeChat(id: string) {
     setChats((existing) => { const next = existing.filter((chat) => chat.id !== id); saveChats(next); return next; });
-    if (id === chatId) { setMessages([]); setChatId(newId()); }
+    if (id === chatId) { setMessages([]); setChatId(newId()); setChatRun(null); }
   }
 
   const iconButton = "asst-motion flex size-9 items-center justify-center text-white/60 transition duration-150 hover:bg-white/10 hover:text-white active:scale-90";
@@ -458,7 +536,7 @@ export function DashboardAssistant() {
           <nav aria-label="Conversations" className={`hidden shrink-0 flex-col border-r border-white/10 bg-[#0e0e0e] transition-[width] duration-300 md:flex ${sidebarOpen ? "w-[272px]" : "w-0 overflow-hidden border-r-0"}`}>
             <div className="flex h-14 shrink-0 items-center justify-between px-4"><span className="flex items-center gap-2.5 text-[12px] font-bold text-white"><AssistantMark cell={3} busy={busy} />Chat</span><button type="button" onClick={() => setSidebarOpen(false)} aria-label="Hide conversations" className={iconButton}><PanelLeft className="size-4" /></button></div>
             <div className="flex flex-col gap-0.5 px-2 pb-2">
-              <button type="button" onClick={startChat} disabled={busy} className="asst-motion flex items-center gap-2.5 px-3 py-2 text-left text-[12px] text-white/85 transition hover:bg-white/10 disabled:opacity-40"><Plus className="size-4" />New chat</button>
+              <button type="button" onClick={() => startChat()} disabled={busy} className="asst-motion flex items-center gap-2.5 px-3 py-2 text-left text-[12px] text-white/85 transition hover:bg-white/10 disabled:opacity-40"><Plus className="size-4" />New chat</button>
               <label className="flex items-center gap-2.5 px-3 py-2 text-[12px] text-white/85 focus-within:bg-white/10"><Search className="size-4 shrink-0" /><span className="sr-only">Search chats</span><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search" className="min-w-0 flex-1 bg-transparent outline-none placeholder:text-white/85" /></label>
             </div>
             <div data-lenis-prevent className="min-h-0 flex-1 overflow-y-auto px-2 pb-4">
@@ -485,17 +563,18 @@ export function DashboardAssistant() {
               </button>
               {historyOpen ? (
                 <div role="listbox" aria-label="Conversations" className="asst-pop absolute inset-x-0 top-[calc(100%+4px)] z-30 max-h-80 origin-top overflow-y-auto border border-white/15 bg-[#151515] p-1 shadow-xl">
-                  <button type="button" onClick={startChat} disabled={busy} className="flex w-full items-center gap-2 px-3 py-2 text-left text-[12px] text-[#f4d44d] hover:bg-white/10 disabled:opacity-40"><Plus className="size-4" />New chat</button>
+                  <button type="button" onClick={() => startChat()} disabled={busy} className="flex w-full items-center gap-2 px-3 py-2 text-left text-[12px] text-[#f4d44d] hover:bg-white/10 disabled:opacity-40"><Plus className="size-4" />New chat</button>
                   {chats.length === 0 ? <p className="px-3 py-2 text-[11px] text-white/40">Past chats show up here.</p> : chats.slice(0, 12).map((chat) => (
                     <button key={chat.id} type="button" role="option" aria-selected={chat.id === chatId} onClick={() => openChat(chat)} disabled={busy} className={`block w-full truncate px-3 py-2 text-left text-[12px] hover:bg-white/10 disabled:opacity-60 ${chat.id === chatId ? "font-bold text-white" : "text-white/65"}`}>{chat.title}</button>
                   ))}
                 </div>
               ) : null}
             </div>
-            <button type="button" onClick={startChat} disabled={busy} aria-label="New conversation" title="New conversation" className={`${iconButton} disabled:opacity-40`}><Plus className="size-4" /></button>
+            <button type="button" onClick={() => startChat()} disabled={busy} aria-label="New conversation" title="New conversation" className={`${iconButton} disabled:opacity-40`}><Plus className="size-4" /></button>
             <button type="button" onClick={() => setFull((value) => !value)} aria-label={full ? "Back to side panel" : "Open full view"} title={full ? "Back to side panel" : "Full view with all chats"} className={`${iconButton} max-sm:hidden`}>{full ? <Minimize2 className="size-4" /> : <Maximize2 className="size-4" />}</button>
             <button type="button" onClick={() => { setFull(false); setOpen(false); }} aria-label="Close assistant" className={iconButton}><X className="size-4" /></button>
           </header>
+          {run ? <RunStrip run={run} disabled={busy} onLeave={() => startChat(true)} onOpen={sameRun(run, openRun) ? undefined : () => { setFull(false); router.push(tracingHref(run.projectId, "tracing", { trace: run.id })); }} /> : null}
           <div className="relative min-h-0 flex-1" onPointerMove={trackPointer} onPointerEnter={() => glow.current?.style.setProperty("opacity", "1")} onPointerLeave={() => glow.current?.style.setProperty("opacity", "0")}>
             <div ref={dots} aria-hidden className="pointer-events-none absolute -inset-3 [background-image:radial-gradient(rgba(255,255,255,0.07)_1px,transparent_1px)] [background-size:14px_14px] transition-[background-position] duration-200 ease-out" />
             <div ref={glow} aria-hidden className="pointer-events-none absolute inset-0 opacity-0 transition-opacity duration-300 [--mx:50%] [--my:40%] [background-image:radial-gradient(rgba(244,212,77,0.85)_1px,transparent_1.5px)] [background-size:14px_14px] [mask-image:radial-gradient(150px_circle_at_var(--mx)_var(--my),black,transparent)] [-webkit-mask-image:radial-gradient(150px_circle_at_var(--mx)_var(--my),black,transparent)]" />
@@ -505,10 +584,10 @@ export function DashboardAssistant() {
                   <div className="flex flex-1 flex-col justify-center gap-6 pb-6">
                     <div className="flex flex-col items-center gap-5">
                       <AssistantMark cell={full ? 14 : 12} />
-                      <Greeting key={open ? "open" : "closed"} text={`${greeting()}${session?.user.name ? `, ${session.user.name.split(" ")[0]}` : ""}.`} />
+                      <Greeting key={open ? "open" : "closed"} text={`${greeting()}${session?.user.name ? `, ${session.user.name.split(" ")[0]}` : ""}.`} sub={run ? "What do you want to know about this run?" : "What are we doing today?"} />
                     </div>
                     <div className="flex flex-col gap-1.5">
-                      {SUGGESTIONS.map(({ icon: Icon, title: label, sub, prompt }, index) => (
+                      {(run ? runQuestions(run).map((question) => ({ ...question, icon: RUN_ICONS[question.id] })) : SUGGESTIONS).map(({ icon: Icon, title: label, sub, prompt }, index) => (
                         <button key={label} type="button" onClick={() => send(prompt)} style={{ animationDelay: `${500 + index * 70}ms` }} className="asst-rise asst-motion group flex items-center gap-3 border border-white/10 bg-[#121212]/90 px-3 py-2.5 text-left transition duration-150 hover:-translate-y-px hover:border-[#f4d44d]/70 hover:bg-[#161616] active:translate-y-0 active:scale-[0.99]">
                           <span className="flex size-8 shrink-0 items-center justify-center border border-white/10 bg-white/[0.04] text-white/60 transition group-hover:text-[#f4d44d]"><Icon className="size-4" /></span>
                           <span className="min-w-0 flex-1"><span className="block text-[12px] font-bold text-white">{label}</span><span className="block truncate text-[11px] text-white/50">{sub}</span></span>
@@ -584,25 +663,26 @@ export function DashboardAssistant() {
           </div>
           <form onSubmit={(event) => { event.preventDefault(); send(draft); }} className="relative z-10 shrink-0 p-3">
             <div className="mx-auto w-full max-w-[720px]">
-              {menu ? (
+              {menu && !run ? (
                 <div className="asst-pop absolute bottom-[calc(100%-8px)] right-3 z-10 w-72 origin-bottom-right border border-white/15 bg-[#151515] p-1 shadow-xl">
                   <div className="flex items-start gap-2 px-3 py-2">{readOnly ? <Globe2 className="mt-0.5 size-4 text-white/60" /> : <ShieldCheck className="mt-0.5 size-4 text-[#f4d44d]" />}<div><p className="text-[12px] font-bold text-white">{readOnly ? "Read only" : "Can act, asks first"}</p><p className="text-[11px] leading-4 text-white/55">{readOnly ? "I can look and open pages, but I can't change anything." : "I can change things in your account, but only after you click Allow."}</p></div></div>
                   <button type="button" onClick={() => { setReadOnly((value) => !value); setMenu(false); }} className="w-full px-3 py-2 text-left text-[12px] text-white/80 transition hover:bg-white/10">{readOnly ? "Let me act (ask first)" : "Switch to read only"}</button>
                   <button type="button" onClick={() => setShowReasoning((value) => !value)} role="switch" aria-checked={showReasoning} className="flex w-full items-center justify-between px-3 py-2 text-left text-[12px] text-white/80 transition hover:bg-white/10">Show reasoning<span className={`h-4 w-7 p-0.5 transition-colors ${showReasoning ? "bg-[#f4d44d]" : "bg-white/20"}`}><span className={`block size-3 transition-transform duration-150 ${showReasoning ? "translate-x-3 bg-[#090909]" : "bg-white"}`} /></span></button>
                 </div>
               ) : null}
+              {open && aiProject ? <div className="mb-2 empty:hidden"><HostedAiNotice projectId={aiProject} /></div> : null}
               <div className="border border-white/15 bg-[#121212] transition-colors duration-200 focus-within:border-[#f4d44d]/70">
                 <label htmlFor="assistant-input" className="sr-only">Message the assistant</label>
-                <input ref={input} id="assistant-input" value={draft} onChange={(event) => setDraft(event.target.value)} maxLength={1000} placeholder="Tell me what to do, or ask anything" autoComplete="off" className="h-11 w-full bg-transparent px-3 text-[12px] text-white outline-none placeholder:text-white/35" />
+                <input ref={input} id="assistant-input" value={draft} onChange={(event) => setDraft(event.target.value)} maxLength={1000} placeholder={run ? "Ask about this run" : elsewhere ? "Ask here (starts a new chat)" : "Tell me what to do, or ask anything"} autoComplete="off" className="h-11 w-full bg-transparent px-3 text-[12px] text-white outline-none placeholder:text-white/35" />
                 <div className="flex items-center justify-between px-2 pb-2">
-                  <span className="flex items-center gap-1.5 bg-white/[0.05] px-2 py-1 text-[10px] uppercase tracking-widest text-white/60">{readOnly ? "Ask" : "Do"}</span>
+                  <span className="flex items-center gap-1.5 bg-white/[0.05] px-2 py-1 text-[10px] uppercase tracking-widest text-white/60">{run || readOnly ? "Ask" : "Do"}</span>
                   <div className="flex items-center gap-1.5">
-                    <button type="button" onClick={() => setMenu((value) => !value)} aria-label="Permissions" aria-expanded={menu} title="Permissions" className={`asst-motion flex size-8 items-center justify-center transition hover:bg-white/10 active:scale-90 ${readOnly ? "text-white/50" : "text-[#f4d44d]"}`}><ShieldCheck className="size-4" /></button>
+                    {run ? null : <button type="button" onClick={() => setMenu((value) => !value)} aria-label="Permissions" aria-expanded={menu} title="Permissions" className={`asst-motion flex size-8 items-center justify-center transition hover:bg-white/10 active:scale-90 ${readOnly ? "text-white/50" : "text-[#f4d44d]"}`}><ShieldCheck className="size-4" /></button>}
                     <button type="submit" disabled={busy || !draft.trim()} aria-label={busy ? "Working" : "Send"} className="asst-motion flex size-8 items-center justify-center bg-[#f4d44d] text-[#090909] transition duration-150 hover:bg-[#fff4b5] active:scale-90 disabled:opacity-40">{busy ? <Square className="size-3.5 fill-current" /> : <ArrowUp className="size-4" />}</button>
                   </div>
                 </div>
               </div>
-              <p className="mt-2 text-[10px] text-white/35">AI can be wrong. It only acts after you say yes. Chats stay in this browser. Ctrl+J opens and closes this.</p>
+              <p className="mt-2 text-[10px] text-white/35">AI can be wrong. {run ? "This chat only reads the run. To change something, press General chat." : "It only acts after you say yes."} Chats stay in this browser. Ctrl+J opens and closes this.</p>
             </div>
           </form>
         </div>

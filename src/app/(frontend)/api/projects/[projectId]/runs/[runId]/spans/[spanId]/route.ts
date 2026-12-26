@@ -5,6 +5,7 @@ import { api } from "convex/_generated/api";
 import type { Id } from "convex/_generated/dataModel";
 import { getAuthedConvexClient } from "@/lib/convex-server";
 import { getSpansForRun } from "@/lib/tinybird";
+import { hideErrorSecrets } from "@/lib/stored-secrets";
 import { normalizeSpan } from "../normalize-span";
 
 // Returns one span of a run. The run is checked against the project first, so a span id from
@@ -32,7 +33,8 @@ export async function GET(
     if (!span) {
       return NextResponse.json({ error: "Span not found" }, { status: 404 });
     }
-    return NextResponse.json({ span: normalizeSpan(span) });
+    const [shown] = await hideErrorSecrets(projectId, [normalizeSpan(span)]);
+    return NextResponse.json({ span: shown });
   } catch (error) {
     console.error("Failed to fetch span:", error);
     return NextResponse.json({ error: "Step data is temporarily unavailable." }, { status: 503 });

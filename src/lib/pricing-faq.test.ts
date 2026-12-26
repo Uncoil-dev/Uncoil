@@ -32,6 +32,14 @@ describe("pricing FAQ structured data", () => {
     }
   });
 
+  it("says in every language that tax comes on top and that invoices come by email", () => {
+    for (const locale of ["en", "no", "de"] as const) {
+      const answer = getCopy(locale).pricing.faqs.find(([, text]) => text.includes("PDF"))?.[1] ?? "";
+      expect(answer).toMatch(/without tax|uten mva|ohne MwSt/);
+      expect(answer).toMatch(/Link \(.*PDF/);
+    }
+  });
+
   it("states the member limits from plans and says seats are not charged per person", () => {
     const answer = pricingFaqEntries(copy, false).find(([q]) => q.includes("people can join"))?.[1] ?? "";
     expect(answer).not.toBe("");
@@ -83,7 +91,7 @@ describe("pricing page title", () => {
 describe("AI checks question", () => {
   it("states the included checks, levels and packs from the numbers billing uses", () => {
     const [, answer] = aiChecksFaq;
-    for (const text of ["50 a day", "2,000", "5,000", "for $5", "for $15", "for $39", "10,000 for $10", "never billed after use"]) expect(answer).toContain(text);
+    for (const text of ["50 a day", "2,000", "5,000", "for $5", "for $15", "for $39", "10,000 for $10", "Nothing is billed after use"]) expect(answer).toContain(text);
     expect(pricingFaqEntries(getCopy("en").pricing, false)).toContainEqual(aiChecksFaq);
   });
 });

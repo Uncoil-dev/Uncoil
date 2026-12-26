@@ -1,10 +1,17 @@
 "use client";
 
+import { InviteScope } from "@/components/dashboard/invite-scope";
+import Link from "next/link";
+import { memberLimitHint } from "@/lib/project-errors";
 import { UserAvatar } from "@/components/dashboard/user-avatar";
 import { useCallback, useEffect, useState } from "react";
+import { useQuery } from "convex/react";
 import { Copy, Shield, Trash2, UserPlus, X } from "lucide-react";
 import { authClient } from "@/lib/auth-client";
 import { seatCounterLabel } from "@/lib/plan-limits";
+import { workspaceSlug } from "@/lib/workspace-slug";
+import { api } from "../../../convex/_generated/api";
+import { RemoveMemberDialog, type LeavingMember } from "./remove-member-dialog";
 import { Button, card, eyebrow, field } from "./settings-kit";
 import { Skeleton } from "@/components/ui/skeleton";
 
@@ -35,7 +42,13 @@ export async function runTeamCall<T>(call: () => Promise<AuthResult<T>>, failure
   }
 }
 
-export function ProjectMembers({ readOnly = false, decor = true, seatLimit }: { readOnly?: boolean; /** People the plan allows (null = no limit); the seat counter shows only when given. */ seatLimit?: number | null; /** Shows the page heading and counters. */ decor?: boolean }) {
+/** The Members page: the same roster and controls as workspace settings, with the plan's seat count. */
+export function WorkspaceMembers() {
+  const seats = useQuery(api.billing.getMySeatLimit, {});
+  return <ProjectMembers seatLimit={seats?.limit} />;
+}
+
+export function ProjectMembers({ decor = true, seatLimit }: { /** People the plan allows (null = no limit); the seat counter shows only when given. */ seatLimit?: number | null; /** Shows the page heading and counters. */ decor?: boolean }) {
   const { data: session, isPending: sessionPending } = authClient.useSession();
   const { data: organization, isPending: organizationPending, refetch } = authClient.useActiveOrganization();
   const [inviteEmail, setInviteEmail] = useState("");
@@ -43,10 +56,11 @@ export function ProjectMembers({ readOnly = false, decor = true, seatLimit }: { 
   const [status, setStatus] = useState("");
   const [inviting, setInviting] = useState(false);
   const [invitations, setInvitations] = useState<Invitation[]>([]);
+  const [removing, setRemoving] = useState<LeavingMember | null>(null);
 
   const organizationId = organization?.id;
   const myRole = organization?.members?.find((member) => member.userId === session?.user.id)?.role;
-  const canManage = !readOnly && (myRole === "owner" || myRole === "admin");
+  const canManage = myRole === "owner" || myRole === "admin";
 
   const loadInvitations = useCallback(async () => {
     if (!organizationId) return;
@@ -93,17 +107,11 @@ export function ProjectMembers({ readOnly = false, decor = true, seatLimit }: { 
     await refetch();
   }
 
-  async function removeMember(memberId: string, name: string) {
-    if (!organization || !window.confirm(`Remove ${name} from ${organization.name}? They lose access right away.`)) return;
-    const result = await runTeamCall(() => authClient.organization.removeMember({ memberIdOrEmail: memberId, organizationId: organization.id }), "Could not remove them.");
-    setStatus(result.error ?? `${name} was removed.`);
-    await refetch();
-  }
-
   if (sessionPending || organizationPending) return <div className="space-y-4">{[1, 2, 3].map((item) => <Skeleton key={item} className="h-12 w-full rounded-none bg-[#161B22]" />)}</div>;
   if (!organization) return <PersonalMember name={session?.user.name || "You"} email={session?.user.email || ""} />;
 
   const people = organization.members?.length ?? 0;
+  const limitHint = memberLimitHint(status);
   const inviteForm = <>
     <input value={inviteEmail} onChange={(event) => setInviteEmail(event.target.value)} placeholder="teammate@example.com" type="email" aria-label="Teammate email" className={`${field} h-9 !w-52 !py-0 text-[10px]`} />
     <select value={inviteRole} onChange={(event) => setInviteRole(event.target.value as Role)} aria-label="Role" className={selectClass}><option value="member">Developer</option><option value="annotator">Annotator</option><option value="viewer">Viewer</option><option value="admin">Admin</option></select>
@@ -119,12 +127,13 @@ export function ProjectMembers({ readOnly = false, decor = true, seatLimit }: { 
         return <MemberRow key={membership.id} name={membership.user.name} email={membership.user.email} image={membership.user.image} isMe={isMe} role={membership.role}>
           {editable ? <>
             <select value={membership.role} onChange={(event) => void changeRole(membership.id, event.target.value as Role)} aria-label={`Role for ${membership.user.name}`} className={selectClass}><option value="admin">Admin</option><option value="member">Developer</option><option value="annotator">Annotator</option><option value="viewer">Viewer</option></select>
-            <button type="button" onClick={() => void removeMember(membership.id, membership.user.name)} aria-label={`Remove ${membership.user.name}`} title="Remove from team" className="flex size-9 items-center justify-center border border-[#262C35] text-[#8B93A1] hover:border-[#FF6B6B] hover:text-[#FF6B6B] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F4D44D]"><Trash2 className="size-4" /></button>
+            <button type="button" onClick={() => setRemoving({ memberId: membership.id, userId: membership.userId, name: membership.user.name })} aria-label={`Remove ${membership.user.name}`} title="Remove from team" className="flex size-9 items-center justify-center border border-[#262C35] text-[#8B93A1] hover:border-[#FF6B6B] hover:text-[#FF6B6B] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F4D44D]"><Trash2 className="size-4" /></button>
           </> : null}
         </MemberRow>;
       })}
-      <EmptySeat text={canManage ? (seatLimit === undefined ? "Empty seat" : `Empty seat · ${seatCounterLabel(seatLimit, people + invitations.length)}`) : readOnly ? "Read only" : "Only owners and admins can change the team"}>{canManage ? inviteForm : null}</EmptySeat>
+      <EmptySeat text={canManage ? (seatLimit === undefined ? "Empty seat" : `Empty seat · ${seatCounterLabel(seatLimit, people + invitations.length)}`) : "Only owners and admins can change the team"}>{canManage ? inviteForm : null}</EmptySeat>
     </div>
+    {canManage ? <InviteScope workspace={organization.name} /> : null}
     {canManage && invitations.length > 0 ? <div className="space-y-2">
       <h4 className={eyebrow}>Waiting to join</h4>
       <div className={dividedCard}>
@@ -137,7 +146,14 @@ export function ProjectMembers({ readOnly = false, decor = true, seatLimit }: { 
         </div>)}
       </div>
     </div> : null}
-    {status ? <p role="status" className="border border-[#262C35] bg-[#0E1115] p-3 font-mono text-[10px] text-[#8B93A1]">{status}</p> : null}
+    {status ? <p role="status" className="border border-[#262C35] bg-[#0E1115] p-3 font-mono text-[10px] text-[#8B93A1]">{status}{limitHint ? <> <Link href={limitHint.href} className="!text-[#E6E9EE] underline underline-offset-4">{limitHint.label}</Link></> : null}</p> : null}
+    {removing ? <RemoveMemberDialog
+      member={removing}
+      organization={organization}
+      remove={async () => (await runTeamCall(() => authClient.organization.removeMember({ memberIdOrEmail: removing.memberId, organizationId: organization.id }), "Could not remove them.")).error}
+      onClose={() => setRemoving(null)}
+      onDone={(message) => { setRemoving(null); setStatus(message); void refetch(); }}
+    /> : null}
     <RoleStrip />
     <div className="flex items-start gap-4 border border-[#262C35] bg-[#0E1115] p-4"><Shield className="mt-0.5 size-5 shrink-0 text-[#8B93A1]" /><p className="font-mono text-[10px] leading-relaxed text-[#8B93A1]">Access is checked on the server for every request. Removing someone ends their access right away.</p></div>
   </div>;
@@ -171,8 +187,7 @@ function PersonalMember({ name, email }: { name: string; email: string }) {
   const [organizationName, setOrganizationName] = useState("");
   const [message, setMessage] = useState("");
   async function createOrganization() {
-    const slug = organizationName.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
-    const result = await runTeamCall(() => authClient.organization.create({ name: organizationName.trim(), slug }), "Could not create workspace.");
+    const result = await runTeamCall(() => authClient.organization.create({ name: organizationName.trim(), slug: workspaceSlug(organizationName) }), "Could not create workspace.");
     if (result.error) return setMessage(result.error);
     if (result.data) {
       const active = await runTeamCall(() => authClient.organization.setActive({ organizationId: result.data!.id }), "Workspace created, but it could not be opened.");

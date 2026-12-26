@@ -1,9 +1,11 @@
 import { v } from "convex/values";
-import { mutation, query, type QueryCtx } from "./_generated/server";
+import { mutation, query, type QueryCtx } from "./functions";
 import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { keyAllows, type ApiKeyAction } from "./apiKeyAccess";
-import { templatePrompt } from "./autoScoring";
+import { projectForKeyHash } from "./projectApiKeys";
+import { judgeRubric } from "./autoScoring";
+import { redactComment } from "../src/lib/comment-redaction";
 
 /**
  * AI checks graded by the project's own coding agent (Claude Code, Codex, OpenCode...) through the
@@ -15,7 +17,7 @@ const MAX_EXPLANATION = 2000;
 const MAX_ID = 200;
 
 async function projectFor(ctx: QueryCtx, apiKeyHash: string, action: ApiKeyAction) {
-  const project = await ctx.db.query("projects").withIndex("by_apiKeyHash", (q) => q.eq("apiKeyHash", apiKeyHash)).unique();
+  const project = await projectForKeyHash(ctx, apiKeyHash);
   return project && keyAllows(project, action, Date.now()) ? project : null;
 }
 
@@ -38,8 +40,8 @@ export const listChecks = query({
       checkId: String(evaluator._id),
       name: evaluator.name,
       active: evaluator.active,
-      rubric: version.config.prompt || templatePrompt(version.config.template) || evaluator.criteria,
-      reads: version.config.template === "looks_wrong" ? "the run's final answer" : "the step's input and output",
+      rubric: judgeRubric(version.config, evaluator.criteria),
+      reads: version.config.template === "looks_wrong" ? "the whole run: the question, every tool step with what it returned, and the final answer" : "the step's input and output",
       passAt: version.config.minScore ?? 0.5,
     }));
   },
@@ -56,7 +58,7 @@ export const saveGrade = mutation({
     if (!project) return null;
     const runId = args.runId.trim();
     const spanId = args.spanId?.trim() || undefined;
-    const explanation = args.explanation.trim();
+    const explanation = redactComment(args.explanation.trim(), project);
     if (!runId || runId.length > MAX_ID || (spanId && spanId.length > MAX_ID)) throw new Error("runId and spanId must be 1-200 characters.");
     if (!Number.isFinite(args.score) || args.score < 0 || args.score > 1) throw new Error("score must be a number from 0 to 1.");
     if (!explanation) throw new Error("An explanation is required.");
@@ -82,6 +84,6 @@ export const saveGrade = mutation({
       value, dataType: config.scoreType, status: passed ? "passed" : "failed",
       explanation: `Graded by your coding agent. ${explanation.slice(0, MAX_EXPLANATION)}`, costUsd: 0, dedupeKey,
     });
-    return { saved: true, passed };
+    return { saved: true, passed, looksWrong: config.template === "looks_wrong" && !passed };
   },
 });

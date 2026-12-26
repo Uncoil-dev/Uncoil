@@ -11,7 +11,7 @@ import { DarkField } from "./dark-field";
 /** One failure in production, from the first broken run to the all-clear, in the product's own words. */
 const STAGES = [
   { name: "Runs fail", tags: ["lookup_order", "ValidationError", "179 runs"] },
-  { name: "Grouped", tags: ["one line per cause", "ids ignored", "biggest first"] },
+  { name: "Grouped", tags: ["one line per error", "ids ignored", "biggest first"] },
   { name: "Alert", tags: ["Slack, email", "or a webhook", "sent once"] },
   { name: "You fix it", tags: ["open the run", "ask why", "change one step"] },
   { name: "All clear", tags: ["rate drops", "one message", "group closes"] },
@@ -45,7 +45,7 @@ const VIEWS: readonly { at: string; title: string; text: string; body: ReactNode
     at: "02:15",
     title: "179 failures, one line",
     text: "Ids and values are ignored, so every run that broke the same way lands in one group, biggest first.",
-    body: <Shot src={GROUPS} w={1488} h={824} crop={{ x: 0, y: 0, w: 1488, h: 450 }} mark={{ x: 6, y: 258, w: 1476, h: 186 }} alt="Error groups: one row per cause with how many traces hit it and the release it started in." />,
+    body: <Shot src={GROUPS} w={1488} h={824} crop={{ x: 0, y: 0, w: 1488, h: 450 }} mark={{ x: 6, y: 258, w: 1476, h: 186 }} alt="Error groups: one row per error with how many traces hit it and the release it started in." />,
   },
   {
     at: "02:16",
@@ -60,8 +60,8 @@ const VIEWS: readonly { at: string; title: string; text: string; body: ReactNode
   },
   {
     at: "02:20",
-    title: "You open the run, it opens on the cause",
-    text: "The failed step is marked and Ask AI names the first thing that broke.",
+    title: "You open the run, it opens on the failed step",
+    text: "The step is marked, with its error and input beside it. Ask AI answers questions about the run.",
     body: <Shot src={ASK} w={2000} h={814} crop={{ x: 0, y: 0, w: 2000, h: 814 }} mark={{ x: 1098, y: 382, w: 874, h: 312 }} alt="A failed run: the lookup_order step is marked and Ask AI says it was the first thing to fail." />,
   },
   {
@@ -113,7 +113,7 @@ export function Live() {
           </h2>
           <div className="lg:pb-2">
             <p className="max-w-[40ch] text-lg leading-8 text-[#eceae3]/80">
-              Uncoil groups failures by cause and tells you when a rule trips and when it clears. You only step in to fix it.
+              Uncoil groups failures that share an error and tells you when a rule trips and when it clears. You only step in to fix it.
             </p>
             <Link href={appHref("/demo/project")} className="mt-5 inline-flex min-h-11 items-center gap-2 text-[15px] underline underline-offset-4 hover:text-[#f4d44d] focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#eceae3]">
               Open the demo <ArrowRight aria-hidden="true" className="size-4" />

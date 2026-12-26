@@ -1,10 +1,10 @@
-import { formatCost, formatDuration } from "@/components/dashboard/tracing/format";
-import { tracingHref } from "@/lib/tracing-href";
+import { costText, formatCost, formatDuration } from "@/components/dashboard/tracing/format";
+import { homeTracingHref } from "@/lib/tracing-href";
 import type { AgentVersions } from "@/lib/tinybird";
-import type { FeedGroup, FeedItem } from "./home-feed";
+import { FEED_DAYS, type FeedGroup, type FeedItem } from "./home-feed";
 
-export type DayStats = { traces: number; errors: number; totalCostUsd: number; p95DurationMs: number; runningTraces: number };
-export type Previous = { traces: number; costUsd: number };
+export type DayStats = { traces: number; errors: number; totalCostUsd: number; unknownCostSteps?: number; p95DurationMs: number; runningTraces: number };
+export type Previous = { traces: number; costUsd: number; unknownCostSteps?: number };
 export type Tile = { label: string; page: string; href: string; value: string; note: string; bad?: boolean };
 
 const percent = (part: number, whole: number) => (whole ? Math.round((part / whole) * 1000) / 10 : 0);
@@ -29,17 +29,17 @@ export function buildTiles({ projectId, stats, previous, openProblems, openCappe
 }): Tile[] {
   const base = `/dashboard/${projectId}`;
   return [
-    { label: "Runs, 24h", page: "Tracing", href: tracingHref(projectId, 1), value: stats.traces.toLocaleString(),
+    { label: "Runs, 24h", page: "Tracing", href: homeTracingHref(projectId, 1), value: stats.traces.toLocaleString(),
       note: previous ? runsChange(stats.traces, previous.traces) : "last 24 hours" },
-    { label: "Failed", page: "Tracing", href: tracingHref(projectId, 1, { status: "error" }), value: stats.errors.toLocaleString(),
+    { label: "Failed", page: "Tracing", href: homeTracingHref(projectId, 1, { status: "error" }), value: stats.errors.toLocaleString(),
       note: `${percent(stats.errors, stats.traces)}% of runs`, bad: stats.errors > 0 },
-    { label: "Spent", page: "Costs", href: `${base}/costs`, value: formatCost(stats.totalCostUsd),
-      note: previous ? spendChange(stats.totalCostUsd, previous.costUsd) : "last 24 hours" },
-    { label: "Slowest 5%", page: "Tracing", href: tracingHref(projectId, 1, { sort: "latency", dir: "desc" }),
+    { label: "Spent", page: "Costs", href: `${base}/costs${stats.traces ? "?range=24h" : ""}`, value: costText(stats.totalCostUsd, stats.unknownCostSteps),
+      note: stats.unknownCostSteps || previous?.unknownCostSteps ? "some costs are unknown" : previous ? spendChange(stats.totalCostUsd, previous.costUsd) : "last 24 hours" },
+    { label: "Slowest 5%", page: "Tracing", href: homeTracingHref(projectId, 1, { sort: "latency", dir: "desc" }),
       value: stats.traces ? formatDuration(stats.p95DurationMs) : "–", note: stats.traces ? "took longer than this" : "no runs yet" },
-    { label: "Open problems", page: "Failures", href: `${base}/failures`, value: `${openProblems.toLocaleString()}${openCapped ? "+" : ""}`,
+    { label: "Open problems", page: "Tracing", href: homeTracingHref(projectId, FEED_DAYS, { panel: "errors" }), value: `${openProblems.toLocaleString()}${openCapped ? "+" : ""}`,
       note: newProblems ? `${newProblems} new since you left` : "nothing new since you left", bad: newProblems > 0 },
-    { label: "Running now", page: "Tracing", href: tracingHref(projectId, 1), value: stats.runningTraces.toLocaleString(), note: `last run ${lastRun}` },
+    { label: "Running now", page: "Tracing", href: homeTracingHref(projectId, 1), value: stats.runningTraces.toLocaleString(), note: `last run ${lastRun}` },
   ];
 }
 
@@ -59,6 +59,6 @@ export function topFailures(groups: FeedGroup[], limit = 4) {
 export function latestVersions(agents: AgentVersions[]) {
   return agents.flatMap((agent) => {
     const newest = [...agent.versions].sort((a, b) => b.number - a.number)[0];
-    return newest ? [{ agent: agent.agent, number: newest.number, successRate: newest.successRate, avgCostUsd: newest.avgCostUsd, id: newest.id }] : [];
+    return newest ? [{ agent: agent.agent, number: newest.number, successRate: newest.successRate, avgCostUsd: newest.avgCostUsd, unknownCostSteps: newest.unknownCostSteps, id: newest.id }] : [];
   });
 }

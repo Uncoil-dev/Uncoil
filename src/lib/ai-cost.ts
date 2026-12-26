@@ -1,6 +1,6 @@
 /** What a model call on Uncoil's own key can cost at most, and what it did cost. Pure, so the web server and Convex share it. Amounts are millionths of a dollar. */
 import { findListPrice } from "../../convex/modelPricing.ts";
-import { LIST_PRICES } from "./list-prices.ts";
+import { listPricesAt } from "./list-prices.ts";
 
 export type TokenPrice = { inputPerM: number; outputPerM: number };
 /** One provider request: the text it sends and the longest answer it allows. `price` overrides the public list price. */
@@ -17,20 +17,20 @@ const OVERHEAD_TOKENS = 100;
 /** Some models charge up to five times their list price for very long prompts. */
 const LONG_PROMPT_TOKENS = 100_000;
 const LONG_PROMPT_FACTOR = 5;
-/** Refused before any work was done, so nothing is billed. A 400 or a 5xx can come after the model ran, so those count in full. */
-const NOT_BILLED = new Set([401, 403, 404, 429]);
+/** Refused before any work was done, so nothing is billed. A 503 means too busy to start. A 400 or another 5xx can come after the model ran, so those count in full. */
+const NOT_BILLED = new Set([401, 402, 403, 404, 429, 503]);
 
 /** Stands in for a model that Uncoil's own settings chose but the price list does not know. */
 export const HIGHEST_LIST_PRICE: TokenPrice = {
-  inputPerM: Math.max(...LIST_PRICES.map((price) => price.inputPerM)),
-  outputPerM: Math.max(...LIST_PRICES.map((price) => price.outputPerM)),
+  inputPerM: Math.max(...listPricesAt(Date.now()).map((price) => price.inputPerM)),
+  outputPerM: Math.max(...listPricesAt(Date.now()).map((price) => price.outputPerM)),
 };
 
 /** Old versions that cost more than the current model of the same name, which is the price they would be given. */
 const DEARER_VERSION = /(^|[/.])gpt-4o-2024-05-13$/i;
 
 export function listPrice(model: string): TokenPrice | undefined {
-  return DEARER_VERSION.test(model.trim()) ? undefined : findListPrice(model, LIST_PRICES) ?? undefined;
+  return DEARER_VERSION.test(model.trim()) ? undefined : findListPrice(model, listPricesAt(Date.now())) ?? undefined;
 }
 
 /** Dollars per million tokens equals millionths of a dollar per token. */
@@ -86,6 +86,8 @@ export const isWriteConflict = (error: unknown) => /OptimisticConcurrencyControl
 /** Adds up what the provider requests of one AI operation cost. */
 export class AiMeter {
   microUsd = 0;
+  /** Whether a request ran into something its prompt could cause, such as a timeout or an empty answer. A refusal or a server error is the provider's own doing. */
+  promptMayBeCause = false;
   private readonly calls: AiCall[];
   constructor(calls: AiCall[]) { this.calls = calls; }
 
@@ -98,7 +100,11 @@ export class AiMeter {
       const result = await run();
       outcome = result;
       return result;
+    } catch (error) {
+      outcome = { status: (error as { status?: number } | null)?.status };
+      throw error;
     } finally {
+      if (outcome.status === undefined || (outcome.status < 500 && !NOT_BILLED.has(outcome.status))) this.promptMayBeCause = true;
       if (call) this.microUsd += costMicroUsd(call, outcome);
     }
   }

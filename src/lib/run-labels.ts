@@ -3,7 +3,7 @@ import { classifyRun, timeMs, type ClassifyRun, type ClassifySpan, type FailureT
 import { ruleFacets } from "./trace-facets.ts";
 
 /** Bumped whenever a rule changes, so newer labels can be told apart from older ones. */
-export const CLASSIFIER_VERSION = 2;
+export const CLASSIFIER_VERSION = 5;
 
 export type LabelSpan = ClassifySpan & { costUsd?: number; latencyMs?: number; endUserId?: string; sessionId?: string; environment?: string; release?: string };
 
@@ -12,12 +12,14 @@ export type RunLabelRow = {
   projectId: string; runId: string; createdAt: string;
   environment: string; release: string; endUserId: string; sessionId: string;
   status: "failed" | "completed" | "recovered";
-  failureType: FailureTypeId | ""; failureSource: "rules";
+  failureType: FailureTypeId | ""; /** "ai_check" when the project's own check read the answer as wrong. */ failureSource: "rules" | "ai_check";
   evidenceSpanId: string; evidence: string;
   /** 1 when a later user message in the run reads as negative. Only meaningful when `replied` is 1. */
   frustrated: 0 | 1; replied: 0 | 1;
   costUsd: number; wastedAfterFailureUsd: number; timeToFailMs: number;
   classifierVersion: number;
+  /** Stored step rows the label was made from. A run that has more now is labelled again. */
+  steps: number;
 };
 
 const USER_TYPES = new Set(["user", "message", "input", "human"]);
@@ -25,7 +27,7 @@ const startMs = (span: LabelSpan) => timeMs(span.createdAt);
 const first = (spans: LabelSpan[], pick: (span: LabelSpan) => string | undefined) => spans.map(pick).find(Boolean) ?? "";
 
 /** Builds the label row for one finished run from its spans. Rules only, no network. */
-export function runLabelRow(projectId: string, runId: string, spans: LabelSpan[], run: ClassifyRun = {}): RunLabelRow {
+export function runLabelRow(projectId: string, runId: string, spans: LabelSpan[], run: ClassifyRun = {}, steps = spans.length): RunLabelRow {
   const ordered = [...spans].sort((a, b) => startMs(a) - startMs(b));
   const label = classifyRun(ordered, run);
   const facetSpans = ordered.map((s) => ({ ...s, input: s.input ?? undefined, output: s.output ?? undefined }));
@@ -47,6 +49,6 @@ export function runLabelRow(projectId: string, runId: string, spans: LabelSpan[]
     costUsd: ordered.reduce((sum, s) => sum + (s.costUsd ?? 0), 0),
     wastedAfterFailureUsd: explained?.afterUsd ?? 0,
     timeToFailMs: failedStep ? Math.round(Math.max(0, startMs(failedStep) + (failedStep.latencyMs ?? 0) - runStart)) : 0,
-    classifierVersion: CLASSIFIER_VERSION,
+    classifierVersion: CLASSIFIER_VERSION, steps,
   };
 }

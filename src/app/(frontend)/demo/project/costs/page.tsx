@@ -54,7 +54,7 @@ export default async function DemoCostsPage({ searchParams }: { searchParams: Pr
           {tiles.map((tile) => (
             <div key={tile.label} className="bg-[#0E1115] px-3 py-2.5">
               <p className="text-[11px] text-[#8B93A1]">{tile.label}</p>
-              <p className="mt-1 truncate font-mono text-xl text-white">{tile.value}</p>
+              <p className={`mt-1 truncate font-mono leading-7 text-white ${tile.value.length > 12 ? "text-base" : "text-xl"}`} title={tile.value}>{tile.value}</p>
               {tile.hint ? <p className="mt-0.5 font-mono text-[11px] text-[#6B7380]">{tile.hint}</p> : null}
             </div>
           ))}

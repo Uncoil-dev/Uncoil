@@ -7,6 +7,7 @@ import { api } from "convex/_generated/api";
 import { WorkspaceCheckScreen } from "@/components/brand/workspace-check-screen";
 import { ConvexAuthState } from "@/components/auth/convex-auth-state";
 import { hasDismissedOnboarding } from "@/lib/onboarding-client-state";
+import { needsSetup } from "@/lib/onboarding-navigation";
 import { useConvexAuthReadiness } from "@/hooks/use-convex-auth-readiness";
 
 const PROJECT_ID_STORAGE_KEY = "uncoil.onboarding.projectId";
@@ -23,11 +24,7 @@ type EntryProject = {
  * resumes at the install step; every other project opens its tracing view.
  */
 export function entryPathForProject(project: EntryProject, dismissedLocally: boolean) {
-  const needsInstall =
-    project.apiKeyLastUsedAt === null &&
-    project.onboardingDismissedAt === null &&
-    !dismissedLocally;
-  return needsInstall ? "/onboarding/install" : `/dashboard/${project._id}/tracing`;
+  return needsSetup(project, dismissedLocally) ? "/onboarding/install" : `/dashboard/${project._id}/tracing`;
 }
 
 export function OnboardingEntryRouter() {

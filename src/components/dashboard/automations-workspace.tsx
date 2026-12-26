@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { useMutation, useQuery } from "convex/react";
 import { api } from "@/../convex/_generated/api";
+import { RoleNote, useProjectAccess } from "@/components/dashboard/project-access";
 import { EmptyState } from "./empty/empty-state";
 import { SampleFlow } from "./empty/samples";
 
@@ -20,32 +21,37 @@ const ACTIONS = [
 const triggerOf = (id: string) => TRIGGERS.find((t) => t.id === id);
 const actionOf = (id: string) => ACTIONS.find((a) => a.id === id);
 
-function shorten(destination: string) {
-  try {
-    const url = new URL(destination);
-    return `${url.host}${url.pathname.length > 1 ? "/…" : ""}`;
-  } catch {
-    return destination;
-  }
-}
-
 const select = "h-9 border border-[#262C35] bg-[#0B0D10] px-2 font-mono text-xs text-[#F4D44D] outline-none focus:border-[#F4D44D]";
 const input = "h-9 min-w-0 flex-1 border border-[#262C35] bg-[#0B0D10] px-3 font-mono text-xs text-[#E8EAED] outline-none placeholder:text-[#59616B] focus:border-[#F4D44D]";
 
+/** `destination` is a repository, or a web address with its secret part hidden. */
 type Row = { _id: string; name: string; eventSource: string; actionType: string; destination: string; active: boolean; lastFiredAt?: number; lastStatus?: "ok" | "failed"; lastError?: string; fireCount?: number };
 
-/** "When ... then ..." as one sentence, used for both creating and editing. */
-function Sentence({ initial, submitLabel, onSubmit, onCancel }: { initial: Omit<Row, "_id" | "active">; submitLabel: string; onSubmit: (value: Omit<Row, "_id" | "active">) => Promise<void>; onCancel?: () => void }) {
-  const [value, setValue] = useState(initial);
+type Draft = Pick<Row, "name" | "eventSource" | "actionType" | "destination">;
+
+/** Only the form's own fields: a saved rule carries more, and the server refuses fields it doesn't know. An empty address stands for the saved one. */
+export function draftToSave({ name, eventSource, actionType, destination }: Draft, saved: string): Draft {
+  return { name, eventSource, actionType, destination: destination.trim() || saved };
+}
+
+/** The masked address an edited rule keeps when its field is left empty. Another kind of action needs its own address. */
+export function keptAddress(initial: Draft, actionType: string) {
+  return initial.actionType === actionType && actionType !== "github_dispatch" ? initial.destination : "";
+}
+
+/** "When ... then ..." as one sentence, used for both creating and editing. A saved web address is never filled in: leaving the field empty keeps it. */
+function Sentence({ initial, submitLabel, onSubmit, onCancel }: { initial: Draft; submitLabel: string; onSubmit: (value: Draft) => Promise<void>; onCancel?: () => void }) {
+  const [value, setValue] = useState(keptAddress(initial, initial.actionType) ? { ...initial, destination: "" } : initial);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const action = actionOf(value.actionType) ?? ACTIONS[0];
+  const keeps = keptAddress(initial, value.actionType);
   async function go(event: React.FormEvent) {
     event.preventDefault();
     setBusy(true);
     setError("");
     try {
-      await onSubmit(value);
+      await onSubmit(draftToSave(value, keeps));
       if (!onCancel) setValue({ ...initial });
     } catch (e) {
       setError((e instanceof Error ? e.message : "Could not save").replace(/^.*Uncaught Error:\s*/, "").split("\n")[0]);
@@ -65,7 +71,7 @@ function Sentence({ initial, submitLabel, onSubmit, onCancel }: { initial: Omit<
           {ACTIONS.map((a) => <option key={a.id} value={a.id}>{a.label}</option>)}
         </select>
         <span>at</span>
-        <input aria-label={action.where} required value={value.destination} onChange={(e) => setValue({ ...value, destination: e.target.value })} placeholder={action.placeholder} className={input} />
+        <input aria-label={action.where} required={!keeps} value={value.destination} onChange={(e) => setValue({ ...value, destination: e.target.value })} placeholder={keeps ? `${keeps} (paste a new one to replace it)` : action.placeholder} className={input} />
       </div>
       <div className="flex flex-wrap items-center gap-2">
         <input aria-label="Name" required maxLength={100} value={value.name} onChange={(e) => setValue({ ...value, name: e.target.value })} placeholder="Name it, e.g. Page on-call" className={`${input} max-w-xs`} />
@@ -92,6 +98,7 @@ export function AutomationsWorkspace({ projectId }: { projectId: string }) {
   const update = useMutation(api.automations.update);
   const setActive = useMutation(api.automations.setActive);
   const remove = useMutation(api.automations.remove);
+  const { canChange, known } = useProjectAccess(projectId);
   const [editing, setEditing] = useState<string | null>(null);
   const [confirming, setConfirming] = useState<string | null>(null);
   const [problem, setProblem] = useState("");
@@ -104,11 +111,12 @@ export function AutomationsWorkspace({ projectId }: { projectId: string }) {
   }
 
   return (
-    <div className="mx-auto grid max-w-5xl gap-6 text-[#E8EAED]">
-      <section id="new-automation" className="scroll-mt-24 border border-[#262C35] bg-[#0E1115] p-5">
+    <div className="mx-auto grid max-w-5xl grid-cols-1 gap-6 text-[#E8EAED]">
+      {known && !canChange ? <RoleNote need="change" /> : null}
+      {canChange ? <section id="new-automation" className="scroll-mt-24 border border-[#262C35] bg-[#0E1115] p-5">
         <p className="mb-3 font-mono text-[10px] uppercase tracking-[0.14em] text-[#7C8591]">New rule</p>
         <Sentence initial={{ name: "", eventSource: "run.failed", actionType: "webhook", destination: "" }} submitLabel="Turn on" onSubmit={async (v) => { await create({ projectId: pid, ...v }); }} />
-      </section>
+      </section> : null}
 
       <div className="flex items-baseline justify-between">
         <h2 className="font-mono text-[11px] uppercase tracking-[0.14em] text-[#9AA3AE]">Your rules</h2>
@@ -119,9 +127,9 @@ export function AutomationsWorkspace({ projectId }: { projectId: string }) {
       {rows === undefined ? (
         <div className="grid gap-3">{[0, 1].map((i) => <div key={i} className="h-24 animate-pulse border border-[#1F242C] bg-[#0E1115]" />)}</div>
       ) : rows.length === 0 ? (
-        <EmptyState eyebrow="Automations" title="Let Uncoil act when something happens" why="Pick an event, say where it should go, and it runs on its own: post to Slack, call a webhook, queue a review." sample={<SampleFlow />} action={{ label: "Write your first rule", onClick: () => { const form = document.getElementById("new-automation"); form?.scrollIntoView({ behavior: "smooth", block: "center" }); form?.querySelector<HTMLElement>("input, select")?.focus({ preventScroll: true }); } }} />
+        <EmptyState eyebrow="Automations" title="Let Uncoil act when something happens" why="Pick an event, say where it should go, and it runs on its own: post to Slack, call a webhook, queue a review." sample={<SampleFlow />} action={!canChange ? undefined : { label: "Write your first rule", onClick: () => { const form = document.getElementById("new-automation"); form?.scrollIntoView({ behavior: "smooth", block: "center" }); form?.querySelector<HTMLElement>("input, select")?.focus({ preventScroll: true }); } }} />
       ) : (
-        <ul className="grid gap-3">
+        <ul className="grid grid-cols-1 gap-3">
           {rows.map((row) => {
             const t = triggerOf(row.eventSource);
             const a = actionOf(row.actionType);
@@ -133,7 +141,7 @@ export function AutomationsWorkspace({ projectId }: { projectId: string }) {
                   <>
                     <div className="mb-3 flex items-center justify-between gap-3">
                       <p className="truncate text-sm font-medium">{row.name}</p>
-                      <div className="flex shrink-0 items-center gap-2 font-mono text-[11px] uppercase tracking-[0.08em]">
+                      {!canChange ? <span className="font-mono text-[11px] text-[#7C8591]">{row.active ? "On" : "Paused"}</span> : <div className="flex shrink-0 items-center gap-2 font-mono text-[11px] uppercase tracking-[0.08em]">
                         <button type="button" role="switch" aria-checked={row.active} aria-label={`Run rule ${row.name}`} onClick={() => act(() => setActive({ projectId: pid, automationId: row._id as never, active: !row.active }))} className={`flex h-6 w-11 items-center border px-0.5 ${row.active ? "justify-end border-[#F4D44D] bg-[#F4D44D]/20" : "justify-start border-[#262C35]"}`}>
                           <span className={`size-4 ${row.active ? "bg-[#F4D44D]" : "bg-[#59616B]"}`} />
                         </button>
@@ -146,12 +154,12 @@ export function AutomationsWorkspace({ projectId }: { projectId: string }) {
                         ) : (
                           <button type="button" aria-label={`Delete ${row.name}`} onClick={() => setConfirming(row._id)} className="px-2 py-1 text-[#9AA3AE] hover:text-[#FF8A8A]">Delete</button>
                         )}
-                      </div>
+                      </div>}
                     </div>
                     <div className="flex items-center gap-0">
                       <Node tone="in" title={t?.label ?? row.eventSource} sub={t?.hint ?? "Custom trigger"} />
                       <div aria-hidden className="relative h-px w-10 shrink-0 bg-[#F4D44D]/60 sm:w-20"><span className="absolute -right-px -top-[3px] size-[7px] rotate-45 border-r border-t border-[#F4D44D]/80" /></div>
-                      <Node tone="out" title={a?.label ?? row.actionType} sub={shorten(row.destination)} />
+                      <Node tone="out" title={a?.label ?? row.actionType} sub={row.destination} />
                     </div>
                     <p className="mt-2 flex flex-wrap items-center gap-x-3 font-mono text-[11px]" aria-label="Last delivery">
                       {row.lastFiredAt ? (
@@ -178,8 +186,10 @@ export function AutomationsWorkspace({ projectId }: { projectId: string }) {
 export function NewAutomationForm({ projectId }: { projectId: string }) {
   const create = useMutation(api.automations.create);
   const router = useRouter();
+  const { canChange, known } = useProjectAccess(projectId);
+  if (!canChange) return known ? <RoleNote need="change" className="mx-auto max-w-5xl" /> : null;
   return (
-    <div className="mx-auto grid max-w-5xl gap-6 text-[#E8EAED]">
+    <div className="mx-auto grid max-w-5xl grid-cols-1 gap-6 text-[#E8EAED]">
       <section className="border border-[#262C35] bg-[#0E1115] p-5">
         <p className="mb-3 font-mono text-[10px] uppercase tracking-[0.14em] text-[#7C8591]">New rule</p>
         <Sentence

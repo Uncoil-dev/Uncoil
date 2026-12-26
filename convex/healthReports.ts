@@ -1,5 +1,5 @@
 import { v } from "convex/values";
-import { mutation, query } from "./_generated/server";
+import { mutation, query } from "./functions";
 
 function requireSyncSecret(value: string) {
   const expected = process.env.STRIPE_SYNC_SECRET;

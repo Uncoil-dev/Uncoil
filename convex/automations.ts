@@ -1,5 +1,5 @@
 import { v } from "convex/values";
-import { internalMutation, internalQuery, mutation, query } from "./_generated/server";
+import { internalMutation, internalQuery, mutation, query } from "./functions";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx } from "./_generated/server";
 
@@ -15,6 +15,7 @@ function canAccessProject(project: Doc<"projects">, identity: { subject: string;
 
 import { roleCanChange } from "./memberRoles";
 import { isInternalProject } from "../src/lib/internal-test";
+import { isMasked, maskAddress, maskAddressesIn, refuseMasked } from "../src/lib/mask-address";
 
 async function requireProject(ctx: MutationCtx, projectId: Id<"projects">) {
   const identity = await ctx.auth.getUserIdentity();
@@ -25,6 +26,7 @@ async function requireProject(ctx: MutationCtx, projectId: Id<"projects">) {
   return { identity };
 }
 
+/** The project's rules. Web addresses are masked: having one is enough to post to it. */
 export const list = query({
   args: { projectId: v.id("projects") },
   handler: async (ctx, { projectId }) => {
@@ -32,7 +34,12 @@ export const list = query({
     if (!identity) return [];
     const project = await ctx.db.get(projectId);
     if (!project || !canAccessProject(project, identity)) return [];
-    return ctx.db.query("automations").withIndex("by_projectId", (q) => q.eq("projectId", projectId)).order("desc").take(100);
+    const rows = await ctx.db.query("automations").withIndex("by_projectId", (q) => q.eq("projectId", projectId)).order("desc").take(100);
+    return rows.map((row) => ({
+      ...row,
+      destination: row.actionType === "github_dispatch" ? row.destination : maskAddress(row.destination),
+      lastError: row.lastError && maskAddressesIn(row.lastError),
+    }));
   },
 });
 
@@ -72,6 +79,7 @@ function checkFields(args: { name: string; eventSource: string; actionType: stri
   if (args.actionType === "github_dispatch") {
     if (!/^[\w.-]+\/[\w.-]+$/.test(destination)) throw new Error("Use the form owner/repository");
   } else {
+    refuseMasked(destination);
     let url: URL;
     try { url = new URL(destination); } catch { throw new Error("The destination must be a full web address"); }
     if (url.protocol !== "https:") throw new Error("The destination must start with https://");
@@ -92,7 +100,8 @@ export const update = mutation({
   args: { projectId: v.id("projects"), automationId: v.id("automations"), name: v.string(), eventSource: v.string(), actionType: v.string(), destination: v.string() },
   handler: async (ctx, args) => {
     const automation = await loadOwned(ctx, args.projectId, args.automationId);
-    const { name, destination } = checkFields(args);
+    // The edit form is only ever given the masked address. Sent back as it was, it stands for the saved one.
+    const { name, destination } = checkFields(isMasked(args.destination) ? { ...args, destination: automation.destination } : args);
     if (name !== automation.name) {
       const duplicate = await ctx.db.query("automations").withIndex("by_projectId_and_name", (q) => q.eq("projectId", args.projectId).eq("name", name)).first();
       if (duplicate) throw new Error("An automation with this name already exists");

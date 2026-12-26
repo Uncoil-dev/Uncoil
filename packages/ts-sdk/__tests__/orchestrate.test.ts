@@ -4,6 +4,8 @@ import {
   CostCeilingError,
   RuntimePolicy,
   UNCOIL_REGION_HOSTS,
+  span,
+  traceAgent,
 } from "../src/index";
 
 // ─── Helpers ──────────────────────────────────────────────────────
@@ -21,10 +23,11 @@ function makePolicy(overrides: Partial<RuntimePolicy> = {}): RuntimePolicy {
   };
 }
 
-function makeClient(): UncoilClient {
+function makeClient(config: ConstructorParameters<typeof UncoilClient>[0] = {}): UncoilClient {
   const client = new UncoilClient({
     apiKey: "test-key",
     host: "http://localhost:9999",
+    ...config,
   });
   vi.spyOn(client, "ingest").mockResolvedValue(undefined);
   return client;
@@ -37,13 +40,15 @@ describe("regional cloud configuration", () => {
   });
 
   it("rejects a regional key configured for the wrong cloud", () => {
-    expect(() => new UncoilClient({ apiKey: "uncoil_sk_live_eu_example", region: "us" }))
-      .toThrow("belongs to EU");
+    const seen: string[] = [];
+    new UncoilClient({ apiKey: "uncoil_sk_live_eu_example", region: "us", onError: (error) => seen.push(error.message) });
+    expect(seen).toEqual([expect.stringContaining("belongs to EU")]);
   });
 
   it("assigns pre-region keys to the EU cloud", () => {
-    expect(() => new UncoilClient({ apiKey: "uncoil_sk_live_legacy", region: "us" }))
-      .toThrow("belongs to EU");
+    const seen: string[] = [];
+    new UncoilClient({ apiKey: "uncoil_sk_live_legacy", region: "us", onError: (error) => seen.push(error.message) });
+    expect(seen).toEqual([expect.stringContaining("belongs to EU")]);
   });
 });
 
@@ -136,8 +141,8 @@ describe("UncoilClient", () => {
       metadata: { service: "checkout", customer_tier: "pro" },
     });
     const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue({ ok: true } as Response);
-    await client.ingest({ spanType: "llm_call", input: "hello", metadata: { customer_tier: "free", step: 1 } });
-    await client.ingest({ spanType: "llm_call", input: "hello" });
+    await client.ingest({ runId: "r1", spanType: "llm_call", input: "hello", metadata: { customer_tier: "free", step: 1 } });
+    await client.ingest({ runId: "r1", spanType: "llm_call", input: "hello" });
     const first = JSON.parse(String(fetchSpy.mock.calls[0]?.[1]?.body));
     const second = JSON.parse(String(fetchSpy.mock.calls[1]?.[1]?.body));
     expect(first.metadata).toEqual({ service: "checkout", customer_tier: "free", step: 1 });
@@ -467,6 +472,142 @@ describe("orchestrate: cost ceiling enforcement", () => {
     }
   });
 
+    /** Adds to the user, run and day counters in that order and stops at the first one that would pass its cap. */
+    const olderServer = (caps: Record<string, number>) => {
+      const spent: Record<string, number> = {};
+      const spy = vi.spyOn(globalThis, "fetch").mockImplementation(async (url, init) => {
+        if (!String(url).endsWith("/check-cost")) return new Response("{}", { status: 200 });
+        const body = JSON.parse(String(init?.body)) as { incrementUsd: number; runId: string; endUserId?: string };
+        for (const [reason, key] of [["maxCostPerUserPerDay", body.endUserId], ["maxCostPerRun", body.runId], ["maxCostPerDay", "day"]] as const) {
+          if (!key || caps[reason] === undefined) continue;
+          const total = (spent[key] ?? 0) + body.incrementUsd;
+          if (total > caps[reason]) return Response.json({ allowed: false, reason, currentCost: spent[key] ?? 0, ceiling: caps[reason] });
+          spent[key] = total;
+        }
+        return Response.json({ allowed: true });
+      });
+      return { spent, spy };
+    };
+    const newClientCall = (costUsd: number, runId: string, endUserId?: string) => new UncoilClient({ apiKey: "k" }).orchestrate({
+      policy: { enforcementMode: "enforce", maxCostPerRun: 0.05, fallbackChain: [], retryPolicy: { maxAttempts: 1, backoffMs: 1, backoffMultiplier: 1, retryableErrors: [] } },
+      call: async () => "ok", model: "gpt-4o", calculateCost: () => costUsd, runId, endUserId,
+    });
+
+    it("holds a shared day cap on an older server when calls take most of the run cap", async () => {
+      const { spy } = olderServer({ maxCostPerRun: 0.05, maxCostPerDay: 0.1 });
+      try {
+        for (let i = 0; i < 3; i++) await newClientCall(0.04, `r${i}`);
+        await expect(newClientCall(0.04, "r3")).rejects.toThrow(CostCeilingError);
+      } finally { spy.mockRestore(); }
+    });
+
+    it("does not charge the user again when it fills a run cap on an older server", async () => {
+      const { spent, spy } = olderServer({ maxCostPerUserPerDay: 1, maxCostPerRun: 0.05 });
+      try {
+        for (const cost of [0.02, 0.04]) await newClientCall(cost, "r1", "alice");
+        expect(spent.alice).toBeCloseTo(0.06, 6);
+        expect(spent.r1).toBeCloseTo(0.05, 6);
+      } finally { spy.mockRestore(); }
+    });
+
+    it("holds a shared cap on an older server that adds every amount it allows", async () => {
+      let spent = 0;
+      const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (url, init) => {
+        if (!String(url).endsWith("/check-cost")) return new Response("{}", { status: 200 });
+        const total = spent + (JSON.parse(String(init?.body)) as { incrementUsd: number }).incrementUsd;
+        if (total > 0.05) return Response.json({ allowed: false, reason: "maxCostPerRun", currentCost: spent, ceiling: 0.05 });
+        spent = total;
+        return Response.json({ allowed: true });
+      });
+      // Each call from a new client, like separate servers.
+      const oneCall = () => new UncoilClient({ apiKey: "k" }).orchestrate({
+        policy: { enforcementMode: "enforce", maxCostPerRun: 0.05, fallbackChain: [], retryPolicy: { maxAttempts: 1, backoffMs: 1, backoffMultiplier: 1, retryableErrors: [] } },
+        call: async () => "ok", model: "gpt-4o", calculateCost: () => 0.02, runId: "r1",
+      });
+      try {
+        for (let i = 0; i < 3; i++) await oneCall();
+        await expect(oneCall()).rejects.toThrow(CostCeilingError);
+      } finally { fetchSpy.mockRestore(); }
+    });
+
+  it("checks without adding an estimate, then records the real cost for the same user", async () => {
+    const client = makeClient();
+    const restore = mockFetchForCostCheck({ ok: true, body: { allowed: true } });
+    try {
+      await client.orchestrate({
+        model: "gpt-4o",
+        policy: makePolicy({ enforcementMode: "enforce", maxCostPerRun: 1, maxCostPerDay: 1, maxCostPerUserPerDay: 1 }),
+        call: vi.fn().mockResolvedValue("ok"),
+        calculateCost: () => 0.002,
+        runId: "r1",
+        endUserId: "alice",
+      });
+      const bodies = vi.mocked(globalThis.fetch).mock.calls.map(([, init]) => JSON.parse(String(init?.body)));
+      expect(bodies).toEqual([
+        { phase: "check", runId: "r1", incrementUsd: 1e-9, endUserId: "alice", maxCostPerRun: 1, maxCostPerDay: 1, maxCostPerUserPerDay: 1 },
+        { phase: "record", runId: "r1", incrementUsd: 0.002, endUserId: "alice" },
+      ]);
+    } finally {
+      restore();
+    }
+  });
+
+  describe("when Uncoil cannot answer", () => {
+    const policy = makePolicy({ enforcementMode: "enforce", maxCostPerRun: 1 });
+    const callUntilStopped = async (client: UncoilClient) => {
+      const call = vi.fn().mockResolvedValue("ok");
+      for (let i = 0; i < 10; i++) {
+        try { await client.orchestrate({ model: "m", policy, call, calculateCost: () => 0.4, runId: "r1" }); } catch (error) {
+          expect(error).toMatchObject({ code: "cost_ceiling_exceeded", ceiling: 1 });
+          break;
+        }
+      }
+      return call.mock.calls.length;
+    };
+
+    it.each([
+      ["is down", () => Promise.reject(new Error("offline"))],
+      ["answers 500", () => Promise.resolve(new Response("", { status: 500 }))],
+      ["is an older server that never refuses", () => Promise.resolve(Response.json({ allowed: true }))],
+    ])("still stops at the cap in code when the server %s", async (_name, answer) => {
+      const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(answer);
+      try { expect(await callUntilStopped(makeClient())).toBe(3); } finally { fetchSpy.mockRestore(); }
+    });
+
+    it("gives up on a check that hangs, tells the app once and makes the call", async () => {
+      const timeout = vi.spyOn(AbortSignal, "timeout").mockImplementation(() => AbortSignal.abort(new Error("timed out")));
+      const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation((_url, init) => new Promise((_resolve, reject) => {
+        if (init?.signal?.aborted) reject(init.signal.reason);
+      }));
+      const onError = vi.fn();
+      try {
+        const client = makeClient({ onError });
+        for (let i = 0; i < 2; i++) await expect(client.orchestrate({ model: "m", policy, call: async () => "ok", calculateCost: () => 0.1, runId: "r1" })).resolves.toBe("ok");
+        expect(onError.mock.calls.filter(([error]) => error.code === "cost_check_failed")).toHaveLength(1);
+      } finally { fetchSpy.mockRestore(); timeout.mockRestore(); }
+    });
+  });
+
+  it("warns about a lost cost even when an earlier check already failed", async () => {
+    const onError = vi.fn();
+    const restore = mockFetchForCostCheck({ ok: false, status: 500 }, { ok: true, body: { allowed: true } }, { ok: true, body: { allowed: true } }, { ok: false, status: 500 });
+    try {
+      const client = makeClient({ onError });
+      const policy = makePolicy({ enforcementMode: "enforce", maxCostPerRun: 1 });
+      for (let i = 0; i < 2; i++) await client.orchestrate({ model: "m", policy, call: async () => "ok", calculateCost: () => 0.1, runId: "r1" });
+      expect(onError.mock.calls.map(([error]) => error.code).filter((code) => code.startsWith("cost_"))).toEqual(["cost_check_failed", "cost_record_failed"]);
+    } finally { restore(); }
+  });
+
+  it("says so when a cap has no calculateCost to count with", async () => {
+    const onError = vi.fn();
+    const restore = mockFetchForCostCheck({ ok: true, body: { allowed: true } });
+    try {
+      await makeClient({ onError }).orchestrate({ model: "m", policy: makePolicy({ enforcementMode: "enforce", maxCostPerRun: 1 }), call: async () => "ok" });
+      expect(onError).toHaveBeenCalledWith(expect.objectContaining({ code: "no_cost_function" }));
+    } finally { restore(); }
+  });
+
   it("records cost ceiling block in span metadata", async () => {
     const client = makeClient();
     const ingestSpy = vi.spyOn(client, "ingest");
@@ -654,5 +795,102 @@ describe("orchestrate without an API key", () => {
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+});
+
+// ─── orchestrate: how the run ends ───────────────────────────────
+describe("orchestrate: how the run ends", () => {
+  const ending = (type?: string) => type === "run_end" || type === "error";
+
+  /** Runs `body` with a real client and returns every span it sent. */
+  async function sent(body: (client: UncoilClient) => Promise<unknown>, config: ConstructorParameters<typeof UncoilClient>[0] = {}, caps: any[] = []) {
+    const spans: any[] = [];
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (url: any, init: any) => {
+      if (String(url).endsWith("/check-cost")) return new Response(JSON.stringify(caps.shift() ?? { allowed: true }));
+      spans.push(JSON.parse(init.body));
+      return new Response("{}", { status: 202 });
+    });
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      await body(new UncoilClient({ apiKey: "test-key", host: "http://localhost:9999", ...config })).catch(() => {});
+    } finally {
+      fetchSpy.mockRestore();
+      vi.restoreAllMocks();
+    }
+    return spans;
+  }
+  const failing = (...models: string[]) => vi.fn(async (model: string) => {
+    if (models.includes(model)) throw new Error(`${model} overloaded`);
+    return `${model} answered`;
+  });
+  const both = ["gpt-4o", "claude-sonnet-4-20250514"];
+
+  it("completes a run of its own when the fallback answers, and still shows the failed try", async () => {
+    const spans = await sent((client) => client.orchestrate({ model: "gpt-4o", policy: makePolicy(), call: failing("gpt-4o"), calculateCost: () => 0.02 }));
+    expect(spans.map((s) => s.spanType)).toEqual(["llm_call", "llm_call", "run_end"]);
+    expect(new Set(spans.map((s) => s.runId)).size).toBe(1);
+    expect(spans[0]).toMatchObject({ modelId: "gpt-4o", errorType: "Error", errorMessage: "gpt-4o overloaded", parentSpanId: spans[2].spanId });
+    expect(spans[1]).toMatchObject({ modelId: "claude-sonnet-4-20250514", costUsd: 0.02, parentSpanId: spans[2].spanId });
+    expect(spans[1].errorType).toBeUndefined();
+    expect(spans[2].parentSpanId).toBeUndefined();
+  });
+
+  it("completes the run when a retry of the same model answers", async () => {
+    const call = vi.fn().mockRejectedValueOnce(new Error("rate limit exceeded")).mockResolvedValue("ok");
+    const spans = await sent((client) => client.orchestrate({ model: "gpt-4o", policy: makePolicy({ fallbackChain: [] }), call }));
+    expect(spans.map((s) => [s.spanType, s.errorType])).toEqual([["llm_call", "Error"], ["llm_call", undefined], ["run_end", undefined]]);
+  });
+
+  it("fails the run once when every model fails", async () => {
+    const spans = await sent((client) => client.orchestrate({ model: "gpt-4o", policy: makePolicy(), call: failing(...both) }));
+    expect(spans.map((s) => s.spanType)).toEqual(["llm_call", "llm_call", "error"]);
+    expect(spans[2]).toMatchObject({ errorMessage: "claude-sonnet-4-20250514 overloaded" });
+  });
+
+  it("leaves the end of an agent's run to the agent", async () => {
+    const agent = (models: string[], caught: boolean) => sent((client) => traceAgent(async () => {
+      try { return await client.orchestrate({ model: "gpt-4o", policy: makePolicy(), call: failing(...models) }); }
+      catch (error) { if (!caught) throw error; return "sorry"; }
+    }, { apiKey: "test-key", host: "http://localhost:9999" })());
+    expect((await agent(["gpt-4o"], false)).map((s) => s.spanType).filter(ending)).toEqual(["run_end"]);
+    expect((await agent(both, true)).map((s) => s.spanType).filter(ending)).toEqual(["run_end"]);
+    expect((await agent(both, false)).map((s) => s.spanType).filter(ending)).toEqual(["error"]);
+  });
+
+  it("ends a run with a given id only when no model is left, since nothing else will", async () => {
+    const run = (...models: string[]) => sent((client) => client.orchestrate({ model: "gpt-4o", policy: makePolicy(), call: failing(...models), runId: "mine" }));
+    expect((await run("gpt-4o")).map((s) => s.spanType)).toEqual(["llm_call", "llm_call"]);
+    expect((await run(...both)).map((s) => s.spanType)).toEqual(["llm_call", "error"]);
+    // A step outside any run ends its own run.
+    const inBareStep = await sent((client) => span("step", () => client.orchestrate({ model: "gpt-4o", policy: makePolicy(), call: failing(...both) }), { client }));
+    expect(inBareStep.map((s) => s.spanType)).toEqual(["llm_call", "llm_call", "error"]);
+  });
+
+  it("fails a run with a given id when the cost cap stops the fallback after a failure, not when it only caps", async () => {
+    const policy = makePolicy({ enforcementMode: "enforce", maxCostPerRun: 0.1 });
+    const blocked = { allowed: false, reason: "maxCostPerRun", currentCost: 0.2, ceiling: 0.1 };
+    const run = (caps: any[]) => sent((client) => client.orchestrate({ model: "gpt-4o", policy, call: failing(...both), runId: "mine", calculateCost: () => 0 }), {}, caps);
+    const failedThenCapped = await run([{ allowed: true }, blocked]);
+    expect(failedThenCapped.map((s) => s.spanType)).toEqual(["llm_call", "error"]);
+    expect(failedThenCapped[1]).toMatchObject({ errorType: "CostCeilingError", metadata: { orchestrationBlocked: true } });
+    expect((await run([blocked, { ...blocked }])).map((s) => s.spanType)).toEqual(["llm_call", "llm_call"]);
+  });
+
+  it("stamps each try with its start, so a slow failed try does not seem to end after the answer", async () => {
+    const call = vi.fn(async (model: string) => {
+      await new Promise((resolve) => setTimeout(resolve, model === "gpt-4o" ? 80 : 5));
+      if (model === "gpt-4o") throw new Error("down");
+      return "ok";
+    });
+    const spans = await sent((client) => client.orchestrate({ model: "gpt-4o", policy: makePolicy(), call }));
+    const ends = spans.map((s) => Date.parse(s.createdAt) + s.latencyMs);
+    expect(ends[0]).toBeLessThanOrEqual(ends[1]);
+    expect(ends[1]).toBeLessThanOrEqual(ends[2]);
+  });
+
+  it("does not send the failed try of a run that sampling drops, but does send a run that failed", async () => {
+    const run = (...models: string[]) => sent((client) => client.orchestrate({ model: "gpt-4o", policy: makePolicy(), call: failing(...models) }), { sampleRate: 0 });
+    expect(await run("gpt-4o")).toEqual([]);
+    expect((await run(...both)).map((s) => s.spanType)).toEqual(["error"]);
   });
 });

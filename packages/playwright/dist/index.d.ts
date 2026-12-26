@@ -28,7 +28,7 @@ export interface PlaywrightEvent {
 export interface PlaywrightSpan {
     spanId: string;
     runId: string;
-    spanType: PlaywrightEventType | "run_end";
+    spanType: PlaywrightEventType | "run_end" | "error";
     createdAt: string;
     latencyMs: number;
     input: string;

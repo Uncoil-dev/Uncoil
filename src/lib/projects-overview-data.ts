@@ -8,8 +8,8 @@ import { readableError, shortError } from "./readable-error";
 import { effectiveRetentionDays } from "./retention";
 import { TEST_TRACE_TAG } from "./span-pipeline";
 import { hideErrorSecrets, hideListSecrets } from "./stored-secrets";
-import { ERROR_GROUP_ID, ERROR_TOOL, FINISHED_EXPR, getRunSummary, getSpansForRun, getStepsForRun, INPUT_PREVIEW_EXPR, IS_ERROR, sqlString, tinybirdRows, traceAgentVersions } from "./tinybird";
-import { FAILED_RUN, LEAN_AGGREGATE, RUN_OUTCOME, RUN_NAME, UNKNOWN_COST_STEPS } from "./trace-list-sql";
+import { ERROR_GROUP_ID, ERROR_TOOL, finishedExpr, getRunSummary, getSpansForRun, getStepsForRun, INPUT_PREVIEW_EXPR, IS_ERROR, sqlString, tinybirdRows, traceAgentVersions } from "./tinybird";
+import { closedEarlierSql, FAILED_RUN, leanAggregate, runOutcomeSql, RUN_NAME, UNKNOWN_COST_STEPS } from "./trace-list-sql";
 
 export type OverviewProject = { _id: string; planTier?: string; retentionDays?: number };
 
@@ -48,6 +48,7 @@ async function readNumbers(ids: string[], slots: number[], now: number) {
     countIf(${when}) AS runs${suffix}, countIf(${when} AND ${FAILED_RUN}) AS failed${suffix}, sumIf(totalCostUsd, ${when}) AS cost${suffix},
     sumIf(unknownCostSteps, ${when}) AS unknown${suffix}, countIf(${when} AND finished) AS timed${suffix}, quantileExactIf(0.5)(durationMs, ${when} AND finished) AS median${suffix}`;
   const inRange = `startedAt >= toDateTime(${seconds(from)})`;
+  const closedEarlier = closedEarlierSql(inProjects(ids), from - (now - from));
   const slot = `arrayLastIndex(start -> start <= toUnixTimestamp(startedAt), [${slots.map(seconds).join(",")}])`;
   return tinybirdRows<NumbersRow>(`
     SELECT projectId, ${totals(inRange, "")}, ${totals(`NOT ${inRange}`, "Before")},
@@ -55,7 +56,7 @@ async function readNumbers(ids: string[], slots: number[], now: number) {
       sumForEach(arrayMap(i -> toUInt64(i = slot AND ${FAILED_RUN}), range(1, ${slots.length + 1}))) AS slotFailed,
       topKIf(1)(model, model != '' AND ${inRange}) AS models
     FROM (
-      SELECT projectId, ${LEAN_AGGREGATE}, ${UNKNOWN_COST_STEPS}, ${FINISHED_EXPR} AS finished,
+      SELECT projectId, ${leanAggregate(closedEarlier)}, ${UNKNOWN_COST_STEPS}, ${finishedExpr(closedEarlier)} AS finished,
         argMaxIf(modelId, costUsd, modelId != '') AS model, ${slot} AS slot
       FROM ${spansOf(`${inProjects(ids)} AND ${between(from - (now - from), now)}`)}
       GROUP BY projectId, runId HAVING countIf(${IS_TEST}) = 0
@@ -82,7 +83,7 @@ async function readLastRuns(last: { projectId: string; runId: string }[]) {
   if (!last.length) return new Map<string, LastRun>();
   const runs = last.map((run) => `('${sqlString(run.projectId)}','${sqlString(run.runId)}')`).join(",");
   const rows = await tinybirdRows<{ projectId: string; runId: string; lastSeenAt: string; spanCount: string | number; failed: number; finished: number; preview: string; name: string }>(`
-    SELECT projectId, ${LEAN_AGGREGATE}, ${FAILED_RUN} AS failed, ${FINISHED_EXPR} AS finished, ${INPUT_PREVIEW_EXPR} AS preview, ${RUN_NAME} AS name
+    SELECT projectId, ${leanAggregate()}, ${FAILED_RUN} AS failed, ${finishedExpr()} AS finished, ${INPUT_PREVIEW_EXPR} AS preview, ${RUN_NAME} AS name
     FROM ${spansOf(`(projectId, runId) IN (${runs})`)} GROUP BY projectId, runId`);
   const previews = new Map(await Promise.all(rows.map(async (row) =>
     [row.projectId, (await hideListSecrets(row.projectId, [{ inputPreview: row.preview }]))[0].inputPreview] as const)));
@@ -108,7 +109,7 @@ async function readFailures(ids: string[], from: number, now: number) {
       argMax(runId, tuple(createdAt, runId)) AS sampleRunId, argMax(spanId, tuple(createdAt, runId)) AS sampleSpanId
     FROM ${spansOf(`${where} AND ${IS_ERROR}`)} INNER JOIN (
       SELECT projectId, runId, groupArrayIf(parentSpanId, ${IS_ERROR}) AS failedParents, argMinIf(endUserId, createdAt, endUserId != '') AS runUser,
-        ${RUN_OUTCOME}
+        ${runOutcomeSql(closedEarlierSql(inProjects(ids), from))}
       FROM ${spansOf(where)} GROUP BY projectId, runId HAVING ${FAILED_RUN} AND countIf(${IS_TEST}) = 0
     ) AS failedRuns USING (projectId, runId)
     WHERE NOT has(failedParents, spanId)
@@ -214,7 +215,7 @@ async function runThatWorked(projectId: string, agent: string, step: string, now
   if (!agent || !step) return null;
   const [row] = await tinybirdRows<{ runId: string }>(`
     SELECT runId FROM (
-      SELECT ${LEAN_AGGREGATE}, ${FINISHED_EXPR} AS finished, ${RUN_NAME} AS agent FROM ${spansOf(`${inProjects([projectId])} AND ${between(now - EARLIER_DAYS * DAY, now)}`)}
+      SELECT ${leanAggregate()}, ${finishedExpr()} AS finished, ${RUN_NAME} AS agent FROM ${spansOf(`${inProjects([projectId])} AND ${between(now - EARLIER_DAYS * DAY, now)}`)}
       GROUP BY runId HAVING errorCount = 0 AND finished AND agent = '${sqlString(agent)}' AND countIf(${ERROR_TOOL} = '${sqlString(step)}') > 0
     ) ORDER BY startedAt DESC, runId LIMIT 1`);
   return row?.runId ?? null;

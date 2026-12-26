@@ -16,6 +16,7 @@ import type * as aiChecks from "../aiChecks.js";
 import type * as alertMessages from "../alertMessages.js";
 import type * as alertMetrics from "../alertMetrics.js";
 import type * as alertRules from "../alertRules.js";
+import type * as alertStats from "../alertStats.js";
 import type * as alerts from "../alerts.js";
 import type * as autoScoring from "../autoScoring.js";
 import type * as analyticsCache from "../analyticsCache.js";
@@ -114,6 +115,7 @@ declare const fullApi: ApiFromModules<{
   alertMessages: typeof alertMessages;
   alertMetrics: typeof alertMetrics;
   alertRules: typeof alertRules;
+  alertStats: typeof alertStats;
   alerts: typeof alerts;
   autoScoring: typeof autoScoring;
   analyticsCache: typeof analyticsCache;

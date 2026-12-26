@@ -1,6 +1,7 @@
 import { convexTest } from "convex-test";
 import { afterEach, expect, test, vi } from "vitest";
 import { api, internal } from "./_generated/api";
+import type { Id } from "./_generated/dataModel";
 import schema from "./schema";
 import { cleanWebhookUrl } from "./alertRules";
 const modules = import.meta.glob("./**/*.ts");
@@ -13,10 +14,22 @@ async function setup() {
 
 const rule = { name: "Failed runs per hour", metric: "failed_runs" as const, threshold: 2, windowMinutes: 60, emailTo: ["Me@Example.com"] };
 
+/** One scheduled check of one rule. Tests edit runs directly, so the counters are built again from what is stored. */
+async function check(t: ReturnType<typeof convexTest>, ruleId: Id<"alertRules">) {
+  const projectId = await t.run(async (ctx) => {
+    for (const table of ["alertStats", "alertDurations", "alertEvents", "alertStatsState"] as const) for (const row of await ctx.db.query(table).collect()) await ctx.db.delete(row._id);
+    return (await ctx.db.get(ruleId))!.projectId as Id<"projects">;
+  });
+  while (!(await t.mutation(internal.alertStats.backfillStep, { projectId })).done);
+  const { readings: [{ value, over }] } = await t.query(internal.alertRules.measure, { projectId, ruleIds: [ruleId] });
+  return await t.mutation(internal.alertRules.evaluate, { ruleId, value, over, runs: over ? await t.query(internal.alertRules.runsBehind, { ruleId }) : [] });
+}
+
 async function addRuns(t: ReturnType<typeof convexTest>, projectId: never, status: "failed" | "completed", count: number) {
   await t.run(async (ctx) => {
+    const startedAt = new Date(Date.now() - 5 * 60_000).toISOString();
     for (let i = 0; i < count; i += 1) {
-      await ctx.db.insert("agentRuns", { runId: `${status}-${i}-${Math.random()}`, status, spanCount: 1, totalCostUsd: 0.5, startedAt: new Date(Date.now() - 60_000).toISOString(), createdAt: new Date(Date.now() - 60_000).toISOString(), projectId });
+      await ctx.db.insert("agentRuns", { runId: `${status}-${i}-${Math.random()}`, status, spanCount: 1, totalCostUsd: 0.5, startedAt, createdAt: startedAt, projectId });
     }
   });
 }
@@ -26,14 +39,14 @@ test("a rule opens one alert when it goes over its limit and resolves it on reco
   const ruleId = await owner.mutation(api.alertRules.create, { projectId, ...rule });
   await addRuns(t, projectId as never, "failed", 3);
 
-  const first = await t.mutation(internal.alertRules.evaluate, { ruleId });
+  const first = await check(t, ruleId);
   expect(first).toMatchObject({ fired: true, emailTo: ["me@example.com"] });
   expect(first.fired && first.runs.map((run) => run.status)).toEqual(["failed", "failed", "failed"]);
-  expect(await t.mutation(internal.alertRules.evaluate, { ruleId })).toEqual({ fired: false });
+  expect(await check(t, ruleId)).toEqual({ fired: false });
   expect(await t.run((ctx) => ctx.db.query("alerts").collect())).toHaveLength(1);
 
   await t.run(async (ctx) => { for (const run of await ctx.db.query("agentRuns").collect()) await ctx.db.patch(run._id, { status: "completed" }); });
-  await t.mutation(internal.alertRules.evaluate, { ruleId });
+  await check(t, ruleId);
   const alerts = await t.run((ctx) => ctx.db.query("alerts").collect());
   expect(alerts[0].state).toBe("resolved");
   expect((await owner.query(api.alertRules.overview, { projectId }))?.rules[0].state).toBe("ok");
@@ -44,7 +57,7 @@ test("paused rules are skipped and people outside the project cannot see or chan
   const ruleId = await owner.mutation(api.alertRules.create, { projectId, ...rule });
   await addRuns(t, projectId as never, "failed", 5);
   await owner.mutation(api.alertRules.setEnabled, { ruleId, enabled: false });
-  expect(await t.mutation(internal.alertRules.evaluate, { ruleId })).toEqual({ fired: false });
+  expect(await check(t, ruleId)).toEqual({ fired: false });
   expect(await outsider.query(api.alertRules.overview, { projectId })).toBeNull();
   await expect(outsider.mutation(api.alertRules.create, { projectId, ...rule })).rejects.toThrow();
   await expect(outsider.mutation(api.alertRules.remove, { ruleId })).rejects.toThrow();
@@ -92,7 +105,7 @@ test("preview finds every breach in the last 7 days and tells no runs apart from
   expect(await ask(5)).toMatchObject({ runs: 3, fires: 0, peak: 1 });
 });
 
-test("preview does not count a run that failed after its window had passed", async () => {
+test("preview counts a long run when it failed, even when it started before the window", async () => {
   const { t, projectId, owner } = await setup();
   const ask = (windowMinutes: number) => owner.query(api.alertRules.preview, { projectId, metric: "failed_runs", threshold: 0, windowMinutes });
   await t.run(async (ctx) => {
@@ -100,7 +113,7 @@ test("preview does not count a run that failed after its window had passed", asy
     const finishedAt = new Date(Date.now() - 28 * 3_600_000).toISOString();
     await ctx.db.insert("agentRuns", { runId: "slow", status: "failed", spanCount: 1, totalCostUsd: 0, startedAt, finishedAt, createdAt: startedAt, projectId: projectId as never });
   });
-  expect(await ask(60)).toMatchObject({ runs: 1, fires: 0 });
+  expect(await ask(60)).toMatchObject({ runs: 1, fires: 1 });
   expect(await ask(180)).toMatchObject({ runs: 1, fires: 1 });
 });
 
@@ -136,7 +149,7 @@ test("Slack and webhook destinations are validated, hidden from the page and ret
   expect(listed).toMatchObject({ hasSlack: true, webhookHost: "••••.example.com" });
 
   await addRuns(t, projectId as never, "failed", 3);
-  expect(await t.mutation(internal.alertRules.evaluate, { ruleId })).toMatchObject({ fired: true, emailTo: [], slackUrl, webhookUrl: "https://hooks.example.com/uncoil" });
+  expect(await check(t, ruleId)).toMatchObject({ fired: true, emailTo: [], slackUrl, webhookUrl: "https://hooks.example.com/uncoil" });
 });
 
 test("tags are cleaned, capped and limited to the project", async () => {
@@ -153,11 +166,11 @@ test("coming back under the limit hands back the links to tell, and nothing for 
   const { t, projectId, owner } = await setup();
   const ruleId = await owner.mutation(api.alertRules.create, { projectId, ...rule, slackUrl: "https://hooks.slack.com/services/T/B/x" });
   await addRuns(t, projectId as never, "failed", 3);
-  await t.mutation(internal.alertRules.evaluate, { ruleId });
+  await check(t, ruleId);
   await t.run(async (ctx) => { for (const run of await ctx.db.query("agentRuns").collect()) await ctx.db.patch(run._id, { status: "completed" }); });
-  const back = await t.mutation(internal.alertRules.evaluate, { ruleId });
+  const back = await check(t, ruleId);
   expect(back).toMatchObject({ fired: false, resolved: { slackUrl: "https://hooks.slack.com/services/T/B/x", name: "Failed runs per hour" } });
-  expect(await t.mutation(internal.alertRules.evaluate, { ruleId })).toEqual({ fired: false });
+  expect(await check(t, ruleId)).toEqual({ fired: false });
 });
 
 test("delivery results show on the rule and old ones are trimmed", async () => {
@@ -188,7 +201,7 @@ test("a snoozed rule records the alert as held back and sends nothing, then wake
   await owner.mutation(api.alertRules.snooze, { ruleId, minutes: 60 });
   await addRuns(t, projectId as never, "failed", 3);
 
-  expect(await t.mutation(internal.alertRules.evaluate, { ruleId })).toMatchObject({ fired: true, silenced: "snoozed" });
+  expect(await check(t, ruleId)).toMatchObject({ fired: true, silenced: "snoozed" });
   const history = await owner.query(api.alertRules.history, { projectId });
   expect(history?.items).toHaveLength(1);
   expect(history?.items[0]).toMatchObject({ silencedBy: "snoozed", state: "active", ruleName: "Failed runs per hour" });
@@ -204,10 +217,10 @@ test("quiet hours hold back a new alert and the resolved message too", async () 
   const minute = new Date().getUTCHours() * 60 + new Date().getUTCMinutes();
   await owner.mutation(api.alertRules.setQuietHours, { projectId, enabled: true, startMinute: (minute + 1439) % 1440, endMinute: (minute + 1438) % 1440, timezone: "UTC" });
   await addRuns(t, projectId as never, "failed", 3);
-  expect(await t.mutation(internal.alertRules.evaluate, { ruleId })).toMatchObject({ fired: true, silenced: "quiet_hours" });
+  expect(await check(t, ruleId)).toMatchObject({ fired: true, silenced: "quiet_hours" });
 
   await t.run(async (ctx) => { for (const run of await ctx.db.query("agentRuns").collect()) await ctx.db.delete(run._id); });
-  const back = await t.mutation(internal.alertRules.evaluate, { ruleId });
+  const back = await check(t, ruleId);
   expect(back).toMatchObject({ fired: false, resolved: { silent: true } });
   const history = await owner.query(api.alertRules.history, { projectId });
   expect(history?.items[0]).toMatchObject({ state: "resolved", silencedBy: "quiet_hours" });
@@ -235,6 +248,7 @@ async function fire(extra: { slackUrl?: string; webhookUrl?: string } = {}) {
   const { t, projectId, owner } = await setup();
   await owner.mutation(api.alertRules.create, { projectId, ...rule, ...extra });
   await addRuns(t, projectId as never, "failed", 3);
+  await t.run(async (ctx) => ctx.db.patch((await ctx.db.query("agentRuns").first())!._id, { totalCostUsd: 0, unknownCostSteps: 1 }));
   await t.run((ctx) => ctx.db.insert("automations", { projectId, name: "Ping", eventSource: "alert.created", actionType: "slack", destination: "https://hooks.slack.com/services/A/U/x", active: true, createdBy: "owner", createdAt: Date.now(), updatedAt: Date.now() } as never));
   await t.action(internal.alertRules.checkAll, {});
   const runs = await t.run((ctx) => ctx.db.query("agentRuns").collect());
@@ -250,6 +264,7 @@ test("every message of a fired alert names the project, and the email opens the 
   expect(runIds).toContain(opened);
   for (const runId of runIds) expect(email.html).toContain(`/dashboard/${projectId}/runs/${runId}"`);
   expect(email.text).toContain(`/dashboard/${projectId}/tracing?failedOnly=1`);
+  expect(email.html).toContain("cost unknown, failed");
   const slack = sent.filter((item) => new URL(item.url).hostname === "hooks.slack.com");
   expect(slack).toHaveLength(2);
   for (const { body } of slack) expect(JSON.stringify(body)).toContain("Project: Test");
@@ -260,7 +275,7 @@ test("pausing a firing rule resolves its open alerts", async () => {
   const { t, projectId, owner } = await setup();
   const ruleId = await owner.mutation(api.alertRules.create, { projectId, ...rule });
   await addRuns(t, projectId as never, "failed", 3);
-  await t.mutation(internal.alertRules.evaluate, { ruleId });
+  await check(t, ruleId);
   await owner.mutation(api.alertRules.setEnabled, { ruleId, enabled: false });
   const alerts = await t.run((ctx) => ctx.db.query("alerts").collect());
   expect(alerts).toHaveLength(1);
@@ -292,21 +307,21 @@ test("a rule that flaps does not open a new alert until its cooldown has passed"
   const ruleId = await owner.mutation(api.alertRules.create, { projectId, ...rule });
   const setStatus = (status: "failed" | "completed") => t.run(async (ctx) => { for (const run of await ctx.db.query("agentRuns").collect()) await ctx.db.patch(run._id, { status }); });
   await addRuns(t, projectId as never, "failed", 3);
-  expect(await t.mutation(internal.alertRules.evaluate, { ruleId })).toMatchObject({ fired: true });
+  expect(await check(t, ruleId)).toMatchObject({ fired: true });
 
   await setStatus("completed");
   vi.setSystemTime(new Date("2026-01-01T10:05:00Z"));
-  expect(await t.mutation(internal.alertRules.evaluate, { ruleId })).toMatchObject({ fired: false, resolved: expect.anything() });
+  expect(await check(t, ruleId)).toMatchObject({ fired: false, resolved: expect.anything() });
 
   await setStatus("failed");
   vi.setSystemTime(new Date("2026-01-01T10:10:00Z"));
-  await t.run(async (ctx) => { for (const run of await ctx.db.query("agentRuns").collect()) await ctx.db.patch(run._id, { startedAt: new Date().toISOString(), createdAt: new Date().toISOString() }); });
-  expect(await t.mutation(internal.alertRules.evaluate, { ruleId })).toEqual({ fired: false });
+  await t.run(async (ctx) => { for (const run of await ctx.db.query("agentRuns").collect()) await ctx.db.patch(run._id, { startedAt: new Date(Date.now() - 5 * 60_000).toISOString() }); });
+  expect(await check(t, ruleId)).toEqual({ fired: false });
   expect(await t.run((ctx) => ctx.db.query("alerts").collect())).toHaveLength(1);
 
   vi.setSystemTime(new Date("2026-01-01T10:31:00Z"));
-  await t.run(async (ctx) => { for (const run of await ctx.db.query("agentRuns").collect()) await ctx.db.patch(run._id, { startedAt: new Date().toISOString(), createdAt: new Date().toISOString() }); });
-  expect(await t.mutation(internal.alertRules.evaluate, { ruleId })).toMatchObject({ fired: true });
+  await t.run(async (ctx) => { for (const run of await ctx.db.query("agentRuns").collect()) await ctx.db.patch(run._id, { startedAt: new Date(Date.now() - 5 * 60_000).toISOString() }); });
+  expect(await check(t, ruleId)).toMatchObject({ fired: true });
   expect(await t.run((ctx) => ctx.db.query("alerts").collect())).toHaveLength(2);
 });
 
@@ -314,7 +329,7 @@ test("the scheduled check reaches every enabled rule, not just the first 500", a
   const { t, projectId } = await setup();
   const now = Date.now();
   await t.run(async (ctx) => {
-    await ctx.db.insert("agentRuns", { runId: "failed-1", status: "failed", spanCount: 1, totalCostUsd: 0, startedAt: new Date(now - 60_000).toISOString(), createdAt: new Date(now - 60_000).toISOString(), projectId });
+    await ctx.db.insert("agentRuns", { runId: "failed-1", status: "failed", spanCount: 1, totalCostUsd: 0, startedAt: new Date(now - 300_000).toISOString(), createdAt: new Date(now - 300_000).toISOString(), projectId });
     for (let i = 0; i < 520; i += 1) {
       await ctx.db.insert("alertRules", { projectId, name: `Rule ${i}`, metric: "failed_runs", threshold: 0, windowMinutes: 60, emailTo: [], enabled: true, state: "ok", createdBy: "owner", createdAt: now, updatedAt: now });
     }
@@ -344,7 +359,7 @@ test("a rule still sees today's failures after a large import of old runs", asyn
   });
 
   expect((await owner.query(api.alertRules.overview, { projectId }))?.rules[0].value).toBe(3);
-  expect(await t.mutation(internal.alertRules.evaluate, { ruleId })).toMatchObject({ fired: true });
+  expect(await check(t, ruleId)).toMatchObject({ fired: true });
 });
 
 test("viewers and annotators see that alerts go by email but not the addresses, and cannot send tests", async () => {

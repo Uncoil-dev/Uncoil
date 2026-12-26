@@ -8,6 +8,7 @@ import type { Id } from "../../../../convex/_generated/dataModel";
 import { authClient } from "@/lib/auth-client";
 import { useRefreshedQuery } from "@/hooks/use-refreshed-query";
 import { RoleNote, useProjectAccess } from "@/components/dashboard/project-access";
+import { describeUnknown } from "../../../../convex/spendMetrics";
 import { BudgetForm } from "./budget-form";
 import { EmptyState } from "../empty/empty-state";
 import { SampleBudgets } from "../empty/samples";
@@ -48,7 +49,7 @@ export function BudgetsPanel({ projectId }: { projectId: string }) {
             <span className={`font-mono text-3xl font-bold ${attention.length ? "text-[#FF6B6B]" : "text-[#5BE3A0]"}`}>{attention.length || "✓"}</span>
             <div>
               <b className="text-[15px]">{attention.length ? (attention.length === 1 ? "budget needs a look" : "budgets need a look") : "Spending is on track"}</b>
-              <div className="text-[11px] text-[#8B93A1]">{attention.length ? `${attention.map((b) => b.name).join(" and ")} ${attention.length === 1 ? "has" : "have"} passed the warning level.` : "Every active budget is under its warning level."} Checked every 15 minutes.{data.truncated ? " Very busy projects may be slightly under-counted." : ""}</div>
+              <div className="text-[11px] text-[#8B93A1]">{attention.length ? `${attention.map((b) => b.name).join(" and ")} ${attention.length === 1 ? "has" : "have"} passed the warning level.` : "Every active budget is under its warning level."} Checked every 15 minutes.{data.truncated ? " Some runs are still being added up, so totals can be too low for now." : ""}</div>
             </div>
           </div>
           <div className="grid gap-3 p-4 sm:grid-cols-2 xl:grid-cols-3">
@@ -70,6 +71,7 @@ export function BudgetsPanel({ projectId }: { projectId: string }) {
                   <p className="mt-2 text-[11px] text-[#8B93A1]">
                     {budget.projected === null ? "Not enough data yet to forecast." : <>On this pace: <b className={budget.projected > budget.limitUsd ? "text-[#FF8A8A]" : "text-[#E6E9EE]"}>{usd(budget.projected)}</b> by the end</>} · resets in {days} {days === 1 ? "day" : "days"}
                   </p>
+                  {budget.unknownSteps > 0 ? <p className="mt-1 text-[11px] text-[#F4D44D]">{describeUnknown(budget.unknownSteps)}</p> : null}
                   <div className="mt-2 flex items-center justify-between text-[11px] text-[#6B7380]">
                     <span className="font-mono">{[budget.emailTo.length ? `✉ ${budget.emailTo.length}` : "", budget.hasSlack ? "Slack" : "", budget.hasWebhook ? "Webhook" : ""].filter(Boolean).join(" · ")}</span>
                     {!canChange ? null : confirming === budget._id ? (

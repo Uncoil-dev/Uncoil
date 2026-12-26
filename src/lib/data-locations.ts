@@ -1,3 +1,4 @@
+import { HOSTED_AI } from "./hosted-ai.ts";
 import { PLAN_RETENTION_DAYS } from "./retention.ts";
 
 /**
@@ -92,10 +93,10 @@ export const dataLocations: readonly DataLocation[] = [
   },
   {
     what: "AI checks and AI answers",
-    where: "OpenAI, or the AI key you add",
-    place: "United States (OpenAI)",
-    eu: "no",
-    note: "The run text a check or question needs, when you run one or switch on automatic checks. Ask AI, the dashboard assistant, error explanations and plain-words search can go through OpenCode, which can be outside the EU. Search by meaning sends the first message of the runs it searches, always to OpenAI.",
+    where: `${HOSTED_AI.name}, or the AI key you add`,
+    place: `${HOSTED_AI.country} (${HOSTED_AI.name})`,
+    eu: HOSTED_AI.eu ? "yes" : "no",
+    note: "Off until an owner or admin of the project turns it on. Then only the text a check or question needs is sent.",
   },
   {
     what: "Sign-in protection",

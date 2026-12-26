@@ -11,7 +11,7 @@ describe("own plan grading prompts", () => {
   it("names every MCP step the agent needs and keeps the run count sane", () => {
     const prompt = gradePrompt(project, 500);
     expect(prompt).toContain("20 newest runs");
-    for (const tool of ["list_ai_checks", "list_runs", "get_run", "get_span", "save_ai_check_grade"]) expect(prompt).toContain(tool);
+    for (const tool of ["list_ai_checks", "list_runs", "read_run_to_grade", "get_run", "get_span", "save_ai_check_grade"]) expect(prompt).toContain(tool);
     expect(gradePrompt(project, 5)).toContain("list_runs with limit 5 and days 30");
   });
 

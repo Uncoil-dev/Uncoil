@@ -97,7 +97,7 @@ const annotate: Record<string, Call> = {
 };
 
 /** Not decided by role: a person's own view, the AI allowance that Ask AI and word search draw on, and calls made with a key or secret. */
-const otherwise = ["savedViews.remove", "evaluators.useAiCheck", "prompts.linkTraceFromApiKey", "evaluationEngine.recordApiFeedback"];
+const otherwise = ["savedViews.remove", "evaluators.useAiCheck", "evaluators.startAi", "prompts.linkTraceFromApiKey", "evaluationEngine.recordApiFeedback"];
 
 const mutation = (name: string) => {
   const [file, fn] = name.split(".");

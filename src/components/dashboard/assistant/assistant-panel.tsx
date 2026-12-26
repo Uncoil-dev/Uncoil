@@ -8,6 +8,7 @@ import { ArrowUp, Bell, Check, ChevronDown, ChevronRight, CircleAlert, Coins, Co
 import { api } from "convex/_generated/api";
 import type { Id } from "convex/_generated/dataModel";
 import { authClient } from "@/lib/auth-client";
+import { HostedAiNotice } from "../hosted-ai-switch";
 import { deleteProjectCompletely } from "@/lib/delete-project";
 import { projectCreateError } from "@/lib/project-errors";
 import { ASK_EVENT, type AskDetail } from "@/lib/assistant-ask";
@@ -204,6 +205,8 @@ export function DashboardAssistant() {
   // The saved name and failure catch up with the open panel, which learns them once its steps have loaded.
   if (openRun && chatRun !== openRun && sameRun(chatRun, openRun)) setChatRun(openRun);
   const run = chatRun ?? (messages.length || general ? null : openRun);
+  // The project whose AI gets the next question.
+  const aiProject = run?.projectId ?? currentId;
   const elsewhere = messages.length > 0 && !chatContinues({ aboutRun: chatRun !== null, project: chatProject }, currentId);
   const waiting = useRef<AskDetail | null>(null);
   const openState = useRef({ open, menu, history: historyOpen, full });
@@ -668,6 +671,7 @@ export function DashboardAssistant() {
                   <button type="button" onClick={() => setShowReasoning((value) => !value)} role="switch" aria-checked={showReasoning} className="flex w-full items-center justify-between px-3 py-2 text-left text-[12px] text-white/80 transition hover:bg-white/10">Show reasoning<span className={`h-4 w-7 p-0.5 transition-colors ${showReasoning ? "bg-[#f4d44d]" : "bg-white/20"}`}><span className={`block size-3 transition-transform duration-150 ${showReasoning ? "translate-x-3 bg-[#090909]" : "bg-white"}`} /></span></button>
                 </div>
               ) : null}
+              {open && aiProject ? <div className="mb-2 empty:hidden"><HostedAiNotice projectId={aiProject} /></div> : null}
               <div className="border border-white/15 bg-[#121212] transition-colors duration-200 focus-within:border-[#f4d44d]/70">
                 <label htmlFor="assistant-input" className="sr-only">Message the assistant</label>
                 <input ref={input} id="assistant-input" value={draft} onChange={(event) => setDraft(event.target.value)} maxLength={1000} placeholder={run ? "Ask about this run" : elsewhere ? "Ask here (starts a new chat)" : "Tell me what to do, or ask anything"} autoComplete="off" className="h-11 w-full bg-transparent px-3 text-[12px] text-white outline-none placeholder:text-white/35" />

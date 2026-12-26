@@ -7,8 +7,11 @@ import { useMutation, useQuery } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
 import { api } from "../../../../convex/_generated/api";
 import type { Id } from "../../../../convex/_generated/dataModel";
-import { checkTrigger, estimatedGradeCost, JUDGE_MODELS, judgeModel, judgeModelNotice, LOOKS_WRONG, MAX_DAILY_LIMIT, WHEN_LABELS, type RuleWhen } from "../../../../convex/autoScoring";
+import { checkTrigger, estimatedGradeCost, JUDGE_MODELS, judgeModel, judgeModelNotice, judgeRubric, LOOKS_WRONG, MAX_DAILY_LIMIT, WHEN_LABELS, type RuleWhen } from "../../../../convex/autoScoring";
 import { checkCodeRule, RULE_HELP, runCodeRule } from "@/lib/evaluator-rules";
+import { HostedAiNotice } from "../hosted-ai-switch";
+import { WHOLE_RUN_LINE } from "@/lib/hosted-ai";
+import { FREE_AI_CHECKS_PER_DAY, INCLUDED_AI_CHECKS_PER_MONTH } from "@/lib/plan-limits";
 import type { BackfillPlan } from "@/lib/evaluator-backfill";
 import { formatScoreValue } from "@/lib/score-utils";
 import { EmptyState } from "../empty/empty-state";
@@ -134,6 +137,7 @@ export function EvaluatorsWorkspace({ projectId, initialQuery }: { projectId: st
       </header>
       {known && !canChange ? <RoleNote need="change" className="border-b border-[#1F242C] px-4 py-2" /> : null}
       {notice ? <p role={notice.tone === "error" ? "alert" : "status"} className={`mx-4 mt-3 rounded border px-3 py-2 text-xs ${notice.tone === "error" ? "border-[#5B2B2B] bg-[#1A1010] text-[#FF8A8A]" : "border-[#1F4D38] bg-[#0E1A14] text-[#5BE3A0]"}`}>{notice.text}</p> : null}
+      {(rows ?? []).some((row) => row.evaluator.type === "llm_judge" && row.evaluator.active) ? <div className="mx-4 mt-3 empty:hidden"><HostedAiNotice projectId={projectId} /></div> : null}
       <div className="relative flex min-h-0 flex-1">
         <main className="min-w-0 flex-1 overflow-auto">
           {rows === undefined ? (
@@ -157,7 +161,7 @@ export function EvaluatorsWorkspace({ projectId, initialQuery }: { projectId: st
                         const active = row.evaluator._id === query.id;
                         const rate = row.stats.passRate;
                         return (
-                          <li key={row.evaluator._id} className={`rounded border bg-[#0B0D10] ${active ? "border-[#F4D44D]" : "border-[#1F242C] hover:border-[#2E3540]"}`}>
+                          <li key={row.evaluator._id} className={`min-w-0 rounded border bg-[#0B0D10] ${active ? "border-[#F4D44D]" : "border-[#1F242C] hover:border-[#2E3540]"}`}>
                             <button type="button" aria-current={active} onClick={() => { setCreating(false); setEditing(false); update({ id: row.evaluator._id }); }} className="flex w-full items-center gap-3 p-3 text-left">
                               <Ring rate={rate} />
                               <span className="min-w-0 flex-1">
@@ -214,7 +218,8 @@ function EvaluatorPanel({ projectId, canChange, row, now, onClose, onToggle, onE
         <button type="button" onClick={onClose} className={control}>Close</button>
       </div>
       <div className="grid min-h-0 flex-1 content-start gap-4 overflow-auto p-4">
-        <div><div className="text-[10px] uppercase tracking-wider text-[#6B7380]">{evaluator.type === "code" ? "Rule" : "Rubric"}</div><pre className="mt-1 whitespace-pre-wrap break-words rounded border border-[#1F242C] bg-[#0E1115] p-3 font-mono text-xs leading-5 text-[#C9CED6]">{evaluator.criteria}</pre></div>
+        <div><div className="text-[10px] uppercase tracking-wider text-[#6B7380]">{evaluator.type === "code" ? "Rule" : "Rubric"}</div><pre className="mt-1 whitespace-pre-wrap break-words rounded border border-[#1F242C] bg-[#0E1115] p-3 font-mono text-xs leading-5 text-[#C9CED6]">{evaluator.type === "code" ? evaluator.criteria : judgeRubric({ prompt: evaluator.criteria, template: config?.template }, evaluator.criteria)}</pre></div>
+        {config?.template === "looks_wrong" ? <p className="text-[11px] leading-4 text-[#C9CED6]">{WHOLE_RUN_LINE}</p> : null}
         {config ? (
           <dl className="grid grid-cols-[8rem_1fr] gap-x-3 gap-y-1.5 text-xs">
             <dt className="text-[#6B7380]">Checks</dt><dd>{config.target === "trace" ? "Whole traces" : config.target === "span" ? "Single steps" : "Dataset items"}</dd>
@@ -263,17 +268,17 @@ const DAY_CHOICES = [1, 7, 30] as const;
 export function PastRuns({ projectId, canChange, evaluatorId, initialPlan = null }: { projectId: string; canChange: boolean; evaluatorId: string; initialPlan?: BackfillPlan | null }) {
   const [days, setDays] = useState<number>(7);
   const [plan, setPlan] = useState<BackfillPlan | null>(initialPlan);
-  const [outcome, setOutcome] = useState<{ graded: number; failed: number; skipped: number } | null>(null);
+  const [outcome, setOutcome] = useState<{ graded: number; failed: number; skipped: number; note?: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   async function call(confirm: boolean) {
     setBusy(true); setError(null);
     try {
       const response = await fetch(`/api/projects/${projectId}/evaluators/${evaluatorId}/backfill`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ days, confirm }) });
-      const data = await response.json() as { plan?: BackfillPlan; result?: { graded: number; failed: number; skipped: number }; error?: string };
+      const data = await response.json() as { plan?: BackfillPlan; result?: { graded: number; failed: number; skipped: number }; note?: string; error?: string };
       if (!response.ok || !data.plan) throw new Error(data.error ?? "Could not count past runs.");
       setPlan(data.plan);
-      setOutcome(confirm ? data.result ?? null : null);
+      setOutcome(confirm && data.result ? { ...data.result, note: data.note } : null);
     } catch (reason) { setError(reason instanceof Error ? reason.message : "Could not count past runs."); } finally { setBusy(false); }
   }
   return (
@@ -293,6 +298,7 @@ export function PastRuns({ projectId, canChange, evaluatorId, initialPlan = null
         </div>
       ) : null}
       {outcome ? <p className="mt-2 text-xs text-[#5BE3A0]" role="status">Graded {outcome.graded}{outcome.failed ? `, ${outcome.failed} could not be graded` : ""}{outcome.skipped ? `, ${outcome.skipped} skipped` : ""}. Results show in Recent runs and on each trace.</p> : null}
+      {outcome?.note ? <p className="mt-2 text-xs text-[#F4D44D]" role="alert">{outcome.note} It stopped early: count the runs again later to grade the rest.</p> : null}
       {error ? <p className="mt-2 text-xs text-[#FF8A8A]" role="alert">{error}</p> : null}
     </div>
   );
@@ -321,7 +327,7 @@ function EvaluatorForm({ projectId, existing, editing, onCancel, onSave }: { pro
   const config = editing?.config ?? null;
   const [name, setName] = useState(editing?.evaluator.name ?? "");
   const [type, setType] = useState<"code" | "llm_judge">(editing?.evaluator.type ?? "code");
-  const [criteria, setCriteria] = useState(editing?.evaluator.criteria ?? "");
+  const [criteria, setCriteria] = useState(judgeRubric({ prompt: editing?.evaluator.criteria, template: config?.template }, ""));
   const [template, setTemplate] = useState<Template | "">(config?.template ?? "");
   const [scoreType, setScoreType] = useState<"boolean" | "numeric">(config?.scoreType === "numeric" ? "numeric" : "boolean");
   const [model, setModel] = useState(config?.model ?? JUDGE_MODELS[0].id);
@@ -374,6 +380,8 @@ function EvaluatorForm({ projectId, existing, editing, onCancel, onSave }: { pro
           <label className="grid gap-1 text-[11px] text-[#8B93A1]">Start from a template (optional)
             <select value={template} onChange={(event) => { const next = event.target.value as Template | ""; setTemplate(next); const found = TEMPLATES.find((item) => item.id === next); if (found) setCriteria(found.rubric); if (next === "looks_wrong") { setOnline(true); setWhen(LOOKS_WRONG.rule.when); setSample(LOOKS_WRONG.rule.sampleRate * 100); setDailyLimit(String(LOOKS_WRONG.rule.dailyLimit)); } }} className={`${field} h-8`}><option value="">Write my own</option>{TEMPLATES.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}</select>
           </label>
+          {template === "looks_wrong" ? <p className="text-[11px] leading-4 text-[#C9CED6]">{WHOLE_RUN_LINE}</p> : null}
+          <div className="empty:hidden"><HostedAiNotice projectId={projectId} /></div>
           <label className="grid gap-1 text-[11px] text-[#8B93A1]">Rubric<textarea value={criteria} onChange={(event) => setCriteria(event.target.value)} rows={5} placeholder="Describe what a good answer looks like and when to give a low score." className={`${field} resize-y p-2 leading-5`} /></label>
           <div className="grid gap-3 sm:grid-cols-2">
             <label className="grid gap-1 text-[11px] text-[#8B93A1]">Gives<select value={scoreType} onChange={(event) => setScoreType(event.target.value as "boolean" | "numeric")} className={`${field} h-8`}><option value="boolean">Pass or fail</option><option value="numeric">A number from 0 to 1</option></select></label>
@@ -397,11 +405,11 @@ function EvaluatorForm({ projectId, existing, editing, onCancel, onSave }: { pro
               <label className="grid gap-1 text-[11px] text-[#8B93A1]">Only steps using a model (optional)<input value={modelContains} onChange={(event) => setModelContains(event.target.value)} maxLength={80} placeholder="claude-sonnet" className={`${field} h-8 font-mono`} /></label>
               <label className="grid gap-1 text-[11px] text-[#8B93A1]">Most grades per day (optional)<input value={dailyLimit} onChange={(event) => setDailyLimit(event.target.value.replace(/\D/g, ""))} inputMode="numeric" maxLength={6} placeholder={`No cap · up to ${MAX_DAILY_LIMIT.toLocaleString("en-US")}`} className={`${field} h-8 font-mono`} /></label>
             </div>
-            <p className="text-[11px] leading-4 text-[#6B7380]">{type === "llm_judge" ? `Each grade is one model call, about ${formatCost(estimatedGradeCost(model))} on your judge account. ${dailyLimit ? `With the cap, at most about ${formatCost(estimatedGradeCost(model) * Number(dailyLimit))} a day.` : "Set a daily cap to keep a busy day from running up the bill."}` : "Code rules are free and instant, so no cap is needed."}</p>
+            <p className="text-[11px] leading-4 text-[#6B7380]">{type === "llm_judge" ? `Each grade is one model call, about ${formatCost(estimatedGradeCost(model, template === "looks_wrong"))} on your judge account. ${dailyLimit ? `With the cap, at most about ${formatCost(estimatedGradeCost(model, template === "looks_wrong") * Number(dailyLimit))} a day.` : "Set a daily cap to keep a busy day from running up the bill."} On Uncoil's AI, each grade also uses one of the project's AI checks: Free has up to ${FREE_AI_CHECKS_PER_DAY} a day, Pro up to ${INCLUDED_AI_CHECKS_PER_MONTH.pro.toLocaleString("en-US")} and Team up to ${INCLUDED_AI_CHECKS_PER_MONTH.team.toLocaleString("en-US")} a month.` : "Code rules are free and instant, so no cap is needed."}</p>
           </fieldset>
         ) : null}
       </div>
-      <TryOnRuns projectId={projectId} type={type} criteria={criteria} model={type === "llm_judge" ? model : undefined} trigger={online ? { when, modelContains: modelContains.trim() || undefined, dailyLimit: dailyLimit.trim() ? Number(dailyLimit) : undefined } : { when: "every" }} sampleRate={online ? sample / 100 : 1} />
+      <TryOnRuns projectId={projectId} type={type} criteria={criteria} model={type === "llm_judge" ? model : undefined} trigger={online ? { when, modelContains: modelContains.trim() || undefined, dailyLimit: dailyLimit.trim() ? Number(dailyLimit) : undefined } : { when: "every" }} sampleRate={online ? sample / 100 : 1} template={type === "llm_judge" && template ? template : undefined} />
       {error ? <p role="alert" className="rounded border border-[#5B2B2B] bg-[#1A1010] px-3 py-2 text-xs text-[#FF8A8A]">{error}</p> : null}
       <div className="flex gap-2"><button type="submit" disabled={saving} className="h-8 rounded bg-[#F4D44D] px-3 text-xs font-medium text-[#090909] disabled:opacity-50">{saving ? "Saving…" : editing ? "Save changes" : "Create evaluator"}</button><button type="button" onClick={onCancel} disabled={saving} className="h-8 rounded border border-[#262C35] px-3 text-xs text-[#C9CED6] hover:text-white">Cancel</button></div>
     </form>

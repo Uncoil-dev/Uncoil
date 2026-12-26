@@ -3,7 +3,7 @@ import { recordJobRun } from "@/lib/job-health";
 import { timeMs } from "@/lib/failure-types";
 import { runLabelRow, type LabelSpan, type RunLabelRow } from "@/lib/run-labels";
 import { getStrings, claimOnce, setStrings } from "@/lib/redis-cache";
-import { checkTinybirdHealth, ensureRunLabelsTable, getSpansForRun, insertRunLabels, projectStepCounts, runsToLabel, type RunToLabel } from "@/lib/tinybird";
+import { aiRunLabels, checkTinybirdHealth, ensureRunLabelsTable, getSpansForRun, insertRunLabels, projectStepCounts, runsToLabel, type AiLabel, type RunToLabel } from "@/lib/tinybird";
 
 export const RUN_LABEL_EVENT = "uncoil/runs.label";
 /** Runs labelled and saved together. */
@@ -28,6 +28,8 @@ export type LabelDeps = {
   runs: (limit: number) => Promise<RunToLabel[]>;
   spans: (runId: string) => Promise<JobSpan[]>;
   save: (rows: RunLabelRow[]) => Promise<void>;
+  /** What an AI check said about these runs, for the ones it found wrong. */
+  aiLabels?: (runIds: string[]) => Promise<AiLabel[]>;
   /** Throws when storage is down, which is no fault of any one run. */
   check: () => Promise<void>;
 };
@@ -81,6 +83,17 @@ async function labelRow(projectId: string, run: RunToLabel, deps: LabelDeps) {
   }
 }
 
+/** Rules find nothing in a run an AI check called wrong, so its label is carried over when the run is labelled again. Read right before the save, to see one written meanwhile. */
+async function keepAiLabels(batch: { row: RunLabelRow }[], deps: LabelDeps) {
+  const fine = batch.filter(({ row }) => !row.failureType && row.status !== "failed");
+  if (!fine.length || !deps.aiLabels) return;
+  const labels = new Map((await deps.aiLabels(fine.map(({ row }) => row.runId))).map((label) => [label.runId, label]));
+  for (const { row } of fine) {
+    const label = labels.get(row.runId);
+    if (label) Object.assign(row, { failureType: "possible_wrong_answer", failureSource: "ai_check", evidence: label.evidence, evidenceSpanId: label.evidenceSpanId });
+  }
+}
+
 /** Saves a batch in one insert. If that is refused while storage works, saves run by run so one bad row costs only itself. */
 async function saveRows(projectId: string, batch: { run: RunToLabel; row: RunLabelRow }[], deps: LabelDeps) {
   try {
@@ -112,6 +125,7 @@ export async function labelProjectRuns(projectId: string, deps: LabelDeps) {
       const row = await labelRow(projectId, run, deps);
       if (row) batch.push({ run, row });
     }
+    await keepAiLabels(batch, deps);
     await saveRows(projectId, batch, deps);
     labelled += batch.length;
   }
@@ -135,6 +149,7 @@ export const labelRuns = inngest.createFunction(
         runs: (limit) => runsToLabel(projectId, limit),
         spans: (runId) => getSpansForRun(runId, projectId),
         save: insertRunLabels,
+        aiLabels: (runIds) => aiRunLabels(projectId, runIds),
         check: checkTinybirdHealth,
       });
       if (result.settled && event.data.steps !== undefined) await setStrings([[settledKey(projectId), String(event.data.steps)]], SETTLED_TTL_SECONDS);

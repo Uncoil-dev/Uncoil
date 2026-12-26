@@ -38,6 +38,13 @@ describe("RunInvestigationPanel gate", () => {
     expect(useQuery).toHaveBeenCalled();
   });
 
+  it("gives no verdict on a run that is still going, although it is stored as failed", () => {
+    useQuery.mockReturnValue({ status: "failed", errorCount: 1 });
+    expect(render({ errorCount: 1, recovered: 0, running: 0 })).not.toBe("");
+    expect(render({ errorCount: 1, recovered: 0, running: 1 })).toBe("");
+    useQuery.mockReturnValue(undefined);
+  });
+
   it("renders nothing and skips the stored-run query for a completed ok run with no failed check", () => {
     useQuery.mockClear();
     expect(withFeedback({ ...none, passedChecks: { r1: ["answer_correct"] } })).toBe("");

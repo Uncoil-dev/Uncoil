@@ -69,7 +69,7 @@ originally built on `europe-west2` for both Tinybird and Redis and had to be reb
 
 Inngest and Redis are self-hosted on the same server, so spans stay in the EU from ingest to
 storage. Tinybird, Upstash and Inngest Cloud are no longer used by the EU deployment. Services
-outside the EU (Resend, Stripe, Better Auth, consented site analytics, OpenAI for AI checks, OpenCode for AI answers) are listed on `/security`
+outside the EU (Resend, Stripe, Better Auth, consented site analytics, OpenAI for AI checks and AI answers) are listed on `/security`
 and `/privacy`; keep `src/lib/data-locations.ts` in step with this table.
 
 ## Operational gotchas

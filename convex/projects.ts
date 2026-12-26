@@ -53,7 +53,7 @@ function toHex(buffer: ArrayBuffer) {
     .join("");
 }
 
-async function hmacSha256(value: string) {
+export async function hmacSha256(value: string) {
   const encoder = new TextEncoder();
   const key = await crypto.subtle.importKey(
     "raw",

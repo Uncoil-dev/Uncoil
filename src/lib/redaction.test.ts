@@ -767,3 +767,24 @@ test("hostile text is cleaned in time that grows with its length", () => {
     for (const clean of [(text: string) => redactString(text), (text: string) => redactErrorText(text), (text: string) => redactForShare(text)]) assertLinear(clean, repeated(part), 200_000, part);
   }
 });
+
+test("token counts in a log line stay, and a credential in the same place is hidden", () => {
+  for (const text of ['usage {"tokens":{"input":1200,"output":35}} done', "usage { tokens: { input: 1200, output: 35 } }", 'INFO tokens={"in":3}']) {
+    assert.equal(redactString(text), text);
+    assert.equal(redactRecord({ log: text }).log, text);
+  }
+  const key = "Vk3mirror" + "Canary81";
+  for (const text of [`x {"tokens":{"a":"${key}"}} y`, `x {"tokens":{"count":1,"value":"${key}"}} y`, `x {"access_tokens":{"count":1,"value":"${key}"}} y`, `x {"tokens":["${key}`, `x {"tokens":{"count":1},"api_key":"${key}`]) {
+    assert.ok(!redactString(text).includes(key), redactString(text));
+  }
+});
+
+test("a date after an escape in a web address stays, and a phone there is hidden", () => {
+  const range = "https://a.example/?range=2026-01-01%20to%202026-12-31";
+  for (const clean of [redactString, (text: string) => redactForShare(text)]) {
+    assert.equal(clean(range), range);
+    assert.doesNotMatch(clean("tel=%204155550143"), /0143/);
+    assert.doesNotMatch(clean("tel=%20415-555-0143"), /0143/);
+    assert.doesNotMatch(clean("tel=%202026-55-0143"), /0143/);
+  }
+});

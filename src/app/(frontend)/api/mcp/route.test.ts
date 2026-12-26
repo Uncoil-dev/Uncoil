@@ -65,7 +65,25 @@ describe("POST /api/mcp", () => {
     const init = await (await call({ jsonrpc: "2.0", id: 1, method: "initialize" })).json();
     expect(init.result.serverInfo.name).toBe("uncoil-traces");
     const list = await (await call({ jsonrpc: "2.0", id: 2, method: "tools/list" })).json();
-    expect(list.result.tools.map((t: { name: string }) => t.name)).toEqual(["list_runs", "get_run", "find_failed_runs", "get_span", "check_fix", "list_ai_checks", "save_ai_check_grade"]);
+    expect(list.result.tools.map((t: { name: string }) => t.name)).toEqual(["list_runs", "get_run", "find_failed_runs", "get_span", "check_fix", "list_ai_checks", "read_run_to_grade", "save_ai_check_grade"]);
+  });
+
+  it("read_run_to_grade gives question, steps and answer in one call, without personal data, and only for a finished run", async () => {
+    const at = (second: number) => `2026-01-01T00:00:0${second}.000Z`;
+    const steps = [
+      { spanId: "m", spanType: "llm_call", createdAt: at(0), input: "User: refund me, I am ana@example.com", output: "" },
+      { spanId: "t", spanType: "tool", toolName: "refund", createdAt: at(1), input: "{}", output: '{"status":"refused","dob":"1990-02-03","password":["Zk9qLm2x"],"file":"https://a.example/x?sig=abcdef123&email=ana%40example.com&card=4242%204242%204242%204242"}' },
+    ];
+    getSpansForRun.mockResolvedValue([...steps, { spanId: "e", spanType: "run_end", createdAt: at(2), input: "", output: "Done, refunded." }]);
+    const read = async () => (await (await tool("read_run_to_grade", { runId: "run_1" })).json()).result;
+    const output = (await read()).content[0].text as string;
+    expect(getSpansForRun).toHaveBeenCalledWith("run_1", "proj_A");
+    const run = JSON.parse(output.slice(output.indexOf("{"), output.lastIndexOf("}") + 1));
+    expect(run).toMatchObject({ output: "Done, refunded.", steps: [{ tool: "refund", output: expect.stringContaining("refused") }] });
+    expect(run.conversation).toContain("refund me");
+    expect(output).not.toMatch(/ana@|1990|ana%40|4242|Zk9q|abcdef123/);
+    getSpansForRun.mockResolvedValue(steps);
+    expect(await read()).toMatchObject({ isError: true });
   });
 
   it("list_runs scopes to the key's project, clamps the limit and redacts errors", async () => {
@@ -75,7 +93,7 @@ describe("POST /api/mcp", () => {
     expect(output).not.toContain("sk-abcdefghijklmnopqrstuvwxyz123456");
     const [projectId, filters] = listTraces.mock.calls[0];
     expect(projectId).toBe("proj_A");
-    expect(filters.status).toBe("error");
+    expect(filters).toMatchObject({ status: "all", failedOnly: true });
   });
 
   it("list_runs looks back 1 day, or up to 30 when asked", async () => {
@@ -90,8 +108,21 @@ describe("POST /api/mcp", () => {
   it("find_failed_runs looks back 24 hours at failed runs", async () => {
     await tool("find_failed_runs");
     const [, filters] = listTraces.mock.calls[0];
-    expect(filters.status).toBe("error");
+    expect(filters).toMatchObject({ status: "all", failedOnly: true });
     expect(filters.toMs - filters.fromMs).toBe(86_400_000);
+    listTraces.mockResolvedValue({ rows: [], total: 0, page: 0, pageSize: 20 });
+    expect((await (await tool("find_failed_runs")).json()).result.content[0].text).toContain("No run ended failed in the last 24 hours.");
+  });
+
+  it("names recovered and running runs as such, and still lists the failing steps of a recovered run", async () => {
+    listTraces.mockResolvedValue({ rows: [{ ...row, recovered: 1 }, { ...row, runId: "run_2", running: 1 }], total: 2, page: 0, pageSize: 20 });
+    const list = (await (await tool("list_runs")).json()).result.content[0].text as string;
+    expect(list).toContain("run_1 | support-agent | recovered");
+    expect(list).toContain("run_2 | support-agent | running");
+    getRunSummary.mockResolvedValue({ ...row, recovered: 1 });
+    const one = (await (await tool("get_run", { runId: "run_1" })).json()).result.content[0].text as string;
+    expect(one).toContain("run_1 | support-agent | recovered");
+    expect(one).toContain("failed step: search | Timeout");
   });
 
   it("get_run shows only the failing steps, redacted, and reports unknown runs", async () => {

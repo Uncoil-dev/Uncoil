@@ -4,8 +4,10 @@ import type { Doc, Id } from "./_generated/dataModel";
 import { internalMutation, mutation, query, type DatabaseReader, type MutationCtx, type QueryCtx } from "./functions";
 import { internal } from "./_generated/api";
 import { sizeOf } from "./linkedRecords";
+import { utcDay } from "../src/lib/plan-limits";
 import { withoutSpender } from "./spendMetrics";
-import { canAccessProject, canAdminProject } from "./projects";
+import { canAccessProject, canAdminProject, hmacSha256 } from "./projects";
+import { erasureProofText } from "../src/lib/erasure-proof";
 
 /** Every table that stores rows for one project, with the index that starts with projectId. */
 const PROJECT_TABLES = {
@@ -167,9 +169,13 @@ const WRITE_BUDGET = 2000;
 /** A saved copy of a run can be 1 MiB, and a mutation stops at 16 MiB read, where a deleted row counts twice. */
 const PURGE_BYTES = 4 * 1024 * 1024;
 
-/** Whether anything of a project is left, for a deletion that has to be complete before it is called finished. */
+/** Today's count of AI on Uncoil's key outlives its project until midnight UTC, so deleting and remaking a project gives no fresh day. */
+const countsToday = (table: ProjectTable, row: object) => table === "aiCheckUsage" && (row as Doc<"aiCheckUsage">).day === utcDay(Date.now());
+
+/** Whether anything of a project is left that should be gone, for a deletion that has to be complete before it is called finished. */
 export async function hasProjectRows(ctx: { db: DatabaseReader }, projectId: Id<"projects">) {
-  for (const table of PURGE_NAMES) if ((await projectRows(ctx, table, projectId).take(1)).length) return true;
+  // A project has one count per day, so of two rows one is always older than today's.
+  for (const table of PURGE_NAMES) if ((await projectRows(ctx, table, projectId).take(2)).some((row) => !countsToday(table, row))) return true;
   return false;
 }
 
@@ -179,8 +185,13 @@ export const purgeBatch = internalMutation({
   handler: async (ctx, { projectId }) => {
     let rows = 0;
     let bytes = 0;
+    let atMidnight = false;
     for (const table of PURGE_NAMES) {
       for await (const row of projectRows(ctx, table, projectId)) {
+        if (countsToday(table, row)) {
+          atMidnight = true;
+          continue;
+        }
         await ctx.db.delete(row._id);
         bytes += sizeOf(row);
         if (++rows < WRITE_BUDGET && bytes < PURGE_BYTES) continue;
@@ -188,6 +199,7 @@ export const purgeBatch = internalMutation({
         return;
       }
     }
+    if (atMidnight) await ctx.scheduler.runAt(Date.parse(utcDay(Date.now())) + 86_400_000, internal.projectData.purgeBatch, { projectId });
   },
 });
 
@@ -400,18 +412,22 @@ export const eraseLeftovers = mutation({
 /**
  * Writes one audit log entry for a deletion request, when it starts (`started`) and when it is done, and drops the project's cached stats, which can list
  * the end user by id. The entry holds a keyed hash of the id, never the id, so the request can be shown done.
+ * The web server signs both records, the second one once the data is gone. A record without that signature still gets an entry, since
+ * a web server from before signing sends real ones too, but the entry says the deletion is not confirmed.
  */
 export const recordErasure = mutation({
-  args: { projectId: v.id("projects"), kind: v.union(v.literal("endUser"), v.literal("session")), subjectHash: v.string(), runs: v.number(), steps: v.number(), started: v.optional(v.boolean()) },
-  handler: async (ctx, { projectId, kind, subjectHash, runs, steps, started }) => {
+  args: { projectId: v.id("projects"), kind: v.union(v.literal("endUser"), v.literal("session")), subjectHash: v.string(), runs: v.number(), steps: v.number(), started: v.optional(v.boolean()), proof: v.optional(v.string()) },
+  handler: async (ctx, { projectId, kind, subjectHash, runs, steps, started, proof }) => {
     const identity = await requireAdmin(ctx, projectId);
     const cached = await ctx.db.query("analyticsStatsCache").withIndex("by_projectId_and_rangeDays", (q) => q.eq("projectId", projectId)).take(100);
     for (const row of cached) await ctx.db.delete(row._id);
+    const confirmed = proof !== undefined && proof === await hmacSha256(erasureProofText({ projectId, kind, subjectHash, runs, steps, started }));
+    const verb = started ? "Started deleting" : "Deleted";
     const what = kind === "endUser" ? "end user" : "session";
     await ctx.db.insert("auditLogs", {
       projectId, actorId: identity.subject, actorEmail: identity.email, action: "data.erase", resource: what,
-      summary: `${started ? "Started deleting" : "Deleted"} ${runs} runs and ${steps} steps for one ${what} on request`,
-      metadata: { kind, subjectHash, runs: String(runs), steps: String(steps) },
+      summary: `${confirmed ? "" : "Not confirmed by the server: "}${confirmed ? verb : verb.toLowerCase()} ${runs} runs and ${steps} steps for one ${what} on request`,
+      metadata: { kind, subjectHash, runs: String(runs), steps: String(steps), confirmed: String(confirmed) },
       createdAt: Date.now(),
     });
   },

@@ -328,10 +328,10 @@ export const EXAMPLE_SPANS_JSON = `[
     "spanType": "llm",
     "createdAt": "2026-11-10T09:14:02Z",
     "latencyMs": 1830,
-    "modelId": "gpt-4.1",
-    "inputTokens": 1900,
-    "outputTokens": 160,
-    "costUsd": 0.0055,
+    "modelId": "claude-opus-5-6",
+    "inputTokens": 9200,
+    "outputTokens": 640,
+    "costUsd": 0.0496,
     "traceName": "support-agent"
   },
   {

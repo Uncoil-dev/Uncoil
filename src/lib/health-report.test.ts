@@ -51,7 +51,7 @@ describe("buildHealthReport", () => {
   it("adds up cost and runs", () => {
     expect(report.totals.runs).toBe(360);
     expect(report.totals.costUsd).toBeGreaterThan(1);
-    expect(report.costByModel[0].model).toBe("gpt-4.1");
+    expect(report.costByModel[0].model).toBe("claude-opus-5-6");
     expect(report.costByModel.reduce((s, m) => s + m.share, 0)).toBeCloseTo(1, 1);
   });
   it("finds the planted problems", () => {

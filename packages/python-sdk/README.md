@@ -64,9 +64,9 @@ async def my_agent(query: str):
     llm_call(
         input_data=query,
         output_data="Thinking...",
-        model_id="gpt-4o",
-        cost_usd=0.002,
-        latency_ms=800
+        model_id="claude-sonnet-5-6",
+        cost_usd=0.021,
+        latency_ms=3100
     )
 
     # Tool Use
@@ -99,7 +99,7 @@ def answer(question):
             with uncoil.span("chat", type="llm", input=question) as step:
                 reply = call_model(question)
                 step.set_output(reply.text)
-                step.set(model="claude-sonnet-5-5", input_tokens=reply.usage.input, output_tokens=reply.usage.output)
+                step.set(model="claude-sonnet-5-6", input_tokens=reply.usage.input, output_tokens=reply.usage.output)
             if reply.done:
                 return reply.text
             search_docs(reply.query)
@@ -390,7 +390,7 @@ import uncoil
 from google import genai
 
 client = uncoil.wrap_google_genai(genai.Client())   # reads GEMINI_API_KEY
-reply = client.models.generate_content(model="gemini-2.5-flash", contents="Hello")
+reply = client.models.generate_content(model="gemini-3.8-flash", contents="Hello")
 ```
 
 Copy-paste starters live in [`templates/`](https://github.com/Uncoil-dev/Uncoil/tree/main/packages/python-sdk/templates).

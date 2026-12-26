@@ -41,7 +41,7 @@ export function TokenCounter() {
   const pieces = useMemo(() => (showPieces && tokenizer && body ? tokenizer.pieces(body, 400) : null), [showPieces, tokenizer, body]);
   const words = (body.match(/\S+/g) ?? []).length;
   const gpt = rows.find((r) => r.model.id === "gpt-4o");
-  const claude = rows.find((r) => r.model.id === "claude-sonnet-5-5");
+  const claude = rows.find((r) => r.model.id === "claude-sonnet-5-6");
   const cheapest = rows.length ? rows.reduce((a, b) => (b.total < a.total ? b : a)) : undefined;
   const empty = body.length === 0;
 

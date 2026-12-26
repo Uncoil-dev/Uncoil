@@ -1,7 +1,7 @@
 // The four failures the page can tell, picked by the visitor in the hero: each is one example run
 // of six steps that fails at step 06, the step that caused it, and the run after the fix. The
 // hero, the "where it broke" figure, the log wall, the trace view and the fix all read from here,
-// so the whole page tells the same story. Model calls are priced from their tokens at gpt-4o list
+// so the whole page tells the same story. Model calls are priced from their tokens at claude-opus-5-6 list
 // price, the same way as the page's main run (see run-data.ts); every case is labelled as example
 // data on the page.
 
@@ -66,8 +66,8 @@ const secs = (ms: number) => `${(ms / 1000).toFixed(1)}s`;
 // A research agent searches without asking for links, so its summary can never fill "sources".
 // It asks the model again eight times, then the save step rejects the summary anyway.
 
-const LOOP_PLAN: ExampleSpan = { spanId: "l-plan", parentSpanId: "l-root", spanType: "llm_call", name: "llm.chat", modelId: MODEL, createdAt: at(20), latencyMs: 700, inputTokens: 2000, outputTokens: 400, costUsd: 0.009, detail: { input: "Summarise this week's papers on retrieval, with sources.", output: "Search, draft the summary as JSON, save the report." } };
-const LOOP_DRAFT = (root: string, id: string, output: string): ExampleSpan => ({ spanId: id, parentSpanId: root, spanType: "llm_call", name: "llm.chat", modelId: MODEL, createdAt: at(1420), latencyMs: 1600, inputTokens: 9000, outputTokens: 900, costUsd: 0.0315, detail: { input: "Write the summary as JSON: title, points, sources.", output } });
+const LOOP_PLAN: ExampleSpan = { spanId: "l-plan", parentSpanId: "l-root", spanType: "llm_call", name: "llm.chat", modelId: MODEL, createdAt: at(20), latencyMs: 700, inputTokens: 2000, outputTokens: 400, costUsd: 0.016, detail: { input: "Summarise this week's papers on retrieval, with sources.", output: "Search, draft the summary as JSON, save the report." } };
+const LOOP_DRAFT = (root: string, id: string, output: string): ExampleSpan => ({ spanId: id, parentSpanId: root, spanType: "llm_call", name: "llm.chat", modelId: MODEL, createdAt: at(1420), latencyMs: 1600, inputTokens: 9000, outputTokens: 900, costUsd: 0.054, detail: { input: "Write the summary as JSON: title, points, sources.", output } });
 
 const LOOP_CALLS = Array.from({ length: 8 }, (_, i): ExampleSpan => ({
   spanId: `l-call-${i + 1}`,
@@ -80,7 +80,7 @@ const LOOP_CALLS = Array.from({ length: 8 }, (_, i): ExampleSpan => ({
   // Each attempt resends the conversation so far, so its prompt grows by 1,200 tokens.
   inputTokens: 10_500 + i * 1200,
   outputTokens: 400,
-  costUsd: [0.03025, 0.03325, 0.03625, 0.03925, 0.04225, 0.04525, 0.04825, 0.05125][i],
+  costUsd: [0.05, 0.0548, 0.0596, 0.0644, 0.0692, 0.074, 0.0788, 0.0836][i],
   detail: { input: "sources is empty. Return the JSON again with sources filled.", output: '{ …, "sources": [] }' },
 }));
 
@@ -108,10 +108,10 @@ const LOOP_FIXED: readonly ExampleSpan[] = [
 
 const PAY_INPUT = 'payments.charge({ amount: 20, currency: "EUR" })';
 const TIMEOUT_HEAD = (root: string, p: string): ExampleSpan[] => [
-  { spanId: `${p}-plan`, parentSpanId: root, spanType: "llm_call", name: "llm.chat", modelId: MODEL, createdAt: at(20), latencyMs: 760, inputTokens: 2400, outputTokens: 800, costUsd: 0.014, detail: { input: "Book a table for 4 on Friday at 19:00.", output: "Check the calendar, hold the slot, take the deposit." } },
+  { spanId: `${p}-plan`, parentSpanId: root, spanType: "llm_call", name: "llm.chat", modelId: MODEL, createdAt: at(20), latencyMs: 760, inputTokens: 2400, outputTokens: 800, costUsd: 0.0256, detail: { input: "Book a table for 4 on Friday at 19:00.", output: "Check the calendar, hold the slot, take the deposit." } },
   { spanId: `${p}-cal`, parentSpanId: root, spanType: "tool_call", name: "calendar.lookup", toolName: "calendar.lookup", createdAt: at(800), latencyMs: 180, costUsd: 0, detail: { input: 'calendar.lookup("fri 19:00", 4)', output: "Table 12 free" } },
   { spanId: `${p}-hold`, parentSpanId: root, spanType: "tool_call", name: "booking.hold", toolName: "booking.hold", createdAt: at(1000), latencyMs: 240, costUsd: 0, detail: { input: "booking.hold(table: 12)", output: "Held for 10 minutes" } },
-  { spanId: `${p}-args`, parentSpanId: root, spanType: "llm_call", name: "llm.chat", modelId: MODEL, createdAt: at(1260), latencyMs: 600, inputTokens: 3000, outputTokens: 120, costUsd: 0.0087, detail: { input: "Take the €20 deposit for table 12.", output: `Call ${PAY_INPUT}` } },
+  { spanId: `${p}-args`, parentSpanId: root, spanType: "llm_call", name: "llm.chat", modelId: MODEL, createdAt: at(1260), latencyMs: 600, inputTokens: 3000, outputTokens: 120, costUsd: 0.0144, detail: { input: "Take the €20 deposit for table 12.", output: `Call ${PAY_INPUT}` } },
 ];
 
 const TIMEOUT: readonly ExampleSpan[] = [
@@ -131,14 +131,14 @@ const TIMEOUT_FIXED: readonly ExampleSpan[] = [
 // that follows is refused. The trace shows the tool it chose and the input it sent.
 
 const WRONG_HEAD = (root: string, p: string): ExampleSpan[] => [
-  { spanId: `${p}-plan`, parentSpanId: root, spanType: "llm_call", name: "llm.chat", modelId: MODEL, createdAt: at(20), latencyMs: 820, inputTokens: 2800, outputTokens: 400, costUsd: 0.011, detail: { input: "Please change the delivery address on order 7730.", output: "Look up order 7730, then change its address." } },
+  { spanId: `${p}-plan`, parentSpanId: root, spanType: "llm_call", name: "llm.chat", modelId: MODEL, createdAt: at(20), latencyMs: 820, inputTokens: 2800, outputTokens: 400, costUsd: 0.0192, detail: { input: "Please change the delivery address on order 7730.", output: "Look up order 7730, then change its address." } },
   { spanId: `${p}-lookup`, parentSpanId: root, spanType: "tool_call", name: "orders.lookup", toolName: "orders.lookup", createdAt: at(860), latencyMs: 150, costUsd: 0, detail: { input: 'orders.lookup("7730")', output: "Not shipped yet" } },
 ];
 
 const WRONG: readonly ExampleSpan[] = [
   { spanId: "w-root", parentSpanId: "", spanType: "agent", name: "support-agent", createdAt: at(0), latencyMs: 2320, costUsd: 0, detail: { input: "Please change the delivery address on order 7730.", output: "Failed: orders.update_address refused a cancelled order." } },
   ...WRONG_HEAD("w-root", "w"),
-  { spanId: "w-pick", parentSpanId: "w-root", spanType: "llm_call", name: "llm.chat", modelId: MODEL, createdAt: at(1030), latencyMs: 700, inputTokens: 3400, outputTokens: 120, costUsd: 0.0097, detail: { input: "Tools: orders.cancel (change or cancel an order), orders.update_address.", output: 'Call orders.cancel({ order: "7730" })' } },
+  { spanId: "w-pick", parentSpanId: "w-root", spanType: "llm_call", name: "llm.chat", modelId: MODEL, createdAt: at(1030), latencyMs: 700, inputTokens: 3400, outputTokens: 120, costUsd: 0.016, detail: { input: "Tools: orders.cancel (change or cancel an order), orders.update_address.", output: 'Call orders.cancel({ order: "7730" })' } },
   { spanId: "w-cancel", parentSpanId: "w-root", spanType: "tool_call", name: "orders.cancel", toolName: "orders.cancel", createdAt: at(1740), latencyMs: 320, costUsd: 0, detail: { input: 'orders.cancel({ order: "7730" })', output: "Order 7730 cancelled" } },
   { spanId: "w-address", parentSpanId: "w-root", spanType: "tool_call", name: "orders.update_address", toolName: "orders.update_address", createdAt: at(2080), latencyMs: 210, costUsd: 0, errorType: "HTTPError", errorMessage: "409 Conflict", detail: { input: 'orders.update_address({ order: "7730", to: "new address" })', output: "409 Conflict · order 7730 is cancelled" } },
 ];
@@ -146,7 +146,7 @@ const WRONG: readonly ExampleSpan[] = [
 const WRONG_FIXED: readonly ExampleSpan[] = [
   { spanId: "wb-root", parentSpanId: "", spanType: "agent", name: "support-agent", createdAt: at(0), latencyMs: 1990, costUsd: 0, detail: { input: "Please change the delivery address on order 7730.", output: "Delivery address on order 7730 updated." } },
   ...WRONG_HEAD("wb-root", "wb"),
-  { spanId: "wb-pick", parentSpanId: "wb-root", spanType: "llm_call", name: "llm.chat", modelId: MODEL, createdAt: at(1030), latencyMs: 700, inputTokens: 3400, outputTokens: 120, costUsd: 0.0097, detail: { input: "Tools: orders.cancel (cancel an order), orders.update_address (change where it ships).", output: 'Call orders.update_address({ order: "7730" })' } },
+  { spanId: "wb-pick", parentSpanId: "wb-root", spanType: "llm_call", name: "llm.chat", modelId: MODEL, createdAt: at(1030), latencyMs: 700, inputTokens: 3400, outputTokens: 120, costUsd: 0.016, detail: { input: "Tools: orders.cancel (cancel an order), orders.update_address (change where it ships).", output: 'Call orders.update_address({ order: "7730" })' } },
   { spanId: "wb-address", parentSpanId: "wb-root", spanType: "tool_call", name: "orders.update_address", toolName: "orders.update_address", createdAt: at(1760), latencyMs: 210, costUsd: 0, detail: { input: 'orders.update_address({ order: "7730", to: "new address" })', output: "200 OK · address updated" } },
 ];
 

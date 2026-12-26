@@ -86,7 +86,7 @@ export const dataLocations: readonly DataLocation[] = [
   },
   {
     what: "Site analytics, if you accept it",
-    where: "PostHog and Google Analytics",
+    where: "PostHog, Google Analytics and Microsoft Clarity",
     place: "Germany (PostHog) and United States (Google)",
     eu: "no",
     note: "Page visits and clicks. Microsoft Clarity also records scrolling and mouse movement. All of it is off until you accept it in the cookie banner.",

@@ -76,7 +76,7 @@ Public pages use the canonical origin https://www.uncoil.dev. Every docs page is
 - [Product overview](https://www.uncoil.dev/): Uncoil's core agent observability and evaluation capabilities.
 - Product pages: [Trace viewer](https://www.uncoil.dev/product/trace-viewer), [Costs](https://www.uncoil.dev/product/cost-dashboard), [Failures](https://www.uncoil.dev/product/failures), [Runtime control](https://www.uncoil.dev/product/runtime-control), [Evaluation](https://www.uncoil.dev/product/evaluation-engine).
 - [Pricing](https://www.uncoil.dev/pricing): Current plans and billing options.
-- [Discounts](https://www.uncoil.dev/startups): Reduced-price plans for early startups, students and educators, and open-source projects.
+- [Discounts](https://www.uncoil.dev/startups): Reduced-price plans for early startups, students and educators, and active open-source projects that use AI. Smaller open-source projects are reviewed by hand.
 - [Agent health report](https://www.uncoil.dev/health-report): One-off paid report on an AI agent's cost, errors and slow steps, built from a file of runs.
 - [Integrations directory](https://www.uncoil.dev/integrations): Frameworks, providers and alert channels that work with Uncoil, marked Native or Compatible.
 - [Security](https://www.uncoil.dev/security): Encryption, project isolation, where each kind of data is stored, redaction, deletion and how to report a vulnerability.

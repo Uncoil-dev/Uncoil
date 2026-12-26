@@ -9,6 +9,7 @@ Every pull request description has a Changelog section: one ticked category and 
 ## [Unreleased]
 
 ### Plans
+- Free Pro for open source now asks for a project that runs an AI agent or calls a model, with 100 GitHub stars or more and commits in the last three months. Smaller projects can still apply, and we look at each one by hand.
 - Running Uncoil on your own servers no longer means the Free plan's limits. One setting lifts the span, project and member limits and turns on alerts and the remote kill switch. Company sign-in (SAML) stays part of Team and Enterprise on our cloud. A copy on its own address also no longer sends error reports, contact messages or analytics to Uncoil, and its setup steps point to that address.
 - Plan allowances are updated: Pro includes 200,000 spans a month and up to 3 members, and Team includes 1,000,000 spans a month and up to 10 members. Prices, history and the Free plan stay the same.
 - Turning the remote kill switch on (from outside your code) is part of Pro and Team. On Free the request is refused with an upgrade link; checking and clearing a halt, and the SDK's cost caps and loop stops, work on every plan.

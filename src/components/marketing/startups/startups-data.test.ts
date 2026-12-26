@@ -1,6 +1,9 @@
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { plans } from "@/lib/pricing-plans";
 import { APPLY_FIELDS, APPLY_HREF, PROGRAMS, planAnswers } from "./startups-data";
+import { StartupsPrograms } from "./startups-programs";
 
 describe("startups programs", () => {
   it("halves the list price for startups and zeroes it for the free programs", () => {
@@ -8,6 +11,18 @@ describe("startups programs", () => {
     expect(startups.rows.map((r) => [r.plan, r.list, r.pay])).toEqual([["Pro", "$19", "$9.50"], ["Team", "$39", "$19.50"]]);
     expect(students.rows[0].pay).toBe("$0");
     expect(oss.rows[0].pay).toBe("$0");
+  });
+
+  it("asks open-source projects for AI use and activity, and lets small ones apply", () => {
+    const oss = PROGRAMS.find((p) => p.id === "open-source")!;
+    expect(oss.who).toMatch(/AI agent or calls a model/);
+    expect(oss.who).toMatch(/100 GitHub stars/);
+    expect(oss.who).toMatch(/last three months/);
+    expect(oss.small).toMatch(/Apply anyway.*by hand/);
+    const html = renderToStaticMarkup(createElement(StartupsPrograms));
+    expect(html).toContain(oss.who);
+    expect(html).toContain(oss.small!);
+    expect(html.match(/Smaller project/g)).toHaveLength(1);
   });
 
   it("builds the apply link from the form fields", () => {

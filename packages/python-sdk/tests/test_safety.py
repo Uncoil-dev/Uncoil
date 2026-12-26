@@ -1024,15 +1024,42 @@ async def main():
     async for _ in streams():
         pass
 
+uncoil.kill_agent("killed")
+
+@uncoil.trace_agent(client=client, name="killed", guard="safe")
+def killed():
+    pass
+
 def kept(times):
     for _ in range(times):
         agent()
+        try: killed()
+        except uncoil.GuardStopError: pass
         asyncio.run(main())
     gc.collect()
     return sum(type(thing) is _Entry for thing in gc.get_objects())
 
 print(kept(5) == kept(50))
 """, first="import asyncio, gc") == ["True"]
+
+
+@pytest.mark.parametrize("read", ["stream = words(); next(stream)", "stream = returned(); next(stream)", "stream = returned()", "stream = words(); next(stream); os.fork() and os.wait()", "list(words())"])
+def test_a_stream_still_half_read_when_the_program_ends_gets_one_end(read):
+    if "fork" in read and not hasattr(os, "fork"): pytest.skip("Windows cannot fork")
+    assert run_script(f"""
+client._post_span = lambda span, write=os.write: write(1, (span["spanType"] + " ").encode()) or True
+
+@uncoil.trace_agent(client=client)
+def words():
+    yield 1
+    yield 2
+
+@uncoil.trace_agent(client=client)
+def returned():
+    return (word for word in "ab")
+
+{read}
+""", first="import os") == ["run_end"]
 
 
 def test_flush_works_when_gevent_has_replaced_the_queue():

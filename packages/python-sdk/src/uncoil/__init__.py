@@ -33,7 +33,7 @@ from . import _signals
 from ._collecting import Place, Var, in_collection
 import _thread
 from _thread import start_new_thread
-from ._streams import OpenStep, StreamStep, elapsed_ms, is_stream_function, note_flush, restore, wrap_generator
+from ._streams import OpenStep, StreamStep, elapsed_ms, end_open_streams, is_stream_function, note_flush, restore, wrap_generator
 from ._diagnostic_tokens import redact_numeric_parts
 from concurrent.futures import Future, ThreadPoolExecutor, TimeoutError as FuturesTimeout
 from dataclasses import dataclass, field
@@ -538,6 +538,7 @@ def _flush_at_exit(timeout: float = 2, limit: float = 5) -> None:
 
 
 atexit.register(_flush_at_exit, 2)
+atexit.register(end_open_streams)  # runs before the flush
 
 
 # HTTP clients a forked child got from its parent and must neither use nor close.

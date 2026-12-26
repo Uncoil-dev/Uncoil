@@ -49,6 +49,7 @@ import requests as _requests_fallback
 
 from .images import extract_images, hide_image_data, without_images, without_image_data
 from .privacy import resolve_capture_all_text, resolve_capture_content, resolve_capture_images, resolve_enabled, mask_feedback_content, strip_feedback_content, strip_span_content, turns_content_off, with_error_code
+from .stack import MAX_STACK_TRACE_CHARS, stack_trace
 
 # Seconds to wait on each span sent to ingest, with or without httpx installed.
 INGEST_TIMEOUT_SECONDS = 10
@@ -1176,8 +1177,11 @@ class UncoilClient:
                 # The arguments of a tool call are model-written content, like the output. A long list was saved as one text.
                 allowed["metadata"] = {**allowed["metadata"], "toolCalls": [{**call, "arguments": mask(call["arguments"])} if isinstance(call, dict) and call.get("arguments") else call for call in calls] if isinstance(calls, (list, tuple)) else mask(calls)}
             for key in ("input", "output", "errorMessage", "stackTrace"):
-                if key in allowed:
+                if key in allowed and not (key == "stackTrace" and allowed[key] is None):
                     allowed[key] = mask(allowed[key])
+            if allowed.get("stackTrace"):
+                # Cut after redaction, so a secret at the edge is not split into something no rule matches.
+                allowed["stackTrace"] = allowed["stackTrace"][:MAX_STACK_TRACE_CHARS]
             return allowed
         except Exception as error:
             # A failing redaction hook must not break the caller's agent or let unredacted text through.
@@ -1614,6 +1618,7 @@ class UncoilClient:
                         spanType="error" if is_last_try and not root_ends_run else "llm_call",
                         errorType=error.__class__.__name__,
                         errorMessage=_payload(str(error)),
+                        stackTrace=stack_trace(error),
                         input=input_data if input_data is not None else "",
                         output=str(error),
                         modelId=current_model,
@@ -1851,6 +1856,7 @@ def span(name: str, type: str = "span", input: Any = None, metadata: Optional[Di
         if error is not None:
             payload["errorType"] = error.__class__.__name__
             payload["errorMessage"] = _payload(message)
+            if not hidden: payload["stackTrace"] = stack_trace(error)
             payload["metadata"] = with_error_code(payload["metadata"], error)
             if root:
                 _client(client)._announce_failed_run(current_run_id(), getattr(error, _FAILED_STEP, None) or name)

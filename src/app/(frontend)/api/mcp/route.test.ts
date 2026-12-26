@@ -264,7 +264,7 @@ describe("POST /api/mcp", () => {
     getSpansForRun.mockResolvedValue([
       { spanId: "root", spanType: "agent", toolName: "planner", latencyMs: 10 },
       { spanId: "mid", parentSpanId: "root", spanType: "llm", modelId: "gpt", latencyMs: 20 },
-      { spanId: "leaf", parentSpanId: "mid", spanType: "tool", toolName: "search", latencyMs: 30, input: `q sk-abcdefghijklmnopqrstuvwxyz123456 ${"x".repeat(9000)}`, output: "ok", errorType: "Timeout", errorMessage: "slow" },
+      { spanId: "leaf", parentSpanId: "mid", spanType: "tool", toolName: "search", latencyMs: 30, input: `q sk-abcdefghijklmnopqrstuvwxyz123456 ${"x".repeat(9000)}`, output: "ok", errorType: "Timeout", errorMessage: "slow", stackTrace: "Timeout: sk-abcdefghijklmnopqrstuvwxyz123456\n  File \"search.py\", line 9, in search" },
     ]);
     const framed = (await (await tool("get_span", { runId: "run_1", spanId: "leaf" })).json()).result.content[0].text as string;
     const span = JSON.parse(framed.split("\n").slice(2, -1).join("\n"));
@@ -274,6 +274,8 @@ describe("POST /api/mcp", () => {
     expect(span.input).not.toContain("sk-abcdefghijklmnopqrstuvwxyz123456");
     expect(span.output).toBe("ok");
     expect(span.error.type).toBe("Timeout");
+    expect(span.stackTrace).toContain("line 9, in search");
+    expect(span.stackTrace).not.toContain("sk-abcdefghijklmnopqrstuvwxyz123456");
     expect(getSpansForRun).toHaveBeenCalledWith("run_1", "proj_A");
   });
 

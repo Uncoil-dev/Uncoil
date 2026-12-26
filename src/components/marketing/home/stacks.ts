@@ -43,7 +43,7 @@ export const STACKS: readonly Stack[] = [
     href: TOOL_LINKS["Vercel AI SDK"],
     gets: "Model calls go through one middleware; wrap your tools and each tool call is a step too.",
     code: {
-      ts: 'import { openai } from "@ai-sdk/openai";\nimport { wrapLanguageModel } from "ai";\nimport { uncoilMiddleware, traceTools } from "@uncoil.dev/sdk";\nconst model = wrapLanguageModel({ model: openai("gpt-4o"), middleware: uncoilMiddleware() as never });\nconst tools = traceTools({ searchDocs, sendEmail });',
+      ts: 'import { openai } from "@ai-sdk/openai";\nimport { wrapLanguageModel } from "ai";\nimport { uncoilMiddleware, traceTools } from "@uncoil.dev/sdk";\nconst model = wrapLanguageModel({ model: openai("gpt-6-luna"), middleware: uncoilMiddleware() as never });\nconst tools = traceTools({ searchDocs, sendEmail });',
     },
   },
   {

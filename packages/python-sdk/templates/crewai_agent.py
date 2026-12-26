@@ -13,7 +13,7 @@ researcher = Agent(
     role="Researcher",
     goal="Answer questions in one short paragraph",
     backstory="You explain topics plainly and stick to what you know.",
-    llm=LLM(model="openai/gpt-4o-mini"),
+    llm=LLM(model="openai/gpt-6-luna"),
     allow_delegation=False,
 )
 task = Task(

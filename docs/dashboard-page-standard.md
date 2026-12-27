@@ -40,8 +40,12 @@ dashboard page. A new or rebuilt page is done only when it meets each section be
   actions → summary stats strip → chart → table → footer (count, rows per page, paging).
 - Numbers, ids, times and costs use the mono font. Times show relative ("5m ago") with the absolute
   local time on hover (`fullTimestamp`: ISO UTC plus local). Durations, costs and counts use the shared helpers in `tracing/format.ts`.
-- Density: Geist Sans 13 px for text, mono 11–12 px for numbers and ids, 28–32 px table rows, 28–32 px
-  controls, 12–16 px page padding. Prefer type icons in the step colours over text badges.
+- Density: write the normal classes (`text-[13px]`, `text-xs`, `h-8`, `p-3`). On computers
+  `src/features/dashboard-workspace/density.css` makes them smaller for the whole dashboard: 13 px text shows at 12 px,
+  12 px text in menus, tables and buttons at 11 px, and controls, rows and gaps at 7/8 (a 32 px control shows at 28 px).
+  Phones and touch screens keep the normal sizes. Do not shrink a page by hand on top of this.
+  Put `data-reading` on text people read at length, such as answers and errors: it stays at 12 to 13 px.
+  Prefer type icons in the step colours over text badges.
 - Side panels split into panes that each scroll on their own (`min-h-0` + `overflow-auto` on every pane,
   CSS grid, never `flex-wrap`), so the end of a long list is always reachable. Test it with a long record.
 - No horizontal page scroll at any width from 360 px up. Wide tables scroll inside their container.

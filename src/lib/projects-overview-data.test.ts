@@ -24,10 +24,9 @@ const overview = async (projectId: string) => {
   return projects[0].last!.preview;
 };
 
-it("hides a stored secret in the failed run and its fix prompt", async () => {
+it("hides a stored secret in the failed run", async () => {
   ch.steps.mockResolvedValue([failed]);
   const details = await readFailedRun("p1", "r1", "s1");
-  expect(details!.prompt).toContain("order 1182");
   expect(details!.reason).toContain("refused");
   expect(JSON.stringify(details)).not.toContain(secret);
 });

@@ -10,7 +10,7 @@ import { readLocalStorage, writeLocalStorage } from "@/lib/safe-storage";
 const FIRST_FIX_KEY = "uncoil.feedback.firstFix";
 const RATED_KEY = "uncoil.feedback.fixRated";
 
-/** Records the person's first fix hand-off; call it from every fix button. Returns true when the rating line may show. */
+/** Records the person's first fix hand-off; call it from the fix buttons. Returns true when the rating line may show. */
 export function useFirstFix() {
   const markFirstFix = useMutation(api.userFeedback.markFirstFix);
   return () => {
@@ -23,7 +23,7 @@ export function useFirstFix() {
   };
 }
 
-/** One line under the fix box after the first fix: did that help, with an optional comment. Asked once per account. */
+/** One line in the fix strip after the first fix: did that help, with an optional comment. Asked once per account. */
 export function FixFeedback() {
   const state = useQuery(api.userFeedback.mine, {});
   const rate = useMutation(api.userFeedback.rateFix);

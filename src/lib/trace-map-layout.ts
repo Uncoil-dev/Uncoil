@@ -4,11 +4,10 @@ export type MapItem = { key: string; type: string; spanIds: string[]; failed: nu
 export type MapLink = { id: string; source: string; target: string; count: number };
 export type Point = { x: number; y: number };
 
-export const MAP_CARD = { width: 220, height: 64, failedHeight: 96 };
+export const MAP_CARD = { width: 220, height: 64 };
 const SPINE_GAP = 56, COLUMN_GAP = 20, ROW_GAP = 40, GRID_OFFSET = 72, TRUNK = 28;
 
 const isTool = (item: MapItem) => ["tool", "retrieval"].includes(stepKind(item.type));
-export const cardHeight = (item: MapItem) => (item.failed ? MAP_CARD.failedHeight : MAP_CARD.height);
 
 /**
  * Lays the Flow graph out so a long run fits one screen with readable cards. Callers (start, agents,
@@ -33,7 +32,7 @@ export function mapLayout(items: MapItem[], links: MapLink[], columns?: number) 
     positions.set(caller.key, { x: 0, y });
     const tools = items.filter((item) => isTool(item) && callerOf.get(item.key) === caller.key)
       .sort((a, b) => Number(b.failed > 0) - Number(a.failed > 0) || b.spanIds.length - a.spanIds.length);
-    let bottom = y + cardHeight(caller);
+    let bottom = y + MAP_CARD.height;
     if (tools.length) {
       const perRow = columns ?? (tools.length > 12 ? 3 : 2);
       const left = MAP_CARD.width + GRID_OFFSET;
@@ -43,7 +42,7 @@ export function mapLayout(items: MapItem[], links: MapLink[], columns?: number) 
         const row = tools.slice(start, start + perRow);
         rows.push(rowTop);
         row.forEach((tool, index) => positions.set(tool.key, { x: left + index * (MAP_CARD.width + COLUMN_GAP), y: rowTop }));
-        rowTop += Math.max(...row.map(cardHeight)) + ROW_GAP;
+        rowTop += MAP_CARD.height + ROW_GAP;
       }
       grids.set(caller.key, { left, rows });
       bottom = Math.max(bottom, rowTop - ROW_GAP);

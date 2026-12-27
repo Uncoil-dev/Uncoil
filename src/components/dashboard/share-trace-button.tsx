@@ -22,7 +22,7 @@ const styles = {
   },
   dark: {
     button: "flex h-7 max-sm:h-10 items-center gap-1.5 rounded-md border border-[#262C35] px-2 text-xs text-[#C9CED6] hover:border-[#4A5260] disabled:opacity-50",
-    trigger: "flex h-7 max-sm:h-10 items-center gap-1.5 rounded-md bg-[#F4D44D] px-2.5 text-xs font-medium text-[#0B0D10] hover:bg-[#F7DC6B]",
+    trigger: "flex h-7 max-sm:h-10 items-center gap-1.5 rounded-md border border-[#262C35] px-2 text-xs text-[#C9CED6] hover:border-[#4A5260]",
     pop: "rounded-md border border-[#262C35] bg-[#14181E] text-[#E6E9EE] shadow-[0_16px_40px_rgba(0,0,0,0.6)]",
     label: "text-[#8B93A1]",
     body: "text-[#A9B0BC]",
@@ -36,8 +36,9 @@ const styles = {
 /**
  * One-click sharing for a run. "Create link and copy" makes the public link and puts it on the clipboard
  * in one step; if a link already exists, the popover shows it with Copy, Open and Turn off.
+ * A page that opens the popover from a second place passes `open` and `onOpen`.
  */
-export function ShareTraceButton({ projectId, runId, variant = "light", label = "Share", teamUrl }: { projectId: string; runId: string; variant?: Variant; label?: string; teamUrl?: () => string }) {
+export function ShareTraceButton({ projectId, runId, variant = "light", label = "Share", teamUrl, open: openFromPage, onOpen }: { projectId: string; runId: string; variant?: Variant; label?: string; teamUrl?: () => string; open?: boolean; onOpen?: (open: boolean) => void }) {
   const s = styles[variant];
   const args = { projectId: projectId as Id<"projects">, runId };
   // Viewers and annotators keep the team link only: a public link would let them pass the run outside the workspace.
@@ -45,7 +46,9 @@ export function ShareTraceButton({ projectId, runId, variant = "light", label = 
   const link = useQuery(api.sharedTraces.getForRun, args);
   const create = useMutation(api.sharedTraces.create);
   const revoke = useMutation(api.sharedTraces.revoke);
-  const [open, setOpen] = useState(false);
+  const [ownOpen, setOwnOpen] = useState(false);
+  const open = openFromPage ?? ownOpen;
+  const setOpen = onOpen ?? setOwnOpen;
   const [busy, setBusy] = useState(false);
   const [copied, setCopied] = useState(false);
   const [error, setError] = useState("");
@@ -53,18 +56,20 @@ export function ShareTraceButton({ projectId, runId, variant = "light", label = 
   const [hideContent, setHideContent] = useState(false);
   const [hideCost, setHideCost] = useState(false);
   const root = useRef<HTMLDivElement>(null);
+  const popover = useRef<HTMLDivElement>(null);
 
   const publicUrl = link ? `${window.location.origin}/share/${link.token}` : "";
 
   // Close on outside click or Escape so the popover never gets stuck over the trace.
   useEffect(() => {
     if (!open) return;
+    popover.current?.focus();
     const onDown = (event: MouseEvent) => { if (root.current && !root.current.contains(event.target as Node)) setOpen(false); };
     const onKey = (event: KeyboardEvent) => { if (event.key === "Escape") setOpen(false); };
     document.addEventListener("mousedown", onDown);
     document.addEventListener("keydown", onKey);
     return () => { document.removeEventListener("mousedown", onDown); document.removeEventListener("keydown", onKey); };
-  }, [open]);
+  }, [open, setOpen]);
 
   function fail(err: unknown) {
     setError(err instanceof Error && err.message.includes("Developer") ? "Viewers can't share traces." : "Something went wrong. Try again.");
@@ -102,11 +107,11 @@ export function ShareTraceButton({ projectId, runId, variant = "light", label = 
 
   return (
     <div className="relative" ref={root}>
-      <button type="button" onClick={() => setOpen((value) => !value)} aria-expanded={open} aria-haspopup="dialog" className={s.trigger}>
+      <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} aria-haspopup="dialog" className={s.trigger}>
         <Share2 className="size-3" />{label}{link ? <span aria-label="Public link is on" className="size-1.5 rounded-full bg-current opacity-70" /> : null}
       </button>
       {open ? (
-        <div role="dialog" aria-label="Share this run" className={`absolute right-0 z-50 mt-2 w-[min(22rem,calc(100vw-2rem))] space-y-4 max-sm:fixed max-sm:inset-x-4 max-sm:w-auto p-4 ${s.pop}`}>
+        <div ref={popover} tabIndex={-1} role="dialog" aria-label="Share this run" className={`outline-none absolute right-0 z-50 mt-2 w-[min(22rem,calc(100vw-2rem))] space-y-4 max-sm:fixed max-sm:inset-x-4 max-sm:w-auto p-4 ${s.pop}`}>
           <div>
             <p className={`font-mono text-[10px] uppercase tracking-widest ${s.label}`}>Share this run</p>
             <p className={`mt-1 text-[12px] leading-relaxed ${s.body}`}>{canManage === false ? "Your role can't see or create public links. Ask a developer or an admin in your workspace." : <>Anyone with the link can read the steps, inputs, outputs and cost, unless you hide them. No account needed. They can&apos;t see your other data or change anything.</>}</p>

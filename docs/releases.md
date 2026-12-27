@@ -19,6 +19,9 @@ Every pull request description has a Changelog section: one ticked category and 
 - The Projects page opens billing for someone who pays but has no project left, and the delete box says when deleting your last project leaves a paid plan running.
 
 ### Features
+- A failed run now has one place to fix it. The strip at the top says what broke and why in one sentence, has one "Fix with Claude" button, and shows what to do next after you press it. If it isn't your code, "Send it" makes a link for someone else.
+- The top row of a run is shorter: Ask AI, Share and More, which holds the downloads and other actions. A run where no step failed gets a thumbs up and down there, the same rating as in the Tracing list.
+- On the Projects page and on graph cards, the fix button is gone: open the run to fix it. Scores with a number or a label are still added under Evaluation, Scores.
 - "Fix with Claude" on a failed run now opens the Claude app on your computer with the failure typed in, instead of a terminal. It copies the text too, so you can paste it into any other coding agent.
 - The text for your coding agent now starts with what broke, what the run shows and five numbered jobs. It asks the agent to check first that it has the right code, and to keep its test runs out of Uncoil.
 - When the earlier steps show why a step failed, the text says so without using AI, for example that the refund got no amount although the order step returned it.

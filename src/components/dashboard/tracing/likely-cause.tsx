@@ -46,5 +46,5 @@ export function LikelyCauseView({ answer, onAsk, onOpenStep }: { answer: Answer;
       </>
     );
   }
-  return <div className="mb-3 border-b border-[#3A3420] pb-3">{content}</div>;
+  return <div className="[&:not(:last-child)]:mb-3 [&:not(:last-child)]:border-b [&:not(:last-child)]:border-[#262C35] [&:not(:last-child)]:pb-3">{content}</div>;
 }

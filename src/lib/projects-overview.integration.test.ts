@@ -91,10 +91,9 @@ describe.skipIf(!url)("all projects against ClickHouse", () => {
     expect((await read([{ _id: QUIET, planTier: "free" }], "24h")).range).toBe("24h");
   });
 
-  it("shows a failed run's steps, what it never reached, and the prompt to fix it", async () => {
+  it("shows a failed run's steps, why it stopped and what it never reached", async () => {
     const details = await readFailedRun(B, "bad1", "bad1-search", NOW);
     expect(details!.boxes.map((box) => [box.name, box.state])).toEqual([["claude-x", "ran"], ["search", "failed"], ["send_reply", "never"]]);
     expect(details!.reason).toBe("no answer after 4.0 s");
-    expect(details!.prompt).toContain("search");
   });
 });

@@ -16,7 +16,9 @@ export function isUncertainDelivery(...evidence: Array<string | null | undefined
 export const MODEL_SPAN = /^(?:llm_call|llm|model_call|generation)$/i;
 export const isModelSpanType = (spanType?: string | null): boolean => MODEL_SPAN.test((spanType ?? "").trim());
 
-const TIMEOUT = /timed?[\s_-]?out|deadline[\s_-]?exceeded/i;
+// A rejected setting ("timeout must be a positive number", "unexpected argument 'timeout'") names a timeout without being one.
+export const TIMEOUT_WORDS = String.raw`timed[\s_-]?out|(?<!\binvalid )(?<!\b(?:argument|parameter|option|field|property|key):? ["'\x60]?)time[\s_-]?out(?!_?(?:ms|millis|secs?|seconds)\b|["'\x60]? (?:must|should|cannot|needs?|is (?:not|invalid|required))\b)|deadline[\s_-]?exceeded`;
+const TIMEOUT = new RegExp(TIMEOUT_WORDS, "i");
 
 /** The one timeout test for step advice: the flag, or timeout wording in the error type or message. */
 export function isTimeoutEvidence(span: { errorType?: string | null; errorMessage?: string | null; timedOut?: boolean }): boolean {

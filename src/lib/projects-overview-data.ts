@@ -2,13 +2,12 @@ import { isTimeoutEvidence } from "./delivery-uncertainty";
 import { applyResolutions, type ResolvedAtBySignature } from "./error-group-resolution";
 import { runTime } from "@/components/dashboard/hub/overview-format";
 import { checkFix } from "./fix-check";
-import { buildFixPrompt, fixPromptForRun } from "./fix-prompt";
 import { movedAFifth, slotStarts, stepBoxes, type LastRun, type OpenFailure, type OverviewRange, type PeriodTotals, type ProjectNote, type ProjectNumbers, type ProjectsOverview, type StepBox } from "./projects-overview";
 import { readableError, shortError } from "./readable-error";
 import { effectiveRetentionDays } from "./retention";
 import { TEST_TRACE_TAG } from "./span-pipeline";
 import { hideErrorSecrets, hideListSecrets } from "./stored-secrets";
-import { ERROR_GROUP_ID, ERROR_TOOL, finishedExpr, getRunSummary, getSpansForRun, getStepsForRun, INPUT_PREVIEW_EXPR, IS_ERROR, sqlString, tinybirdRows, traceAgentVersions } from "./tinybird";
+import { ERROR_GROUP_ID, ERROR_TOOL, finishedExpr, getRunSummary, getStepsForRun, INPUT_PREVIEW_EXPR, IS_ERROR, sqlString, tinybirdRows, traceAgentVersions } from "./tinybird";
 import { closedEarlierSql, FAILED_RUN, leanAggregate, runOutcomeSql, RUN_NAME, UNKNOWN_COST_STEPS } from "./trace-list-sql";
 
 export type OverviewProject = { _id: string; planTier?: string; retentionDays?: number };
@@ -205,10 +204,7 @@ export async function readProjectsOverview(
   };
 }
 
-/** Longest run whose recorded text is read for a fix prompt. */
-const PROMPT_MAX_STEPS = 400;
-
-export type FailedRunDetails = { boxes: StepBox[]; reason: string; prompt: string | null };
+export type FailedRunDetails = { boxes: StepBox[]; reason: string };
 
 /** The newest run of the same agent from the last week that got past this step without an error. */
 async function runThatWorked(projectId: string, agent: string, step: string, now: number) {
@@ -221,19 +217,18 @@ async function runThatWorked(projectId: string, agent: string, step: string, now
   return row?.runId ?? null;
 }
 
-/** The steps of one failed run as boxes, why it stopped in a few words, and the prompt that hands the fix to a coding agent. */
+/** The steps of one failed run as boxes and why it stopped in a few words. */
 export async function readFailedRun(projectId: string, runId: string, spanId: string, now = Date.now()): Promise<FailedRunDetails | null> {
   const steps = await hideErrorSecrets(projectId, await getStepsForRun(runId, projectId));
   const failing = steps.find((step) => step.spanId === spanId);
   if (!failing) return null;
-  const [summary, spans] = await Promise.all([getRunSummary(projectId, runId), steps.length <= PROMPT_MAX_STEPS ? getSpansForRun(runId, projectId).then((all) => hideErrorSecrets(projectId, all)) : []]);
+  const summary = await getRunSummary(projectId, runId);
   const workedId = await runThatWorked(projectId, summary?.traceName ?? "", failing.toolName || failing.modelId, now);
   const worked = workedId ? await getStepsForRun(workedId, projectId) : [];
   const timedOut = isTimeoutEvidence(failing);
   return {
     boxes: stepBoxes(steps, spanId, worked),
     reason: timedOut ? (failing.latencyMs > 0 ? `no answer after ${runTime(failing.latencyMs)}` : "no answer") : shortError(readableError(failing.errorMessage) || failing.errorType),
-    prompt: spans.length ? buildFixPrompt(spans, spanId) ?? fixPromptForRun("failed", spans) : null,
   };
 }
 

@@ -68,6 +68,34 @@ def test_trace_with_agent_tool_model_and_handoff_forms_one_run(run):
     assert agent["metadata"]["tools"] == ["lookup"] and processor.steps == {}
 
 
+def test_a_trace_joins_the_run_of_the_traced_function_around_it_unless_it_is_for_another_project_or_session():
+    recorder, other = Recorder(), Recorder()
+    other.api_key = "another-project"
+    agents_tracing.set_trace_processors([uncoil.openai_agents_processor(), uncoil.openai_agents_processor(client=other)])
+    ids = []
+
+    @uncoil.trace_agent(client=recorder, name="bot")
+    def answer():
+        for name in ("one", "two"):
+            with agents_tracing.trace(name) as trace:
+                ids.append(trace.trace_id)
+                with agents_tracing.agent_span("triage"): pass
+        with agents_tracing.trace("three", group_id="another-chat"): pass
+
+    try:
+        answer()
+    finally:
+        agents_tracing.set_trace_processors([])
+    chat, root = by_type(recorder, "run_end")
+    assert (root["toolName"], chat["toolName"], chat["sessionId"]) == ("bot", "three", "another-chat")
+    assert {s["runId"] for s in recorder.sent if s is not chat} == {root["runId"]} != {chat["runId"]}
+    for trace_id in ids:
+        joined, = [s for s in recorder.sent if s["spanId"] == trace_id]
+        agent, = [s for s in recorder.sent if s.get("parentSpanId") == trace_id]
+        assert (joined["spanType"], joined["parentSpanId"], agent["toolName"]) == ("agent", root["spanId"], "triage")
+    assert [(s["runId"], s.get("parentSpanId")) for s in by_type(other, "run_end")][:2] == [(trace_id, None) for trace_id in ids]
+
+
 @pytest.mark.parametrize("workflow, expected", [("support", "support"), ("Agent workflow", "triage")])
 def test_a_run_goes_by_its_workflow_or_else_its_first_agent(run, workflow, expected):
     recorder, _ = run

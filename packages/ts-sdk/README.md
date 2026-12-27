@@ -423,7 +423,7 @@ for await (const event of stream) { /* existing handling */ }
 // For LangGraph, pass one reusable handler in the graph invocation config.
 await graph.invoke(input, { callbacks: [new UncoilLangGraphHandler()] });
 
-// For the OpenAI Agents SDK (@openai/agents), register one tracing processor.
+// For the OpenAI Agents SDK (@openai/agents), register one tracing processor. Inside `traceAgent`, its steps join that run.
 addTraceProcessor(new UncoilTracingProcessor());
 
 // For the Claude Agent SDK (@anthropic-ai/claude-agent-sdk), add the hooks and wrap the message stream (one instance per query).

@@ -16,7 +16,7 @@ try:
     _AGENT_ERRORS_ARE_SAFE = True
 except ImportError:
     _AGENT_ERRORS_ARE_SAFE = False
-from . import _client, _current_trace
+from . import _client, _current_agent, _current_client, _current_trace, _same_project, current_run_id, current_span_id
 from .integrations import Observation, _dict
 from .privacy import with_error_code
 
@@ -104,9 +104,10 @@ class _Open:
 class _Run(_Open):
     """An open trace, with what decides whether it failed."""
 
-    def __init__(self, identity):
+    def __init__(self, identity, joined=None):
         super().__init__("trace")
         self.identity = identity
+        self.joined = joined  # (run id, span id) of the traced function this trace runs in, or None
         self.streamed = False
         self.failures = []  # (error, when, ids of the spans it happened inside, id of its task)
         self.sent_errors = set()
@@ -119,7 +120,8 @@ def _hides_cause(failure):
 
 
 class UncoilTracingProcessor(TracingProcessor):
-    """Records each Agents SDK trace as one run, with agents, tool calls, handoffs and model calls as steps."""
+    """Records each Agents SDK trace as one run, or as a step of the traced function it runs in. Agents, tool calls, handoffs
+    and model calls become steps."""
 
     def __init__(self, **options):
         self.options = options
@@ -138,7 +140,10 @@ class UncoilTracingProcessor(TracingProcessor):
         return bool(getattr(_client(self.options.get("client")), "capture_all_text", False))
 
     def _observe(self, trace_id, span_id, parent_id, kind, name, model="", input_data=None):
-        scope = dict(run_id=trace_id, span_id=span_id, parent_span_id=parent_id, root=parent_id is None, type=kind, name=name, report_only=True, late_input=True)
+        with self.lock: joined = getattr(self.runs.get(trace_id), "joined", None)
+        run_id = joined[0] if joined else trace_id
+        if joined and parent_id is None: parent_id = joined[1]
+        scope = dict(run_id=run_id, span_id=span_id, parent_span_id=parent_id, root=span_id == trace_id and not joined, type=kind, name=name, report_only=True, late_input=True)
         step = Observation("openai-agents", model, input_data, self.options, scope)
         with self.lock:
             run = self.runs.get(trace_id)
@@ -235,6 +240,13 @@ class UncoilTracingProcessor(TracingProcessor):
         run.failures = [each for each in run.failures if span.span_id not in each[2] and (error or started < each[1])]
         if error: run.failures.append((error, self._tick(), {span_id for span_id, _ in around}, task))
 
+    def _run_around(self, fields):
+        """The run and step a new trace joins, by the same rules as a traced agent called inside another one."""
+        own, agent, run_id = self.options.get("client"), _current_agent.get(), current_run_id()
+        if run_id == "unknown" or own is not None and not _same_project(own, _current_client.get()): return None
+        if agent and not agent.open or any(value != (agent.fields if agent else {}).get(key) for key, value in fields.items()): return None
+        return run_id, current_span_id()
+
     def on_trace_start(self, trace):
         fields = {}
         # Versions before 0.9.0 did not send these, so they wait for the same setting as the prompts.
@@ -243,7 +255,7 @@ class UncoilTracingProcessor(TracingProcessor):
         meta = getattr(trace, "metadata", None) or {}
         user = meta.get("end_user_id") or meta.get("user_id")
         if identify and user: fields["endUserId"] = str(user)
-        with self.lock: self.runs[trace.trace_id] = _Run(fields)
+        with self.lock: self.runs[trace.trace_id] = _Run(fields, self._run_around(fields))
         self._name_run(trace.trace_id, trace.name)
         self._observe(trace.trace_id, trace.trace_id, None, "agent", trace.name)
 

@@ -1,4 +1,4 @@
-import { currentTraceContext } from "../index";
+import { currentRunId, currentTraceContext } from "../index";
 import { withErrorCode } from "../privacy";
 import { openAgentTraces } from "./agents-context";
 import { clientFor, errorField, observation, type Observation, type IntegrationOptions } from "./observation";
@@ -19,6 +19,8 @@ type LiveSpan = {
 /** An agent run that failed, with the spans it ran inside. */
 type Failure = { error: Error; at: number; inside: Set<string> };
 type TraceState = {
+  /** The traced function that this trace runs in, whose run its steps belong to. */
+  joined?: { runId: string; spanId?: string };
   /** The session, user and name every step of the run carries. */
   identity: { sessionId?: string; endUserId?: string; traceName?: string };
   failures: Failure[];
@@ -41,8 +43,8 @@ function hidesCause(failure: Value, shown: string): boolean {
  *   import { addTraceProcessor } from "@openai/agents";
  *   addTraceProcessor(new UncoilTracingProcessor());
  *
- * Each Agents trace becomes one Uncoil run. Agent, function-tool, handoff and model-call spans become steps,
- * with token usage on model calls. The trace's groupId becomes the session, and `end_user_id` or `user_id` in its
+ * Each Agents trace becomes one Uncoil run, or a step of the traced function it runs in. Agent, function-tool, handoff
+ * and model-call spans become steps, with token usage on model calls. The trace's groupId becomes the session, and `end_user_id` or `user_id` in its
  * metadata becomes the user. The processor is structural, so the Agents SDK stays an optional dependency.
  */
 export class UncoilTracingProcessor {
@@ -68,9 +70,10 @@ export class UncoilTracingProcessor {
     return clientFor(this.options).captureAllText;
   }
 
-  private begin(runId: string, id: string, parent: string | undefined, type: string, name: string, model: string, input?: unknown) {
-    const step = observation("openai-agents", model, input, this.options, { runId, spanId: id, parentSpanId: parent, root: parent === undefined, type, name, reportOnly: true, lateInput: true, ownGuard: openAgentTraces.get(runId)?.get(this)?.calls.has(id) });
-    Object.assign(step.data, this.traces.get(runId)?.identity);
+  private begin(traceId: string, id: string, parent: string | undefined, type: string, name: string, model: string, input?: unknown) {
+    const joined = this.traces.get(traceId)?.joined;
+    const step = observation("openai-agents", model, input, this.options, { runId: joined?.runId ?? traceId, spanId: id, parentSpanId: parent ?? joined?.spanId, root: parent === undefined && !joined, type, name, reportOnly: true, lateInput: true, ownGuard: openAgentTraces.get(traceId)?.get(this)?.calls.has(id) });
+    Object.assign(step.data, this.traces.get(traceId)?.identity);
     this.steps.set(id, step);
   }
 
@@ -155,6 +158,15 @@ export class UncoilTracingProcessor {
     if (failed) trace.failures.push({ error, at: ++this.clock, inside: new Set(around.map(([id]) => id)) });
   }
 
+  /** The run a new trace joins, by the same rules as a traced agent called inside another one. */
+  private runAround(identity: TraceState["identity"]): TraceState["joined"] {
+    const context = currentTraceContext(), agent = context?.agent, runId = currentRunId(), own = this.options.client;
+    const sameProject = !own || own === context?.client || Boolean(context?.client?.sendsWith(own));
+    const someoneElse = (["sessionId", "endUserId"] as const).some((key) => identity[key] && identity[key] !== agent?.fields[key]);
+    if (runId === "unknown" || !sameProject || agent?.open === false || someoneElse) return undefined;
+    return { runId, spanId: context?.spanId };
+  }
+
   async start() {}
 
   async onTraceStart(trace: Value) {
@@ -162,8 +174,10 @@ export class UncoilTracingProcessor {
     const all = this.allText();
     const meta: Value = (all && trace.metadata) || {};
     const user = meta.end_user_id ?? meta.user_id ?? meta.endUserId ?? meta.userId;
+    const identity = { ...(all && trace.groupId ? { sessionId: String(trace.groupId) } : {}), ...(user ? { endUserId: String(user) } : {}) };
     this.traces.set(trace.traceId, {
-      identity: { ...(all && trace.groupId ? { sessionId: String(trace.groupId) } : {}), ...(user ? { endUserId: String(user) } : {}) },
+      joined: this.runAround(identity),
+      identity,
       failures: [],
       sentErrors: new Set(),
     });

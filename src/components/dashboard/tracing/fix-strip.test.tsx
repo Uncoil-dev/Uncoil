@@ -39,7 +39,7 @@ test("yellow is for a run that failed; one that went on gets a quiet button, and
 });
 
 test("the steps after the click name the folder, the question and what a repeat changes, only when the run shows them", () => {
-  const steps = (over: object, to: "claude" | "clipboard" = "claude") => renderToStaticMarkup(createElement(NextSteps, { failure: { ...failure, ...over }, to })).replace(/<[^>]+>/g, "");
+  const steps = (over: object, to: "claude" | "clipboard" = "claude") => renderToStaticMarkup(createElement(NextSteps, { failure: { ...failure, ...over }, to })).split("<").map((part) => part.slice(part.indexOf(">") + 1)).join("");
   expect(steps({ file: "src/refund.ts", repository: "acme/shop" })).toContain("The one with src/refund.ts, where it failed.");
   expect(steps({ repository: "acme/shop" })).toContain("The one with acme/shop.");
   expect(steps({})).toContain("Code on GitHub? Pick the repository there.");

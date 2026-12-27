@@ -1,0 +1,69 @@
+/* Dashboard sizes on computers: text about one pixel smaller, controls, rows and gaps at 7/8.
+   Phones, touch screens, sign-up, setup and the public site keep the normal sizes.
+   To build a new page, use the normal classes (text-xs, text-[13px], h-8, p-3): they shrink here.
+   Mark long text people read, such as answers and errors, with `data-reading` so it stays larger.
+   The selector starts at <html> because menus and dialogs open outside the dashboard shell.
+   Sizes are in rem so a larger text setting in the browser still works. */
+@media (min-width: 701px) and (pointer: fine) {
+  html:has([data-density="compact"]) {
+    --spacing: 0.21875rem;
+    --sidebar-open: 13.25rem;
+    --sidebar-closed: 3.5rem;
+    --step-row: 2.75rem;
+    --text-xs: 0.6875rem;
+    --text-xs--line-height: 0.9375rem;
+    --text-sm: 0.8125rem;
+    --text-sm--line-height: 1.125rem;
+    --text-base: 0.875rem;
+    --text-lg: 1rem;
+    --text-xl: 1.125rem;
+    --text-2xl: 1.3125rem;
+    --text-3xl: 1.625rem;
+    --text-4xl: 1.9375rem;
+    --text-5xl: 2.625rem;
+    --size-12: 0.6875rem;
+    --size-12-5: 0.75rem;
+    --size-13: 0.75rem;
+  }
+
+  /* Text to read: 13px at most, never under 12px, with open lines. */
+  html:has([data-density="compact"]) :is([data-reading], pre) {
+    --text-xs: 0.75rem;
+    --size-12: 0.75rem;
+    --size-13: 0.8125rem;
+  }
+}
+
+@layer utilities {
+  @media (min-width: 701px) and (pointer: fine) {
+    :where(html:has([data-density="compact"])) {
+      .text-\[12px\] { font-size: var(--size-12); }
+      .text-\[12\.5px\] { font-size: var(--size-12-5); }
+      .text-\[13px\], .text-\[13\.5px\] { font-size: var(--size-13); }
+      .text-\[14px\] { font-size: 0.8125rem; }
+      .text-\[15px\] { font-size: 0.875rem; }
+      .text-\[16px\] { font-size: 0.875rem; }
+      :where([data-reading], [data-reading] *, pre).leading-5 { line-height: 1.1875rem; }
+      :where([data-reading], [data-reading] *, pre).leading-6 { line-height: 1.375rem; }
+    }
+  }
+}
+
+/* The older dashboard pages set sizes in px in captured-workspace.css and globals.css. */
+@media (min-width: 701px) and (pointer: fine) {
+  html:has([data-density="compact"]) {
+    .uncoil-page-title { font-size: 1.1875rem; }
+    .uncoil-page-title::before { height: 14px; }
+    .uncoil-page-hero { padding: 14px 20px 4px; }
+    .captured-workspace { font-size: 0.75rem; }
+    .captured-workspace-header, .captured-workspace-toolbar { min-height: 38px; padding: 0 12px; }
+    .captured-settings nav button { padding: 5px 10px; font-size: var(--size-12); }
+    .captured-settings section:not(.settings-embed *) { padding: 20px; }
+    .captured-settings input:not(.settings-embed *) { padding: 7px 10px; }
+  }
+}
+
+@media (min-width: 901px) and (pointer: fine) {
+  html:has([data-density="compact"]) .captured-settings { grid-template-columns: 175px minmax(0, 1040px); gap: 26px; padding: 24px; }
+  html:has([data-density="compact"]) .captured-settings nav { gap: 14px; }
+}

@@ -23,7 +23,7 @@ import { playgroundReplayHref, replayFromStep, stashReplay } from "./replay";
 import { AskAiPanel } from "./ask-ai-panel";
 import { askAssistant } from "@/lib/assistant-ask";
 import { setOpenRun, type OpenRun } from "@/lib/open-run";
-import { centeredScrollTop, useStepWindow, WINDOW_FROM } from "./step-window";
+import { centeredScrollTop, stepRowPx, useStepWindow, WINDOW_FROM } from "./step-window";
 import { rememberedSpans, rememberSpans, spansUrl, takeSpans } from "./span-prefetch";
 import { buildFixPrompt, prepareFixPrompts, fixAgentLinks, fixPromptText, type FixPromptSpan } from "@/lib/fix-prompt";
 import { pruneEmpty, isEmptyToolResult } from "../collapsible-payload.helpers";
@@ -219,7 +219,7 @@ const StepRow = memo(function StepRow({ node, span, failed, depth, toggleable, c
   // A long run draws only the rows in view and counts on every row being equally high, so there the words share the line with the time.
   const oneLine = total > WINDOW_FROM;
   return (
-    <li id={`step-${node.id}`} aria-posinset={position} aria-setsize={total} className="[contain-intrinsic-size:auto_44px] [content-visibility:auto]">
+    <li id={`step-${node.id}`} aria-posinset={position} aria-setsize={total} className={`[contain-intrinsic-size:auto_44px] [content-visibility:auto] ${oneLine ? "sm:h-[var(--step-row,46px)]" : ""}`}>
       <div className={`relative flex items-start pr-2 ${selected ? "bg-[#161B22] shadow-[inset_3px_0_0_#F4D44D]" : "hover:bg-[#12161C]"}`} style={{ paddingLeft: 6 + depth * 14 }}>
         {Array.from({ length: depth }, (_, level) => <span key={level} aria-hidden="true" className="absolute inset-y-0 border-l border-[#1F242C]" style={{ left: 14 + level * 14 }} />)}
         {toggleable ? (
@@ -513,7 +513,7 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
     if (!reveal) return;
     const index = view === "tree" && visibleRows.length > WINDOW_FROM ? visibleRows.findIndex((node) => node.id === reveal.id) : -1;
     if (index >= 0 && treeBox.current) {
-      treeBox.current.scrollTop = centeredScrollTop(index, treeBox.current.clientHeight);
+      treeBox.current.scrollTop = centeredScrollTop(index, treeBox.current.clientHeight, stepRowPx(treeBox.current));
       // On phones the steps list sits in a scrolling column below the run header; bring the list itself on screen.
       treeBox.current.scrollIntoView({ block: "nearest" });
       setReveal(null);
@@ -824,7 +824,7 @@ function StepDetail({ span, projectId, drift, previousInput, recovered = false, 
       </div>
       {retiredNote ? <p className="-mt-2 text-xs text-[#8B93A1]">{retiredNote}</p> : null}
       {failed ? (
-        <div role="alert" className="min-w-0 rounded-lg border border-[#5A2A2A] bg-[#1E1314] p-3 text-sm [overflow-wrap:anywhere]">
+        <div role="alert" data-reading className="min-w-0 rounded-lg border border-[#5A2A2A] bg-[#1E1314] p-3 text-sm [overflow-wrap:anywhere]">
           <p className="font-medium text-[#FF8A8A]">{hidden ? hidden.label : span.errorType || "Error"}{span.timedOut ? " · timed out" : ""}</p>
           {span.errorMessage ? <p className="mt-1 text-[#E6C3C3]">{span.errorMessage}</p> : hidden?.note ? <p className="mt-1 text-[#C9A0A0]">{hidden.note}</p> : null}
           {span.stackTrace ? <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap font-mono text-[11px] text-[#C9A0A0]">{span.stackTrace}</pre> : null}
@@ -899,7 +899,7 @@ function Payload({ title, reply, value, attachments, raw, hideEmpty, notRecorded
           {messages.slice(folded).map((message, i) => { const index = i + folded; return (
             <div key={index} className={`rounded-lg border p-3 ${message.role === "assistant" ? "border-[#3A3420] bg-[#16140C]" : "border-[#1F242C] bg-[#111418]"}`}>
               <p className="mb-1 font-mono text-[10px] uppercase tracking-wide text-[#8B93A1]">{message.role}</p>
-              {message.content ? (message.role === "assistant" ? <MessageMarkdown text={message.content} /> : <p className="whitespace-pre-wrap text-sm leading-6">{message.content}</p>) : null}
+              {message.content ? (message.role === "assistant" ? <MessageMarkdown text={message.content} /> : <p data-reading className="whitespace-pre-wrap text-sm leading-6">{message.content}</p>) : null}
               {message.images ? <div className="mt-2 flex flex-wrap gap-2">{message.images.map((image, n) => <MessageImage key={n} image={image} attachments={pictures} />)}</div> : null}
             </div>
           ); })}

@@ -44,8 +44,9 @@ type NavRow = {
 };
 type NavSection = { id: string; label: string; rows: NavRow[] };
 
-const COLLAPSED_WIDTH = 64;
-const EXPANDED_WIDTH = 232;
+export const COLLAPSED_WIDTH = "var(--sidebar-closed, 64px)";
+// density.css sets narrower widths for the dashboard on computers.
+export const EXPANDED_WIDTH = "var(--sidebar-open, 232px)";
 const MARKETING_ORIGIN = process.env.NEXT_PUBLIC_MARKETING_ORIGIN || "https://www.uncoil.dev";
 /** Sidebar parts a demo visitor can see but not use. */
 const LOCKED = "opacity-40 grayscale select-none";
@@ -323,9 +324,9 @@ export function DashboardSidebar({
       <div className="flex h-14 shrink-0 items-center px-3">
         <Link prefetch={prefetch} href={projectDashboardHref} aria-label="Uncoil dashboard" onClick={close} className="block">
           {/* One logo for both states: the icon never moves, collapsing just clips the name away. Smooth-scaling copy of the official lockup (public/logos/uncoil); the original uses crisp edges, which breaks the dither when small. */}
-          <span className={cn("block overflow-hidden transition-[width] duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] motion-reduce:transition-none", showPanel ? "w-[128px]" : "w-[34px]")}>
+          <span className={cn("block overflow-hidden transition-[width] duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] motion-reduce:transition-none", showPanel ? "w-32" : "w-8.5")}>
             {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src="/logos/uncoil/uncoil-sidebar-on-dark.svg" alt="Uncoil" width={128} height={33} className="block h-[33px] w-[128px] max-w-none" />
+            <img src="/logos/uncoil/uncoil-sidebar-on-dark.svg" alt="Uncoil" width={128} height={33} className="block h-8.25 w-32 max-w-none" />
           </span>
         </Link>
       </div>
@@ -475,17 +476,17 @@ function SidebarRow({ row, ctx }: { row: NavRow; ctx: RowContext }) {
     if (hasChildren) {
       return (
         <button type="button" aria-label={row.title} title={row.title} onClick={() => ctx.expandRow(row.id)} className={state}>
-          <Icon className="size-[16px]" strokeWidth={1.7} />
+          <Icon className="size-4" strokeWidth={1.7} />
         </button>
       );
     }
     return row.external ? (
       <a href={row.href} title={row.title} aria-label={row.title} className={state} onClick={ctx.close}>
-        <Icon className="size-[16px]" strokeWidth={1.7} />
+        <Icon className="size-4" strokeWidth={1.7} />
       </a>
     ) : (
       <Link prefetch={ctx.prefetch} href={ctx.resolveHref(row.href ?? "/dashboard")} title={row.title} aria-label={row.title} aria-current={active ? "page" : undefined} className={state} onClick={ctx.close}>
-        <Icon className="size-[16px]" strokeWidth={1.7} />
+        <Icon className="size-4" strokeWidth={1.7} />
       </Link>
     );
   }
@@ -493,7 +494,7 @@ function SidebarRow({ row, ctx }: { row: NavRow; ctx: RowContext }) {
   const rowState = cn(rowClass, "mx-2 w-[calc(100%-1rem)]", active ? rowActive : rowIdle);
   const label = (
     <>
-      <Icon className="size-[16px] shrink-0" strokeWidth={1.7} />
+      <Icon className="size-4 shrink-0" strokeWidth={1.7} />
       <span className="truncate">{row.title}</span>
       {row.badge ? <NewBadge /> : null}
     </>
@@ -532,7 +533,7 @@ function SidebarRow({ row, ctx }: { row: NavRow; ctx: RowContext }) {
           <Chevron open={open} className={cn("size-4", !(childActive && !open) && "ml-auto")} />
         </button>
         <Collapsible open={open}>
-          <div className="mx-2 ml-[23px] border-l !border-white/15">
+          <div className="mx-2 ml-5.75 border-l !border-white/15">
             {leaves}
           </div>
         </Collapsible>

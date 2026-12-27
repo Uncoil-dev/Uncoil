@@ -26,15 +26,25 @@ export function centeredScrollTop(index: number, viewport: number, rowPx = STEP_
   return Math.max(0, LIST_PADDING_PX + index * rowPx + rowPx / 2 - viewport / 2);
 }
 
+/** The row height in use. density.css makes rows lower on computers through `--step-row`; the row itself says how high that is. */
+export function stepRowPx(box: HTMLElement) {
+  if (!getComputedStyle(box).getPropertyValue("--step-row")) return STEP_ROW_PX;
+  return box.querySelector("li[aria-posinset]")?.getBoundingClientRect().height || STEP_ROW_PX;
+}
+
 /** Follows the scroll box's position and height, at most once per frame. */
 export function useStepWindow(box: RefObject<HTMLElement | null>, count: number): StepWindow {
-  const [view, setView] = useState({ scrollTop: 0, viewport: 0 });
+  const [view, setView] = useState({ scrollTop: 0, viewport: 0, rowPx: STEP_ROW_PX });
   const windowed = count > WINDOW_FROM;
   useLayoutEffect(() => {
     const element = box.current;
     if (!element || !windowed) return;
     let frame = 0;
-    const read = () => { frame = 0; setView((current) => (current.scrollTop === element.scrollTop && current.viewport === element.clientHeight ? current : { scrollTop: element.scrollTop, viewport: element.clientHeight })); };
+    const read = () => {
+      frame = 0;
+      const next = { scrollTop: element.scrollTop, viewport: element.clientHeight, rowPx: stepRowPx(element) };
+      setView((current) => (current.scrollTop === next.scrollTop && current.viewport === next.viewport && current.rowPx === next.rowPx ? current : next));
+    };
     const onScroll = () => { if (!frame) frame = requestAnimationFrame(read); };
     read();
     element.addEventListener("scroll", onScroll, { passive: true });
@@ -42,5 +52,5 @@ export function useStepWindow(box: RefObject<HTMLElement | null>, count: number)
     resize?.observe(element);
     return () => { element.removeEventListener("scroll", onScroll); resize?.disconnect(); if (frame) cancelAnimationFrame(frame); };
   }, [box, windowed]);
-  return stepWindow(view.scrollTop, view.viewport, count);
+  return stepWindow(view.scrollTop, view.viewport, count, view.rowPx);
 }

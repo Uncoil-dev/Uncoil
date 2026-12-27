@@ -1119,7 +1119,7 @@ function StatsStrip({ stats, loading, onErrors }: { stats?: Stats; loading: bool
             <span className="block text-xs text-[#8B93A1]">{tile.label}</span>
             <span className={`mt-0.5 block font-mono text-[15px] leading-5 ${tile.tone ?? "text-[#E6E9EE]"}`}>{tile.value}</span>
             {/* The hint line keeps its height before stats arrive, so the strip does not grow. Phones drop it. */}
-            <span className="mt-0.5 block h-4 truncate font-mono text-[11px] text-[#6B7380] max-sm:hidden">{tile.hint ?? ""}</span>
+            <span className="mt-0.5 block h-4 truncate text-[11px] tabular-nums text-[#6B7380] max-sm:hidden">{tile.hint ?? ""}</span>
           </>
         );
         return tile.onClick ? (

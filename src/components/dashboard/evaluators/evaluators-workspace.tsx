@@ -9,6 +9,7 @@ import { api } from "../../../../convex/_generated/api";
 import type { Id } from "../../../../convex/_generated/dataModel";
 import { checkTrigger, estimatedGradeCost, JUDGE_MODELS, judgeModel, judgeModelNotice, judgeRubric, LOOKS_WRONG, MAX_DAILY_LIMIT, WHEN_LABELS, type RuleWhen } from "../../../../convex/autoScoring";
 import { checkCodeRule, RULE_HELP, runCodeRule } from "@/lib/evaluator-rules";
+import { useAiAnswers } from "@/hooks/use-hosted-ai";
 import { HostedAiNotice } from "../hosted-ai-switch";
 import { WHOLE_RUN_LINE } from "@/lib/hosted-ai";
 import { FREE_AI_CHECKS_PER_DAY, INCLUDED_AI_CHECKS_PER_MONTH } from "@/lib/plan-limits";
@@ -137,7 +138,7 @@ export function EvaluatorsWorkspace({ projectId, initialQuery }: { projectId: st
       </header>
       {known && !canChange ? <RoleNote need="change" className="border-b border-[#1F242C] px-4 py-2" /> : null}
       {notice ? <p role={notice.tone === "error" ? "alert" : "status"} className={`mx-4 mt-3 rounded border px-3 py-2 text-xs ${notice.tone === "error" ? "border-[#5B2B2B] bg-[#1A1010] text-[#FF8A8A]" : "border-[#1F4D38] bg-[#0E1A14] text-[#5BE3A0]"}`}>{notice.text}</p> : null}
-      {(rows ?? []).some((row) => row.evaluator.type === "llm_judge" && row.evaluator.active) ? <div className="mx-4 mt-3 empty:hidden"><HostedAiNotice projectId={projectId} /></div> : null}
+      {(rows ?? []).some((row) => row.evaluator.type === "llm_judge" && row.evaluator.active) ? <div className="mx-4 mt-3 empty:hidden"><HostedAiNotice projectId={projectId} judges /></div> : null}
       <div className="relative flex min-h-0 flex-1">
         <main className="min-w-0 flex-1 overflow-auto">
           {rows === undefined ? (
@@ -205,6 +206,7 @@ export function EvaluatorsWorkspace({ projectId, initialQuery }: { projectId: st
 }
 
 function EvaluatorPanel({ projectId, canChange, row, now, onClose, onToggle, onEdit }: { projectId: string; canChange: boolean; row: Row; now: number; onClose: () => void; onToggle: () => void; onEdit: () => void }) {
+  const judgesAnswer = useAiAnswers(projectId, "judges");
   const results = useQuery(api.evaluators.recentResults, { projectId: projectId as Id<"projects">, evaluatorId: row.evaluator._id });
   const { evaluator, config, stats } = row;
   return (
@@ -233,7 +235,7 @@ function EvaluatorPanel({ projectId, canChange, row, now, onClose, onToggle, onE
           {[["Runs", stats.runs + (stats.windowFull ? "+" : "")], ["Passed", String(stats.passed)], ["Failed", String(stats.failed)], ["Errors", String(stats.errored)]].map(([label, value]) => <div key={label} className="bg-[#0E1115] px-2 py-2"><div className="font-mono text-base">{value}</div><div className="text-[10px] uppercase tracking-wider text-[#6B7380]">{label}</div></div>)}
         </div>
         {evaluator.type === "code" ? <TryRule criteria={evaluator.criteria} /> : null}
-        {evaluator.active ? <PastRuns projectId={projectId} canChange={canChange} evaluatorId={evaluator._id} /> : null}
+        {evaluator.active && (evaluator.type === "code" || judgesAnswer) ? <PastRuns projectId={projectId} canChange={canChange} evaluatorId={evaluator._id} /> : null}
         {canChange && evaluator.type === "llm_judge" ? <AgreementCheck projectId={projectId} evaluatorId={evaluator._id} /> : null}
         {results?.some((result) => result.status === "failed") ? (
           <div>
@@ -381,7 +383,7 @@ function EvaluatorForm({ projectId, existing, editing, onCancel, onSave }: { pro
             <select value={template} onChange={(event) => { const next = event.target.value as Template | ""; setTemplate(next); const found = TEMPLATES.find((item) => item.id === next); if (found) setCriteria(found.rubric); if (next === "looks_wrong") { setOnline(true); setWhen(LOOKS_WRONG.rule.when); setSample(LOOKS_WRONG.rule.sampleRate * 100); setDailyLimit(String(LOOKS_WRONG.rule.dailyLimit)); } }} className={`${field} h-8`}><option value="">Write my own</option>{TEMPLATES.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}</select>
           </label>
           {template === "looks_wrong" ? <p className="text-[11px] leading-4 text-[#C9CED6]">{WHOLE_RUN_LINE}</p> : null}
-          <div className="empty:hidden"><HostedAiNotice projectId={projectId} /></div>
+          <div className="empty:hidden"><HostedAiNotice projectId={projectId} judges /></div>
           <label className="grid gap-1 text-[11px] text-[#8B93A1]">Rubric<textarea value={criteria} onChange={(event) => setCriteria(event.target.value)} rows={5} placeholder="Describe what a good answer looks like and when to give a low score." className={`${field} resize-y p-2 leading-5`} /></label>
           <div className="grid gap-3 sm:grid-cols-2">
             <label className="grid gap-1 text-[11px] text-[#8B93A1]">Gives<select value={scoreType} onChange={(event) => setScoreType(event.target.value as "boolean" | "numeric")} className={`${field} h-8`}><option value="boolean">Pass or fail</option><option value="numeric">A number from 0 to 1</option></select></label>

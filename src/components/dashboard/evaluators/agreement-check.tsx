@@ -1,5 +1,6 @@
 "use client";
 
+import { useAiAnswers } from "@/hooks/use-hosted-ai";
 import Link from "next/link";
 import { useState } from "react";
 import { useQuery } from "convex/react";
@@ -14,6 +15,7 @@ type Phase = { state: "idle" } | { state: "running" } | { state: "done"; result:
 export function AgreementCheck({ projectId, evaluatorId }: { projectId: string; evaluatorId: Id<"evaluators"> }) {
   const setup = useQuery(api.evaluators.agreementSetup, { projectId: projectId as Id<"projects">, evaluatorId, limit: MAX_AGREEMENT_RUNS });
   const [phase, setPhase] = useState<Phase>({ state: "idle" });
+  const canRun = useAiAnswers(projectId, "judges");
   if (!setup) return null;
   const count = setup.runs.length;
 
@@ -46,7 +48,7 @@ export function AgreementCheck({ projectId, evaluatorId }: { projectId: string; 
           ? `Mark at least ${MIN_AGREEMENT_RUNS} runs Good or Bad (a thumbs up or down, or in Human review) to see how often this check agrees with you. You have ${count}.`
           : `Runs this check on your ${count} newest labelled runs and shows how often it agrees with you. It uses ${count} AI check${count === 1 ? "" : "s"}.`}
       </p>
-      <div><button type="button" onClick={() => void run()} disabled={count < MIN_AGREEMENT_RUNS || phase.state === "running"} className="h-7 rounded border border-[#262C35] bg-[#0E1115] px-2.5 text-xs text-[#C9CED6] hover:text-white disabled:opacity-40 focus-visible:outline focus-visible:outline-1 focus-visible:outline-[#F4D44D]">{phase.state === "running" ? "Checking…" : "Compare with my labels"}</button></div>
+      <div><button type="button" onClick={() => void run()} disabled={!canRun || count < MIN_AGREEMENT_RUNS || phase.state === "running"} className="h-7 rounded border border-[#262C35] bg-[#0E1115] px-2.5 text-xs text-[#C9CED6] hover:text-white disabled:opacity-40 focus-visible:outline focus-visible:outline-1 focus-visible:outline-[#F4D44D]">{phase.state === "running" ? "Checking…" : "Compare with my labels"}</button></div>
       {phase.state === "error" ? <p role="alert" className="text-xs text-[#FF8A8A]">{phase.message}</p> : null}
       {phase.state === "done" ? (
         <div role="status" className="grid gap-1.5 text-xs">

@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { DEMO_PROJECT_ID } from "@/lib/demo/demo-config";
 import { Command, Search, ArrowUpRight } from "lucide-react";
 
 import {
@@ -11,6 +12,7 @@ import {
   DialogDescription,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { useAiAnswers } from "@/hooks/use-hosted-ai";
 import { buildCommandItems, queryAfterOpenChange, resolveCommandKey } from "./dashboard-command-menu.helpers";
 
 type CommandMenuProps = { projectId?: string; showTrigger?: boolean; basePath?: string };
@@ -58,7 +60,9 @@ function CommandDialog({ projectId, basePath }: { projectId?: string; basePath?:
     return () => { window.removeEventListener("keydown", onKeyDown); window.removeEventListener("uncoil:open-command", onAssistantOpen); };
   }, []);
 
-  const items = useMemo(() => buildCommandItems(query, projectId, basePath), [basePath, projectId, query]);
+  // The demo's Ask AI has built-in answers.
+  const aiAnswers = useAiAnswers(projectId) || projectId === DEMO_PROJECT_ID;
+  const items = useMemo(() => buildCommandItems(query, projectId, basePath, aiAnswers), [basePath, projectId, query, aiAnswers]);
   const activeIndex = Math.min(active, Math.max(items.length - 1, 0));
 
   useEffect(() => {

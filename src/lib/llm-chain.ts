@@ -69,14 +69,14 @@ export function isAllowedModel(model: string, allowed = process.env.ASK_AI_ALT_M
   return allowed.split(",").map((entry) => entry.trim().toLowerCase()).filter(Boolean).includes(model);
 }
 
-function altTarget(label: string, model: string | undefined): { url: string; model: string } | null {
+export function altTarget(label: string, model: string | undefined): { url: string; baseUrl: string; model: string } | null {
   const baseUrl = (process.env.ASK_AI_ALT_BASE_URL ?? "").replace(/\/+$/, "");
   const chosen = (model ?? "").trim().toLowerCase();
   if (!baseUrl.startsWith("https://") || !chosen || !isAllowedModel(chosen)) {
     console.error(`${label} alternate provider skipped: missing address, or model not on the allowed list:`, chosen || "(none)");
     return null;
   }
-  return { url: `${baseUrl}/chat/completions`, model: chosen };
+  return { url: `${baseUrl}/chat/completions`, baseUrl, model: chosen };
 }
 
 export function callAlt(label: string, apiKey: string, model: string | undefined, prompt: Prompt): Promise<LlmAttempt> {

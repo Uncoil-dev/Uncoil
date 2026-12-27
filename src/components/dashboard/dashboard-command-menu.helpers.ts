@@ -2,8 +2,8 @@ export type CommandItem = readonly [label: string, href: string];
 
 export type CommandKeyResult = { active: number; navigateTo?: string; close?: boolean };
 
-/** Destinations whose label matches the query, followed by run and session lookups for longer queries. */
-export function buildCommandItems(query: string, projectId?: string, basePath?: string): CommandItem[] {
+/** Destinations whose label matches the query, followed by run and session lookups for longer queries, and Ask AI while an AI can answer. */
+export function buildCommandItems(query: string, projectId?: string, basePath?: string, aiAnswers = true): CommandItem[] {
   const base = basePath ?? (projectId ? `/dashboard/${projectId}` : "/dashboard");
   const destinations: CommandItem[] = [
     ["Overview", base],
@@ -41,7 +41,7 @@ export function buildCommandItems(query: string, projectId?: string, basePath?: 
           [`Open session “${lookup}”`, `${base}/sessions/${encodeURIComponent(lookup)}`],
         ]
       : [];
-  const ask: CommandItem[] = lookup && projectId && !matches.length ? [[`Ask AI: ${lookup}`, askAiHref(base, lookup)]] : [];
+  const ask: CommandItem[] = aiAnswers && lookup && projectId && !matches.length ? [[`Ask AI: ${lookup}`, askAiHref(base, lookup)]] : [];
   return [...matches, ...lookups, ...ask];
 }
 

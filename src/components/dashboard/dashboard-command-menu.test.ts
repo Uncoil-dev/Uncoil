@@ -49,6 +49,7 @@ describe("dashboard command menu keys", () => {
     ]);
     const idLike = buildCommandItems("run_abc123", "p1").map(([label]) => label);
     expect(idLike).toEqual(["Inspect run “run_abc123”", "Open session “run_abc123”", "Ask AI: run_abc123"]);
+    expect(buildCommandItems("why did checkout fail", "p1", undefined, false)).toEqual([]);
     expect(buildCommandItems("eval", "p1").some(([label]) => label.startsWith("Ask AI"))).toBe(false);
   });
 });

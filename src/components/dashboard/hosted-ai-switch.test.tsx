@@ -36,5 +36,18 @@ describe("the notice about Uncoil's AI", () => {
     expect(own).toMatch(/goes to Mistral.*isn&#x27;t used while you have your own key/);
   });
 
+  it("offers nothing to turn on while Uncoil's AI gives no answers, and points to an own key", () => {
+    for (const on of [false, true]) {
+      const down = renderToStaticMarkup(createElement(HostedAiNoticeView, { projectId: "p1", works: false, state: { on, canChange: true, ownCompany: null } }));
+      expect(down).toContain("available right now");
+      expect(down).toContain("/dashboard/p1/settings/llm-connections");
+      expect(down).not.toContain("<button");
+      expect(down).not.toContain(HOSTED_AI.name);
+    }
+    const settings = (on: boolean) => renderToStaticMarkup(createElement(HostedAiSettingsView, { works: false, state: { on, canChange: true, ownCompany: null } }));
+    expect(settings(false)).not.toContain("<button");
+    expect(settings(true)).toContain("Turn off</button>");
+  });
+
   it("says nothing once it is on", () => expect(view({ on: true, canChange: true, ownCompany: null })).toBe(""));
 });

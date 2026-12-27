@@ -1,5 +1,7 @@
 "use client";
 
+import { useAiAnswers } from "@/hooks/use-hosted-ai";
+import { HostedAiNotice } from "../hosted-ai-switch";
 import { PageTitle } from "@/components/dashboard/page-title";
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
@@ -70,6 +72,7 @@ export function ExperimentsWorkspace({ projectId, initialQuery }: { projectId: s
   const shown = filter ? rows.filter((row) => row.verdict === filter) : rows;
   const datasetName = (id: string) => datasets?.find((row) => row.dataset._id === id)?.dataset.name ?? "dataset";
 
+  const aiAnswers = useAiAnswers(projectId, "judges");
   async function runProvider(experiment: Experiment) {
     setRunning(true); setNotice(null);
     try {
@@ -118,7 +121,7 @@ export function ExperimentsWorkspace({ projectId, initialQuery }: { projectId: s
                   )) : null}
                 </section>
                 {b && !b.results.length && b.promptVersionId ? (
-                  <div className="flex flex-wrap items-center gap-3 border-b border-[#3A3420] bg-[#1A170C] px-4 py-2.5 text-xs text-[#F4D44D]"><span>{b.name} has not run yet.</span>{canChange ? <button type="button" onClick={() => void runProvider(b)} disabled={running} className="h-7 rounded bg-[#F4D44D] px-3 text-xs font-medium text-[#090909] disabled:opacity-50">{running ? "Running…" : "Run it now"}</button> : null}</div>
+                  <div className="flex flex-wrap items-center gap-3 border-b border-[#3A3420] bg-[#1A170C] px-4 py-2.5 text-xs text-[#F4D44D]"><span>{b.name} has not run yet.</span>{canChange && !aiAnswers ? <HostedAiNotice projectId={projectId} judges /> : canChange ? <button type="button" onClick={() => void runProvider(b)} disabled={running} className="h-7 rounded bg-[#F4D44D] px-3 text-xs font-medium text-[#090909] disabled:opacity-50">{running ? "Running…" : "Run it now"}</button> : null}</div>
                 ) : b && b.status === "running" && b.results.length ? <div className="flex flex-wrap items-center gap-3 border-b border-[#1F242C] px-4 py-2 text-xs text-[#8B93A1]"><span>{b.name} is still marked running with {b.results.length} answers.</span>{canChange ? <button type="button" onClick={() => void finish(b)} className={button}>Mark complete</button> : null}</div> : null}
                 <nav aria-label="Filter rows" className="flex flex-wrap items-center gap-1.5 border-b border-[#1F242C] px-4 py-2">
                   <button type="button" aria-pressed={!filter} onClick={() => update({ show: "" })} className={`${button} ${!filter ? "border-[#F4D44D] text-white" : ""}`}>All {rows.length}</button>

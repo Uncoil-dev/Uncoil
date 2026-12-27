@@ -15,6 +15,7 @@ import { stepLabel } from "./agent-map";
 import { PAGE_SIZES, listPaging, listQuery } from "./format";
 import { traceCsv, traceJson } from "@/lib/trace-csv";
 import { EXCLUDE_PREFIX, parseSearch } from "@/lib/trace-search";
+import { useAiAnswers } from "@/hooks/use-hosted-ai";
 import { looksLikeSentence } from "@/lib/plain-words-filter";
 import { LoadError } from "./load-error";
 import { SearchBox } from "./search-box";
@@ -240,6 +241,7 @@ function GroupsPanel({ projectId, onResolved, onToggleShowResolved, ...props }: 
 
 function ResolvableGroupsPanel({ projectId, onResolved, ...props }: Omit<PanelProps, "onResolve"> & { projectId: string; onResolved: () => void }) {
   const resolve = useMutation(api.errorGroups.resolve);
+  const aiAnswers = useAiAnswers(projectId);
   const groups = useMemo(() => props.data?.groups ?? [], [props.data]);
   const unexplained = useMemo(() => groups.filter((group) => !suggestGroupFix(group)).map((group) => group.id).slice(0, MAX_EXPLANATION_SIGNATURES), [groups]);
   const saved = useQuery(api.errorGroups.explanations, unexplained.length ? { projectId: projectId as Id<"projects">, signatures: unexplained } : "skip");
@@ -256,7 +258,7 @@ function ResolvableGroupsPanel({ projectId, onResolved, ...props }: Omit<PanelPr
     const body = await response?.json().catch(() => null) as (GroupFix & { error?: string }) | null;
     setWritten((all) => ({ ...all, [group.id]: response?.ok && body?.fix ? { cause: body.cause, fix: body.fix } : { error: body?.error ?? "Couldn't explain this error right now." } }));
   }, [projectId]);
-  return <ErrorGroupsPanel {...props} aiFixes={{ ...written, ...safeSaved }} onExplain={saved === undefined ? undefined : explain} onResolve={async (group) => {
+  return <ErrorGroupsPanel {...props} aiFixes={{ ...written, ...safeSaved }} onExplain={saved === undefined || !aiAnswers ? undefined : explain} onResolve={async (group) => {
     await resolve({ projectId: projectId as Id<"projects">, signature: group.id });
     onResolved();
   }} />;
@@ -272,6 +274,7 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
     return { range: "90d", ...withRememberedEnvironment(projectId, withRememberedTimeRange(projectId, opened)) };
   });
   const [helpOpen, setHelpOpen] = useState(false);
+  const aiAnswers = useAiAnswers(projectId);
   const [loaded, setData] = useState<ListResponse | null>(null);
   const [loadedFacets, setFacets] = useState<{ identity: string; counts: FacetCounts } | null>(null);
   const [loadedView, setLoadedView] = useState<string | null>(null);
@@ -827,7 +830,7 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
           <SearchBox id="trace-search" inputRef={searchRef} value={searchDraft} onChange={(value) => { setSearchDraft(value); setSearchError(""); }}
             onApply={(patch) => update(patch)} onMeaning={!MEANING_SEARCH_ON || projectId === DEMO_PROJECT_ID ? undefined : (text) => setMeaning({ text, params: apiParams.toString() })} facets={facets} query={query} error={searchError}
             placeholder="Search text, errors or stack traces, or filter: model:sonnet  status:error  latency:>2s" />
-          {looksLikeSentence(searchDraft) ? <button type="button" disabled={wordsBusy} onClick={() => void askPlainWords()} title="Turn this sentence into filters. Uses one AI check on Uncoil's model; your own model key is not limited." className="shrink-0 rounded border border-[#4A5260] px-1.5 py-0.5 text-xs text-[#E6E9EE] hover:border-[#F4D44D] disabled:opacity-50">{wordsBusy ? "Working…" : "Words to filters"}</button> : null}
+          {aiAnswers && looksLikeSentence(searchDraft) ? <button type="button" disabled={wordsBusy} onClick={() => void askPlainWords()} title="Turn this sentence into filters. Uses one AI check on Uncoil's model; your own model key is not limited." className="shrink-0 rounded border border-[#4A5260] px-1.5 py-0.5 text-xs text-[#E6E9EE] hover:border-[#F4D44D] disabled:opacity-50">{wordsBusy ? "Working…" : "Words to filters"}</button> : null}
           {query.q ? <button type="button" className="text-xs text-[#8B93A1] hover:text-white" onClick={() => { setSearchDraft(""); update({ q: "" }); }}>Clear</button> : <kbd className="hidden rounded border border-[#262C35] px-1.5 font-mono text-[10px] text-[#6B7380] sm:block" aria-hidden="true">/</kbd>}
         </form>
         {/* Phones keep environment, range, Live and Refresh on one row that shares the width; a fixed window gets its own row so its dates fit. */}

@@ -5,7 +5,7 @@ import { isSelfHosted } from "./self-hosted.ts";
  * `host` is the only address that gets text on that key: hosted-keys.ts hands out no key for any other. A new `id`
  * (another company or another region) turns the AI off again everywhere until an owner or admin has agreed to the new one.
  */
-export const HOSTED_AI = { id: "openai-us", name: "OpenAI", place: "runs in the United States", country: "United States", eu: false as boolean, host: "api.openai.com" as string } as const;
+export const HOSTED_AI = { id: "openai-us", name: "OpenAI", place: "runs in the United States", country: "United States", short: "US", eu: false as boolean, host: "api.openai.com" as string } as const;
 
 /** Search by meaning needs a model that reads every opening message. Off until there is one in the EU; `true` brings it back everywhere. */
 export const MEANING_SEARCH_ON = false as boolean;
@@ -15,6 +15,15 @@ export const MEANING_SEARCH_ON = false as boolean;
  * A self-hosted copy runs on its owner's own key, so there is nobody to ask.
  */
 export const hostedAiOn = (project: { hostedAi?: { provider: string } }) => isSelfHosted() || project.hostedAi?.provider === HOSTED_AI.id;
+
+/** The same in one short line, for a notice in a narrow panel. */
+export const HOSTED_AI_SHORT = `AI off. Text goes to ${HOSTED_AI.name} (${HOSTED_AI.short}).`;
+
+/** Shown instead of the switch while nothing on Uncoil's key gets an answer. */
+export const AI_NOT_ANSWERING = "Uncoil's AI isn't available right now. AI works here with your own key.";
+
+/** The same for AI judges, which a coding agent can also grade. Both ways are set up on the page it links to. */
+export const JUDGES_NOT_ANSWERING = "AI judges can't run on Uncoil's AI right now. They work with your own AI key, or your coding agent can grade.";
 
 /** One plain line on who gets the text. */
 export const HOSTED_AI_LINE = `Once it's on, the text an AI feature needs goes to ${HOSTED_AI.name}, which ${HOSTED_AI.place}. That can be a question, a prompt, a run with its steps and answer, or the names of your projects, alerts and views.`;

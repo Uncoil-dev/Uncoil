@@ -83,6 +83,9 @@ function Metric({ label, before, after, change }: { label: string; before: strin
   );
 }
 
+/** What the panel holds: written out while it is open, a tooltip while it is closed. */
+const PANEL_HINT = "when an agent's prompt changed, and how runs did before and after";
+
 /** The newest prompt change per agent, with how its runs did before and after. Clicking a side filters the list to those runs. */
 export function VersionsPanel({ projectId, params, open, defer = false, active, clock, onToggle, onSelect }: {
   projectId: string; params: URLSearchParams; open: boolean; defer?: boolean; active?: string; clock: number;
@@ -117,13 +120,13 @@ export function VersionsPanel({ projectId, params, open, defer = false, active, 
   );
 
   return (
-    <section aria-label="Prompt versions" aria-busy={loading} className="mx-4 mt-3 rounded-lg border border-[#1F242C] bg-[#0E1115]">
+    <section aria-label="Prompt versions" aria-busy={loading} className="rounded-lg border border-[#1F242C] bg-[#0E1115]">
       <h2 className="m-0">
-        <button type="button" aria-expanded={open} onClick={onToggle} className="flex w-full items-center gap-2 px-3 py-2 max-sm:py-3 text-left text-xs text-[#8B93A1] hover:text-white">
+        <button type="button" aria-expanded={open} title={open ? undefined : PANEL_HINT} onClick={onToggle} className="flex w-full items-center gap-2 px-3 py-1.5 max-sm:py-3 text-left text-xs text-[#8B93A1] hover:text-white">
           <span aria-hidden="true">{open ? "▾" : "▸"}</span>
           <span className="font-medium text-[#E6E9EE]">Prompt versions</span>
           {data ? <span className="font-mono">{changed.length === 1 ? "1 change" : `${changed.length} changes`}</span> : null}
-          <span className="ml-auto hidden sm:inline">when an agent&apos;s prompt changed, and how runs did before and after</span>
+          {open ? <span className="ml-auto hidden sm:inline">{PANEL_HINT}</span> : null}
         </button>
       </h2>
       {!open ? null : !data && (loading || !state) ? (

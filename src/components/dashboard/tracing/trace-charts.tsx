@@ -20,11 +20,14 @@ const BLUE = "#8AB4FF";
 const GRAY = "#8B93A1";
 const MAX_BAR = 28;
 const MARGIN = { left: 50, right: 8, top: 8, bottom: 22 };
+/** Under this height the plot has no room for a label on the half line. */
+const LOW_CHART = 80;
 
-function niceMax(value: number) {
+/** The top of the axis: the next round number. A low chart takes closer steps, so its bars use the little height there is. */
+export function niceMax(value: number, low = false) {
   if (!(value > 0)) return 1;
   const power = 10 ** Math.floor(Math.log10(value));
-  return ([1, 2, 2.5, 5, 10].map((factor) => factor * power).find((candidate) => candidate >= value * 0.9999) ?? power * 10);
+  return ((low ? [1, 1.2, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10] : [1, 2, 2.5, 5, 10]).map((factor) => factor * power).find((candidate) => candidate >= value * 0.9999) ?? power * 10);
 }
 
 /**
@@ -95,8 +98,8 @@ function SeriesChart({ kind, stacked = false, series, points, bucketSeconds, hei
       const total = stacked ? series.reduce((sum, item) => sum + (item.values[i] ?? 0), 0) : Math.max(0, ...series.map((item) => item.values[i] ?? 0));
       best = Math.max(best, total);
     }
-    return niceMax(best);
-  }, [series, count, stacked]);
+    return niceMax(best, height < LOW_CHART);
+  }, [series, count, stacked, height]);
   const y = (value: number) => MARGIN.top + plotHeight - (value / peak) * plotHeight;
   const xCenter = (index: number) => MARGIN.left + (index + 0.5) * step;
   const span = count > 1 ? points[count - 1]!.start - points[0]!.start : 0;
@@ -127,7 +130,7 @@ function SeriesChart({ kind, stacked = false, series, points, bucketSeconds, hei
       {width > 0 && count > 0 ? (
         <>
           <svg role="img" aria-label={label} width={width} height={height} className="block overflow-visible">
-            {axisLabels(peak, format).map(({ fraction, text }) => (
+            {axisLabels(peak, format).filter(({ fraction }) => height >= LOW_CHART || fraction !== 0.5).map(({ fraction, text }) => (
               <g key={fraction}>
                 <line x1={MARGIN.left} x2={width - MARGIN.right} y1={y(peak * fraction)} y2={y(peak * fraction)} stroke="#1F242C" strokeWidth={1} />
                 <text x={MARGIN.left - 6} y={y(peak * fraction) + 3} textAnchor="end" fontSize={10} fill="#6B7380" fontFamily="var(--font-geist-mono), monospace">{text}</text>
@@ -166,7 +169,7 @@ function SeriesChart({ kind, stacked = false, series, points, bucketSeconds, hei
               onClick={(event) => { const at = points[indexAt(event)]; if (at) onZoom(at.start, at.start + bucketSeconds * 1000); }} />
           </svg>
           {hover !== null ? (
-            <div role="tooltip" className="pointer-events-none absolute z-10 min-w-[150px] rounded-md border border-[#262C35] bg-[#111418] px-2.5 py-1.5 text-[11px] shadow-2xl"
+            <div role="tooltip" className="pointer-events-none absolute z-20 min-w-[150px] rounded-md border border-[#262C35] bg-[#111418] px-2.5 py-1.5 text-[11px] shadow-2xl"
               style={{ top: 4, left: xCenter(hover) > width / 2 ? undefined : xCenter(hover) + 12, right: xCenter(hover) > width / 2 ? width - xCenter(hover) + 12 : undefined }}>
               <div className="mb-1 font-mono text-[10px] text-[#8B93A1]">{periodLabel(points[hover]!.start, bucketSeconds)}</div>
               {rows.map((row) => (
@@ -175,6 +178,8 @@ function SeriesChart({ kind, stacked = false, series, points, bucketSeconds, hei
                   <span className="font-mono font-semibold text-[#E6E9EE]">{row.value}</span>
                 </div>
               ))}
+              {/* A low chart has no line of text above it, so the hint sits here. */}
+              {height < LOW_CHART ? <div className="mt-1 text-[10px] text-[#8B93A1]">Click a bar to zoom</div> : null}
             </div>
           ) : null}
         </>
@@ -198,6 +203,9 @@ function Card({ title, summary, legend, children, wide = false }: { title: strin
   );
 }
 
+/** Low on purpose: the runs below it are what the page is for. */
+const LIST_CHART_HEIGHT = 60;
+
 /**
  * The bar chart above the trace list: traces per period on a continuous time axis (empty periods are gaps),
  * split into ok and failed. Hover reads a period, click zooms the page to it.
@@ -208,18 +216,18 @@ export function TracesOverTime({ histogram, range, onZoom }: { histogram?: Histo
   const errors = points.map((point) => point.data?.errors ?? 0);
   const empty = Boolean(histogram) && !histogram!.buckets.length;
   return (
-    <div className="px-4 pt-3">
-      <div className="mb-1.5 flex items-center justify-between text-xs text-[#8B93A1]">
-        <span>Traces over time, ok and failed stacked{!empty && histogram ? " · click a bar to zoom" : ""}</span>
-        <span className="flex items-center gap-3"><span className="flex items-center gap-1"><span className="size-2 rounded-sm bg-[#F4D44D]" />ok</span><span className="flex items-center gap-1"><span className="size-2 rounded-sm bg-[#FF6B6B]" />failed</span></span>
-      </div>
-      <div className="rounded-lg border border-[#1F242C] bg-[#0E1115] px-2" style={{ minHeight: 100 }}>
-        {empty ? <p className="py-8 text-center text-xs text-[#4A5260]">No traces to chart</p> : histogram ? (
-          <SeriesChart kind="bars" stacked height={100} points={points} bucketSeconds={histogram.bucketSeconds} label="Traces over time, split into ok and failed"
+    <div className="mx-4 mt-2 flex items-center rounded-lg border border-[#1F242C] bg-[#0E1115]">
+      <div className="min-w-0 flex-1" style={{ minHeight: LIST_CHART_HEIGHT }}>
+        {empty ? <p className="text-center text-xs text-[#8B93A1]" style={{ lineHeight: `${LIST_CHART_HEIGHT}px` }}>No traces to chart</p> : histogram ? (
+          <SeriesChart kind="bars" stacked height={LIST_CHART_HEIGHT} points={points} bucketSeconds={histogram.bucketSeconds} label="Traces over time, split into ok and failed"
             format={(v) => compactNumber(Math.round(v))} onZoom={onZoom}
             series={[{ key: "ok", color: YELLOW, values: traces.map((n, i) => n - errors[i]!) }, { key: "errors", color: RED, values: errors }]}
             tooltip={(i) => [{ label: "Total", color: GRAY, value: String(traces[i]) }, { label: "ok", color: YELLOW, value: String(traces[i]! - errors[i]!) }, { label: "Failed", color: RED, value: String(errors[i]) }]} />
         ) : null}
+      </div>
+      <div className="flex shrink-0 flex-col gap-1 pl-2 pr-3 text-xs text-[#8B93A1]">
+        <span className="flex items-center gap-1.5"><span aria-hidden="true" className="size-2 rounded-sm bg-[#F4D44D]" />ok</span>
+        <span className="flex items-center gap-1.5"><span aria-hidden="true" className="size-2 rounded-sm bg-[#FF6B6B]" />failed</span>
       </div>
     </div>
   );

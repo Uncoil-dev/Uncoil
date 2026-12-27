@@ -30,6 +30,13 @@ describe("the confirm screen after an email sign-up", () => {
     expect(renderToStaticMarkup(<ConfirmEmail />)).toContain('href="/sign-in"');
   });
 
+  it("says it can't reach Uncoil, not that the visitor is signed out, when the first session check fails", () => {
+    session.current = { data: null, isPending: false, error: new TypeError("Failed to fetch") } as typeof session.current;
+    const html = renderToStaticMarkup(<ConfirmEmail />);
+    expect(html).toContain("We could not reach Uncoil");
+    expect(html).not.toContain('href="/sign-in"');
+  });
+
   it("sends a confirmed terminal sign-in back to its code", () => {
     const target = new URL(afterConfirmPath("/cli/login?code=BCDF-GHJK"), "https://uncoil.test");
     expect(target.pathname).toBe("/auth/callback");
@@ -49,7 +56,7 @@ describe("the confirm screen after an email sign-up", () => {
     session.current = unconfirmed;
     for (const [query, setup] of [["", true], [goingTo("/onboarding?intent=build"), true], [goingTo("/cli/login?code=BCDF-GHJK"), false]] as const) {
       address.query = query;
-      expect(renderToStaticMarkup(<ConfirmEmail />).includes("You land straight in setup."), query).toBe(setup);
+      expect(renderToStaticMarkup(<ConfirmEmail />).includes("opens setup by itself"), query).toBe(setup);
     }
   });
 });

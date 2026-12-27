@@ -14,7 +14,7 @@ import schema from "./schema";
 import { ac, roles } from "./roles";
 import { orgClaims } from "./orgClaims";
 import { samlFinish } from "./samlFinish";
-import { renderInviteEmail, type RenderedEmail } from "../../src/lib/email-templates";
+import { renderConfirmEmail, renderInviteEmail, renderResetPasswordEmail, type RenderedEmail } from "../../src/lib/email-templates";
 import { deliverEmail } from "../emailProviders";
 import { isWorkspaceOwner } from "../membership";
 
@@ -55,19 +55,14 @@ const CHANGED_MEMBER: Record<string, (returned: unknown) => ChangedMember> = {
   "/organization/update-member-role": (returned) => returned as ChangedMember,
 };
 
-const escapeHtml = (value: string) => value.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c] ?? c);
-
 /**
  * Sends sign-in emails straight through our own Resend account. Better Auth's hosted
  * email sender is a paid dashboard feature, so using it meant verification and
  * password reset emails never left the building.
  */
-async function sendAuthEmail(args: { to: string; subject: string; heading: string; body: string; action: string; url: string }) {
-  const safeUrl = escapeHtml(args.url);
-  const html = `<div style="font-family:system-ui,sans-serif;max-width:480px;margin:0 auto;padding:24px;color:#090909"><h1 style="font-size:20px;margin:0 0 12px">${escapeHtml(args.heading)}</h1><p style="font-size:14px;line-height:1.6;margin:0 0 20px">${escapeHtml(args.body)}</p><p style="margin:0 0 20px"><a href="${safeUrl}" style="display:inline-block;background:#f4d44d;color:#090909;padding:12px 20px;font-size:14px;text-decoration:none;font-weight:600">${escapeHtml(args.action)}</a></p><p style="font-size:12px;color:#666;line-height:1.5;margin:0">If the button does not work, paste this link into your browser:<br>${safeUrl}</p></div>`;
-  const text = `${args.heading}\n\n${args.body}\n\n${args.action}: ${args.url}`;
-  const outcome = await deliverEmail({ from: process.env.EMAIL_FROM || "Uncoil <kb@uncoil.dev>", to: args.to, subject: args.subject, html, text });
-  if (outcome.notConfigured) { console.info("[auth-email] no email key set, email skipped:", args.subject); return; }
+async function sendAuthEmail(to: string, email: RenderedEmail) {
+  const outcome = await deliverEmail({ from: process.env.EMAIL_FROM || "Uncoil <kb@uncoil.dev>", replyTo: uncoilOnly("kb@uncoil.dev"), to, subject: email.subject, html: email.html, text: email.text });
+  if (outcome.notConfigured) { console.info("[auth-email] no email key set, email skipped:", email.subject); return; }
   if (!outcome.ok) throw new Error(`Email provider returned ${outcome.status ?? "no answer"}`);
 }
 
@@ -149,30 +144,12 @@ export const createAuthOptions = (ctx: GenericCtx<DataModel>) => {
     maxPasswordLength: 128,
     resetPasswordTokenExpiresIn: 60 * 60,
     revokeSessionsOnPasswordReset: true,
-    sendResetPassword: async ({ user, url }) => {
-      await sendAuthEmail({
-        to: user.email,
-        subject: "Reset your Uncoil password",
-        heading: "Reset your password",
-        body: "Use the button below to choose a new password. The link works for 60 minutes. If you did not ask for this, you can ignore this email.",
-        action: "Choose a new password",
-        url,
-      });
-    },
+    sendResetPassword: async ({ user, url }) => sendAuthEmail(user.email, renderResetPasswordEmail({ url })),
   },
   emailVerification: {
     sendOnSignUp: true,
     autoSignInAfterVerification: true,
-    sendVerificationEmail: async ({ user, url }) => {
-      await sendAuthEmail({
-        to: user.email,
-        subject: "Confirm your email for Uncoil",
-        heading: "Confirm your email",
-        body: "Welcome to Uncoil. Confirm your email address to finish setting up your account.",
-        action: "Confirm email",
-        url,
-      });
-    },
+    sendVerificationEmail: async ({ user, url }) => sendAuthEmail(user.email, renderConfirmEmail({ url })),
   },
   // Exact names of our own sites.
   trustedOrigins: [

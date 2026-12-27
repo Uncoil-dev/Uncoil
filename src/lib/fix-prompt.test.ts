@@ -1,6 +1,7 @@
 import { inspect } from "node:util";
 import { describe, expect, it } from "vitest";
 import { editorRunUrl } from "@/components/dashboard/tracing/format";
+import { hideSecrets } from "./hide-secrets";
 import { redactPayload } from "./redaction";
 import { UNTRUSTED_TRACE_NOTICE } from "./prompt-sanitize";
 import { buildFixPrompt, fixAgentLinks, fixPromptText, fixPromptForRun, FIX_PROMPT_MAX_CHARS, type FixPromptSpan } from "./fix-prompt";
@@ -604,6 +605,57 @@ describe("steps before the failure", () => {
     expect(prompt).toContain("Check whether an earlier step gave this one a wrong, empty or missing value");
   });
 
+  // A LangGraph run as the Python SDK stores it: each wrapper step holds the printed messages of the call inside it.
+  const human = "content='refund ord_8812' additional_kwargs={} response_metadata={} id='58051ed8'";
+  const counts = "{'input_tokens': 500, 'output_tokens': 40, 'total_tokens': 540, 'input_token_details': {'cache_read': 0}, 'output_token_details': {'reasoning': 0}}";
+  const call = "{'name': 'issue_refund', 'args': {'order_id': 'ord_8812', 'amount': 49}, 'id': 'c1', 'type': 'tool_call'}";
+  const ai = `content='' additional_kwargs={} response_metadata={'id': 'r1', 'model_name': 'gpt-6-luna'} name='refunds' id='r1' tool_calls=[${call}] invalid_tool_calls=[] usage_metadata=${counts}`;
+  const state = (...messages: string[]) => JSON.stringify({ messages, remaining_steps: 10006 });
+  const step = (spanId: string, parentSpanId: string, second: number, over: Partial<FixPromptSpan>) => span({ spanId, parentSpanId, spanType: "agent", toolName: spanId, createdAt: at(second), ...over });
+  const langgraph = [
+    step("refunds", "", 0, { input: state(human), errorType: "SystemExit", errorMessage: "3" }),
+    step("agent", "refunds", 1, { input: state(human), output: JSON.stringify({ messages: [ai] }) }),
+    step("call_model", "agent", 2, { input: state(human), output: JSON.stringify({ messages: [ai] }) }),
+    step("RunnableSequence", "agent", 3, { input: state(human), output: ai }),
+    step("Prompt", "RunnableSequence", 4, { input: state(human), output: JSON.stringify([human]) }),
+    step("llm", "RunnableSequence", 5, { spanType: "llm_call", toolName: "gpt-6-luna", modelId: "gpt-6-luna", input: JSON.stringify([[human]]), output: JSON.stringify({ generations: [[{ text: "", type: "ChatGeneration", message: { content: "", type: "ai", tool_calls: [{ name: "issue_refund", args: { order_id: "ord_8812", amount: 49 }, id: "c1", type: "tool_call" }], usage_metadata: { input_tokens: 500 } } }]], llm_output: null }) }),
+    step("should_continue", "agent", 6, { input: state(human, ai), output: JSON.stringify([`Send(node='tools', arg={'__type': 'tool_call_with_context', 'tool_call': ${call}, 'state': {'messages': [HumanMessage(${human}), AIMessage(${ai})], 'remaining_steps': 10006}})`]) }),
+    step("tools", "refunds", 7, { errorType: "SystemExit", errorMessage: "3" }),
+    step("issue_refund", "tools", 8, { spanType: "tool_call", input: '{"order_id":"ord_8812","amount":49}', errorType: "SystemExit", errorMessage: "3" }),
+  ];
+
+  it("shows a LangGraph run's messages once, without the framework's own fields", () => {
+    const steps = section(buildFixPrompt(langgraph)!);
+    expect(steps).toContain("- gpt-6-luna (model call");
+    expect(steps).toMatch(/output: tool_call issue_refund\(\{"order_id":"ord_8812","amount":49\}\)/);
+    expect(steps).not.toMatch(/additional_kwargs|response_metadata|REDACTED|rest hidden|HumanMessage/);
+    expect(steps).not.toMatch(/^- (?:agent|call_model|RunnableSequence|Prompt) /m);
+    expect(steps.match(/refund ord_8812/g)?.length ?? 0).toBeLessThanOrEqual(1);
+    expect(steps).toContain("more earlier steps are not shown");
+  });
+
+  it("never shows a call without the arguments it was recorded with", () => {
+    const answer = (content: unknown) => langgraph.map((item) => (item.spanId === "llm" ? { ...item, output: JSON.stringify({ generations: [[{ message: { content, tool_calls: [{ name: "issue_refund", id: "c1" }] } }]] }) } : item));
+    expect(section(buildFixPrompt(answer([{ type: "function_call", call_id: "c1", arguments: '{"order_id":"ord_8812"}' }]))!)).toContain('issue_refund({"order_id":"ord_8812"})');
+    expect(section(buildFixPrompt(answer(""))!)).toContain("issue_refund(arguments not recorded)");
+  });
+
+  it("keeps an agent step that says something new, and one that returned nothing", () => {
+    const steps = section(buildFixPrompt([...langgraph.slice(0, 6),
+      step("check", "agent", 6, { input: state(human), output: JSON.stringify({ messages: ["content='Order is already refunded' additional_kwargs={} response_metadata={}"] }) }),
+      step("lookup", "agent", 6, { input: state(human), output: '{"messages":[]}' }), ...langgraph.slice(7)])!);
+    expect(steps).toContain("Order is already refunded");
+    expect(steps).toMatch(/- lookup \(agent[^\n]*\n(?: {2}input[^\n]*\n)? {2}output: \{"messages":\[\]\}/);
+  });
+
+  it("says in words that the program stopped itself", () => {
+    const prompt = buildFixPrompt(langgraph)!;
+    expect(prompt).toContain('failed with "the program stopped itself with exit code 3"');
+    expect(prompt).toContain("## Error\nSystemExit: 3 (the program stopped itself with exit code 3)");
+    // A program can also stop with a message, which already says what happened.
+    expect(buildFixPrompt([{ ...langgraph[8], errorMessage: "no refund key" }])).toContain("## Error\nSystemExit: no refund key\n");
+  });
+
   it("shows the steps inside an agent whose own code failed, however deep they ran", () => {
     // Every tool worked. The search ran inside a sub-agent that started in the same millisecond and was stored after it.
     const crashed = [{ ...refund[2], parentSpanId: "lookup" }, span({ spanId: "lookup", spanType: "agent", toolName: "lookup", createdAt: at(2) }), refund[1], { ...refund[0], errorType: "IndexError", errorMessage: "list index out of range" }];
@@ -632,6 +684,14 @@ describe("steps before the failure", () => {
     expect(section(prompt)).toContain('output: {"list":"support-old","archived":true}');
     expect(section(prompt)).toContain("18 more earlier steps are not shown.");
     expect(section(prompt)).toContain("step id f24");
+  });
+
+  it("keeps token counts printed by Python, and still hides every real token near them", () => {
+    const counts = "usage_metadata={'input_tokens': 500, 'input_token_details': {'cache_read': 0, 'audio': None}, 'output_token_details': {}} token_usage={'total_tokens': 540, 'prompt_tokens_details': {'cached_tokens': 12}} NOTE";
+    expect(hideSecrets(counts)).toBe(counts);
+    for (const text of ["{'token': {'value': 48210377}}", "input_token_details={'value': 'Zq7canary99'}", "token_details={'cache': 0, 'raw': 'Zq7canary99'}", "token_usage={'a': 1} token={'v': 'Zq7canary99'}", "input_token_details={'cache_read': 0} password='Zq7canary99'", "secret_token_details={'a': 48210377}", "token_details={'a': 482103771234}", "token_details=['Zq7canary99']", "token_details={'cache': 0, 'k': Zq7canary99"]) {
+      expect(hideSecrets(text), text).not.toMatch(/Zq7canary99|48210377/);
+    }
   });
 
   it("keeps hidden data hidden and recorded text on its own line", () => {

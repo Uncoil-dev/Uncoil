@@ -51,7 +51,7 @@ test("account emails say who sent them, what to do if you did not ask, and show 
   for (const email of [renderConfirmEmail({ url }), renderResetPasswordEmail({ url })]) {
     assert.ok(email.text.includes(url));
     assert.ok(email.html.includes('href="https://eu.cloud.uncoil.dev/api/auth/verify-email?token=a.b.c&amp;callbackURL=&quot;x&quot;"'));
-    assert.ok(!email.html.replace(/<[^>]*>/g, "").includes("token="), "the link is behind words");
+    assert.equal(email.html.split("/verify-email").length, email.html.split('href="https://eu.cloud.uncoil.dev/api/auth/verify-email').length, "the link is behind words");
     assert.ok(!email.html.includes("<img"));
     for (const body of [email.html, email.text]) {
       assert.match(body, /60 minutes/);

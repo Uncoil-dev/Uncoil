@@ -16,8 +16,12 @@ const MAX_DEPTH = 24;
 // A mask that replaced one flat value ends the way a value does. A mask that replaced only an opening bracket is
 // followed by what was inside it, so it does not count.
 const WHOLE_MASK = String.raw`\[redacted\w{0,40}\](?:\\{0,8}["'](?=\s{0,8}(?:[,}\])]|$))|(?=\s{0,8}(?:[}\])]|$|,\s{0,8}\\{0,8}["'][^"'\\]{0,80}\\{0,8}["']\s{0,8}:)|\s(?=[A-Za-z])(?![\w$-]{1,80}\s{0,8}:)(?![^\n[{"]{0,200}[\]}])))`;
+// Python prints usage as "input_token_details={'cache_read': 0}". Only a field with a usage name that holds nothing but
+// named counts of up to nine digits passes; one other value inside it and the whole object is hidden.
+const countsHolding = (value: string) => { const pair = String.raw`\\{0,8}["'][a-z_]{1,40}\\{0,8}["']\s{0,4}:\s{0,4}(?:\d{1,9}|None|null${value})\s{0,4}`; return String.raw`\{\s{0,4}(?:${pair}(?:,\s{0,4}${pair}){0,20})?\}`; };
+const USAGE_COUNTS = String.raw`tokens?_?(?:details?|usage|counts?)[\\"']{0,8}\s{0,8}[:=]\s{0,8}${countsHolding(`|${countsHolding("")}`)}`;
 // In text that is not whole JSON there is no telling where a secret's object ends, so the rest of the text goes with it.
-const OPEN_SECRET = new RegExp(String.raw`((?:${NAMES}|token)[\w-]{0,40}[\\"']{0,8}\s{0,8}[:=]\s{0,8}[\\"']{0,8})(?!${WHOLE_MASK})[[{](?!\s{0,8}[\]}])[\s\S]*`, "i");
+const OPEN_SECRET = new RegExp(String.raw`((?!${USAGE_COUNTS})(?:${NAMES}|token)[\w-]{0,40}[\\"']{0,8}\s{0,8}[:=]\s{0,8}[\\"']{0,8})(?!${WHOLE_MASK})[[{](?!\s{0,8}[\]}])[\s\S]*`, "i");
 // The same names in plain text: name=value, name: 'value' and "name":"value", with any quoting.
 const FLAT_TEXT = new RegExp(String.raw`(${FLAT})(\\{0,8}["'\`]?\s{0,8}[:=]\s{0,8})(\\{0,8}["'\`])?`, "gi");
 // Left for others: masks, brackets (handled above), empty values and bearer headers, which redaction.ts hides with their own label.

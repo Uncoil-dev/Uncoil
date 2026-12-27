@@ -36,6 +36,87 @@ function conversation(value: unknown): ChatMessage[] | null {
   return messages ? [...system, ...messages] : null;
 }
 
+const PRINTED_MESSAGE = /^content=[\s\S]* additional_kwargs=/;
+
+/**
+ * A LangChain message as Python prints it, down to its text and tool calls: the ids, model settings and usage around them
+ * fill a prompt without saying anything about the failure. Other text comes back unchanged.
+ */
+function shortMessage(text: string): string {
+  if (/^Send\(node=/.test(text)) return text.replace(/, \\?'state\\?': \{[\s\S]*$/, "})");
+  if (!PRINTED_MESSAGE.test(text)) return text;
+  const at = text.lastIndexOf(" additional_kwargs=");
+  const content = text.slice("content=".length, at);
+  const calls = / tool_calls=(\[[\s\S]*?\])(?: invalid_tool_calls=| usage_metadata=|$)/.exec(text.slice(at))?.[1];
+  // The provider's own content parts repeat the tool calls.
+  return calls && calls !== "[]" ? (/^(?:''|""|\[)/.test(content) ? `tool_calls=${calls}` : `${content} tool_calls=${calls}`) : content;
+}
+
+const shortMessages = (value: unknown): unknown =>
+  typeof value === "string" ? shortMessage(value)
+    : Array.isArray(value) ? value.map(shortMessages)
+    : value && typeof value === "object" ? Object.fromEntries(Object.entries(value).map(([name, item]) => [name, shortMessages(item)])) : value;
+
+/** The message inside a LangChain model result: { generations: [[{ message }]] }. */
+function generatedMessage(output: unknown): unknown {
+  const generations = asRecord(output)?.generations;
+  const message = asRecord(Array.isArray(generations) && Array.isArray(generations[0]) ? asRecord(generations[0][0])?.message : null);
+  if (!message) return output;
+  const calls = Array.isArray(message.tool_calls) ? message.tool_calls.flatMap((item) => {
+    const call = asRecord(item);
+    if (!call) return [];
+    // Some recordings hold the arguments only in the provider's own content part.
+    const part = Array.isArray(message.content) ? message.content.map(asRecord).find((item) => item && call.id && (item.call_id === call.id || item.id === call.id)) : null;
+    const args = call.args ?? part?.arguments ?? part?.input;
+    return [{ function: { name: call.name, arguments: args === undefined ? "arguments not recorded" : typeof args === "string" ? args : JSON.stringify(args) } }];
+  }) : [];
+  // The provider's own content parts repeat the tool calls.
+  return [{ role: "assistant", content: calls.length && typeof message.content !== "string" ? "" : message.content, tool_calls: calls }];
+}
+
+const isPrinted = (list: unknown): list is string[] => Array.isArray(list) && list.length > 0 && list.every((item) => typeof item === "string" && PRINTED_MESSAGE.test(item));
+const printedList = (value: unknown) => { const list = asRecord(value)?.messages ?? (Array.isArray(value) ? value : [value]); return isPrinted(list) ? list : null; };
+/** The text of a printed message without its quotes. Empty for a list of content parts. */
+const printedText = (message: string) => /^content=(['"])([\s\S]*)\1$/.exec(message.slice(0, message.lastIndexOf(" additional_kwargs=")))?.[2].replace(/\\n/g, "\n").replace(/\\(['"])/g, "$1") ?? "";
+
+/** What makes two recordings of a message the same one: its text and the ids of its tool calls. Empty when it has neither. */
+const messageKey = (text: string, callIds: string[]) => (text || callIds.length ? JSON.stringify([text, ...callIds]) : "");
+const printedKey = (message: string) => messageKey(printedText(message), [...(/ tool_calls=(\[[\s\S]*?\]) invalid_tool_calls=/.exec(message)?.[1] ?? "").matchAll(/'id': '([^']+)'/g)].map((match) => match[1]));
+
+/** Keys of the messages an agent step only passed along, or null when it recorded anything else worth reading. */
+function passedAlong(step: PromptStep): string[] | null {
+  if (stepKind(step.spanType) !== "agent" || step.errorType || step.errorMessage) return null;
+  const keys: string[] = [];
+  for (const value of [readPayload(step.input), readPayload(step.output)]) {
+    const list = printedList(value);
+    if (!list || Object.keys(asRecord(value) ?? {}).some((name) => name !== "messages" && name !== "remaining_steps")) return null;
+    keys.push(...list.map(printedKey));
+  }
+  return keys.every(Boolean) ? keys : null;
+}
+
+/** The key of a LangChain model call's answer, to recognise it in the agent steps around that call. */
+function answerKey(step: PromptStep): string {
+  const value = readPayload(step.output);
+  const generations = asRecord(value)?.generations;
+  const message = asRecord(Array.isArray(generations) && Array.isArray(generations[0]) ? asRecord(generations[0][0])?.message : null);
+  if (!message) return "";
+  const ids = Array.isArray(message.tool_calls) ? message.tool_calls.map((call) => String(asRecord(call)?.id ?? "")).filter(Boolean) : [];
+  return messageKey(typeof message.content === "string" ? message.content : "", ids);
+}
+
+/** The steps without the agent steps that only pass along messages the prompt already shows, as every LangGraph wrapper does. */
+function withoutRepeats(steps: PromptStep[], request: string): PromptStep[] {
+  const seen = new Set([messageKey(request, []), ...steps.filter(isModel).map(answerKey)]);
+  return steps.filter((step) => {
+    const keys = passedAlong(step);
+    if (!keys) return true;
+    const fresh = keys.some((key) => !seen.has(key));
+    keys.forEach((key) => seen.add(key));
+    return fresh;
+  });
+}
+
 /** The spans that were still open around a step: its parent, that parent's parent, and so on. */
 function ancestorsOf(parentOf: Map<string, string>, step: PromptStep) {
   const found = new Set<string>();
@@ -81,6 +162,8 @@ export function requestOf(ordered: PromptStep[]): string {
   const isTool = root && !isModel(root) && stepKind(root.spanType) !== "agent" && !ordered.some((step) => step.parentSpanId === root.spanId);
   if (root && !isTool) {
     const value = readPayload(root.input);
+    const printed = printedList(value)?.filter((message) => !/ tool_calls=| tool_call_id=/.test(message)).map(printedText).filter(Boolean).at(-1);
+    if (printed) return printed;
     // Other shapes, such as {"question": "..."}, are shown as recorded.
     const input = conversation(value) || typeof value === "string" ? userText(root.input) : root.input;
     if (pruneEmpty(value) !== undefined && input.trim()) return input;
@@ -105,7 +188,9 @@ function valuesIn(payload: string): string[] {
 }
 
 /** The steps most likely to explain a failure, best first: where its values first came from, empty or failed results, then the nearest ones. */
-function mostTelling(before: PromptStep[], failing: PromptStep): PromptStep[] {
+function mostTelling(recorded: PromptStep[], failing: PromptStep, request: string): PromptStep[] {
+  // The steps nearest to the failure keep their messages, so repeats are looked for from there.
+  const before = withoutRepeats([...recorded].reverse(), request).reverse();
   const origins = valuesIn(failing.input).flatMap((value) => before.find((step) => step.output.includes(value)) ?? []);
   const nearest = [...before].reverse();
   const problems = nearest.filter((step) => step.errorType || (!isModel(step) && isEmptyToolResult(step.output)));
@@ -130,12 +215,15 @@ function sidesOf(step: PromptStep, request: string): { instructions: string; sid
   const clean = (value: unknown) => sanitizePromptText((typeof value === "string" ? value : JSON.stringify(value) ?? "").replace(/(?<!\\)\\+"/g, '"'), SCAN_CHARS).replace(/\s+/g, " ");
   const sides: Side[] = [];
   const add = (name: string, value: unknown) => { const text = clean(value); if (text.trim()) sides.push({ name, text }); };
-  const input = readPayload(step.input);
+  const input = shortMessages(readPayload(step.input));
   const messages = isModel(step) ? conversation(input) : null;
-  if (!messages && (!isModel(step) || step.input.trim() !== request.trim())) add("input", input);
+  const printed = isModel(step) && Array.isArray(input) && Array.isArray(input[0]) ? input[0] : null;
+  const asked = printed?.length === 1 && printed[0] === `'${request}'`;
+  if (!messages && !asked && (!isModel(step) || step.input.trim() !== request.trim())) add("input", input);
   if (step.errorType || step.errorMessage) add("error", [step.errorType, hideSecrets(step.errorMessage ?? "")].filter(Boolean).join(": "));
   else {
-    const output = readPayload(step.output);
+    const recorded = readPayload(step.output);
+    const output = shortMessages(isModel(step) ? generatedMessage(recorded) : recorded);
     const reply = isModel(step) ? chatMessages(output, { reply: true })?.map((message) => message.content).filter(Boolean).join("\n") : "";
     const stopped = isModel(step) && CUT_SHORT.test(`${step.output} ${typeof step.metadata === "string" ? step.metadata : JSON.stringify(step.metadata ?? "")}`);
     add(stopped ? "output, stopped at the model's output limit" : "output", reply || output || "(nothing recorded)");
@@ -157,7 +245,7 @@ export function stepsBefore(ordered: PromptStep[], failing: PromptStep, request:
   const ranBefore = (step: PromptStep, index: number) => ancestorsOf(parentOf, step).has(failing.spanId) || (index < at && (isModel(step) || !around.has(step.spanId)));
   const before = ordered.filter((step, index) => step !== failing && ranBefore(step, index) && (step.input.trim() || step.output.trim() || step.errorType));
   if (!before.length) return "";
-  const ranked = mostTelling(before, failing).map((step) => ({ step, ...sidesOf(step, request) }));
+  const ranked = mostTelling(before, failing, request).map((step) => ({ step, ...sidesOf(step, request) }));
   // The time lets a reader judge recorded dates, such as a token that had already expired.
   const time = Date.parse(failing.createdAt);
   const started = Number.isFinite(time) ? ` The failing step started at ${new Date(time).toISOString()}.` : "";

@@ -2,7 +2,7 @@ import { needsReconciliation } from "./delivery-uncertainty.ts";
 import { suggestStepFix, type GroupFix } from "./error-group-fix.ts";
 import { classifyRefusal, classifyRepeatedCalls, isWriteTool, type EvidenceKind } from "./evidence-classifier.ts";
 import { endingFailure } from "./ending-failure.ts";
-import { explainFailure } from "./explain-failure.ts";
+import { exitCodeText, explainFailure } from "./explain-failure.ts";
 import { actionableFailures, recoveredFailures } from "./step-fix.ts";
 import { requestOf, stepsBefore, toolNames } from "./fix-prompt-steps";
 import { hideSecrets } from "./hide-secrets.ts";
@@ -155,6 +155,7 @@ export function prepareFixPrompts(spans: FixPromptSpan[]) {
       if (!failing) return null;
       const isFirst = firstFailure === failing;
       const error = [failing.timedOut ? "Timed out" : undefined, failing.errorType, hideSecrets(failing.errorMessage ?? "")].filter(Boolean).join(": ") || "The step was marked as an error without a message.";
+      const exit = exitCodeText(failing.errorType, failing.errorMessage);
       const whatBroke = explanation?.stepId === failing.spanId ? explanation.sentence1 : undefined;
       const fix = ruleFixFor(failing);
       const least = stepsBefore(ordered, failing, request, STEPS_MIN_CHARS);
@@ -170,7 +171,7 @@ export function prepareFixPrompts(spans: FixPromptSpan[]) {
             : `## Selected failing step\n${label(stepName(failing))} (${label(failing.spanType)})\nStep id: ${label(failing.spanId, 80)}\nAn earlier step also failed. This prompt covers the selected step only.`,
           data: true,
         },
-        { text: `## Error\n${data(error)}`, data: true },
+        { text: `## Error\n${data(error)}${exit ? ` (${exit})` : ""}`, data: true },
         { text: likelyFix(fix), data: true },
         { text: failing.input?.trim() ? `## Input to the failing step\n${data(failing.input)}` : "", data: true },
         { text: failing.stackTrace?.trim() ? `## Stack trace\n${data(failing.stackTrace, 800)}` : "", data: true },

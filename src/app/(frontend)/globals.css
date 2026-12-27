@@ -157,6 +157,8 @@
 @media (max-width:700px) { .uncoil-module-heading { flex-direction:column; } .uncoil-users-row { grid-template-columns:1.5fr 1fr 1fr; } .uncoil-users-row span:last-child { display:none; } }
 
 @custom-variant dark (&:is(.dark *));
+/* Laptop windows: wide enough for two columns but short once the browser and taskbar take their share (a 14 inch laptop leaves about 1280x630). */
+@custom-variant laptop (@media (min-width: 64rem) and (max-height: 52.4375rem));
 
 @theme inline {
   --color-background: var(--background);

@@ -58,7 +58,7 @@ export function RecoveryPage({ mode }: { mode: "request" | "reset" }) {
       form={<PasswordRecoveryForm stage={stage} sentTo={sent} onSent={setSent} />}
       aside={
         <AuthNightPanel panel={panel}>
-          <div className="mt-9 max-w-[560px]">
+          <div className="mt-9 max-w-[560px] laptop:mt-6">
             <RecoverySteps stage={stage} />
           </div>
         </AuthNightPanel>

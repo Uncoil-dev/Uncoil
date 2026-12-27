@@ -111,9 +111,9 @@ export function AuthFrame({
   const region = getUncoilRegion(useRegionId());
   const link = "inline-flex min-h-11 items-center gap-2 hover:text-[#090909] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#090909]";
   return (
-    <PaperGround marks={marks} className="min-h-svh selection:bg-[#090909] selection:text-[#f4d44d]">
+    <PaperGround marks={marks} className="min-h-svh overflow-y-clip selection:bg-[#090909] selection:text-[#f4d44d]">
       <main className="lg:grid lg:min-h-svh lg:grid-cols-[minmax(480px,44%)_1fr]">
-        <section className="flex flex-col px-5 pb-12 pt-4 sm:px-8 lg:min-h-svh lg:py-5 lg:pl-12 lg:pr-28 xl:pl-16">
+        <section className="flex flex-col px-5 pb-12 pt-4 sm:px-8 lg:min-h-svh lg:py-5 lg:pl-12 lg:pr-28 laptop:py-3 xl:pl-16">
           <div className="mx-auto flex w-full max-w-[460px] flex-wrap items-center justify-between gap-x-6 font-mono text-[11px] uppercase tracking-[0.14em] text-[#090909]/70">
             <Link href={siteHref("/")} aria-label="Uncoil home" className="inline-flex min-h-11 items-center focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#090909]">
               <BrandLogo tone="light" />
@@ -121,10 +121,10 @@ export function AuthFrame({
             <span className="flex items-center gap-5">
               {getAvailableRegions().length > 1 ? (
                 <Link href={siteHref(`/cloud?next=/${next}`)} className={link}>
-                  {region.flag} {region.shortName} · Change
+                  {region.shortName} · Change
                 </Link>
               ) : (
-                <span>{region.flag} {region.shortName}</span>
+                <span>{region.shortName}</span>
               )}
               <Link href={process.env.NEXT_PUBLIC_MARKETING_ORIGIN || "https://www.uncoil.dev"} className={link}>
                 Site <ArrowUpRight className="size-3.5" aria-hidden="true" />
@@ -132,14 +132,14 @@ export function AuthFrame({
             </span>
           </div>
 
-          <div className="flex flex-1 flex-col justify-center pt-8 lg:pt-6">
+          <div className="flex flex-1 flex-col justify-center pt-8 lg:pt-6 laptop:pt-4">
             <div className="mx-auto w-full max-w-[460px]">
               <h1 className="font-pixel text-[clamp(2.6rem,4.4vw,4.25rem)] normal-case leading-[0.88] tracking-[-0.07em] text-balance">
                 {title}
                 <span className="text-[#f4d44d] [text-shadow:3px_3px_0_#090909]">.</span>
               </h1>
-              <p className="mt-3 max-w-[40ch] text-base leading-7 text-[#090909]/75">{line}</p>
-              <div className={`${styles.form} mt-6 border-2 border-[#090909] bg-[#eceae3] p-5 shadow-[8px_8px_0_0_#090909] sm:p-7`}>{form}</div>
+              <p className="mt-3 max-w-[40ch] text-base leading-7 text-[#090909]/75 laptop:mt-2 laptop:max-w-none laptop:text-[15px] laptop:leading-6">{line}</p>
+              <div className={`${styles.form} mt-6 border-2 border-[#090909] bg-[#eceae3] p-5 shadow-[8px_8px_0_0_#090909] sm:p-7 laptop:mt-3 laptop:px-5 laptop:py-4`}>{form}</div>
             </div>
           </div>
         </section>
@@ -150,7 +150,7 @@ export function AuthFrame({
           <span aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden">
             <DarkField edges="both" />
           </span>
-          <div className="relative flex h-full flex-col overflow-hidden px-6 pb-12 pt-6 sm:px-10 lg:justify-center lg:py-10 lg:pl-14 lg:pr-0 xl:pl-20">{aside}</div>
+          <div className="relative flex h-full flex-col overflow-hidden px-6 pb-12 pt-6 sm:px-10 lg:justify-center-safe lg:py-10 lg:pl-14 lg:pr-0 laptop:py-5 xl:pl-20">{aside}</div>
         </aside>
       </main>
     </PaperGround>

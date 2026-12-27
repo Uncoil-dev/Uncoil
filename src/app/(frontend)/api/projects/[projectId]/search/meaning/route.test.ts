@@ -11,6 +11,7 @@ const stubs: Record<string, string> = {
   "@/lib/convex-server": `export const getAuthedConvexClient = async () => ({ query: async () => globalThis.__meaning.project, mutation: async () => globalThis.__meaning.grant });`,
   "./convex.ts": `export const getConvexClient = () => ({ mutation: async (_name, args) => { globalThis.__meaning.settled.push(args); } });`,
   "@/lib/hosted-ai": `export let MEANING_SEARCH_ON = true; export const setMeaningSearch = (on) => { MEANING_SEARCH_ON = on; };`,
+  "@/lib/hosted-keys": `export const hostedKey = () => process.env.OPENAI_API_KEY?.startsWith("sk-ant-") ? undefined : process.env.OPENAI_API_KEY;`,
   "@/lib/crash-report": `export const reportHandledError = async () => undefined;`,
   "@/lib/tinybird": `
     export const FACET_KEYS = ["traceName"];

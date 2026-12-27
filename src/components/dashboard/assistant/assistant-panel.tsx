@@ -602,7 +602,7 @@ export function DashboardAssistant() {
                     </div>
                   </div>
                 ) : (
-                  <ol aria-live="polite" className="flex flex-col gap-4">
+                  <ol aria-live="polite" data-reading className="flex flex-col gap-4">
                     {messages.map((message, index) => {
                       if (message.kind === "user") return <li key={index} className="asst-rise max-w-[88%] self-end bg-[#232323] px-3 py-2 text-[12px] leading-5 text-white">{message.text}</li>;
                       if (message.kind === "result") return (

@@ -317,7 +317,7 @@ export function TraceGraph({ roots, spans, selectedId, isFailed, onSelect, fix }
   roots: SpanTreeNode[]; spans: Map<string, ViewSpan>; selectedId: string | null;
   isFailed: (span: ViewSpan) => boolean; onSelect: (id: string) => void;
   /** Fix link by step id, each opening a coding agent on that step's own failure; shown on failed cards. */
-  fix?: { stepIds: ReadonlySet<string>; hrefFor: (stepId: string) => string | undefined };
+  fix?: { stepIds: ReadonlySet<string>; open: (stepId: string) => void };
 }) {
   const [mode, setMode] = useState<"flow" | "aggregated" | "expanded">("flow");
   const [positionedNodes, setPositionedNodes] = useState<CanvasNode[]>([]);
@@ -404,7 +404,7 @@ export function TraceGraph({ roots, spans, selectedId, isFailed, onSelect, fix }
   const nodes: CanvasNode[] = useMemo(() => (flowLayout?.nodes ?? positionedNodes).map((node) => ({
     ...node,
     selected: selectedId !== null && (node.data.spanIds as string[] | undefined)?.includes(selectedId),
-    data: { ...node.data, dim: lit ? !lit.has(node.id) : false, lit: lit?.has(node.id) ?? false, fixStep: Number(node.data.failed) ? cardFixStep(node.data.spanIds as string[], selectedId, fix?.stepIds) : undefined, fixHrefFor: fix?.hrefFor },
+    data: { ...node.data, dim: lit ? !lit.has(node.id) : false, lit: lit?.has(node.id) ?? false, fixStep: Number(node.data.failed) ? cardFixStep(node.data.spanIds as string[], selectedId, fix?.stepIds) : undefined, onFix: fix?.open },
   })), [flowLayout, positionedNodes, selectedId, lit, fix]);
 
   const nodeById = useMemo(() => new Map(flattened.items.map((node) => [node.key, node])), [flattened]);

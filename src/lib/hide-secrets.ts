@@ -16,8 +16,17 @@ const MAX_DEPTH = 24;
 // A mask that replaced one flat value ends the way a value does. A mask that replaced only an opening bracket is
 // followed by what was inside it, so it does not count.
 const WHOLE_MASK = String.raw`\[redacted\w{0,40}\](?:\\{0,8}["'](?=\s{0,8}(?:[,}\])]|$))|(?=\s{0,8}(?:[}\])]|$|,\s{0,8}\\{0,8}["'][^"'\\]{0,80}\\{0,8}["']\s{0,8}:)|\s(?=[A-Za-z])(?![\w$-]{1,80}\s{0,8}:)(?![^\n[{"]{0,200}[\]}])))`;
+// Python prints usage as "input_token_details={'cache_read': 0}". Such a field passes when its own name and every name
+// inside it are known usage names holding plain counts. One other name or value inside it and the whole object is hidden.
+const TOKEN_KIND = "(?:input|output|prompt|completion|total|cached|reasoning|audio|text|image|accepted_prediction|rejected_prediction)";
+const COUNT_NAME = String.raw`(?:${TOKEN_KIND}(?:_tokens)?|cache_(?:read|creation|write)(?:_input_tokens)?|ephemeral_(?:5m|1h)_input_tokens)`;
+const DETAILS_NAME = String.raw`(?:(?:input|output|prompt|completion)_)?tokens?_details`;
+const quoted = (name: string) => String.raw`\\{0,8}["']${name}\\{0,8}["']\s{0,4}:\s{0,4}`;
+const listOf = (pair: string) => String.raw`\{\s{0,4}(?:${pair}\s{0,4}(?:,\s{0,4}${pair}\s{0,4}){0,20})?\}`;
+const COUNT = String.raw`${quoted(COUNT_NAME)}(?:\d{1,9}|None|null)(?![\w.])`;
+const USAGE_COUNTS = String.raw`(?<=(?:^|[^\w-])(?:(?:input|output|prompt|completion)_)?)(?:tokens?_details|token_usage)[\\"']{0,8}\s{0,8}[:=]\s{0,8}${listOf(`(?:${COUNT}|${quoted(DETAILS_NAME)}(?:None|null|${listOf(COUNT)}))`)}`;
 // In text that is not whole JSON there is no telling where a secret's object ends, so the rest of the text goes with it.
-const OPEN_SECRET = new RegExp(String.raw`((?:${NAMES}|token)[\w-]{0,40}[\\"']{0,8}\s{0,8}[:=]\s{0,8}[\\"']{0,8})(?!${WHOLE_MASK})[[{](?!\s{0,8}[\]}])[\s\S]*`, "i");
+const OPEN_SECRET = new RegExp(String.raw`((?!${USAGE_COUNTS})(?:${NAMES}|token)[\w-]{0,40}[\\"']{0,8}\s{0,8}[:=]\s{0,8}[\\"']{0,8})(?!${WHOLE_MASK})[[{](?!\s{0,8}[\]}])[\s\S]*`, "i");
 // The same names in plain text: name=value, name: 'value' and "name":"value", with any quoting.
 const FLAT_TEXT = new RegExp(String.raw`(${FLAT})(\\{0,8}["'\`]?\s{0,8}[:=]\s{0,8})(\\{0,8}["'\`])?`, "gi");
 // Left for others: masks, brackets (handled above), empty values and bearer headers, which redaction.ts hides with their own label.

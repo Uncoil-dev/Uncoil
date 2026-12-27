@@ -19,6 +19,10 @@ Every pull request description has a Changelog section: one ticked category and 
 - The Projects page opens billing for someone who pays but has no project left, and the delete box says when deleting your last project leaves a paid plan running.
 
 ### Features
+- "Fix with Claude" on a failed run now opens the Claude app on your computer with the failure typed in, instead of a terminal. It copies the text too, so you can paste it into any other coding agent.
+- The text for your coding agent now starts with what broke, what the run shows and five numbered jobs. It asks the agent to check first that it has the right code, and to keep its test runs out of Uncoil.
+- When the earlier steps show why a step failed, the text says so without using AI, for example that the refund got no amount although the order step returned it.
+- The text for a failed LangGraph run is shorter, shows each message once and explains exit codes in words.
 - Connecting a second computer no longer cuts off the first. Each terminal sign-in now gets a key of its own, and the keys a project already has keep working. You can name the key while you connect, the project owner gets an email about each new one, and the API keys page lists them so you can rename or revoke one. A project can have 10 extra keys.
 - Removing a teammate now shows the extra API keys they made by terminal sign-in and offers to revoke them. Every key starts ticked, and you can untick the ones your apps still need. Revoked keys are in the audit log.
 - A call to Uncoil's AI that gives no answer no longer uses up an AI check, on the plan's checks and on top-ups, for up to 50 such calls a day. When our AI isn't answering, the message says it is a problem on our side, and Billing stops selling AI check levels and top-ups until it answers again.

@@ -55,7 +55,7 @@ function inline(text: string): ReactNode {
 
 export function MessageMarkdown({ text }: { text: string }) {
   return (
-    <div className="flex flex-col gap-2 text-sm leading-6">
+    <div data-reading className="flex flex-col gap-2 text-sm leading-6">
       {parseMarkdown(text).map((block, index) => {
         if (block.type === "code") return <pre key={index} className="max-h-80 overflow-auto rounded-md border border-[#1F242C] bg-[#0D1014] p-2 font-mono text-xs leading-5 text-[#C9CED6]"><code>{block.text}</code></pre>;
         if (block.type === "list") {

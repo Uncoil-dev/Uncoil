@@ -208,7 +208,7 @@ export async function readProjectsOverview(
 /** Longest run whose recorded text is read for a fix prompt. */
 const PROMPT_MAX_STEPS = 400;
 
-export type FailedRunDetails = { boxes: StepBox[]; reason: string; prompt: string | null; repo: string };
+export type FailedRunDetails = { boxes: StepBox[]; reason: string; prompt: string | null };
 
 /** The newest run of the same agent from the last week that got past this step without an error. */
 async function runThatWorked(projectId: string, agent: string, step: string, now: number) {
@@ -234,7 +234,6 @@ export async function readFailedRun(projectId: string, runId: string, spanId: st
     boxes: stepBoxes(steps, spanId, worked),
     reason: timedOut ? (failing.latencyMs > 0 ? `no answer after ${runTime(failing.latencyMs)}` : "no answer") : shortError(readableError(failing.errorMessage) || failing.errorType),
     prompt: spans.length ? buildFixPrompt(spans, spanId) ?? fixPromptForRun("failed", spans) : null,
-    repo: summary?.tags.find((tag) => tag.startsWith("github:"))?.slice("github:".length) ?? "",
   };
 }
 

@@ -450,22 +450,22 @@ describe("stepFixPrompt", () => {
     expect(fix?.prompt).toContain("KeyError: 'total'");
   });
 
-  it("gives each failed graph card the prompt for its own step, built only when the link is used", () => {
+  it("gives each failed graph card the prompt for its own step, built only when the button is used", () => {
     const built: string[] = [];
     const fix = graphFixResolver(run, (stepId, prompt) => { built.push(stepId); return `fix:${stepId}:${(prompt.split("## Error")[1] ?? "").split("##")[0].includes("mailbox full") ? "smtp" : (prompt.split("## Error")[1] ?? "").split("##")[0].includes("404 on docs") ? "http" : "?"}`; });
     expect(built).toEqual([]);
-    expect(fix.hrefFor(cardFixStep(["send_email"], "search_docs", fix.stepIds)!)).toBe("fix:send_email:smtp");
-    expect(fix.hrefFor(cardFixStep(["search_docs"], "send_email", fix.stepIds)!)).toBe("fix:search_docs:http");
+    expect(fix.textFor(cardFixStep(["send_email"], "search_docs", fix.stepIds)!)).toBe("fix:send_email:smtp");
+    expect(fix.textFor(cardFixStep(["search_docs"], "send_email", fix.stepIds)!)).toBe("fix:search_docs:http");
     expect(cardFixStep(["root"], "send_email", fix.stepIds)).toBeUndefined();
-    fix.hrefFor("send_email");
+    fix.textFor("send_email");
     expect(built).toEqual(["send_email", "search_docs"]);
   });
 
-  it("leaves a recovered failure's card without a Fix link and prefers the selected call in a merged card", () => {
+  it("leaves a recovered failure's card without a Fix button and prefers the selected call in a merged card", () => {
     const retried = [...run, step("send_email_retry", 3, { toolName: "send_email" })];
     const fix = graphFixResolver(retried, (stepId) => `fix:${stepId}`);
     expect([...fix.stepIds]).toEqual(["search_docs"]);
-    expect(fix.hrefFor("send_email")).toBeUndefined();
+    expect(fix.textFor("send_email")).toBeUndefined();
     const both = new Set(["a", "b"]);
     expect(cardFixStep(["a", "b"], "b", both)).toBe("b");
     expect(cardFixStep(["a", "b"], "other", both)).toBe("a");

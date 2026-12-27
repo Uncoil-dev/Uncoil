@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { centeredScrollTop, STEP_ROW_PX, stepWindow, WINDOW_FROM } from "./step-window";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { centeredScrollTop, STEP_ROW_PX, stepRowPx, stepWindow, WINDOW_FROM } from "./step-window";
 
 describe("step window", () => {
   it("draws every row of a short trace", () => {
@@ -29,5 +29,21 @@ describe("step window", () => {
   it("scrolls a step to the middle of the view", () => {
     expect(centeredScrollTop(0, 600)).toBe(0);
     expect(centeredScrollTop(1_000, 600)).toBe(4 + 1_000 * STEP_ROW_PX + STEP_ROW_PX / 2 - 300);
+  });
+
+  describe("row height", () => {
+    afterEach(() => vi.unstubAllGlobals());
+    const box = (rowHeight: number) => ({ querySelector: () => ({ getBoundingClientRect: () => ({ height: rowHeight }) }) }) as unknown as HTMLElement;
+
+    it("follows the row on screen where the dashboard uses smaller sizes, so a long run scrolls to the right step", () => {
+      vi.stubGlobal("getComputedStyle", () => ({ getPropertyValue: () => "2.75rem" }));
+      expect(stepRowPx(box(44))).toBe(44);
+      expect(stepRowPx(box(55))).toBe(55);
+    });
+
+    it("keeps the normal height on phones", () => {
+      vi.stubGlobal("getComputedStyle", () => ({ getPropertyValue: () => "" }));
+      expect(stepRowPx(box(60))).toBe(STEP_ROW_PX);
+    });
   });
 });

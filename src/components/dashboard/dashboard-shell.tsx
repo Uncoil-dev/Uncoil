@@ -5,11 +5,9 @@ import { useEffect, useState, useSyncExternalStore } from "react";
 import { PanelLeftOpen } from "lucide-react";
 import { useParams, usePathname, useRouter } from "next/navigation";
 
-import { DashboardSidebar } from "./dashboard-sidebar";
+import { COLLAPSED_WIDTH, DashboardSidebar, EXPANDED_WIDTH } from "./dashboard-sidebar";
 
 
-const COLLAPSED_WIDTH = 64;
-const EXPANDED_WIDTH = 232;
 type DashboardTheme = "legacy" | "uncoil-v2";
 
 export function DashboardShell({
@@ -36,6 +34,8 @@ export function DashboardShell({
 
   const isDashboardRoute =
     synthetic || preview || pathname === "/dashboard" || pathname.startsWith("/dashboard/");
+  // Setup uses this shell too and keeps its own, larger sizes.
+  const compact = demo || pathname === "/dashboard" || pathname.startsWith("/dashboard/");
   const isUncoilOverview = synthetic || preview || Boolean(projectId);
 
   const defaultTheme = dashboardTheme ?? ((process.env.NEXT_PUBLIC_UNCOIL_DASHBOARD_V2 ?? process.env.NEXT_PUBLIC_TRACIFY_DASHBOARD_V2) === "false" ? "legacy" : "uncoil-v2");
@@ -85,11 +85,12 @@ export function DashboardShell({
   const layoutSidebarWidth = isCollapsed ? COLLAPSED_WIDTH : EXPANDED_WIDTH;
 
   // Account settings is a full page with its own settings sidebar, not part of a project's dashboard.
-  if (pathname === "/dashboard/account") return <>{children}</>;
+  if (pathname === "/dashboard/account") return <div data-density="compact" className="contents">{children}</div>;
 
   return (
     <div
       data-dashboard-theme={activeTheme}
+      data-density={compact ? "compact" : undefined}
       className={`flex min-h-svh w-full font-mono ${isDashboardRoute ? "uncoil-cloud-shell text-white/70" : "text-black/70 bg-[#eceae3]"} ${isUncoilOverview ? "uncoil-shell" : ""}`}
     >
       <DashboardSidebar

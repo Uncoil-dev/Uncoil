@@ -115,6 +115,11 @@ describe("setup code for one model library", () => {
     expect(code("typescript", "vercel")).toMatch(/wrapLanguageModel\(\{[\s\S]*uncoilMiddleware\(\)[\s\S]*traceTools\([\s\S]*= traceAgent\([\s\S]*\.finally\(\(\) => flush\(\)\);/);
   });
 
+  it.each(["openai", "gemini", "vercel", "other"])("starts the %s agent without a top-level await, which a CommonJS project can't run", (id) => {
+    expect(code("typescript", id)).toMatch(/^runAgent\("your question"\)/m);
+    expect(code("typescript", id)).not.toMatch(/^await /m);
+  });
+
   it("shows the Claude Agent SDK tracer as code, not as comments", () => {
     expect(code("python", "claude")).toMatch(/^tracer = uncoil\.claude_agent_tracer\(/m);
     expect(code("typescript", "claude")).toMatch(/^const tracer = new UncoilClaudeAgent\(/m);

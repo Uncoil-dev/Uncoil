@@ -79,7 +79,7 @@ const FLUSH = {
   python: "# Sends the last steps, also when your script crashes\natexit.register(uncoil.flush)",
   typescript: `// End a script with this: it sends the last steps, also after an error.
 // A server doesn't need it
-await runAgent("your question").finally(() => flush());`,
+runAgent("your question").finally(() => flush());`,
 } as const;
 
 const AGENT = {

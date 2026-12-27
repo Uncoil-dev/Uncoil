@@ -1,11 +1,14 @@
 import { isSelfHosted } from "./self-hosted.ts";
 
 /**
- * The AI behind every feature that runs on Uncoil's own key, and where it runs. This is the only place that names it.
+ * The AI behind every feature that runs on Uncoil's own key, and where it runs. This and the model in hosted-keys.ts are the only places that name it.
  * `host` is the only address that gets text on that key: hosted-keys.ts hands out no key for any other. A new `id`
  * (another company or another region) turns the AI off again everywhere until an owner or admin has agreed to the new one.
  */
-export const HOSTED_AI = { id: "openai-us", name: "OpenAI", place: "runs in the United States", country: "United States", short: "US", eu: false as boolean, host: "api.openai.com" as string } as const;
+export const HOSTED_AI = { id: "mistral-eu", name: "Mistral", place: "runs in the EU", country: "European Union", short: "EU", eu: true as boolean, host: "api.eu.mistral.ai" as string } as const;
+
+/** What this AI does with the text. */
+export const HOSTED_AI_KEEPS = "Mistral doesn't train on it. It can keep it for up to 30 days to check for abuse.";
 
 /** Search by meaning needs a model that reads every opening message. Off until there is one in the EU; `true` brings it back everywhere. */
 export const MEANING_SEARCH_ON = false as boolean;
@@ -26,7 +29,7 @@ export const AI_NOT_ANSWERING = "Uncoil's AI isn't available right now. AI works
 export const JUDGES_NOT_ANSWERING = "AI judges can't run on Uncoil's AI right now. They work with your own AI key, or your coding agent can grade.";
 
 /** One plain line on who gets the text. */
-export const HOSTED_AI_LINE = `Once it's on, the text an AI feature needs goes to ${HOSTED_AI.name}, which ${HOSTED_AI.place}. That can be a question, a prompt, a run with its steps and answer, or the names of your projects, alerts and views.`;
+export const HOSTED_AI_LINE = `Once it's on, the text an AI feature needs goes to ${HOSTED_AI.name}, which ${HOSTED_AI.place}. That can be a question, a prompt, a run with its steps and answer, or the names of your projects, alerts and views. ${HOSTED_AI_KEEPS}`;
 
 /** Shown with the "looks wrong" check, which sends more than the others. */
 export const WHOLE_RUN_LINE = `This check reads the whole run: the question, your agent's instructions, every tool step with what it returned, and the answer. That text goes to the AI that grades it: the company behind your own key, or ${HOSTED_AI.name} after an owner or admin turned Uncoil's AI on for this project.`;

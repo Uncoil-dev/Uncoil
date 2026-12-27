@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+// These checks still speak to OpenAI's address, so the tests let its key through.
+vi.mock("@/lib/hosted-ai", async (real) => { const all = await real<typeof import("@/lib/hosted-ai")>(); return { ...all, HOSTED_AI: { ...all.HOSTED_AI, host: "api.openai.com" } }; });
 const sessionsCreate = vi.fn();
 const customersCreate = vi.fn();
 const subscriptionsRetrieve = vi.fn();

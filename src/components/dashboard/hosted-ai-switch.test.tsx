@@ -19,21 +19,21 @@ describe("the notice about Uncoil's AI", () => {
   });
 
   it("does not stop a project with its own key, but says where the text goes", () => {
-    const own = view({ on: false, canChange: true, ownCompany: "Mistral" });
-    expect(own).toContain("the text goes to Mistral, the company you picked");
+    const own = view({ on: false, canChange: true, ownCompany: "Anthropic" });
+    expect(own).toContain("the text goes to Anthropic, the company you picked");
     expect(own).not.toContain(HOSTED_AI.name);
     expect(own).not.toContain("<button");
   });
 
   it("names only the company picked by a project with its own key, also with the switch on", () => {
-    const own = view({ on: true, canChange: true, ownCompany: "Mistral" });
-    expect(own).toContain("the text goes to Mistral, the company you picked");
+    const own = view({ on: true, canChange: true, ownCompany: "Anthropic" });
+    expect(own).toContain("the text goes to Anthropic, the company you picked");
     expect(own).not.toContain(HOSTED_AI.name);
   });
 
   it("says in the settings which AI a project with its own key uses, and when the switch counts", () => {
-    const own = renderToStaticMarkup(createElement(HostedAiSettingsView, { state: { on: true, canChange: true, ownCompany: "Mistral" } }));
-    expect(own).toMatch(/goes to Mistral.*isn&#x27;t used while you have your own key/);
+    const own = renderToStaticMarkup(createElement(HostedAiSettingsView, { state: { on: true, canChange: true, ownCompany: "Anthropic" } }));
+    expect(own).toMatch(/goes to Anthropic.*isn&#x27;t used while you have your own key/);
   });
 
   it("offers nothing to turn on while Uncoil's AI gives no answers, and points to an own key", () => {

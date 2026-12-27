@@ -7,6 +7,8 @@ import type { Id } from "../../convex/_generated/dataModel";
 import schema from "../../convex/schema";
 import { AI_CHECK_LIMIT_MESSAGE, UNANSWERED_CHECKS_PER_DAY } from "./plan-limits";
 
+// These checks still speak to OpenAI's address, so the tests let its key through.
+vi.mock("@/lib/hosted-ai", async (real) => { const all = await real<typeof import("@/lib/hosted-ai")>(); return { ...all, HOSTED_AI: { ...all.HOSTED_AI, host: "api.openai.com" } }; });
 /**
  * Every feature that takes an AI check, run through its real route and the real Convex functions.
  * Only the AI service, sign-in and the trace store are stand-ins.

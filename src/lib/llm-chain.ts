@@ -1,5 +1,6 @@
 import { buildOpenAiBody, DEFAULT_OPENAI_MODEL } from "./openai-chat.ts";
 import { HIGHEST_LIST_PRICE, listPrice, type AiCall, type TokenPrice } from "./ai-cost.ts";
+import { hostedService } from "./hosted-keys.ts";
 import { openAiUsage, streamUsage, traceOperation, tracedProviderCall, type AttemptRole, type Usage } from "./llm-trace.ts";
 
 export type LlmFailure = "daily" | "quota" | "rate" | "auth" | "error";
@@ -18,15 +19,13 @@ function logFailure(label: string, provider: string, status: number, message: st
 
 function classify(status: number, message: string): LlmFailure {
   if (status === 429 && /daily free allocation/i.test(message)) return "daily";
+  if (status === 402) return "quota";
   if (status === 429) return /quota|billing|credit/i.test(message) ? "quota" : "rate";
   if (status === 401 || status === 403) return "auth";
   return "error";
 }
 
-/** The alternate provider asks every client to identify itself and to send a session id with each request. */
-function altHeaders(label: string) {
-  return { "user-agent": "Uncoil/1.0 (+https://www.uncoil.dev)", "x-opencode-session": `uncoil-${label.toLowerCase().replace(/[^a-z0-9]+/g, "-")}-${crypto.randomUUID()}` };
-}
+const ALT_HEADERS = { "user-agent": "Uncoil/1.0 (+https://www.uncoil.dev)" };
 
 /** OpenAI-compatible chat call, shared by OpenAI and the alternate provider. */
 function callChat(provider: "openai" | "alt", url: string, label: string, apiKey: string, model: string, prompt: Prompt, attempt: Attempt = FIRST): Promise<LlmAttempt> {
@@ -34,7 +33,7 @@ function callChat(provider: "openai" | "alt", url: string, label: string, apiKey
   try {
     const response = await fetch(url, {
       method: "POST",
-      headers: { "content-type": "application/json", authorization: `Bearer ${apiKey}`, ...(provider === "alt" ? altHeaders(label) : {}) },
+      headers: { "content-type": "application/json", authorization: `Bearer ${apiKey}`, ...(provider === "alt" ? ALT_HEADERS : {}) },
       body: JSON.stringify(buildOpenAiBody(model, [{ role: "system", content: prompt.system }, { role: "user", content: prompt.user }], { temperature: prompt.temperature, maxOutputTokens: prompt.maxOutputTokens })),
       signal: AbortSignal.timeout(prompt.timeoutMs ?? 20_000),
     });
@@ -70,6 +69,8 @@ export function isAllowedModel(model: string, allowed = process.env.ASK_AI_ALT_M
 }
 
 export function altTarget(label: string, model: string | undefined): { url: string; baseUrl: string; model: string } | null {
+  const service = hostedService();
+  if (service) return { url: `${service.baseUrl}/chat/completions`, baseUrl: service.baseUrl, model: service.model };
   const baseUrl = (process.env.ASK_AI_ALT_BASE_URL ?? "").replace(/\/+$/, "");
   const chosen = (model ?? "").trim().toLowerCase();
   if (!baseUrl.startsWith("https://") || !chosen || !isAllowedModel(chosen)) {
@@ -132,7 +133,7 @@ function streamChat(provider: "openai" | "alt", url: string, label: string, apiK
   try {
     const response = await fetch(url, {
       method: "POST",
-      headers: { "content-type": "application/json", authorization: `Bearer ${apiKey}`, ...(provider === "alt" ? altHeaders(label) : {}) },
+      headers: { "content-type": "application/json", authorization: `Bearer ${apiKey}`, ...(provider === "alt" ? ALT_HEADERS : {}) },
       // OpenAI sends usage on the last chunk only when asked. The alternate provider is not asked, so an unknown option cannot break it; its usage is read if it sends some.
       body: JSON.stringify({ ...buildOpenAiBody(model, [{ role: "system", content: prompt.system }, { role: "user", content: prompt.user }], { temperature: prompt.temperature, maxOutputTokens: prompt.maxOutputTokens }), stream: true, ...(provider === "openai" ? { stream_options: { include_usage: true } } : {}) }),
       signal: AbortSignal.timeout(prompt.timeoutMs ?? 20_000),
@@ -180,7 +181,8 @@ function altPrice(): TokenPrice | undefined {
 /** Every request the fallback chain can make for a prompt, for `startAi`: two to the alternate provider, one to OpenAI. A model without a known price counts as the dearest one. */
 export function chainCalls(keys: { alt?: string; openai?: string }, models: { alt?: string; openai?: string }, prompt: Prompt): AiCall[] {
   const call = (model: string, price: TokenPrice | undefined): AiCall => ({ model, input: [prompt.system, prompt.user], maxOutputTokens: prompt.maxOutputTokens, price: price ?? listPrice(model) ?? HIGHEST_LIST_PRICE });
-  const alt = call((models.alt ?? "").trim().toLowerCase(), altPrice());
+  const service = hostedService();
+  const alt = service ? call(service.model, service.price) : call((models.alt ?? "").trim().toLowerCase(), altPrice());
   return [...(keys.alt ? [alt, alt] : []), ...(keys.openai ? [call(models.openai || DEFAULT_OPENAI_MODEL, undefined)] : [])];
 }
 

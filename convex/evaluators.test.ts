@@ -5,6 +5,8 @@ import { api, internal } from "./_generated/api";
 import schema from "./schema";
 import { FREE_AI_CHECKS_PER_DAY, AI_BUDGET_USD_PER_MONTH, INCLUDED_AI_CHECKS_PER_MONTH, monthKey, utcDay } from "../src/lib/plan-limits";
 
+// These checks still speak to OpenAI's address, so the tests let its key through.
+vi.mock("../src/lib/hosted-ai", async (real) => { const all = await real<typeof import("../src/lib/hosted-ai")>(); return { ...all, HOSTED_AI: { ...all.HOSTED_AI, host: "api.openai.com" } }; });
 const modules = import.meta.glob("./**/*.ts");
 
 async function setup() {

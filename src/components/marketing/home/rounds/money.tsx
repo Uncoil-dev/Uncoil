@@ -48,7 +48,7 @@ const VIEWS: readonly ReactNode[] = [
 const QUESTIONS = [
   { tag: "Per run", q: "What did this run cost?", a: "Every model call is priced as it happens and added to its run, so a run's cost sits next to its steps." },
   { tag: "Per agent", q: "Which agent eats the bill?", a: "Split spend by agent, model or day, with what one run costs in each." },
-  { tag: "Spend guard", q: "Can it stop a run that loops?", a: "Yes, with the guard on. A run that repeats itself ends before its next wrapped OpenAI or Anthropic call. Dollar caps need your prices. A spend rule tells you when a day costs too much." },
+  { tag: "Spend guard", q: "Can it stop a run that loops?", a: "Yes, with the guard on. A run that repeats itself or reaches its cap is stopped before its next step. Dollar caps need your prices. OpenAI Agents and Mastra need a few extra lines, and LlamaIndex only gets a warning. A spend rule tells you when a day costs too much." },
 ] as const;
 
 /** Drafting dots on the dark block behind the window, fading toward the left. */

@@ -43,7 +43,7 @@ class Observation:
         self.root_id = str(uuid.uuid4()) if self.implicit else None
         scope = scope or {}
         self.data = dict(runId=scope.get("run_id") or (str(uuid.uuid4()) if self.implicit else inherited), spanId=scope.get("span_id") or str(uuid.uuid4()),
-                         parentSpanId=scope.get("parent_span_id") or self.root_id or current_span_id(), spanType=scope.get("type", "llm_call"),
+                         parentSpanId=scope.get("parent_span_id") or self.root_id or (None if scope.get("root") else current_span_id()), spanType=scope.get("type", "llm_call"),
                          toolName=scope.get("name") or "%s.%s" % (provider, model or "call"), modelId=model,
                          traceName=_current_trace_name() or options.get("name") or provider,
                          input="[not captured]" if options.get("capture_input") is False else input_data,

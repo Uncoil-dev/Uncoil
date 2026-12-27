@@ -220,8 +220,8 @@ A Claude turn counts once your code reads it from `watch()`, so a slow reader ca
 failed tool Claude starts one more model turn, and the run ends at the next tool call.
 
 The OpenAI Agents SDK ignores errors from tracing processors, so raise the stop from its run hooks. Without them a
-limit is recorded and a warning printed, but the run goes on and returns its answer. A repeated tool call is noticed
-one model call later there, because the SDK reports the tool's input late:
+limit is recorded and a warning printed, but the run goes on and returns its answer. The hook runs just before the guard
+checks a model call, so the call that reaches a limit still goes out, with its tools, and the run stops before the next one:
 
 ```python
 from agents import RunHooks, Runner
@@ -449,7 +449,8 @@ graph.invoke(inputs, config={"callbacks": [uncoil.langgraph_callback()]})
 uncoil.llamaindex_instrument()
 # Trace a smolagents agent through its step callbacks (pip install 'uncoil-sdk[smolagents]').
 agent = ToolCallingAgent(tools=tools, model=model, step_callbacks=uncoil.smolagents_callback().step_callbacks)
-# Trace OpenAI Agents SDK runs: each trace becomes one run with agent, tool, handoff and model steps.
+# Trace OpenAI Agents SDK runs: each trace becomes one run with agent, tool, handoff and model steps, or a step of the
+# run around it when it is inside a function with @uncoil.trace_agent.
 from agents import add_trace_processor
 add_trace_processor(uncoil.openai_agents_processor())
 ```

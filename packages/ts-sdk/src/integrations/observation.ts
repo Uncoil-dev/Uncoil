@@ -95,7 +95,7 @@ export function observation(
   const data: SpanData = {
     runId,
     spanId: id,
-    parentSpanId: scope?.parentSpanId ?? rootId ?? context?.spanId,
+    parentSpanId: scope?.parentSpanId ?? rootId ?? (scope?.root ? undefined : context?.spanId),
     spanType: scope?.type ?? "llm_call",
     toolName: scope?.name ?? `${provider}.${model || "call"}`,
     modelId: model,

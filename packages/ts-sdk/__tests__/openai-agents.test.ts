@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { UncoilClient, UncoilTracingProcessor } from "../src/index";
+import { UncoilClient, UncoilTracingProcessor, traceAgent } from "../src/index";
 
 // These tests look at text that is only sent with this setting on. all-text.test.ts covers the default.
 process.env.UNCOIL_CAPTURE_ALL_TEXT = "true";
@@ -44,6 +44,37 @@ describe("UncoilTracingProcessor", () => {
     expect(by("h1")).toMatchObject({ toolName: "handoff: triage -> billing" });
     expect(by("t1")).toBeUndefined();
     expect(JSON.stringify(by("trace_1"))).not.toContain("undefined");
+  });
+
+  it("joins the run of the traced function around it, unless it is for another project or session", async () => {
+    const play = async (p: UncoilTracingProcessor, traceId: string, groupId?: string) => {
+      await p.onTraceStart({ traceId, name: "support", groupId });
+      const agent = { ...span(`${traceId}-a`, null, { type: "agent", name: "triage" }), traceId };
+      await p.onSpanStart(agent);
+      await p.onSpanEnd(agent);
+      await p.onTraceEnd({ traceId, name: "support" });
+    };
+    const other = new UncoilClient({ apiKey: "other-key" });
+    other.ingest = vi.fn(async (data: any) => { records.push({ ...data, other: true }); });
+    const sent = vi.spyOn(UncoilClient.prototype, "ingest").mockImplementation(async (data: any) => { records.push({ ...data }); });
+    const answer = traceAgent(async () => {
+      await play(new UncoilTracingProcessor(), "one");
+      await play(new UncoilTracingProcessor({ client: telemetry }), "two");
+      await play(new UncoilTracingProcessor({ client: other }), "three");
+      await play(new UncoilTracingProcessor(), "four", "another-chat");
+    }, { apiKey: "test-key", name: "bot", sessionId: "chat-1" });
+    await answer();
+    sent.mockRestore();
+
+    const root = records.find((r) => r.spanType === "run_end" && r.toolName === "bot");
+    const by = (id: string) => records.find((r) => r.spanId === id);
+    for (const id of ["one", "two"]) {
+      expect(by(id)).toMatchObject({ runId: root.runId, parentSpanId: root.spanId, spanType: "agent", toolName: "support" });
+      expect(by(`${id}-a`)).toMatchObject({ runId: root.runId, parentSpanId: id });
+    }
+    expect(by("three")).toMatchObject({ runId: "three", spanType: "run_end", other: true });
+    expect(by("three").parentSpanId).toBeUndefined();
+    expect(by("four")).toMatchObject({ runId: "four", spanType: "run_end", sessionId: "another-chat" });
   });
 
   it.each([

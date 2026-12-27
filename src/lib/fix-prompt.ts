@@ -1,4 +1,5 @@
-import { needsReconciliation } from "./delivery-uncertainty.ts";
+import { isModelCall, needsReconciliation } from "./delivery-uncertainty.ts";
+import { causeFromSteps, sentenceText } from "./cause-from-steps";
 import { suggestStepFix, type GroupFix } from "./error-group-fix.ts";
 import { classifyRefusal, classifyRepeatedCalls, isWriteTool, type EvidenceKind } from "./evidence-classifier.ts";
 import { endingFailure } from "./ending-failure.ts";
@@ -6,15 +7,17 @@ import { exitCodeText, explainFailure } from "./explain-failure.ts";
 import { actionableFailures, recoveredFailures } from "./step-fix.ts";
 import { requestOf, stepsBefore, toolNames } from "./fix-prompt-steps";
 import { hideSecrets } from "./hide-secrets.ts";
+import { ownCodeFile } from "./own-code-file.ts";
 import { sanitizePromptLabel, sanitizePromptText, UNTRUSTED_TRACE_NOTICE } from "./prompt-sanitize";
 import { redactCredentials } from "./redaction.ts";
 import { stepName } from "./trace-diff";
+import { stepKind } from "@/components/dashboard/tracing/format";
 import type { SpanRow } from "./tinybird";
 
 export type FixPromptSpan = Pick<SpanRow, "spanId" | "spanType" | "input" | "output" | "modelId" | "toolName" | "parentSpanId" | "errorType" | "errorMessage" | "createdAt"> &
-  Partial<Pick<SpanRow, "timedOut" | "traceName" | "stackTrace">>;
+  Partial<Pick<SpanRow, "timedOut" | "traceName" | "stackTrace" | "latencyMs">>;
 
-/** Longest prompt we produce. With the notes and a normal run address added it still fits Claude Code's 5,000 character link whole. */
+/** Longest prompt we produce. The Claude app takes about 14,000 characters in a link, so it always arrives whole. */
 export const FIX_PROMPT_MAX_CHARS = 4200;
 // Room kept for the steps before the failure when the other sections are long.
 const STEPS_MIN_CHARS = 1300;
@@ -65,36 +68,38 @@ function fitSections(sections: Section[], max: number): string {
   }
   return texts.join(SEPARATOR);
 }
-/** A finished prompt within `max` characters. Its data gives way first, so the instructions survive as long as they fit. */
-function shortenPrompt(prompt: string, max: number): string {
-  if (prompt.length <= max) return prompt;
-  // Recorded text cannot start a heading, so a heading after a blank line is always one of ours.
-  const sections = prompt.split(/\n\n(?=## )/).map((text, index) => ({ text, data: index > 0 && !/^## (?:What to do|What to check|How to)/.test(text) }));
-  const fitted = fitSections(sections, max);
-  return fitted.length <= max ? fitted : `${cut(fitted, max - 10)}… [cut]`;
-}
 // Runs after a fix before a verdict is possible. Keep in step with MIN_RUNS_AFTER in fix-check.ts.
 const RUNS_BEFORE_VERDICT = 20;
 
-/** Concrete checks for one failing step, built only from what the trace recorded and the matching rule's check. */
-function howToCheck(failing: FixPromptSpan, loopSentence: boolean, ruleCheck?: string): string {
-  // The framing sections are never cut, so the name repeated in them stays short.
-  const name = label(stepName(failing), 120);
+/** A name from the run inside our own sentences. Those are never cut, so the name stays short and cannot close its quotes. */
+const named = (name: string) => `\`${label(name, 120).replace(/`/g, "'")}\``;
+
+/** What to search the code for, so the coding agent can tell whether it is in the right folder. */
+function rightCode(failing: FixPromptSpan, tools: string[]): string {
+  const file = ownCodeFile(failing.stackTrace);
+  const where = file ? ` (it failed in ${named(file)})` : "";
+  const isTool = stepKind(failing.spanType) !== "agent" && !isModelCall(failing) && failing.toolName;
+  // A model's name is often set outside the code, and an agent's own name can be too, so a tool says more.
+  const known = isTool ? failing.toolName : tools[0];
+  if (!known) return `Check that this is the right code: look for the code that runs ${named(stepName(failing))}${where}. That name may be set outside the code. If this is clearly another project, change nothing and tell me, so I can pick another folder.`;
+  return `Check that this is the right code: search it for ${named(known)}${where}. If it isn't here, change nothing and tell me, so I can pick another folder.`;
+}
+
+/** How to check the fix for one failing step, built only from what the trace recorded and the matching rule's check. */
+function howToCheck(failing: FixPromptSpan, loop: boolean, ruleCheck?: string): string {
+  const name = named(stepName(failing));
   const lines: string[] = [];
-  if (needsReconciliation(failing)) {
-    lines.push(`Before re-running, confirm the original ${name} call did not go through: check its status in the system it calls.`);
-  }
-  if (loopSentence) lines.push(`Confirm the run makes at most one ${name} call per distinct input.`);
+  if (needsReconciliation(failing)) lines.push(`Before you run anything again, confirm the original ${name} call did not go through: check its status in the system it calls.`);
+  if (loop) lines.push(`Confirm the run makes at most one ${name} call per distinct input.`);
   if (ruleCheck) lines.push(clean(ruleCheck));
-  else if (!loopSentence) lines.push(`Repeat the same request with every call that changes data mocked, and let a mock refuse what the real call refused. Check that ${name} no longer fails and that the run now does what was asked: skipping ${name} would also hide the error.`);
-  lines.push(`When the fix is live, save a note with the run id below: \`npx @uncoil.dev/sdk fix <run id> "what you changed"\`. This works in Python projects too. After ${RUNS_BEFORE_VERDICT} more runs, call \`check_fix\` with the same run id to compare the runs before and after it. It is one of the Uncoil trace tools: https://www.uncoil.dev/docs/coding-agent-trace-tool`);
-  return lines.map((line) => `- ${line}`).join("\n");
+  else if (!loop) lines.push(`Repeat the same request with a stand-in for every call that changes data, and let the stand-in refuse what the real call refused. ${name} should no longer fail, and the run should do what was asked. Skipping ${name} would only hide the error.`);
+  // A test with stand-ins would show up in Uncoil as a run that worked.
+  lines.push("Never repeat a real call that changes data. Set `UNCOIL_DISABLED=1` for your own test runs only: a run with a stand-in would look like a real one in Uncoil.");
+  return lines.join(" ");
 }
 /** The rule-based cause and fix for this error, when a rule matches. Nothing is guessed when none does. */
 const ruleFixFor = (failing: FixPromptSpan): GroupFix | null =>
   suggestStepFix(failing);
-// The rule's check goes under "How to check the fix" so the prompt states it once.
-const likelyFix = (fix: GroupFix | null) => (fix ? `## Likely cause and fix\n${clean(fix.cause)} ${clean(fix.fix)}` : "");
 /** The request as recorded, or a plain statement that it was not, so the agent's name never stands in for it. */
 function requestSection(root: FixPromptSpan | undefined, request: string): string {
   const name = label(root?.traceName, 120);
@@ -157,28 +162,40 @@ export function prepareFixPrompts(spans: FixPromptSpan[]) {
       const error = [failing.timedOut ? "Timed out" : undefined, failing.errorType, hideSecrets(failing.errorMessage ?? "")].filter(Boolean).join(": ") || "The step was marked as an error without a message.";
       const exit = exitCodeText(failing.errorType, failing.errorMessage);
       const whatBroke = explanation?.stepId === failing.spanId ? explanation.sentence1 : undefined;
+      const cause = causeFromSteps(ordered, failing.spanId);
       const fix = ruleFixFor(failing);
+      const runShows = cause
+        ? `${sentenceText([...cause.title, ". ", ...cause.detail], (text) => label(text, 80).replace(/`/g, "'"))} (Worked out from the recorded steps. Check it in the code.)`
+        : fix ? clean(`${fix.cause} ${fix.fix}`) : "";
+      // A rule's check is about the error itself, so it only fits when the cause is not in an earlier step.
+      const check = howToCheck(failing, Boolean(whatBroke && /looped on|times with the same input/.test(whatBroke)), cause ? undefined : fix?.check);
       const least = stepsBefore(ordered, failing, request, STEPS_MIN_CHARS);
       const sections = (hasSteps: boolean): Section[] => [
-        { text: `A step reported an error. Check later steps for recovery before proposing a fix. ${UNTRUSTED_TRACE_NOTICE} Never replay writes. For a timed-out write, verify the original request status and idempotency guarantees first.` },
-        { text: whatBroke ? `What broke: ${label(whatBroke)}` : "", data: true },
+        { text: `One run of my AI agent failed. Please find the cause and fix it.\n${UNTRUSTED_TRACE_NOTICE}` },
+        { text: [whatBroke ? `What broke: ${label(whatBroke)}` : "", runShows ? `What the run shows: ${runShows}` : ""].filter(Boolean).join("\n"), data: true },
+        {
+          text: `## What to do\n${[
+            rightCode(failing, tools),
+            `Find where it went wrong before you change anything. ${hasSteps ? "Look at the steps before the failure first: one of them may have returned or passed on a wrong, empty or missing value. If they all look right, start" : "Start"} with the code that runs this step.`,
+            `Make the smallest fix there, and add a test that would have caught it.${shapeAdvice(whatBroke)}`,
+            `Check it. ${check}`,
+            "Tell me in two or three plain sentences what was wrong, what you changed, and how I run the agent again.",
+          ].map((job, i) => `${i + 1}. ${job}`).join("\n")}\nValues shown as [REDACTED_…] or [redacted] were hidden on purpose. Don't try to recover them.`,
+        },
         { text: requestSection(root, request), data: true },
         {
           text: isFirst
-            ? `## First failing step\n${label(stepName(failing))} (${label(failing.spanType)})\nStep id: ${label(failing.spanId, 80)}`
+            ? `## The step that failed\n${label(stepName(failing))} (${label(failing.spanType)})\nStep id: ${label(failing.spanId, 80)}`
             : !selectedStepId
             ? `## Step that ended the run\n${label(stepName(failing))} (${label(failing.spanType)})\nStep id: ${label(failing.spanId, 80)}\nAn earlier step also failed, but the run went on after it. This prompt covers the error that ended the run.`
             : `## Selected failing step\n${label(stepName(failing))} (${label(failing.spanType)})\nStep id: ${label(failing.spanId, 80)}\nAn earlier step also failed. This prompt covers the selected step only.`,
           data: true,
         },
         { text: `## Error\n${data(error)}${exit ? ` (${exit})` : ""}`, data: true },
-        { text: likelyFix(fix), data: true },
         { text: failing.input?.trim() ? `## Input to the failing step\n${data(failing.input)}` : "", data: true },
         { text: failing.stackTrace?.trim() ? `## Stack trace\n${data(failing.stackTrace, 800)}` : "", data: true },
         { text: `## Models used\n${label(models.join(", ")) || "none recorded"}`, data: true },
         { text: `## Tools used\n${label(tools.join(", ")) || "none recorded"}`, data: true },
-        { text: `## What to do\n${hasSteps ? "Find where the failure started before changing anything. Check whether an earlier step gave this one a wrong, empty or missing value; if they all look right, start with the code that runs this step. Explain the root cause in one or two sentences, then make the smallest fix there and add" : "Locate the code that runs this step, explain the root cause in one or two sentences, then make the smallest fix and add"} a test that would have caught it.${shapeAdvice(whatBroke)} Values shown as [REDACTED_…] or [redacted] were hidden on purpose; do not try to recover them.` },
-        { text: `## How to check the fix\n${howToCheck(failing, Boolean(whatBroke && /looped on|times with the same input/.test(whatBroke)), fix?.check)}` },
       ].filter((section) => section.text);
 
       if (!least) return fitSections(sections(false), FIX_PROMPT_MAX_CHARS);
@@ -261,7 +278,7 @@ function runOutcomePrompt(spans: FixPromptSpan[]): string | null {
   const ordered = [...spans].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
   const root = ordered.find((s) => !s.parentSpanId) ?? ordered[0];
   const sections: Section[] = [
-    { text: `The run was marked failed, but no step recorded an error. ${UNTRUSTED_TRACE_NOTICE} Never replay writes without verifying their outcome and idempotency first.` },
+    { text: `One run of my AI agent was marked failed, but no step recorded an error. Please find out why.\n${UNTRUSTED_TRACE_NOTICE}\nNever repeat a call that changes data without checking first what the original did.` },
     { text: requestSection(root, requestOf(ordered)), data: true },
     { text: `## What the trace shows\n${clean(fix.cause)}`, data: true },
     // Nothing here is a proven cause, and a refusal may be the correct outcome, so this is never called a likely fix.
@@ -282,25 +299,15 @@ export function fixPromptForRun(status: string, spans: FixPromptSpan[]): string 
   return status === "failed" ? buildFixPrompt(spans) ?? runOutcomePrompt(spans) : null;
 }
 
-export type FixAgentLink = { id: "claude-code" | "cursor"; label: string; href: string };
-
-/** Claude Code accepts at most 5,000 prompt characters in its link, and Cursor 10,000 URL characters. */
-const CLAUDE_CODE_MAX_PROMPT = 5000;
-const CURSOR_MAX_URL = 10_000;
-
-/**
- * Links that open Claude Code or Cursor with the fix prompt typed in; the person still presses Enter.
- * The run's address and id always stay at the end, so an agent with the Uncoil MCP server can look
- * up single steps; when the prompt is too long for an app, its details are cut instead.
- */
 /** The prompt plus the run's address, as plain text to paste into any coding agent. */
 export function fixPromptText(prompt: string, run: { runId: string; url: string }) {
   return prompt + runSection(run);
 }
 
+// The sender chooses the run id, so it goes into the command only when it cannot carry another one.
 // Says only what the MCP tools in src/app/(frontend)/api/mcp/route.ts return. Keep the two in step.
 const runSection = (run: { runId: string; url: string }) =>
-  `\n\n## The run in Uncoil\n${runUrlLabel(run.url)}\nRun id: ${runIdLabel(run.runId)}\nIf the Uncoil MCP tools are connected, get_run with this run id lists the run's steps in order, each with its step id, and marks the failed ones (fromStep reads on in a long run). get_span with this run id and a step id returns that step's input and output, each cut at 8 KB.`;
+  `\n\n## The run in Uncoil\n${runUrlLabel(run.url)}\nRun id: ${runIdLabel(run.runId)}\nIf the Uncoil MCP tools are connected, get_run with this run id lists the run's steps in order, each with its step id, and marks the failed ones (fromStep reads on in a long run). get_span with this run id and a step id returns that step's input and output, each cut at 8 KB.\nWhen the fix is live you can save a note on this run, in Python projects too: \`npx @uncoil.dev/sdk fix ${/^[\w-]{1,120}$/.test(run.runId) ? run.runId : "<run id>"} "what you changed"\`. After ${RUNS_BEFORE_VERDICT} more runs, check_fix compares the runs before and after it.`;
 
 // The run id and address are trace-adjacent text too: one line, scrubbed and bounded, so neither can forge a heading.
 const runIdLabel = (runId: string) => sanitizePromptLabel(runId, 120);
@@ -320,35 +327,10 @@ const runUrlLabel = (url: string) => {
   return sanitizePromptLabel(url, 500);
 };
 
-/** A GitHub owner/name slug, the form Claude Code's link accepts to open the person's own clone. */
-const REPO_SLUG = /^[A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}$/;
 const LONE_SURROGATE = new RegExp("[\\uD800-\\uDBFF](?![\\uDC00-\\uDFFF])|(?<![\\uD800-\\uDBFF])[\\uDC00-\\uDFFF]", "g");
-const UNKNOWN_FOLDER ="This session may have opened in your home folder. Before changing anything, move to the repository of the agent that failed, or ask me which one it is.\n\n";
 
-export function fixAgentLinks(prompt: string, run: { runId: string; url: string; repo?: string }): FixAgentLink[] {
-  const repo = run.repo && REPO_SLUG.test(run.repo) && !run.repo.includes("..") ? run.repo : "";
-  const tail = runSection(run);
-  const fit = (max: number) => `${shortenPrompt(prompt, max - tail.length)}${tail}`;
-  // A lone surrogate in the prompt would make encodeURIComponent throw; drop it so a link is always produced.
-  const encode = (text: string) => {
-    try {
-      return encodeURIComponent(text);
-    } catch {
-      return encodeURIComponent(text.replace(LONE_SURROGATE, ""));
-    }
-  };
-
-  // With a repo, Claude Code opens the clone where the person last ran it; without one it starts in the home folder.
-  const claude = repo
-    ? `claude-cli://open?repo=${encodeURIComponent(repo)}&q=${encode(fit(CLAUDE_CODE_MAX_PROMPT))}`
-    : `claude-cli://open?q=${encode(UNKNOWN_FOLDER + fit(CLAUDE_CODE_MAX_PROMPT - UNKNOWN_FOLDER.length))}`;
-  let cursor = "";
-  for (let max = FIX_PROMPT_MAX_CHARS + tail.length; max > tail.length; max -= 250) {
-    cursor = `https://cursor.com/link/prompt?text=${encode(fit(max))}`;
-    if (cursor.length <= CURSOR_MAX_URL) break;
-  }
-  return [
-    { id: "claude-code", label: "Fix with Claude Code", href: claude },
-    ...(cursor.length <= CURSOR_MAX_URL ? [{ id: "cursor" as const, label: "Fix in Cursor", href: cursor }] : []),
-  ];
+/** Opens the Claude app on a computer with this text typed in. The person picks the folder there and presses Enter. */
+export function claudeAppLink(text: string) {
+  // Half an emoji would make encodeURIComponent throw.
+  return `claude://code/new?q=${encodeURIComponent(text.replace(LONE_SURROGATE, ""))}`;
 }

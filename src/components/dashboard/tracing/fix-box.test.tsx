@@ -16,13 +16,27 @@ test("an uncertain payment step with a later success stays unresolved and shows 
   expect(html).not.toMatch(/retry check_and_charge|submit the payment again/i);
 });
 
-test("the Copy fix prompt button and the agent links are 40px tall on phones", () => {
-  const actions = { links: [{ id: "a", label: "Open in app", href: "https://example.com/a" }, { id: "b", label: "Other agent", href: "https://example.com/b" }], text: "prompt" };
-  const html = renderToStaticMarkup(createElement(FixBox, { step, recovered: false, actions } as never));
-  for (const name of ["Copy fix prompt", "Open in app", "Other agent"]) {
+test("the box hands the failure over with two buttons, both 40px tall on phones", () => {
+  const html = renderToStaticMarkup(createElement(FixBox, { step, recovered: false, fixText: "prompt" }));
+  for (const name of ["Fix with Claude", "Copy the text"]) {
     const element = html.split(/<(?=a |button )/).find((item) => item.includes(`>${name}<`)) ?? "";
     expect(element, name).toContain("max-sm:min-h-10");
   }
+  expect(html).not.toContain("The text is copied");
+});
+
+test("the button copies the text first, opens the app either way, and says whether the copy worked", async () => {
+  const { openInClaude } = await import("./fix-with-claude");
+  const did: string[] = [];
+  const open = (href: string) => { did.push(href); };
+  vi.stubGlobal("navigator", { clipboard: { writeText: async (text: string) => { did.push(`copied ${text}`); } } });
+  expect(await openInClaude("fix it", open)).toBe(true);
+  expect(did).toEqual(["copied fix it", "claude://code/new?q=fix%20it"]);
+  // A browser that asks for permission first must not hold up the app.
+  vi.stubGlobal("navigator", { clipboard: { writeText: () => new Promise(() => {}) } });
+  expect(await openInClaude("again", open)).toBe(false);
+  expect(did.at(-1)).toBe("claude://code/new?q=again");
+  vi.unstubAllGlobals();
 });
 
 test("a step with no later success shows no later-success note", () => {
@@ -78,7 +92,7 @@ test("a DEADLINE_EXCEEDED error gets the same timeout cause in the box and the p
   const fix = suggestStepFix(span)!;
   expect(fix.cause).toContain("took longer than its time limit");
   expect(html).toContain(fix.cause);
-  expect(prompt).toContain("## Likely cause and fix");
+  expect(prompt).toContain("What the run shows: ");
   expect(prompt).toContain(`${fix.cause} ${fix.fix}`);
 });
 

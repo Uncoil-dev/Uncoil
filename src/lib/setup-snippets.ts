@@ -5,6 +5,7 @@
  */
 import { CLAUDE_AGENT_CODE } from "./claude-agent-setup.ts";
 import { NEXTJS_CODE } from "./nextjs-setup.ts";
+import { GUIDE_MODELS } from "./guide-models.ts";
 
 export const SETUP_HINT = "init() records each model call. Mark your tools and the function that runs your agent too, and one question becomes one run with every step in it.";
 
@@ -137,7 +138,7 @@ ${AGENT.python}
 #       reply = chat.send_message(question)
 #       step.set_output(reply.text)
 #       used = reply.usage_metadata
-#       step.set(model="gemini-2.5-flash", input_tokens=used.prompt_token_count,
+#       step.set(model="${GUIDE_MODELS.gemini}", input_tokens=used.prompt_token_count,
 #                output_tokens=used.candidates_token_count)`,
     },
     {

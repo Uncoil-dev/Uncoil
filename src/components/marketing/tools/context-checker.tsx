@@ -30,7 +30,7 @@ export function ContextChecker() {
   const shown = onlyFits ? rows.filter((r) => r.status !== "too-big") : rows;
   const fitting = rows.filter((r) => r.status !== "too-big").length;
   const empty = mode === "text" ? body.trim().length === 0 : known <= 0;
-  const gpt = rows.find((r) => r.model.id === "gpt-4o");
+  const gpt = rows.find((r) => r.model.id === "gpt-6-luna");
   const biggest = rows.reduce((a, b) => (b.model.context > a.model.context ? b : a));
 
   return (
@@ -63,8 +63,8 @@ export function ContextChecker() {
         <>
           <MetricGrid label="Fit summary">
             <Metric strong label="Models it fits" value={`${fitting} of ${rows.length}`} note={fitting === 0 ? `Even the largest window (${formatTokens(biggest.model.context)}) is too small` : `Leaving ${reply.toLocaleString("en-US")} tokens for the reply`} />
-            <Metric label="Prompt size" value={(gpt?.promptTokens ?? 0).toLocaleString("en-US")} note={mode === "text" ? `Tokens by GPT-4o's tokenizer${openaiCount === null ? " (rough)" : ""}` : "As you entered it"} />
-            <Metric label="GPT-4o window used" value={gpt ? `${Math.round(gpt.used * 100)}%` : "—"} note={gpt ? `${formatTokens(gpt.model.context)} window, ${gpt.free >= 0 ? `${formatTokens(gpt.free)} free` : `${formatTokens(-gpt.free)} over`}` : undefined} />
+            <Metric label="Prompt size" value={(gpt?.promptTokens ?? 0).toLocaleString("en-US")} note={mode === "text" ? `Tokens by OpenAI's tokenizer${openaiCount === null ? " (rough)" : ""}` : "As you entered it"} />
+            <Metric label="GPT-6 Luna window used" value={gpt ? `${Math.round(gpt.used * 100)}%` : "—"} note={gpt ? `${formatTokens(gpt.model.context)} window, ${gpt.free >= 0 ? `${formatTokens(gpt.free)} free` : `${formatTokens(-gpt.free)} over`}` : undefined} />
             <Metric label="Largest window" value={formatTokens(biggest.model.context)} note={biggest.model.name} />
           </MetricGrid>
 

@@ -53,8 +53,8 @@ const DEFAULT_CONFIG: ChaosConfig = {
     "500": 0.15,
     cost_overrun: 0.15,
   },
-  primaryModel: "gpt-4o",
-  fallbackModels: ["claude-sonnet-4-20250514", "gpt-4o-mini"],
+  primaryModel: "gpt-6.2-sol",
+  fallbackModels: ["claude-sonnet-5-6", "gpt-6-luna"],
   latencyBudgetMs: 5000,
   maxCostPerRun: 0.05,
   maxCostPerDay: 0.50,
@@ -85,7 +85,7 @@ function createChaosCall(config: ChaosConfig, mode: FailureMode) {
             body: JSON.stringify({
               model,
               messages: [{ role: "user", content: "Say exactly: chaos test ok" }],
-              max_tokens: 10,
+              max_completion_tokens: 10,
             }),
             signal: controller.signal,
           });

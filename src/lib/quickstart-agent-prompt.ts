@@ -18,11 +18,11 @@ export function buildAgentPrompt({ lang, region, projectId, apiKey, projectName 
   const loginCommand = python ? "uncoil login" : "npx @uncoil.dev/sdk login";
   const login = `${loginCommand}${host ? ` --host ${host}` : region === "us" ? " --region us" : ""}`;
   const install = python
-    ? `pip install ${apiKey ? "uncoil-sdk" : '"uncoil-sdk[login]"'} (in the project's own virtual environment, with its own tool, such as uv or poetry, if it has one). Add uncoil-sdk to requirements.txt or pyproject.toml.`
-    : "npm install @uncoil.dev/sdk (with the project's own package manager)";
+    ? `pip install ${apiKey ? "uncoil-sdk" : '"uncoil-sdk[login]"'} (version 0.9.0 or later, in the project's own virtual environment, with its own tool, such as uv or poetry, if it has one). Add uncoil-sdk to requirements.txt or pyproject.toml.`
+    : "npm install @uncoil.dev/sdk (version 0.9.0 or later, with the project's own package manager)";
   const tracing = python
-    ? "Call uncoil.init() once at startup, before the first model call. Skip that one line for Gemini. The last line sends the final steps when a script crashes:\n     import atexit\n     import uncoil\n     uncoil.init()\n     atexit.register(uncoil.flush)"
-    : 'Call init() once at startup, before the first model call. Skip init() for Gemini, the Vercel AI SDK, the Claude Agent SDK and plain fetch: it does not see those. In a CommonJS file write init(); without await:\n     import { init } from "@uncoil.dev/sdk";\n     await init().ready;\n   In a Next.js app put this in instrumentation.ts instead, in the folder that holds the app folder:\n     export async function register() { if (process.env.NEXT_RUNTIME === "nodejs") { const { init } = await import("@uncoil.dev/sdk"); await init().ready; } }\n   and add this to next.config, or init() does not see the calls. Keep names that are already in the list:\n     serverExternalPackages: ["@uncoil.dev/sdk", "openai", "@anthropic-ai/sdk"],\n   If the agent is a script, not a server, add .finally(() => flush()) to the call that runs it (flush is in @uncoil.dev/sdk), or a crash sends nothing.';
+    ? "Call uncoil.init() once at startup, before the first model call. Skip init() for Gemini:\n     import uncoil\n     uncoil.init()"
+    : 'Call init() once at startup, before the first model call. Skip init() for Gemini, the Vercel AI SDK, the Claude Agent SDK and plain fetch: it does not see those. In a CommonJS file write init(); without await:\n     import { init } from "@uncoil.dev/sdk";\n     await init().ready;\n   In a Next.js app put this in instrumentation.ts instead, in the folder that holds the app folder:\n     export async function register() { if (process.env.NEXT_RUNTIME === "nodejs") { const { init } = await import("@uncoil.dev/sdk"); await init().ready; } }\n   and add this to next.config, or init() does not see the calls. Keep names that are already in the list:\n     serverExternalPackages: ["@uncoil.dev/sdk", "openai", "@anthropic-ai/sdk"],';
   const loadKey = " The SDK reads it by itself when the app starts from this folder.";
   const doctor = python ? "uncoil doctor" : "npx @uncoil.dev/sdk doctor";
   const doctorPass = 'It must name the project under "Traces will land in". Its test trace is not my agent, so a pass does not finish the setup.';
@@ -30,18 +30,18 @@ export function buildAgentPrompt({ lang, region, projectId, apiKey, projectName 
   // init() alone records each model call as its own run, which splits one agent run and leaves its tools out.
   const routes = python
     ? [
-        '- My own loop with openai or Anthropic: put @uncoil.trace_agent(name="my-agent") on the function that runs the agent (it must return its answer, not yield it), and run each tool inside: with uncoil.span("tool_name", type="tool", input=args) as step: and call step.set_output(result) in it. Model calls inside join that run.',
+        '- My own loop with openai or Anthropic: put @uncoil.trace_agent(name="my-agent") on the function that runs the agent, and run each tool inside: with uncoil.span("tool_name", type="tool", input=args) as step: and call step.set_output(result) in it. Model calls inside join that run.',
         "- Gemini (google-genai): wrap the client once, client = uncoil.wrap_google_genai(genai.Client()), then do the same as for my own loop. Only client.models calls are recorded. For client.chats or the older google-generativeai, keep the client as it is and put each send_message or generate_content call in an llm span, as below. If the library runs the tools itself, the reply has only the last model call's tokens: tell me the cost shows too low.",
         "- LangGraph: uncoil.init() already groups the run. Change nothing.",
-        '- LangChain in my own loop: put @uncoil.trace_agent(name="my-agent") on the function that runs the agent, remove uncoil.init() so no model call is recorded twice, and pass config={"callbacks": [uncoil.langgraph_callback()]} to each model and tool call. Put no span or observe on tools made with @tool: the callback records them.',
-        "- OpenAI Agents SDK: remove uncoil.init() and call add_trace_processor(uncoil.openai_agents_processor()) once at startup, so no call is recorded twice.",
+        '- LangChain in my own loop: put @uncoil.trace_agent(name="my-agent") on the function that runs the agent. Put no span on tools made with @tool: init() records them.',
+        "- OpenAI Agents SDK: also call add_trace_processor(uncoil.openai_agents_processor()) once at startup.",
       ]
     : [
-        '- My own loop with openai or Anthropic: wrap the function that runs the agent with traceAgent(fn, { name: "my-agent" }), which returns a new function (fn must return its answer, not yield it), and run each tool with await span("tool_name", () => tool(args), { type: "tool", input: args }). Both come from @uncoil.dev/sdk. Model calls inside join that run.',
+        '- My own loop with openai or Anthropic: wrap the function that runs the agent with traceAgent(fn, { name: "my-agent" }), which returns a new function, and run each tool with await span("tool_name", () => tool(args), { type: "tool", input: args }). Both come from @uncoil.dev/sdk. Model calls inside join that run.',
         "- Gemini (@google/genai): wrap the client once with wrapGoogleGenAI(client) from @uncoil.dev/sdk, then do as for my own loop. ai.chats is not recorded: use llm spans, as below.",
-        "- Vercel AI SDK: wrap the model with wrapLanguageModel({ model, middleware: uncoilMiddleware() as never }), the tools with traceTools(tools), the agent function with traceAgent.",
-        "- LangChain or LangGraph: remove init() and pass callbacks: [new UncoilLangGraphHandler()] when you invoke it. In my own loop, also use traceAgent.",
-        "- OpenAI Agents SDK: remove init() and call addTraceProcessor(new UncoilTracingProcessor()) once at startup.",
+        "- Vercel AI SDK: wrap the model with wrapLanguageModel({ model, middleware: uncoilMiddleware() }), the tools with traceTools(tools), the agent function with traceAgent.",
+        "- LangChain or LangGraph: pass callbacks: [new UncoilLangGraphHandler()] when you invoke it. In my own loop, pass it to each model and tool call and also use traceAgent.",
+        "- OpenAI Agents SDK: also call addTraceProcessor(new UncoilTracingProcessor()) once at startup.",
       ];
   // The sign-in page lets the person pick any project. A name is typed by people, so it stays quoted on one line.
   const name = projectName?.replace(/[\u0000-\u001f\u007f\u2028\u2029]+/g, " ").trim().slice(0, 100);

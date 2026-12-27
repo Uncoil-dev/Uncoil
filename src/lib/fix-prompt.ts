@@ -17,7 +17,7 @@ import type { SpanRow } from "./tinybird";
 export type FixPromptSpan = Pick<SpanRow, "spanId" | "spanType" | "input" | "output" | "modelId" | "toolName" | "parentSpanId" | "errorType" | "errorMessage" | "createdAt"> &
   Partial<Pick<SpanRow, "timedOut" | "traceName" | "stackTrace" | "latencyMs">>;
 
-/** Longest prompt we produce. The Claude app takes about 14,000 characters in a link, so it always arrives whole. */
+/** Longest prompt we produce. The Claude app cuts the text of a link at about 14,000 characters. */
 export const FIX_PROMPT_MAX_CHARS = 4200;
 // Room kept for the steps before the failure when the other sections are long.
 const STEPS_MIN_CHARS = 1300;

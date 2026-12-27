@@ -8,8 +8,8 @@ const MAX_NAME = 60;
  */
 export function ownCodeFile(stackTrace: string | undefined): string {
   const text = (stackTrace ?? "").slice(0, 20_000);
-  const python = [...text.matchAll(/^\s*File "([^"\n]{1,400})", line \d+/gm)].map((match) => match[1]).reverse();
-  const frames = python.length ? python : [...text.matchAll(/^\s*at (?:[^\n]{0,200}?\()?([^\n()]{1,400}?):\d+(?::\d+)?\)?\s*$/gm)].map((match) => match[1]);
+  const python = [...text.matchAll(/^[ \t]*File "([^"\n]{1,400})", line \d+/gm)].map((match) => match[1]).reverse();
+  const frames = python.length ? python : [...text.matchAll(/^[ \t]*at (?:[^\n]{0,200}?\()?([^\n()]{1,400}?):\d+(?::\d+)?\)?[ \t\r]*$/gm)].map((match) => match[1]);
   const file = frames.find((frame) => !FOREIGN.test(frame))?.split(/[\\/]/).at(-1)?.split("?")[0] ?? "";
   return /^[\w.@+-]+\.\w{1,5}$/.test(file) && file.length <= MAX_NAME ? file : "";
 }

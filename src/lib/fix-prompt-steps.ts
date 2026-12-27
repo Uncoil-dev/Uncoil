@@ -48,8 +48,12 @@ function shortMessage(text: string): string {
   const at = text.lastIndexOf(" additional_kwargs=");
   const content = text.slice("content=".length, at);
   const calls = / tool_calls=(\[[\s\S]*?\])(?: invalid_tool_calls=| usage_metadata=|$)/.exec(text.slice(at))?.[1];
+  // A tool that failed says so only here, and so does a call whose arguments the model wrote as broken JSON.
+  const broken = / invalid_tool_calls=(\[[\s\S]*?\])(?: usage_metadata=|$)/.exec(text.slice(at))?.[1];
+  const extra = `${/ status='error'/.test(text.slice(at)) ? " status='error'" : ""}${broken && broken !== "[]" ? ` invalid_tool_calls=${broken}` : ""}`;
   // The provider's own content parts repeat the tool calls.
-  return calls && calls !== "[]" ? (/^(?:''|""|\[)/.test(content) ? `tool_calls=${calls}` : `${content} tool_calls=${calls}`) : content;
+  const said = calls && calls !== "[]" ? (/^(?:''|""|\[)/.test(content) ? `tool_calls=${calls}` : `${content} tool_calls=${calls}`) : content;
+  return said + extra;
 }
 
 const shortMessages = (value: unknown): unknown =>

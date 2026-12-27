@@ -620,6 +620,13 @@ describe("steps before the failure", () => {
     expect(steps).toContain("more earlier steps are not shown");
   });
 
+  it("keeps that a tool failed and that the model wrote a broken call", () => {
+    const messages = ["content='balance 7' additional_kwargs={} response_metadata={} tool_call_id='c0' status='error'", "content='' additional_kwargs={} response_metadata={} tool_calls=[] invalid_tool_calls=[{'name': 'pay', 'args': '{amount: 4', 'error': 'bad JSON'}] usage_metadata={}"];
+    const steps = section(buildFixPrompt([...langgraph.slice(0, 6), step("lookup", "agent", 6, { input: state(human), output: JSON.stringify({ messages }) }), ...langgraph.slice(7)])!);
+    expect(steps).toContain("status='error'");
+    expect(steps).toContain("'args': '{amount: 4'");
+  });
+
   it("never shows a call without the arguments it was recorded with", () => {
     const answer = (content: unknown) => langgraph.map((item) => (item.spanId === "llm" ? { ...item, output: JSON.stringify({ generations: [[{ message: { content, tool_calls: [{ name: "issue_refund", id: "c1" }] } }]] }) } : item));
     expect(section(buildFixPrompt(answer([{ type: "function_call", call_id: "c1", arguments: '{"order_id":"ord_8812"}' }]))!)).toContain('issue_refund({"order_id":"ord_8812"})');
@@ -675,7 +682,8 @@ describe("steps before the failure", () => {
   it("keeps token counts printed by Python, and still hides every real token near them", () => {
     const counts = "usage_metadata={'input_tokens': 500, 'input_token_details': {'cache_read': 0, 'audio': None}, 'output_token_details': {}} token_usage={'total_tokens': 540, 'prompt_tokens_details': {'cached_tokens': 12}} NOTE";
     expect(hideSecrets(counts)).toBe(counts);
-    for (const text of ["{'token': {'value': 48210377}}", "input_token_details={'value': 'Zq7canary99'}", "token_details={'cache': 0, 'raw': 'Zq7canary99'}", "token_usage={'a': 1} token={'v': 'Zq7canary99'}", "input_token_details={'cache_read': 0} password='Zq7canary99'", "secret_token_details={'a': 48210377}", "token_details={'a': 482103771234}", "token_details=['Zq7canary99']", "token_details={'cache': 0, 'k': Zq7canary99"]) {
+    for (const text of ["{'token': {'value': 48210377}}", "input_token_details={'value': 'Zq7canary99'}", "token_details={'cache': 0, 'raw': 'Zq7canary99'}", "token_usage={'a': 1} token={'v': 'Zq7canary99'}", "input_token_details={'cache_read': 0} password='Zq7canary99'", "secret_token_details={'a': 48210377}", "token_details={'a': 482103771234}", "token_details=['Zq7canary99']", "token_details={'cache': 0, 'k': Zq7canary99",
+      "token_details={'otp': 48210377}", "access_token_details={'cache_read': 48210377}", "login token_details={'verification_code': 48210377}", "csrfTokenDetails={'code': 48210377}", "token_details={'user': {'pin': 48210377}}", 'token_details={\\"otp\\": 48210377}', "token_details={'input_tokens': 5, 'pin': 48210377}", "x-token_details={'cache_read': 48210377}", "token_count={'cache_read': 48210377}"]) {
       expect(hideSecrets(text), text).not.toMatch(/Zq7canary99|48210377/);
     }
   });
@@ -782,8 +790,8 @@ describe("steps before the failure", () => {
 
   it("stays quick and does not throw on hostile payloads", () => {
     const start = performance.now();
-    for (const text of ["\\".repeat(200_000), "-eyJ".repeat(50_000), `${"[".repeat(3000)}1${"]".repeat(3000)}`, '{"token":'.repeat(20_000), '"role":"user","content":"'.repeat(8000)]) {
-      expect(buildFixPrompt(refund.map((step) => ({ ...step, input: text, output: text })))).toContain("## What to do");
+    for (const text of ["a".repeat(40_000), "\n".repeat(20_000), "\\".repeat(200_000), "-eyJ".repeat(50_000), `${"[".repeat(3000)}1${"]".repeat(3000)}`, '{"token":'.repeat(20_000), '"role":"user","content":"'.repeat(8000)]) {
+      expect(buildFixPrompt(refund.map((step) => ({ ...step, input: text, output: text, stackTrace: text, errorMessage: step.errorType ? `${text} missing` : "" })))).toContain("## What to do");
     }
     expect(performance.now() - start).toBeLessThan(5000);
   });

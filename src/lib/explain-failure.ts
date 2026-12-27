@@ -171,10 +171,16 @@ function repeatedFailure(failedSteps: ExplainSpan[]) {
   return steps.length >= 3 ? { name, count: steps.length, sample: steps[0] } : null;
 }
 
+/** Python's SystemExit carries only the exit code as its message, which says nothing on its own. Empty for any other error. */
+export function exitCodeText(errorType?: string, errorMessage?: string) {
+  const code = errorType === "SystemExit" ? /^\s*(-?\d{1,10})\s*$/.exec(errorMessage ?? "")?.[1] : undefined;
+  return code ? `the program stopped itself with exit code ${code}` : "";
+}
+
 /** The error text cut to 80 characters. Cut before redacting: the patterns are slow on very long text. */
 function shortError(span: ExplainSpan, empty = "failed", keepTimeout = false) {
   if (!keepTimeout && (span.timedOut || /timed?[\s_-]?out|ETIMEDOUT/i.test(span.errorMessage || span.errorType || ""))) return "timed out";
-  return redactString((span.errorMessage || span.errorType || empty).slice(0, 400)).slice(0, 80);
+  return exitCodeText(span.errorType, span.errorMessage) || redactString((span.errorMessage || span.errorType || empty).slice(0, 400)).slice(0, 80);
 }
 
 function loopCount(spans: ExplainSpan[], failed: ExplainSpan) {

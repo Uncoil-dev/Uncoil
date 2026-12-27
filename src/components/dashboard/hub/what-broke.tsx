@@ -3,10 +3,11 @@
 import { Copy, Sparkles } from "lucide-react";
 import Link from "next/link";
 import { useMemo, useState, type ReactNode } from "react";
+import { FixWithClaude } from "@/components/dashboard/tracing/fix-with-claude";
 import { TypeIcon } from "@/components/dashboard/tracing/trace-views";
 import { useCachedJson } from "@/hooks/use-cached-json";
 import { copyText } from "@/lib/clipboard";
-import { fixAgentLinks, fixPromptText } from "@/lib/fix-prompt";
+import { fixPromptText } from "@/lib/fix-prompt";
 import { RANGE_DAYS, RANGE_NAME, type OpenFailure, type ProjectsOverview, type StepBox } from "@/lib/projects-overview";
 import type { FailedRunDetails } from "@/lib/projects-overview-data";
 import { homeTracingHref } from "@/lib/tracing-href";
@@ -53,10 +54,9 @@ function Broken({ failure, others, overview, names }: { failure: OpenFailure; ot
   const { projectId, runId, spanId } = failure.sample;
   const { data: details, loading } = useCachedJson<FailedRunDetails>(`/api/projects/${projectId}/failed-run?${new URLSearchParams({ run: runId, step: spanId })}`, { maxAgeMs: 600_000 });
   const runHref = attentionHref(projectId, runId);
-  const fix = useMemo(() => {
+  const fixText = useMemo(() => {
     if (!details?.prompt || typeof window === "undefined") return null;
-    const run = { runId, url: `${window.location.origin}${runHref}`, repo: details.repo || undefined };
-    return { href: fixAgentLinks(details.prompt, run)[0].href, text: fixPromptText(details.prompt, run) };
+    return fixPromptText(details.prompt, { runId, url: `${window.location.origin}${runHref}` });
   }, [details, runId, runHref]);
   const [copied, setCopied] = useState(false);
   const what = failure.timedOut ? "is timing out" : "is failing";
@@ -85,14 +85,14 @@ function Broken({ failure, others, overview, names }: { failure: OpenFailure; ot
             {overview.quietDay && newest ? ` The last run came in on ${day(newest)}.` : ""}
           </p>
         </div>
-        <Actions className="flex shrink-0 gap-3.5 pr-1 pt-0.5 max-sm:hidden" runHref={runHref}>
-          {fix ? <a href={fix.href} title="Opens Claude Code with this fix typed in. Nothing runs until you press Enter." className={yellowButton}><Sparkles className="size-[15px]" aria-hidden />Fix with Claude Code</a> : null}
+        <Actions className="flex flex-wrap content-start gap-3.5 pr-1 pt-0.5 max-sm:hidden" runHref={runHref}>
+          {fixText ? <FixWithClaude text={fixText} className={yellowButton}><Sparkles className="size-[15px]" aria-hidden />Fix with Claude</FixWithClaude> : null}
         </Actions>
       </div>
       {details?.boxes.length ? <Steps boxes={details.boxes} reason={details.reason} /> : loading ? <div className="mt-3.5 h-10 animate-pulse bg-[#1C222B] motion-reduce:animate-none" aria-hidden /> : null}
-      {/* The Claude Code link opens only on a computer, so a phone copies the same words instead. */}
+      {/* The Claude app opens only on a computer, so a phone copies the same words instead. */}
       <Actions className="mb-1 mr-1 mt-4 flex flex-wrap gap-3 sm:hidden" runHref={runHref}>
-        {fix ? <button type="button" className={yellowButton} onClick={() => void copyText(fix.text).then((ok) => { if (ok) { setCopied(true); setTimeout(() => setCopied(false), 1500); } })}><Copy className="size-[15px]" aria-hidden /><span aria-live="polite">{copied ? "Copied" : "Copy fix prompt"}</span></button> : null}
+        {fixText ? <button type="button" className={yellowButton} onClick={() => void copyText(fixText).then((ok) => { if (ok) { setCopied(true); setTimeout(() => setCopied(false), 1500); } })}><Copy className="size-[15px]" aria-hidden /><span aria-live="polite">{copied ? "Copied" : "Copy the text"}</span></button> : null}
       </Actions>
       {others.length ? (
         <p className="mt-3.5 flex flex-wrap items-center gap-x-6 gap-y-1.5 text-[13.5px] leading-[18px] text-[#C9CED6]">

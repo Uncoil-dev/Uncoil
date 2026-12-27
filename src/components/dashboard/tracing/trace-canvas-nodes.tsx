@@ -38,7 +38,7 @@ export function TraceCanvasNode({ data, selected }: NodeProps) {
 
   if (data.map) {
     const fixStep = data.fixStep as string | undefined;
-    const fixHrefFor = data.fixHrefFor as ((stepId: string) => string | undefined) | undefined;
+    const onFix = data.onFix as ((stepId: string) => void) | undefined;
     const width = Number(data.width ?? 220), height = Number(data.height ?? 64);
     // MCP tools arrive as mcp__server__tool: the tool name leads, its server sits quieter in front.
     const mcp = /^mcp__(.+?)__(.+)$/.exec(name);
@@ -59,11 +59,11 @@ export function TraceCanvasNode({ data, selected }: NodeProps) {
             {count > 1 ? "typical " : ""}{formatDuration(latency)}{Number(data.costUsd) ? ` · $${Number(data.costUsd).toFixed(Number(data.costUsd) < 0.01 ? 4 : 2)}` : ""}
             {errors ? <span className="font-semibold text-[#FF6B6B]"> · {errors} failed</span> : null}
           </div>
-          {failed && fixStep && fixHrefFor ? (
-            // The editor link is built when it is used; the anchor opens it through its href after this handler runs.
-            <a href="#fix" onClick={(event) => { event.stopPropagation(); const href = fixHrefFor(fixStep); if (href) event.currentTarget.href = href; else event.preventDefault(); }} className="nodrag nopan ml-4 mt-0.5 inline-flex h-6 w-fit items-center bg-[#F4D44D] px-2 font-mono text-[10px] font-medium uppercase tracking-[0.08em] text-[#0B0D10] hover:bg-[#fff4b5]">
-              Fix with Claude Code
-            </a>
+          {failed && fixStep && onFix ? (
+            // The text for the step is built when the button is used.
+            <button type="button" title="Opens the Claude app with this failure typed in. Nothing runs until you press Enter." onClick={(event) => { event.stopPropagation(); onFix(fixStep); }} className="nodrag nopan ml-4 mt-0.5 inline-flex h-6 w-fit items-center bg-[#F4D44D] px-2 font-mono text-[10px] font-medium uppercase tracking-[0.08em] text-[#0B0D10] hover:bg-[#fff4b5]">
+              Fix with Claude
+            </button>
           ) : null}
         </div>
       </>

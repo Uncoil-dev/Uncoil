@@ -25,11 +25,12 @@ import { askAssistant } from "@/lib/assistant-ask";
 import { setOpenRun, type OpenRun } from "@/lib/open-run";
 import { centeredScrollTop, stepRowPx, useStepWindow, WINDOW_FROM } from "./step-window";
 import { rememberedSpans, rememberSpans, spansUrl, takeSpans } from "./span-prefetch";
-import { buildFixPrompt, prepareFixPrompts, fixAgentLinks, fixPromptText, type FixPromptSpan } from "@/lib/fix-prompt";
+import { buildFixPrompt, prepareFixPrompts, fixPromptText, type FixPromptSpan } from "@/lib/fix-prompt";
 import { pruneEmpty, isEmptyToolResult } from "../collapsible-payload.helpers";
 import { copyText } from "@/lib/clipboard";
 import { actionableFailures, failedOrTimedOut as isFailed, laterSuccessAfterUncertain, recoveredFailures, runEndedWell } from "@/lib/step-fix";
-import { FixBox, type StepFixActions } from "./fix-box";
+import { FixBox } from "./fix-box";
+import { FixWithClaude, openInClaude } from "./fix-with-claude";
 import { LikelyCause } from "./likely-cause";
 import { RunInvestigationPanel, StaticRunInvestigation } from "./run-investigation";
 import { useFeedback } from "./feedback";
@@ -89,21 +90,21 @@ export function stepFixPrompt(spans: FixPromptSpan[], selectedId: string | null,
 }
 
 /**
- * Fix links for the graph cards. Which steps get a link is known up front; the prompt and editor URL
- * of a step are only built when its link is used, so a run with hundreds of failures costs nothing until a click.
+ * Fix texts for the graph cards. Which steps get a button is known up front; the text of a step is only built
+ * when its button is used, so a run with hundreds of failures costs nothing until a click.
  */
-export function graphFixResolver(spans: FixPromptSpan[], hrefFor: (stepId: string, prompt: string) => string | undefined) {
+export function graphFixResolver(spans: FixPromptSpan[], textFor: (stepId: string, prompt: string) => string) {
   const stepIds = actionableFailures(spans);
   let prepared: ReturnType<typeof prepareFixPrompts> | undefined;
   const made = new Map<string, string | undefined>();
   return {
     stepIds: stepIds as ReadonlySet<string>,
-    hrefFor(stepId: string) {
+    textFor(stepId: string) {
       if (!stepIds.has(stepId)) return undefined;
       if (!made.has(stepId)) {
         prepared ??= prepareFixPrompts(spans);
         const prompt = prepared.build(stepId);
-        made.set(stepId, prompt ? hrefFor(stepId, prompt) : undefined);
+        made.set(stepId, prompt ? textFor(stepId, prompt) : undefined);
       }
       return made.get(stepId);
     },
@@ -468,8 +469,8 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
   const tone = finishedAnyway ? "text-[#E6E9EE]" : "text-[#FFB4B4]";
   const button = `${tone} ${finishedAnyway ? "border-[#262C35] hover:bg-[#1A1F27]" : "border-[#5A2A2A] hover:bg-[#2A1719]"}`;
   // Opens a coding agent on the failure; the prompt is redacted and the person still presses Enter there.
-  const { fixLinks, fixText, fixStepId, promptSpans, fixRepo } = useMemo(() => {
-    const none = { fixLinks: [], fixText: "", fixStepId: null, promptSpans: [] as FixPromptSpan[], fixRepo: undefined as string | undefined };
+  const { fixText, fixStepId, promptSpans } = useMemo(() => {
+    const none = { fixText: "", fixStepId: null, promptSpans: [] as FixPromptSpan[] };
     if (!firstError) return none;
     const promptSpans = shownSpans.map((span) => ({
       ...span, createdAt: toIso(span.createdAt), input: span.input ?? "", output: span.output ?? "", modelId: span.modelId ?? "",
@@ -477,16 +478,13 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
     }));
     const fix = stepFixPrompt(promptSpans, selectedId, problemId);
     if (!fix || typeof window === "undefined") return none;
-    // Coding agent plugins tag runs with github:owner/name so the fix opens in the person's own clone.
-    const tags = summary?.tags ?? spans?.find((span) => span.tags?.length)?.tags ?? [];
-    const repo = tags.find((tag) => tag.startsWith("github:"))?.slice("github:".length);
-    const run = { runId, url: editorRunUrl(window.location.href, runId, fix.stepId), repo };
-    return { fixLinks: fixAgentLinks(fix.prompt, run), fixText: fixPromptText(fix.prompt, run), fixStepId: fix.stepId, promptSpans, fixRepo: repo };
-  }, [spans, shownSpans, firstError, runId, problemId, selectedId, summary?.tags]);
+    return { fixText: fixPromptText(fix.prompt, { runId, url: editorRunUrl(window.location.href, runId, fix.stepId) }), fixStepId: fix.stepId, promptSpans };
+  }, [shownSpans, firstError, runId, problemId, selectedId]);
   const graphFix = useMemo(() => {
     if (view !== "graph" || !promptSpans.length) return undefined;
-    return graphFixResolver(promptSpans, (stepId, prompt) => fixAgentLinks(prompt, { runId, url: editorRunUrl(window.location.href, runId, stepId), repo: fixRepo })[0]?.href);
-  }, [view, promptSpans, runId, fixRepo]);
+    const { stepIds, textFor } = graphFixResolver(promptSpans, (stepId, prompt) => fixPromptText(prompt, { runId, url: editorRunUrl(window.location.href, runId, stepId) }));
+    return { stepIds, open(stepId: string) { const text = textFor(stepId); if (text) void openInClaude(text); } };
+  }, [view, promptSpans, runId]);
   const [fixCopied, setFixCopied] = useState(false);
   const retryEvidence = useMemo(() => {
     const dated = shownSpans.map((span) => ({ ...span, createdAt: toIso(span.createdAt) }));
@@ -680,13 +678,11 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
           {firstError.errorType ? <span className={`font-mono ${finishedAnyway ? "text-[#AEB5C0]" : "text-[#FF8A8A]"}`}>{firstError.errorType}</span> : null}
           {firstError.errorMessage ? <span className={`min-w-0 flex-1 truncate max-sm:basis-full max-sm:whitespace-normal max-sm:break-words ${finishedAnyway ? "text-[#AEB5C0]" : "text-[#E6C3C3]"}`} title={firstError.errorMessage}>{firstError.errorMessage}</span> : <span className="flex-1" />}
           <button type="button" onClick={jumpToError} disabled={selectedId === problemId} className={`h-6 rounded-md border px-2 ${button} disabled:opacity-50 max-sm:h-10`}>{selectedId === problemId ? "Showing" : firstReason === "error" ? "Show failing step" : "Show first problem"}</button>
-          {fixLinks.map((link) => (
-            <a key={link.id} href={link.href} title="Opens the app with a prompt about this failure typed in. Secrets stay redacted; nothing runs until you press Enter."
-              className={`flex h-6 items-center rounded-md border px-2 ${button} max-sm:h-10`}>{link.label}</a>
-          ))}
+          {/* A new failure starts without the note about the last one. */}
+          {fixText ? <FixWithClaude key={fixStepId} text={fixText} className={`h-6 rounded-md border px-2 ${button} max-sm:h-10`} noteClassName={`order-last basis-full ${tone}`} /> : null}
           {fixText ? (
-            <button type="button" title="Copies the same prompt, for any coding agent or when the app link does nothing." onClick={() => void copyWithFlag(fixText, setFixCopied)}
-              className={`h-6 rounded-md border px-2 ${button} max-sm:h-10 max-sm:min-h-10`}>{fixCopied ? "Copied" : "Copy fix prompt"}</button>
+            <button type="button" title="Copies the same text, for any coding agent. Secrets stay hidden." onClick={() => void copyWithFlag(fixText, setFixCopied)}
+              className={`h-6 rounded-md border px-2 ${button} max-sm:h-10 max-sm:min-h-10`}>{fixCopied ? "Copied" : "Copy the text"}</button>
           ) : null}
         </div>
       ) : null}
@@ -771,7 +767,7 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
             {side === "ask" ? (
               <div className="min-h-0 flex-1 overflow-hidden"><AskAiPanel projectId={projectId} runId={runId} spans={spans} initialQuestion={askQuestion} onSelectStep={(id) => { setCollapsed(new Set()); setStepFilter("all"); setStepSearch(""); setSelectedId(id); setReveal({ id }); }} /></div>
             ) : (
-              <div className="min-h-0 flex-1 overflow-auto p-4 max-sm:pb-20">{investigation("mb-4")}{selected ? <StepDetail span={selected} projectId={projectId} drift={drift.get(selected.spanId)} previousInput={previousLlmInput} recovered={recovered.has(selected.spanId)} laterSuccess={retryEvidence.laterSuccess.has(selected.spanId)} fixActions={selected.spanId === fixStepId ? { links: fixLinks, text: fixText } : undefined} questionStep={questionStepId(selected, shownSpans)} onOpenStep={jumpToStep}
+              <div className="min-h-0 flex-1 overflow-auto p-4 max-sm:pb-20">{investigation("mb-4")}{selected ? <StepDetail span={selected} projectId={projectId} drift={drift.get(selected.spanId)} previousInput={previousLlmInput} recovered={recovered.has(selected.spanId)} laterSuccess={retryEvidence.laterSuccess.has(selected.spanId)} fixText={selected.spanId === fixStepId ? fixText : undefined} questionStep={questionStepId(selected, shownSpans)} onOpenStep={jumpToStep}
                 likelyCause={!isDemo && isFailed(selected) && selected.spanId === problemId ? <LikelyCause key={selected.spanId} projectId={projectId} runId={runId} stepId={selected.spanId} onOpenStep={jumpToStep} /> : undefined} /> : null}</div>
             )}
           </div>
@@ -786,7 +782,7 @@ function toIso(value: string) {
   return value.includes("T") ? value : `${value.replace(" ", "T")}Z`;
 }
 
-function StepDetail({ span, projectId, drift, previousInput, recovered = false, laterSuccess = false, fixActions, questionStep, onOpenStep, likelyCause }: { span: Span; projectId: string; drift?: ArgKeyDrift; previousInput?: string; recovered?: boolean; laterSuccess?: boolean; fixActions?: StepFixActions; questionStep?: string | null; onOpenStep: (id: string) => void; likelyCause?: ReactNode }) {
+function StepDetail({ span, projectId, drift, previousInput, recovered = false, laterSuccess = false, fixText, questionStep, onOpenStep, likelyCause }: { span: Span; projectId: string; drift?: ArgKeyDrift; previousInput?: string; recovered?: boolean; laterSuccess?: boolean; fixText?: string; questionStep?: string | null; onOpenStep: (id: string) => void; likelyCause?: ReactNode }) {
   const [raw, setRaw] = useState(false);
   const [hideEmpty, setHideEmpty] = useState(false);
   const failed = isFailed(span);
@@ -830,7 +826,7 @@ function StepDetail({ span, projectId, drift, previousInput, recovered = false, 
           {span.stackTrace ? <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap font-mono text-[11px] text-[#C9A0A0]">{span.stackTrace}</pre> : null}
         </div>
       ) : null}
-      {failed ? <FixBox step={span} recovered={recovered} laterSuccess={laterSuccess} actions={fixActions} askFeedback={projectId !== DEMO_PROJECT_ID} likelyCause={likelyCause} /> : null}
+      {failed ? <FixBox step={span} recovered={recovered} laterSuccess={laterSuccess} fixText={fixText} askFeedback={projectId !== DEMO_PROJECT_ID} likelyCause={likelyCause} /> : null}
       {drift ? (
         <p role="status" className="rounded-lg border border-[#3A3420] bg-[#16140C] p-3 text-sm text-[#E8D9A0]">
           Arguments differ from earlier {span.toolName} calls

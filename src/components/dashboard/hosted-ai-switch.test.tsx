@@ -4,17 +4,24 @@ import { describe, expect, it, vi } from "vitest";
 
 vi.mock("convex/react", () => ({ useQuery: () => undefined, useMutation: () => () => {} }));
 import { HOSTED_AI } from "@/lib/hosted-ai";
-import { HostedAiNoticeView, HostedAiSettingsView, type HostedAiState } from "./hosted-ai-switch";
+import { HostedAiNoticeView, HostedAiQuestion, HostedAiSettingsView, type HostedAiState } from "./hosted-ai-switch";
 
 const view = (state: HostedAiState) => renderToStaticMarkup(createElement(HostedAiNoticeView, { projectId: "p1", state }));
 
 describe("the notice about Uncoil's AI", () => {
-  it("names who gets the text and where, and gives the button only to people who may use it", () => {
-    const admin = view({ on: false, canChange: true, ownCompany: null });
-    expect(admin).toContain(`${HOSTED_AI.name}, which ${HOSTED_AI.place}`);
-    expect(admin).toContain("Turn on</button>");
+  it("asks in one short step who gets the text and what they keep, with a way out", () => {
+    const ask = (canChange: boolean) => renderToStaticMarkup(createElement(HostedAiQuestion, { canChange }));
+    expect(ask(true)).toContain(`${HOSTED_AI.name}, which ${HOSTED_AI.place}`);
+    expect(ask(true)).toContain("up to 30 days");
+    expect(ask(true)).toMatch(/>Cancel<\/button>.*>Turn on<\/button>/);
+    expect(ask(false)).toContain("Only an owner or admin");
+    expect(ask(false)).not.toContain("Turn on</button>");
+  });
+
+  it("gives the button only to people who may use it", () => {
+    expect(view({ on: false, canChange: true, ownCompany: null })).toContain("Turn on</button>");
     const member = view({ on: false, canChange: false, ownCompany: null });
-    expect(member).toContain("Ask an owner or admin");
+    expect(member).toContain("An owner or admin can turn it on");
     expect(member).not.toContain("<button");
   });
 

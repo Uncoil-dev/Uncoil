@@ -5,7 +5,7 @@ import { isSelfHosted } from "./self-hosted.ts";
  * `host` is the only address that gets text on that key: hosted-keys.ts hands out no key for any other. A new `id`
  * (another company or another region) turns the AI off again everywhere until an owner or admin has agreed to the new one.
  */
-export const HOSTED_AI = { id: "mistral-eu", name: "Mistral", place: "runs in the EU", country: "European Union", short: "EU", eu: true as boolean, host: "api.eu.mistral.ai" as string } as const;
+export const HOSTED_AI = { id: "mistral-eu", name: "Mistral", place: "runs in the EU", country: "European Union", eu: true as boolean, host: "api.eu.mistral.ai" as string } as const;
 
 /** What this AI does with the text. */
 export const HOSTED_AI_KEEPS = "Mistral doesn't train on it. It can keep it for up to 30 days to check for abuse.";
@@ -19,8 +19,8 @@ export const MEANING_SEARCH_ON = false as boolean;
  */
 export const hostedAiOn = (project: { hostedAi?: { provider: string } }) => isSelfHosted() || project.hostedAi?.provider === HOSTED_AI.id;
 
-/** The same in one short line, for a notice in a narrow panel. */
-export const HOSTED_AI_SHORT = `AI off. Text goes to ${HOSTED_AI.name} (${HOSTED_AI.short}).`;
+/** The question asked before the switch goes on: who answers, where, and what is sent. HOSTED_AI_KEEPS is shown with it. */
+export const HOSTED_AI_ASK = `Answers come from ${HOSTED_AI.name}, which ${HOSTED_AI.place}. Only the text an answer needs is sent: your question, a run's steps, or the names of your projects, alerts and views.`;
 
 /** Shown instead of the switch while nothing on Uncoil's key gets an answer. */
 export const AI_NOT_ANSWERING = "Uncoil's AI isn't available right now. AI works here with your own key.";

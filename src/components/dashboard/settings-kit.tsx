@@ -1,6 +1,6 @@
 "use client";
 
-import type { ButtonHTMLAttributes, ReactNode } from "react";
+import type { ComponentProps, ReactNode } from "react";
 import { ConvexError } from "convex/values";
 
 /** Small building blocks shared by the project settings panels, so they match the rest of the dark dashboard. */
@@ -19,7 +19,7 @@ export function PanelHeading({ kicker, title, children }: { kicker: string; titl
   );
 }
 
-export function Button({ tone = "plain", className = "", ...props }: ButtonHTMLAttributes<HTMLButtonElement> & { tone?: "plain" | "primary" | "danger" }) {
+export function Button({ tone = "plain", className = "", ...props }: ComponentProps<"button"> & { tone?: "plain" | "primary" | "danger" }) {
   const tones = {
     plain: "border-[#262C35] !bg-transparent !text-[#E6E9EE] hover:border-[#F4D44D]",
     primary: "border-[#F4D44D] !bg-[#F4D44D] !text-[#0B0D10] hover:!bg-[#fff4b5]",

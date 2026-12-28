@@ -98,7 +98,7 @@ export function PasswordRecoveryForm({ stage, sentTo, onSent }: Props) {
 
   return (
     <div>
-      <form onSubmit={submit} className="space-y-4">
+      <form onSubmit={submit} className="space-y-4 laptop:space-y-3">
         {request ? (
           <AuthInput id="recovery-email" label="Email address" type="email" value={email} onChange={setEmail} autoComplete="email" />
         ) : (
@@ -116,7 +116,7 @@ export function PasswordRecoveryForm({ stage, sentTo, onSent }: Props) {
           <span>{pending ? "Working…" : request ? "Send reset link" : "Save new password"}</span><ArrowRight className="size-4" aria-hidden="true" />
         </button>
       </form>
-      <Link href={signInHref} className="active-press mt-6 inline-flex min-h-11 items-center gap-2 font-mono text-[11px] uppercase tracking-[0.12em] text-black/65 hover:text-black"><ArrowLeft className="size-3.5" aria-hidden="true" /> Back to sign in</Link>
+      <Link href={signInHref} className="active-press mt-6 inline-flex min-h-11 laptop:mt-2 items-center gap-2 font-mono text-[11px] uppercase tracking-[0.12em] text-black/65 hover:text-black"><ArrowLeft className="size-3.5" aria-hidden="true" /> Back to sign in</Link>
     </div>
   );
 }

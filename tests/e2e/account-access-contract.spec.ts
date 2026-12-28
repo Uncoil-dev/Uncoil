@@ -45,6 +45,16 @@ test.describe("account access contract", () => {
     expect(pageErrors, "an unauthenticated project route must not surface a Convex ID error").toEqual([]);
   });
 
+  test("sign-up and sign-in fit a small laptop window without scrolling", async ({ page }) => {
+    // What a 14 inch laptop leaves for the page once the browser and taskbar take their share.
+    await page.setViewportSize({ width: 1280, height: 631 });
+    for (const route of ["/sign-up", "/sign-in"]) {
+      await page.goto(route, { waitUntil: "domcontentloaded" });
+      await expect(page.getByRole("complementary").getByRole("heading", { level: 2 }).first()).toBeInViewport({ ratio: 1 });
+      expect(await page.evaluate(() => document.documentElement.scrollHeight)).toBeLessThanOrEqual(631);
+    }
+  });
+
   test("cloud entry remains usable on mobile and by keyboard", async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto("/cloud/mode", { waitUntil: "domcontentloaded" });

@@ -399,7 +399,7 @@ describe("TracePanel failure banner", () => {
 
   it("has one place to fix a failed run, and keeps the numbers row for numbers", () => {
     const { html } = open([root, lookup, refund]);
-    expect(html.match(/>Fix with Claude</g)).toHaveLength(1);
+    expect(html.match(/aria-label="Other ways to fix it"/g)).toHaveLength(1);
     expect(html).toContain("Not your code? Send it");
     expect(html).not.toMatch(/· jump<|What if|Score this run|No known/);
   });

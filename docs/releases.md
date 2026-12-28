@@ -19,12 +19,12 @@ Every pull request description has a Changelog section: one ticked category and 
 - The Projects page opens billing for someone who pays but has no project left, and the delete box says when deleting your last project leaves a paid plan running.
 
 ### Features
-- A failed run now has one place to fix it. The strip at the top says what broke and why in one sentence, has one "Fix with Claude" button, and shows what to do next after you press it. If it isn't your code, "Send it" makes a link for someone else.
-- After you hand a failed run to Claude, its page waits for your agent's next run and says what it did at the step that failed: it went through, failed the same way, failed with another error, or never got there. It says when that run was asked something else. An older failed run says so too, in one line. "Did that help?" now shows once a later run went through.
-- The link you make from a failed run now opens on what broke and why, with "Fix with Claude" and a text to copy. The person you send it to needs no account. A link that hides inputs and outputs only names the step that failed.
+- A failed run now has one place to fix it. The strip at the top says what broke and why in one sentence, has one button to hand it to your coding tool, and shows what to do next after you press it. If it isn't your code, "Send it" makes a link for someone else.
+- After you hand a failed run to a coding tool, its page waits for your agent's next run and says what it did at the step that failed: it went through, failed the same way, failed with another error, or never got there. It says when that run was asked something else. An older failed run says so too, in one line. "Did that help?" now shows once a later run went through.
+- The link you make from a failed run now opens on what broke and why, with the same button. The person you send it to needs no account. A link that hides inputs and outputs only names the step that failed.
 - The top row of a run is shorter: Ask AI, Share and More, which holds the downloads and other actions. A run where no step failed gets a thumbs up and down there, the same rating as in the Tracing list.
 - On the Projects page and on graph cards, the fix button is gone: open the run to fix it. Scores with a number or a label are still added under Evaluation, Scores.
-- "Fix with Claude" on a failed run now opens the Claude app on your computer with the failure typed in, instead of a terminal. It copies the text too, so you can paste it into any other coding agent.
+- The button on a failed run works with any coding tool. "Copy fix" copies what broke and what to do. The arrow beside it opens Claude, Codex, Grok Build, Antigravity or VS Code on your computer with that text typed in, and the button remembers which one you used.
 - The text for your coding agent now starts with what broke, what the run shows and five numbered jobs. It asks the agent to check first that it has the right code, and to keep its test runs out of Uncoil.
 - When the earlier steps show why a step failed, the text says so without using AI, for example that the refund got no amount although the order step returned it.
 - The text for a failed LangGraph run is shorter, shows each message once and explains exit codes in words.

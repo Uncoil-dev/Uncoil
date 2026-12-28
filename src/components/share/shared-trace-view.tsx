@@ -1,14 +1,15 @@
 "use client";
 
 import type { SpokenLine } from "@/lib/voice-calls/spoken";
+import { FixButton } from "@/components/fix-button";
 import type { SentencePart } from "@/lib/cause-from-steps";
 import { copyText } from "@/lib/clipboard";
 import { failedStepIds } from "@/lib/failed-steps";
-import { openInClaude } from "@/lib/open-in-claude";
+import { openInTool, type Tool } from "@/lib/open-in-tool";
 import type { SharedFailure } from "@/lib/shared-failure";
 import Link from "next/link";
 import { useState } from "react";
-import { Check, ChevronDown, ChevronRight, Copy, Lock, Sparkles } from "lucide-react";
+import { Check, ChevronDown, ChevronRight, Copy, Lock } from "lucide-react";
 import { formatDuration } from "@/lib/utils";
 import { cn } from "@/lib/utils";
 
@@ -192,11 +193,16 @@ function Sentence({ parts, onOpenStep }: { parts: SentencePart[]; onOpenStep?: (
 function WhatBroke({ failure, others, onOpenStep }: { failure: SharedFailure; others: number; onOpenStep: (id: string) => void }) {
   const [said, setSaid] = useState("");
   const { text, calm } = failure;
-  const pasteIt = "Paste it into any coding agent, in the agent's folder.";
+  const pasteIt = "Paste it into any coding tool, in the agent's folder.";
   const blocked = "Your browser didn't allow copying.";
-  const fix = async () => { if (text) setSaid(await openInClaude(text) ? `Nothing opened? The text is copied. ${pasteIt}` : "Nothing opened? Copy the text and paste it into any coding agent."); };
-  const copy = async () => { if (text) setSaid(await copyText(text) ? `The text is copied. ${pasteIt}` : blocked); };
-  const yellow = `inline-flex h-12 items-center justify-center gap-2 bg-[#f4d44d] px-6 text-[16px] font-semibold text-[#090909] shadow-[5px_5px_0_#eceae3] transition-colors hover:bg-[#fff4b5] ${ring}`;
+  const openIn = async (tool: Tool) => {
+    if (!text) return;
+    const { copied, cut } = await openInTool(tool, text);
+    if (!copied) setSaid("Nothing opened, or text missing? Pick Copy fix and paste it into any coding tool.");
+    else setSaid(cut ? `The text was too long to type in, so it is copied. Paste it into ${tool.name} and press Enter.` : `${tool.name} opens with this failure typed in. Nothing opened, or text missing? It is copied too. ${pasteIt}`);
+  };
+  const copy = async () => { if (text) setSaid(await copyText(text) ? `The fix text is copied. ${pasteIt}` : blocked); };
+  const yellow = `inline-flex h-12 items-center justify-center bg-[#f4d44d] text-[16px] font-semibold text-[#090909] transition-colors hover:bg-[#fff4b5] ${ring}`;
   return (
     <section aria-label="Fix this run">
       <p className="font-mono text-[12px] leading-5 text-[#eceae3]/70">{calm ? "Someone sent you a run of an AI agent where a step failed, so you can fix it" : "Someone sent you a failed run of an AI agent, so you can fix it"}</p>
@@ -204,15 +210,12 @@ function WhatBroke({ failure, others, onOpenStep }: { failure: SharedFailure; ot
       <p className="mt-4 max-w-2xl text-[17px] leading-[27px] [overflow-wrap:anywhere]"><Sentence parts={failure.line} onOpenStep={onOpenStep} />{others ? ` ${others} more step${others === 1 ? "" : "s"} failed.` : null}</p>
       {text ? (
         <>
-          <div className="mt-7 flex flex-wrap items-center gap-x-6 gap-y-4">
-            <button type="button" onClick={() => void fix()} className={`${yellow} max-sm:hidden`}><Sparkles className="size-[17px]" aria-hidden />Fix with Claude</button>
-            {/* The Claude app opens only on a computer, so a phone copies the same words. */}
-            <button type="button" onClick={() => void copy()} className={`${yellow} w-full sm:hidden`}><Copy className="size-[17px]" aria-hidden />Copy the text</button>
-            <button type="button" onClick={() => void copy()} className={`text-[14px] text-[#eceae3]/90 max-sm:hidden ${textButton}`}>Not using Claude? Copy the text</button>
+          <div className="mt-7">
+            <FixButton onCopy={() => void copy()} onOpen={(tool) => void openIn(tool)} iconClassName="size-[17px]" align="start"
+              className={`${yellow} gap-2 px-6 max-sm:w-full`} arrowClassName={`${yellow} w-12 border-l border-[#090909]/30`} wrapClassName="shadow-[5px_5px_0_#eceae3]" />
           </div>
           <p className="mt-5 max-w-3xl text-[14px] leading-[22px] text-[#eceae3]/70">
-            <span className="max-sm:hidden">Claude opens with this failure typed in. Pick the agent&apos;s folder and press Enter.</span>
-            <span className="sm:hidden">Paste it into a coding agent. On a computer, this page can open Claude with it typed in.</span> You don&apos;t need an Uncoil account. Only do this if you know who sent you the link.
+            Paste it into your coding tool in the agent&apos;s folder and press Enter. <span className="max-sm:hidden">The arrow opens a tool with it typed in.</span><span className="sm:hidden">On a computer, this page can open the tool for you.</span> You don&apos;t need an Uncoil account. Only do this if you know who sent you the link.
           </p>
           <p role="status" className="mt-2 text-[14px] leading-[22px] text-[#f4d44d] empty:hidden">{said}</p>
         </>

@@ -23,7 +23,7 @@ describe("failureLine", () => {
 
   it("falls back to the exit code, then to the error's own words", () => {
     expect(line(steps("x", fails("sync", {}, "3", "SystemExit")))).toBe("`sync` failed and the run ended there | The program stopped itself with exit code 3.");
-    expect(line(steps("x", fails("charge_card", {}, "card_2 was declined by the bank.\nmore")), "unknown")).toBe("`charge_card` failed | “card_2 was declined by the bank”. Claude can look for the reason in your agent's code.");
+    expect(line(steps("x", fails("charge_card", {}, "card_2 was declined by the bank.\nmore")), "unknown")).toBe("`charge_card` failed | “card_2 was declined by the bank”. A coding tool can look for the reason in your agent's code.");
     expect(line(steps("x", fails("load", {}, "404 page not found")))).toBe("`load` couldn't find what it was asked for | “404 page not found”.");
   });
 

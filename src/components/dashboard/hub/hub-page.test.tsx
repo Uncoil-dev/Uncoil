@@ -34,7 +34,7 @@ describe("All projects page", () => {
     expect(plain(html)).toMatch(/25 runs failed at this step in the last 24 hours ?: 22 in agent-0 and 3 in agent-1 ?\. 20 of your users were hit/);
     expect(html).toContain('href="/dashboard/p0/runs/bad%2F1"');
     expect(html).toContain(">Open the run</a>");
-    expect(html).not.toContain("Fix with Claude");
+    expect(html).not.toContain("Copy fix");
   });
 
   it("gives a single failure a time, not a start", () => {

@@ -101,7 +101,7 @@ test("a failed run on a link that hides text names the failed step and offers no
   expect(text).toBeUndefined();
   expect(html).toContain("issue_refund</span><span> failed");
   expect(html).toContain("Ask for a link that shows them");
-  expect(html).not.toContain("Fix with Claude");
+  expect(html).not.toContain("Copy fix");
   expect(all).not.toMatch(/ord_8812|amount|money back|practice-refund/);
 });
 

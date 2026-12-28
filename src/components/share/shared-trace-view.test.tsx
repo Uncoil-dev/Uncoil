@@ -51,7 +51,7 @@ it("a failed run's page opens on the failing step and leaves out the numbers", (
   const html = renderToStaticMarkup(createElement(SharedTraceView, { run, spans, unavailable: false, failure, runName: "helper", expiresAt: null }));
   expect(html).toContain("the failing input");
   expect(html).toContain("helper, 2 steps, 2.0s");
-  expect(html).toContain("Fix with Claude");
+  expect(html).toContain("Copy fix");
   expect(html).toContain("Private link<");
   expect(html).not.toMatch(/run_abc|\$0\.0000|Total cost|Copy link|Show failing step/);
 });

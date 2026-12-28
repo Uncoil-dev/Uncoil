@@ -5,7 +5,9 @@ import { hideSecrets } from "./hide-secrets";
 import { redactPayload } from "./redaction";
 import { UNTRUSTED_TRACE_NOTICE } from "./prompt-sanitize";
 import { buildFixPrompt, fixPromptText, fixPromptForRun, FIX_PROMPT_MAX_CHARS, type FixPromptSpan } from "./fix-prompt";
-import { claudeAppLink } from "./open-in-claude";
+import { findTool, toolLink } from "./open-in-tool";
+
+const claudeAppLink = (text: string) => toolLink(findTool("claude")!, text).href;
 
 const FAKE_KEY = ["sk", "live", "abcdef123456"].join("_");
 

@@ -79,5 +79,5 @@ export function failureLine(ordered: FailedStep[], failing: FailedStep, after: A
   if (known) return fromRule(known);
   const exit = exitCodeText(failing.errorType, failing.errorMessage);
   if (exit) return { title, line: [`${exit[0].toUpperCase()}${exit.slice(1)}.`] };
-  return { title, line: quoted ? [...ownWords, " Claude can look for the reason in your agent's code."] : ownWords };
+  return { title, line: quoted ? [...ownWords, " A coding tool can look for the reason in your agent's code."] : ownWords };
 }

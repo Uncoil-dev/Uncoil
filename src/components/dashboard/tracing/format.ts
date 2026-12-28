@@ -757,3 +757,11 @@ export function parseTypedRange(input: string, maxMs: number): number | null {
 export function startingQuery(pathname: string, urlQuery: Record<string, string>, initialQuery: Record<string, string>) {
   return /\/tracing(\/|$)/.test(pathname) ? urlQuery : initialQuery;
 }
+
+/** True when a failed step returned nothing, or only the error that is already shown above. */
+export function outputRepeatsError(span: { output?: string; errorType?: string; errorMessage?: string }) {
+  const parsed = parsePayload(span.output);
+  const fields = parsed && typeof parsed === "object" ? Object.values(parsed) : [parsed];
+  const known = new Set([span.errorType, span.errorMessage, `${span.errorType}: ${span.errorMessage}`].map((text) => text?.trim()));
+  return fields.every((value) => value === null || value === undefined || value === "" || value === false || (typeof value === "string" && known.has(value.trim())));
+}

@@ -10,8 +10,8 @@ import { clearPrefetchedSpans, rememberSpans } from "./span-prefetch";
 import { useFeedback } from "./feedback";
 import { FixBox } from "./fix-box";
 import { StatusCell } from "./status-cell";
-import { questionStepId } from "./format";
-import { copyWithFlag, keepSpans, outputRepeatsError, sameSpans, stripFailure, TracePanel, traceStatusLabel, visibleStepId } from "./trace-panel";
+import { outputRepeatsError, questionStepId } from "./format";
+import { copyWithFlag, keepSpans, sameSpans, stripFailure, TracePanel, traceStatusLabel, visibleStepId } from "./trace-panel";
 import { sentenceText } from "@/lib/cause-from-steps";
 
 const panel = (extra: { projectId?: string; hasPrev?: boolean; hasNext?: boolean }) => renderToStaticMarkup(createElement(TracePanel, {
@@ -399,7 +399,7 @@ describe("TracePanel failure banner", () => {
 
   it("has one place to fix a failed run, and keeps the numbers row for numbers", () => {
     const { html } = open([root, lookup, refund]);
-    expect(html.match(/>Fix with Claude</g)).toHaveLength(1);
+    expect(html.match(/aria-label="Other ways to fix it"/g)).toHaveLength(1);
     expect(html).toContain("Not your code? Send it");
     expect(html).not.toMatch(/· jump<|What if|Score this run|No known/);
   });

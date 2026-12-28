@@ -2,12 +2,11 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { keyEnvLines } from "@/lib/quickstart-env";
 import { scoreSnippet } from "@/lib/score-snippets";
-import { SNIPPETS } from "./quickstart-guide";
-import { SNIPPETS as SETUP_PAGE_SNIPPETS } from "./configure-tracing";
-import { FIRST_TRACE_SNIPPETS } from "./first-trace-snippet";
-import { LIBRARY_SETUPS } from "@/lib/setup-snippets";
+import { SNIPPETS as SETUP_PAGE_SNIPPETS } from "@/components/dashboard/configure-tracing";
+import { FIRST_TRACE_SNIPPETS } from "@/components/dashboard/first-trace-snippet";
+import { INSTALL_COMMANDS, LIBRARY_SETUPS, SETUP_SNIPPETS as SNIPPETS } from "@/lib/setup-snippets";
 
-const read = (path: string) => readFileSync(new URL(`../../../${path}`, import.meta.url), "utf8");
+const read = (path: string) => readFileSync(new URL(`../../${path}`, import.meta.url), "utf8");
 
 describe("quickstart instrument snippets", () => {
   it("turns on tracing in Python with uncoil.init() and no sample model data", () => {
@@ -49,12 +48,7 @@ describe("quickstart instrument snippets", () => {
     expect(SNIPPETS.typescript.code).toMatch(/^\/\/   const answer = await traceAgent\(runAgent, \{.*endUserId: customerId, sessionId: chatId \}\)\(question\);$/m);
   });
 
-  it("points to the setup check command for each language while waiting for the first trace", () => {
-    expect(SNIPPETS.python.doctor).toBe("uncoil doctor");
-    expect(SNIPPETS.typescript.doctor).toBe("npx @uncoil.dev/sdk doctor");
-  });
-
-  it("gives the same code in the guide, the empty Tracing page and the setup page", () => {
+  it("gives the same code in the empty Tracing page and the setup page", () => {
     for (const lang of ["python", "typescript"] as const) {
       expect(FIRST_TRACE_SNIPPETS[lang]).toBe(SNIPPETS[lang].code);
       expect(SETUP_PAGE_SNIPPETS[lang].code).toBe(SNIPPETS[lang].code);
@@ -90,7 +84,7 @@ describe("Next.js, which hides the model libraries from init()", () => {
 });
 
 describe("setup code for one model library", () => {
-  const code = (lang: "python" | "typescript", id: string) => LIBRARY_SETUPS[lang].find((item) => item.id === id)?.code ?? "";
+  const code = (lang: keyof typeof LIBRARY_SETUPS, id: string) => LIBRARY_SETUPS[lang].find((item) => item.id === id)?.code ?? "";
 
   it("wraps the Gemini client, because init() does not see Gemini", () => {
     expect(code("python", "gemini")).toContain("client = uncoil.wrap_google_genai(genai.Client())");
@@ -106,7 +100,7 @@ describe("setup code for one model library", () => {
     expect(code("python", "langchain")).toContain("Don't add uncoil.init() or observe");
   });
 
-  it.each(["openai", "gemini", "other"])("marks the agent and its tools and sends the last steps after a crash for %s", (id) => {
+  it.each(["gemini", "other"])("marks the agent and its tools and sends the last steps after a crash for %s", (id) => {
     expect(code("python", id)).toMatch(/^atexit\.register\(uncoil\.flush\)[\s\S]*^@uncoil\.observe\(type="tool"\)\ndef [\s\S]*^@uncoil\.trace_agent\(/m);
     expect(code("typescript", id)).toMatch(/= observe\([\s\S]*= traceAgent\([\s\S]*\.finally\(\(\) => flush\(\)\);/);
   });
@@ -115,9 +109,20 @@ describe("setup code for one model library", () => {
     expect(code("typescript", "vercel")).toMatch(/wrapLanguageModel\(\{[\s\S]*uncoilMiddleware\(\)[\s\S]*traceTools\([\s\S]*= traceAgent\([\s\S]*\.finally\(\(\) => flush\(\)\);/);
   });
 
-  it.each(["openai", "gemini", "vercel", "other"])("starts the %s agent without a top-level await, which a CommonJS project can't run", (id) => {
+  it.each(["gemini", "vercel", "other"])("starts the %s agent without a top-level await, which a CommonJS project can't run", (id) => {
     expect(code("typescript", id)).toMatch(/^runAgent\("your question"\)/m);
     expect(code("typescript", id)).not.toMatch(/^await /m);
+  });
+
+  it("turns on tracing and marks the agent and a tool in the short code, with no top-level await", () => {
+    expect(code("python", "openai")).toMatch(/^uncoil\.init\(\)[\s\S]*^@uncoil\.observe\(type="tool"\).*\ndef [\s\S]*^@uncoil\.trace_agent\(name="my-agent"\).*\ndef /m);
+    expect(code("typescript", "openai")).toMatch(/= init\(\);[\s\S]*= observe\([\s\S]*= traceAgent\([\s\S]*await tracing\.ready;/);
+    for (const lang of ["typescript", "nextjs"] as const) expect(code(lang, "openai")).not.toMatch(/^await /m);
+  });
+
+  it("gives Next.js its two extra files, because it hides the model libraries from init()", () => {
+    expect(code("nextjs", "openai")).toMatch(/instrumentation\.ts[\s\S]*await init\(\)\.ready;[\s\S]*next\.config\.ts[\s\S]*serverExternalPackages/);
+    expect(LIBRARY_SETUPS.nextjs.map((item) => item.id)).toEqual(LIBRARY_SETUPS.typescript.map((item) => item.id));
   });
 
   it("shows the Claude Agent SDK tracer as code, not as comments", () => {
@@ -133,12 +138,14 @@ describe("quickstart snippets match the published SDKs", () => {
 
   it("installs the package names the SDKs publish", () => {
     expect(SNIPPETS.typescript.install).toBe(`npm install ${tsPackage.name}`);
-    expect(SNIPPETS.typescript.doctor).toBe(`npx ${tsPackage.name} doctor`);
+    expect(INSTALL_COMMANDS.typescript).toBe(SNIPPETS.typescript.install);
+    expect(INSTALL_COMMANDS.python).toBe('pip install "uncoil-sdk[login]"');
+    expect(read("packages/python-sdk/pyproject.toml")).toMatch(/^login = \[/m);
     expect(read("packages/python-sdk/pyproject.toml")).toMatch(new RegExp(`^name = "${SNIPPETS.python.install.replace("pip install ", "")}"$`, "m"));
   });
 
   it("only imports names the TypeScript SDK exports", () => {
-    for (const code of [SNIPPETS.typescript.code, scoreSnippet("typescript", "p1"), ...LIBRARY_SETUPS.typescript.map((item) => item.code)]) {
+    for (const code of [SNIPPETS.typescript.code, scoreSnippet("typescript", "p1"), ...[...LIBRARY_SETUPS.typescript, ...LIBRARY_SETUPS.nextjs].map((item) => item.code)]) {
       const names = /import \{([^}]+)\} from ['"]@uncoil\.dev\/sdk['"]/.exec(code)?.[1].split(",").map((name) => name.trim()) ?? [];
       expect(names.length).toBeGreaterThan(0);
       for (const name of names) expect(tsIndex).toMatch(new RegExp(`export (?:async )?(?:function|class|const) ${name}\\b|export \\{[^}]*\\b${name}\\b[^}]*\\}`));

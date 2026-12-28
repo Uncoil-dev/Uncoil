@@ -64,12 +64,12 @@ function PromptSummary({ prompt }: { prompt?: string }) {
 }
 
 /** Opens the whole prompt in a dialog, for anyone who wants to read it before pasting it. */
-function FullPrompt({ prompt }: { prompt: string }) {
+export function FullPrompt({ prompt, note, className = "mt-2" }: { prompt: string; note?: string; className?: string }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const pressedBackdrop = useRef(false);
   return (
     <>
-      <button type="button" aria-haspopup="dialog" onClick={() => dialog.current?.showModal()} className={`mt-2 inline-flex min-h-11 items-center text-[#eceae3]/70 underline underline-offset-4 hover:text-[#f4d44d] focus-visible:outline-2 focus-visible:outline-[#f4d44d] ${LABEL}`}>
+      <button type="button" aria-haspopup="dialog" onClick={() => dialog.current?.showModal()} className={`${className} inline-flex min-h-11 items-center text-[#eceae3]/70 underline underline-offset-4 hover:text-[#f4d44d] focus-visible:outline-2 focus-visible:outline-[#f4d44d] ${LABEL}`}>
         See the full prompt
       </button>
       <dialog
@@ -90,6 +90,7 @@ function FullPrompt({ prompt }: { prompt: string }) {
           </button>
         </div>
         <div tabIndex={0} role="region" aria-label="Setup prompt" className="min-h-0 overflow-y-auto overscroll-contain p-5 font-mono text-[12px] leading-6 text-[#eceae3]/85 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[#f4d44d]">
+          {note ? <p className="mb-4 font-sans text-[14px] leading-5 text-[#f4d44d]">{note}</p> : null}
           {promptLines(prompt).map(({ num, text }, i) => (
             <p key={i} className={num ? "mt-3 grid grid-cols-[1.5rem_minmax(0,1fr)]" : "mt-3 first:mt-0 empty:hidden"}>
               {num && <span className="text-[#f4d44d]">{num}.</span>}
@@ -117,6 +118,12 @@ function CopyBar() {
   );
 }
 
+/** Where an arrow key, Home or End moves in a row of tabs, or null for any other key. */
+export function nextTab(key: string, index: number, count: number): number | null {
+  const next = key === "ArrowRight" ? index + 1 : key === "ArrowLeft" ? index - 1 : key === "Home" ? 0 : key === "End" ? count - 1 : null;
+  return next === null ? null : (next + count) % count;
+}
+
 const TABS = [...AGENTS, "By hand"] as const;
 type Tab = (typeof TABS)[number];
 
@@ -129,10 +136,9 @@ export function Setup({ n = "06", title = "One prompt sets it up.", lede = "Past
   const tabRefs = useRef<(HTMLButtonElement | null)[]>([]);
 
   const onKey = (e: KeyboardEvent<HTMLButtonElement>, i: number) => {
-    const next = e.key === "ArrowRight" ? i + 1 : e.key === "ArrowLeft" ? i - 1 : e.key === "Home" ? 0 : e.key === "End" ? TABS.length - 1 : null;
-    if (next === null) return;
+    const n = nextTab(e.key, i, TABS.length);
+    if (n === null) return;
     e.preventDefault();
-    const n = (next + TABS.length) % TABS.length;
     setTab(TABS[n]);
     tabRefs.current[n]?.focus();
   };

@@ -1,30 +1,26 @@
-import { createElement } from "react";
-import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
-import { ConnectionCheck, OutageNotice, probeFailureMessage, readCloudHealth } from "./connection-check";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { probeFailureMessage, readCloudHealth, sendTestRun } from "./connection-check";
 
-describe("ConnectionCheck", () => {
-  // A live region is only read out reliably when it is on the page before its text changes.
-  it("has a status region for the test span result before any span is sent", () => {
-    const html = renderToStaticMarkup(createElement(ConnectionCheck, { apiKey: "", projectReady: "pass", elapsed: 0, probeState: "idle", onProbeState: () => {} }));
-    expect(html).toMatch(/role="status"/);
+describe("readCloudHealth", () => {
+  it("tells our own outage from a browser that cannot reach us", async () => {
+    expect(await readCloudHealth(async () => new Response("{}", { status: 503 }))).toBe("down");
+    expect(await readCloudHealth(async () => new Response("{}", { status: 200 }))).toBe("healthy");
+    expect(await readCloudHealth(async () => { throw new TypeError("Failed to fetch"); })).toBe("unreachable");
   });
 });
 
-describe("when Uncoil itself is down", () => {
-  const notice = async (answer: () => Promise<Response>) =>
-    renderToStaticMarkup(createElement(OutageNotice, { health: await readCloudHealth(answer) }));
+describe("sendTestRun", () => {
+  afterEach(() => vi.unstubAllGlobals());
 
-  it("says the problem is ours when the health check answers with an error", async () => {
-    expect(await notice(async () => new Response("{}", { status: 503 }))).toContain("on our side");
-  });
-
-  it("stays quiet when Uncoil is up", async () => {
-    expect(await notice(async () => new Response("{}", { status: 200 }))).not.toContain("problem");
-  });
-
-  it("does not blame Uncoil when the browser could not reach it at all", async () => {
-    expect(await notice(async () => { throw new TypeError("Failed to fetch"); })).not.toContain("problem");
+  it("sends a run marked as our own check, and gives a refusal in plain words", async () => {
+    vi.stubGlobal("window", { location: { origin: "https://eu.cloud.uncoil.dev" } });
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValueOnce(new Response("{}")).mockResolvedValueOnce(new Response("{}", { status: 401 })).mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    await sendTestRun("key_1", fetcher);
+    const [url, init] = fetcher.mock.calls[0];
+    expect(url).toBe("https://eu.cloud.uncoil.dev/api/ingest");
+    expect(JSON.parse(String(init?.body)).runId).toMatch(/^onboarding-/);
+    await expect(sendTestRun("key_1", fetcher)).rejects.toThrow("did not recognise this key");
+    await expect(sendTestRun("key_1", fetcher)).rejects.toThrow("could not be sent");
   });
 });
 

@@ -147,6 +147,38 @@ describe("buildAgentPrompt", () => {
   });
 });
 
+describe("buildAgentPrompt for both languages", () => {
+  const common = { region: "eu", projectId: "p1" } as const;
+
+  it.each([{}, { apiKey: "uncoil_sk_live_eu_abc" }, { projectName: 'Run: "x"' }])("keeps every line of both versions, once where they agree (%o)", (extra) => {
+    const both = buildAgentPrompt({ lang: "both", ...common, ...extra });
+    const lines = both.split("\n");
+    for (const lang of ["python", "typescript"] as const) {
+      // Step 1 has its own wording, because it also asks for the language.
+      const own = buildAgentPrompt({ lang, ...common, ...extra }).split("\n").filter((line) => !line.startsWith("1. "));
+      for (const line of own) expect(both).toContain(line.replace(/^(\d+\. | +)/, ""));
+    }
+    for (let step = 1; step <= 10; step += 1) expect(lines.filter((line) => line.startsWith(`${step}. `))).toHaveLength(1);
+    expect(lines.filter((line) => line.startsWith("   Never put the key in browser"))).toHaveLength(1);
+    if ("apiKey" in extra) expect(both.split("uncoil_sk_live_eu_abc")).toHaveLength(2);
+  });
+
+  it("puts each language's own steps under its name and formats both commands", () => {
+    const both = buildAgentPrompt({ lang: "both", ...common });
+    expect(both).toContain('2. Python: Install: pip install "uncoil-sdk[login]"');
+    expect(both).toContain("   TypeScript or JavaScript: Install: npm install @uncoil.dev/sdk");
+    const step6 = both.slice(both.indexOf("\n6. "), both.indexOf("\n7. "));
+    const [python, typescript] = step6.split("   TypeScript or JavaScript:\n");
+    expect(python).toContain("@uncoil.trace_agent");
+    expect(python).not.toContain("traceAgent(");
+    expect(typescript).toContain("traceAgent(");
+    expect(typescript).not.toContain("@uncoil.trace_agent");
+    const markdown = agentPromptMarkdown(both);
+    expect(markdown).toContain("Run: `uncoil doctor`");
+    expect(markdown).toContain("Run: `npx @uncoil.dev/sdk doctor`");
+  });
+});
+
 describe("buildAgentPrompt project name", () => {
   it("tells the agent which project the person has to choose in the browser", () => {
     const prompt = buildAgentPrompt({ lang: "python", region: "eu", projectId: "p1", projectName: "Refund agent" });

@@ -106,7 +106,7 @@ export function ProjectStep() {
       window.sessionStorage.setItem(PROJECT_ID_STORAGE_KEY, result.projectId);
       window.sessionStorage.setItem(PROJECT_NAME_STORAGE_KEY, result.name);
       window.localStorage.setItem(LAST_PROJECT_STORAGE_KEY, result.projectId);
-      router.push("/onboarding/api-key");
+      router.push("/onboarding/install");
     } catch (err) {
       const failure = projectCreateError(err);
       setNeedsVerification(failure.code === "email_not_verified");

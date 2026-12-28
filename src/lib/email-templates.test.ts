@@ -20,8 +20,8 @@ test("welcome email sends people to the setup page instead of showing init() alo
     assert.ok(body.includes("Mark your agent and its tools"), "says what keeps one question in one run");
     assert.ok(!body.includes("init("), "init() alone splits one question into several runs");
   }
-  const guide = readFileSync(new URL("../components/dashboard/quickstart-guide.tsx", import.meta.url), "utf8");
-  for (const choice of ["Use my coding agent", "Do it step by step"]) {
+  const guide = readFileSync(new URL("../components/onboarding/connect-agent.tsx", import.meta.url), "utf8");
+  for (const choice of ["With my coding agent", "By hand"]) {
     assert.ok(email.html.includes(choice) && email.text.includes(choice), `names the choice ${choice}`);
     assert.ok(guide.includes(`label: "${choice}"`), `the setup page still has ${choice}`);
   }

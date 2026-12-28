@@ -76,16 +76,16 @@ type ListResponse = {
 
 export type TraceQuery = Record<string, string>;
 
-/**
- * The table region keeps room for about eight rows (37px on desktop, 53px on phones, plus the header and Totals rows)
- * so the footer and the panels above do not move when the rows arrive.
- */
-const TABLE_REGION = "min-h-[360px] max-sm:min-h-[490px]";
-const SKELETON_ROWS = 8;
-/** Phones show the three summary panels as one row of buttons; an open panel moves below the row at full width. */
+/** The table region keeps its height while the rows load (twelve rows on computers, about seven on phones), so the footer and the panels above do not move. */
+const TABLE_REGION = "min-h-[390px] max-sm:min-h-[490px]";
+const SKELETON_ROWS = 12;
+/** One line per run on computers. Touch screens keep the taller rows, which are easier to hit. */
+const ROW_CELL = "sm:py-[3px] sm:pointer-coarse:py-1.5";
+/** The three summary panels share one row while closed; an open panel moves below the row at full width. */
 const PANEL_ROW = [
-  "max-sm:mx-2 max-sm:mt-2 max-sm:grid max-sm:grid-cols-3 max-sm:gap-1.5",
-  "max-sm:[&>section]:m-0 max-sm:[&>section]:order-1",
+  "mx-4 mt-2 flex flex-wrap items-start gap-1.5 [&>section]:min-w-0 [&>section]:flex-1",
+  "[&>section:has(>h2>button[aria-expanded=true])]:order-2 [&>section:has(>h2>button[aria-expanded=true])]:basis-full",
+  "max-sm:mx-2 max-sm:grid max-sm:grid-cols-3 max-sm:items-stretch max-sm:[&>section]:order-1",
   "max-sm:[&>section:has(>h2>button[aria-expanded=true])]:order-2 max-sm:[&>section:has(>h2>button[aria-expanded=true])]:col-span-3",
   "max-sm:[&_h2>button]:min-h-10 max-sm:[&_h2>button]:gap-1 max-sm:[&_h2>button]:px-2 max-sm:[&_h2>button]:py-0 max-sm:[&_h2>button]:text-[11px]",
   "max-sm:[&_h2>button>span.font-medium]:min-w-0 max-sm:[&_h2>button>span.font-medium]:leading-tight",
@@ -876,7 +876,7 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
 
         <section className="flex min-w-0 flex-[999_1_560px] flex-col">
           {/* Phones: List/Chart, Filters and More share one row and the rest lives in the More sheet, so nothing scrolls sideways. */}
-          <div data-testid="trace-toolbar" className="flex flex-wrap items-center gap-1.5 px-4 pt-3 max-sm:gap-1.5 max-sm:px-2 max-sm:pt-2">
+          <div data-testid="trace-toolbar" className="flex flex-wrap items-center gap-1.5 px-4 pt-2 max-sm:gap-1.5 max-sm:px-2 max-sm:pt-2">
             {projectId === DEMO_PROJECT_ID ? null : <a href={stepsHref} className="h-7 border border-[#262C35] px-2.5 py-1 text-xs max-sm:hidden text-[#C9CED6] hover:text-white" aria-label="Steps, opens with the current filters">Steps</a>}
             <div role="group" aria-label="Show traces as" className="flex max-w-full flex-wrap rounded-md border border-[#262C35] p-0.5 text-xs max-sm:min-w-0 max-sm:flex-[1.2] max-sm:flex-nowrap">
               {([["", "List"], ["chart", "Chart"]] as const).map(([mode, label]) => {
@@ -924,7 +924,7 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
               onOpen={(runId) => update({ trace: runId }, false)} onClose={() => setMeaning(null)} />
           ) : null}
 
-          {/* Phones: the three collapsed panels sit in one row of buttons; an open one takes the full width below it. */}
+          {/* The three collapsed panels sit in one row of buttons; an open one takes the full width below it. */}
           {chartMode ? null : (
           <div data-testid="trace-panels" className={PANEL_ROW}>
             <GroupsPanel projectId={projectId} data={data ? data.errorGroups : undefined} open={errorsOpen} loading={loading} active={query.errorGroup} clock={clock}
@@ -964,24 +964,25 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
               {projectId !== DEMO_PROJECT_ID && ticked.length > 0 ? <BatchBar projectId={projectId} runIds={ticked} onClear={() => setPicked([])} /> : null}
               <PhoneListBar totals={`${totalErrors}, p50 ${formatDuration(totals.p50Ms)}`} columns={columns}
                 sort={query.sort ?? "startedAt"} dir={(query.dir ?? "desc") === "asc" ? "asc" : "desc"} onSort={sortBy} />
-              <table className="mt-3 w-full min-w-[900px] border-separate border-spacing-0 text-[13px] max-sm:mt-0 max-sm:block max-sm:min-w-0">
+              <table className="mt-2 w-full min-w-[900px] border-separate border-spacing-0 text-[13px] max-sm:mt-0 max-sm:block max-sm:min-w-0">
                 <thead className="sticky top-0 z-10 bg-[#0B0D10] max-sm:hidden">
                   <tr className="text-left text-xs text-[#8B93A1]">
-                    {projectId !== DEMO_PROJECT_ID ? <th scope="col" className="w-8 border-b border-[#1F242C] px-2.5 py-1.5"><input type="checkbox" aria-label="Select all runs on this page" checked={rows.length > 0 && rows.every((row) => ticked.includes(row.runId))} onChange={() => setPicked(togglePage(ticked, rows.map((row) => row.runId)))} /></th> : null}
+                    {projectId !== DEMO_PROJECT_ID ? <th scope="col" className="w-8 border-b border-[#1F242C] px-2.5 py-1"><input type="checkbox" className="block" aria-label="Select all runs on this page" checked={rows.length > 0 && rows.every((row) => ticked.includes(row.runId))} onChange={() => setPicked(togglePage(ticked, rows.map((row) => row.runId)))} /></th> : null}
                     {columns.map((id) => {
                       const label = columnLabel(id);
                       const sortKey = id === "feedback" ? "" : id;
                       const active = sortKey && (query.sort ?? "startedAt") === sortKey;
                       return (
-                        <th key={id} scope="col" className="border-b border-[#1F242C] px-2.5 py-1.5 font-medium" aria-sort={active ? ((query.dir ?? "desc") === "asc" ? "ascending" : "descending") : undefined}>
+                        <th key={id} scope="col" className="whitespace-nowrap border-b border-[#1F242C] px-2.5 py-1 font-medium" aria-sort={active ? ((query.dir ?? "desc") === "asc" ? "ascending" : "descending") : undefined}>
                           {sortKey ? <button type="button" onClick={() => sortBy(sortKey)} className={`flex items-center gap-1 hover:text-white max-sm:min-h-10 ${active ? "text-white" : ""}`}>{label}<span aria-hidden="true">{active ? ((query.dir ?? "desc") === "asc" ? "↑" : "↓") : "↕"}</span></button> : label}
                         </th>
                       );
                     })}
                   </tr>
-                  <tr className="h-[29px] text-left font-mono text-xs text-[#C9CED6]" data-testid="trace-totals">
+                  <tr className="h-6 text-left font-mono text-xs text-[#C9CED6]" data-testid="trace-totals">
+                    {projectId !== DEMO_PROJECT_ID ? <td className="border-b border-[#1F242C] bg-[#10141A]" /> : null}
                     {columns.map((id, index) => (
-                      <td key={id} className="whitespace-nowrap border-b border-[#1F242C] bg-[#10141A] px-2.5 py-1.5">
+                      <td key={id} className="whitespace-nowrap border-b border-[#1F242C] bg-[#10141A] px-2.5 py-0.5">
                         {index === 0 ? <span className="whitespace-nowrap" title={`Totals for the ${totals.count} traces listed on this page, after filters`}>Totals</span>
                           : id === "status" ? totalErrors
                           : id === "cost" ? costText(totals.costUsd, totals.unknownCostSteps)
@@ -993,7 +994,7 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
                 <tbody className={`${loading ? "opacity-60" : ""} max-sm:block`} aria-busy={loading}>
                   {/* Until the first answer arrives, placeholder rows of the real row height hold the space the rows will fill. */}
                   {!data && loading ? Array.from({ length: SKELETON_ROWS }, (_, index) => (
-                    <tr key={`skeleton-${index}`} aria-hidden="true" data-testid="trace-skeleton-row" className="h-[37px] max-sm:flex max-sm:h-16 max-sm:items-center max-sm:gap-3 max-sm:border-b max-sm:border-[#171B21]">
+                    <tr key={`skeleton-${index}`} aria-hidden="true" data-testid="trace-skeleton-row" className="h-7 sm:pointer-coarse:h-[37px] max-sm:flex max-sm:h-16 max-sm:items-center max-sm:gap-3 max-sm:border-b max-sm:border-[#171B21]">
                       {projectId !== DEMO_PROJECT_ID ? <td className="border-b border-[#171B21] px-2.5 max-sm:border-b-0 max-sm:px-1"><span className="block size-3.5 bg-[#1A1F27]" /></td> : null}
                       {columns.map((id, position) => <td key={id} className={`border-b border-[#171B21] px-2.5 max-sm:border-b-0 max-sm:px-0 ${position < 2 ? "max-sm:flex-1" : "max-sm:hidden"}`}><span className="block h-3 w-3/4 max-w-[160px] animate-pulse bg-[#1A1F27]" /></td>)}
                     </tr>
@@ -1009,8 +1010,8 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
                         event.preventDefault();
                         update({ trace: row.runId }, false);
                       }}>
-                      {projectId !== DEMO_PROJECT_ID ? <td className={`border-b border-[#171B21] px-2.5 py-1.5 align-middle ${PHONE_BOX_CLASS}`} onClick={(event) => event.stopPropagation()}><label className="max-sm:flex max-sm:size-10 max-sm:items-center max-sm:justify-center"><input type="checkbox" className="max-sm:size-5" aria-label={`Select run ${row.traceName || row.runId}`} checked={ticked.includes(row.runId)} onChange={() => setPicked(toggleRun(ticked, row.runId))} /></label></td> : null}
-                      {columns.map((id) => <td key={id} className={`max-w-[320px] truncate border-b border-[#171B21] px-2.5 py-1.5 align-middle ${phoneCellClass(id, projectId !== DEMO_PROJECT_ID)}`}>{cell(id, row, update, clock, feedback, projectId, costScale, costsByAgent)}</td>)}
+                      {projectId !== DEMO_PROJECT_ID ? <td className={`border-b border-[#171B21] px-2.5 ${ROW_CELL} align-middle ${PHONE_BOX_CLASS}`} onClick={(event) => event.stopPropagation()}><label className="flex items-center max-sm:size-10 max-sm:justify-center"><input type="checkbox" className="max-sm:size-5" aria-label={`Select run ${row.traceName || row.runId}`} checked={ticked.includes(row.runId)} onChange={() => setPicked(toggleRun(ticked, row.runId))} /></label></td> : null}
+                      {columns.map((id) => <td key={id} className={`max-w-[320px] truncate border-b border-[#171B21] px-2.5 ${ROW_CELL} align-middle ${phoneCellClass(id, projectId !== DEMO_PROJECT_ID)}`}>{cell(id, row, update, clock, feedback, projectId, costScale, costsByAgent)}</td>)}
                       {/* A phone entry always shows its identity: a column switched off on desktop still fills its slot there. */}
                       {PHONE_IDS.filter((id) => !columns.includes(id)).map((id) => <td key={`phone-${id}`} className={`truncate sm:hidden ${phoneCellClass(id, projectId !== DEMO_PROJECT_ID)}`}>{cell(id, row, update, clock, feedback, projectId, costScale, costsByAgent)}</td>)}
                     </tr>
@@ -1071,10 +1072,12 @@ export function cell(id: string, row: TraceRow, update: (patch: TraceQuery, rese
       const high = value > 0 && costScale.median > 0 && value >= costScale.median * 3;
       const outlier = row.traceName ? costOutlier(value, costsByAgent.get(row.traceName) ?? []) : null;
       return (
-        <span className="flex min-w-[96px] flex-col gap-1 max-sm:min-w-0" title={costNote(row.unknownCostSteps) ?? (high ? "Costs 3× or more than the typical run on this page" : undefined)}>
+        <span className="flex min-w-[96px] flex-col gap-0.5 max-sm:min-w-0" title={costNote(row.unknownCostSteps) ?? (high ? "Costs 3× or more than the typical run on this page" : undefined)}>
+          <span className="flex items-baseline gap-2">
           <span className={`font-mono text-xs ${high ? "font-bold text-[#F4D44D]" : ""}`}>{costText(value, row.unknownCostSteps)}{high ? " ▲" : ""}</span>
-          {outlier ? <span className="w-fit rounded bg-[#3A331A] max-sm:hidden px-1.5 py-0.5 font-mono text-[10px] text-[#F4D44D]" title={`${outlier.toFixed(1)}x the median cost of ${row.traceName} runs on this page`}>{Math.floor(outlier)}x median</span> : null}
-          <span aria-hidden="true" className="block h-[3px] w-full max-sm:hidden bg-[#1A1F27]"><span className={`block h-full ${high ? "bg-[#F4D44D]" : "bg-[#4A5260]"}`} style={{ width: `${costScale.max > 0 ? Math.max(2, Math.round((value / costScale.max) * 100)) : 0}%` }} /></span>
+          {outlier ? <span className="whitespace-nowrap rounded bg-[#3A331A] max-sm:hidden px-1.5 font-mono text-[10px] text-[#F4D44D]" title={`${outlier.toFixed(1)}x the median cost of ${row.traceName} runs on this page`}>{Math.floor(outlier)}x median</span> : null}
+          </span>
+          <span aria-hidden="true" className="block h-0.5 w-full max-sm:hidden bg-[#1A1F27]"><span className={`block h-full ${high ? "bg-[#F4D44D]" : "bg-[#4A5260]"}`} style={{ width: `${costScale.max > 0 ? Math.max(2, Math.round((value / costScale.max) * 100)) : 0}%` }} /></span>
         </span>
       );
     }
@@ -1102,32 +1105,36 @@ function FilterNumber({ label, value, step = "1", onChange }: { label: string; v
 
 function StatsStrip({ stats, loading, onErrors }: { stats?: Stats; loading: boolean; onErrors: () => void }) {
   const errorRate = stats ? errorRateShare(stats) : 0;
-  const tiles: Array<{ label: string; value: string; hint?: string; tone?: string; onClick?: () => void; title?: string }> = [
+  const tiles: Array<{ label: string; prefix?: string; value: string; hint?: string; tone?: string; onClick?: () => void; title?: string }> = [
     { label: "Traces", value: stats ? compactNumber(stats.traces) : "—" },
     { label: "Error rate", value: stats ? `${(errorRate * 100).toFixed(errorRate && errorRate < 0.1 ? 1 : 0)}%` : "—", hint: stats ? errorRateHint(stats) : undefined, tone: errorRate > 0 ? "text-[#FF8A8A]" : undefined, onClick: stats?.errors || stats?.recovered ? onErrors : undefined, title: stats?.errors ? "Show only the runs that ended failed" : "Show the runs that hit an error" },
     { label: "Latency p50", value: stats && stats.traces > stats.runningTraces ? formatDuration(stats.p50DurationMs) : "—", hint: stats?.runningTraces ? `${compactNumber(stats.runningTraces)} running` : undefined },
-    { label: "Latency p95", value: stats && stats.traces > stats.runningTraces ? formatDuration(stats.p95DurationMs) : "—", hint: stats?.runningTraces ? `${compactNumber(stats.runningTraces)} running` : undefined },
-    { label: "Latency p99", value: stats && stats.traces > stats.runningTraces ? formatDuration(stats.p99DurationMs) : "—", hint: stats?.runningTraces ? `${compactNumber(stats.runningTraces)} running` : undefined },
+    { label: "p95", prefix: "Latency ", value: stats && stats.traces > stats.runningTraces ? formatDuration(stats.p95DurationMs) : "—", hint: stats?.runningTraces ? `${compactNumber(stats.runningTraces)} running` : undefined },
+    { label: "p99", prefix: "Latency ", value: stats && stats.traces > stats.runningTraces ? formatDuration(stats.p99DurationMs) : "—", hint: stats?.runningTraces ? `${compactNumber(stats.runningTraces)} running` : undefined },
     { label: "Total cost", value: stats ? costText(stats.totalCostUsd, stats.unknownCostSteps) : "—", hint: stats?.unknownCostSteps ? "some costs are unknown" : stats?.traces ? `${formatCost(stats.totalCostUsd / stats.traces)} per trace` : undefined },
     { label: "Tokens", value: stats ? compactNumber(stats.inputTokens + stats.outputTokens) : "—", hint: stats ? `${compactNumber(stats.inputTokens)} in · ${compactNumber(stats.outputTokens)} out` : undefined },
   ];
   return (
-    <section aria-label="Summary for this range" aria-busy={loading} className="mx-4 mt-3 grid grid-cols-2 gap-px overflow-hidden rounded-lg border border-[#1F242C] bg-[#1F242C] sm:grid-cols-3 xl:grid-cols-7 max-sm:mx-2 max-sm:mt-2 max-sm:flex max-sm:max-h-16 max-sm:overflow-x-auto max-sm:[scrollbar-width:none] max-sm:[&::-webkit-scrollbar]:hidden">
-      {tiles.map((tile) => {
-        const body = (
-          <>
-            <span className="block text-xs text-[#8B93A1]">{tile.label}</span>
-            <span className={`mt-0.5 block font-mono text-[15px] leading-5 ${tile.tone ?? "text-[#E6E9EE]"}`}>{tile.value}</span>
-            {/* The hint line keeps its height before stats arrive, so the strip does not grow. Phones drop it. */}
-            <span className="mt-0.5 block h-4 truncate text-[11px] tabular-nums text-[#6B7380] max-sm:hidden">{tile.hint ?? ""}</span>
-          </>
-        );
-        return tile.onClick ? (
-          <button key={tile.label} type="button" onClick={tile.onClick} title={tile.title} className="min-w-0 bg-[#0E1115] px-3 py-2 text-left hover:bg-[#12161C] max-sm:py-1.5 max-sm:min-h-10 max-sm:w-28 max-sm:shrink-0">{body}</button>
-        ) : (
-          <div key={tile.label} className="min-w-0 bg-[#0E1115] px-3 py-2 max-sm:w-28 max-sm:shrink-0 max-sm:py-1.5">{body}</div>
-        );
-      })}
+    <section aria-label="Summary for this range" aria-busy={loading} className="@container mx-4 mt-2 max-sm:mx-2">
+      {/* Computers: one line of label and value, with the detail beside it when the line has room and in the tooltip when not. Phones: a strip to swipe. */}
+      <div className="flex gap-px overflow-hidden rounded-lg border border-[#1F242C] bg-[#1F242C] sm:flex-wrap max-sm:max-h-16 max-sm:overflow-x-auto max-sm:[scrollbar-width:none] max-sm:[&::-webkit-scrollbar]:hidden">
+        {tiles.map((tile) => {
+          const body = (
+            <>
+              <span className="whitespace-nowrap text-xs text-[#8B93A1] max-sm:block">{tile.prefix ? <span className="sm:sr-only">{tile.prefix}</span> : null}{tile.label}</span>
+              <span className={`whitespace-nowrap font-mono text-[13px] leading-5 max-sm:mt-0.5 max-sm:block max-sm:text-[15px] ${tile.tone ?? "text-[#E6E9EE]"}`}>{tile.value}</span>
+              {tile.hint ? <span className="hidden whitespace-nowrap text-[11px] tabular-nums text-[#8B93A1] @min-[1240px]:inline">{tile.hint}</span> : null}
+            </>
+          );
+          const shape = "min-w-0 bg-[#0E1115] sm:flex sm:flex-auto sm:items-baseline sm:gap-1.5 sm:px-2.5 sm:py-0.5 max-sm:w-28 max-sm:shrink-0 max-sm:px-3 max-sm:py-1.5";
+          const title = [tile.hint, tile.title].filter(Boolean).join(". ") || undefined;
+          return tile.onClick ? (
+            <button key={tile.label} type="button" onClick={tile.onClick} title={title} className={`${shape} text-left hover:bg-[#12161C] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#F4D44D] max-sm:min-h-10`}>{body}</button>
+          ) : (
+            <div key={tile.label} title={title} className={shape}>{body}</div>
+          );
+        })}
+      </div>
     </section>
   );
 }

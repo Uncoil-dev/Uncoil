@@ -124,6 +124,18 @@ describe("TracingExplorer toolbar", () => {
   });
 });
 
+describe("Totals row", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it.each(["p1", "demo"])("keeps each total under its own column in project %s", (projectId) => {
+    vi.stubGlobal("window", { location: { search: "", pathname: "/dashboard/p1/tracing" } });
+    const html = renderToStaticMarkup(createElement(TracingExplorer, { projectId, initialQuery: {} }));
+    const [head, totals] = html.match(/<thead[^>]*>(.*?)<\/thead>/)![1].split('data-testid="trace-totals"');
+    const status = head.match(/<th .*?<\/th>/g)!.findIndex((cell) => cell.includes("Status"));
+    expect(totals.match(/<td .*?<\/td>/g)![status]).toContain("0 errors");
+  });
+});
+
 describe("open panel actions", () => {
   afterEach(() => vi.unstubAllGlobals());
 

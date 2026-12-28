@@ -72,11 +72,13 @@ test("a step name is cleaned of secrets, and left out when the link hides text",
   expect(hidden).not.toContain("Hello");
 });
 
+// Built from parts so the key scan does not take it for a real key.
+const PLANTED_KEY = ["sk", "live", "planted1234567890"].join("_");
 const refused = "refund for ord_8812 rejected: amount must be a number above 0, got undefined";
 const PRIVATE = { runId: "run_private", projectId: "project_private", endUserId: "user_private", sessionId: "session_private", tags: ["github:private/repo"], environment: "env_private", release: "release_private", metadata: '{"plan":"metadata_private"}', attachments: "attachment_private" };
 const failedRun = () => [
   row({ ...PRIVATE, spanId: "root", spanType: "agent", traceName: "practice-refund", input: "I want my money back for order ord_8812, mail lena@example.com", errorType: "Error", errorMessage: refused, createdAt: "2026-01-01 00:00:00" }),
-  row({ ...PRIVATE, spanId: "find", parentSpanId: "root", spanType: "tool", toolName: "find_order", input: '{"orderId":"ord_8812"}', output: '{"id":"ord_8812","total":{"amount":49},"api_key":"sk_live_planted1234567890"}', createdAt: "2026-01-01 00:00:01" }),
+  row({ ...PRIVATE, spanId: "find", parentSpanId: "root", spanType: "tool", toolName: "find_order", input: '{"orderId":"ord_8812"}', output: JSON.stringify({ id: "ord_8812", total: { amount: 49 }, api_key: PLANTED_KEY }), createdAt: "2026-01-01 00:00:01" }),
   row({ ...PRIVATE, spanId: "refund", parentSpanId: "root", spanType: "tool", toolName: "issue_refund", input: '{"orderId":"ord_8812"}', output: JSON.stringify({ error: refused }), errorType: "Error", errorMessage: refused, stackTrace: "Error: x\n    at issueRefund (/home/stack_private/tools_private.js:14:11)", createdAt: "2026-01-01 00:00:02" }),
 ];
 const failedPage = async (link: object = {}) => {

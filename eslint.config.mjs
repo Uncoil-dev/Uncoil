@@ -13,6 +13,12 @@ const eslintConfig = defineConfig([
       "no-restricted-imports": ["error", { paths: [{ name: "./_generated/server", importNames: ["query", "mutation"], message: "Import it from ./functions, which checks the caller's workspace membership." }] }],
     },
   },
+  {
+    files: ["src/**/*.ts"],
+    rules: {
+      "no-restricted-syntax": ["error", { selector: "CallExpression[callee.name='fetch'] CallExpression[callee.name='chatUrl']", message: "Use customerFetch for an address a customer typed." }],
+    },
+  },
   // Override default ignores of eslint-config-next.
   globalIgnores([
     // Default ignores of eslint-config-next:

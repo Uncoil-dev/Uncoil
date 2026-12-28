@@ -2,6 +2,7 @@ import { v } from "convex/values";
 import { internalAction } from "./_generated/server";
 import { internal } from "./_generated/api";
 import type { Doc } from "./_generated/dataModel";
+import { webhookBlockReason, type Resolver } from "./webhookGuard";
 import { slackProjectLine, slackRunList, type AlertRun } from "./alertMessages";
 
 export type AutomationEvent = { source: string; title: string; message: string; data?: Record<string, unknown> };
@@ -26,12 +27,16 @@ export function buildDelivery(actionType: string, destination: string, event: Au
   return { url: destination, headers, body: { event: event.source, title: event.title, message: event.message, data: event.data ?? {}, projectId, firedAt: at } };
 }
 
-export async function deliver(actionType: string, destination: string, event: AutomationEvent, projectId: string): Promise<{ ok: true } | { ok: false; error: string }> {
+export async function deliver(actionType: string, destination: string, event: AutomationEvent, projectId: string, resolve?: Resolver): Promise<{ ok: true } | { ok: false; error: string }> {
   let request: ReturnType<typeof buildDelivery>;
   try {
     request = buildDelivery(actionType, destination, event, projectId, new Date().toISOString());
   } catch (error) {
     return { ok: false, error: error instanceof Error ? error.message : "Could not build the message" };
+  }
+  if (actionType === "webhook") {
+    const blocked = await webhookBlockReason(request.url, resolve);
+    if (blocked) return { ok: false, error: blocked };
   }
   try {
     const response = await fetch(request.url, { method: "POST", headers: request.headers, body: JSON.stringify(request.body), redirect: "manual", signal: AbortSignal.timeout(10_000) });

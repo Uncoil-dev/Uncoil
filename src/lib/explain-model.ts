@@ -1,3 +1,4 @@
+import { customerFetch } from "@/lib/customer-fetch";
 import type { ConvexHttpClient } from "convex/browser";
 import { AI_DOWN_MESSAGE } from "@/lib/ai-answer";
 import { startAi } from "@/lib/free-ai";
@@ -33,7 +34,7 @@ export async function explainOnce(convex: ConvexHttpClient, projectId: string, o
     return text ? { text } : { status: 503, body: { error: AI_DOWN_MESSAGE } };
   }
   const model = ownConnectionModel(own.provider, own.model, DEFAULT_SMALL_MODEL);
-  const { response, data } = await tracedJsonRequest<{ choices?: Array<{ message?: { content?: string } }> }>({ provider: own.provider, model, operation: label, keySource: "project", usage: openAiUsage }, () => fetch(chatUrl(own.baseUrl), {
+  const { response, data } = await tracedJsonRequest<{ choices?: Array<{ message?: { content?: string } }> }>({ provider: own.provider, model, operation: label, keySource: "project", usage: openAiUsage }, () => customerFetch(chatUrl(own.baseUrl), {
     method: "POST", redirect: "error", signal: AbortSignal.timeout(25_000),
     headers: { "content-type": "application/json", authorization: `Bearer ${own.apiKey}` },
     body: JSON.stringify(ownChatBody(model, [{ role: "system", content: system }, { role: "user", content: user }], { temperature: 0.1 })),

@@ -3,6 +3,7 @@ import { NextRequest } from "next/server";
 import { freeDayMessage } from "@/lib/plan-limits";
 
 const getAuthedConvexClient = vi.fn();
+vi.mock("@/lib/customer-fetch", () => ({ customerFetch: (...sent: Parameters<typeof fetch>) => fetch(...sent) }));
 vi.mock("@/lib/convex-server", () => ({ getAuthedConvexClient: () => getAuthedConvexClient() }));
 
 const ownConnection = vi.hoisted(() => ({ value: null as null | Error | { apiKey: string; baseUrl: string; model: string | null; provider: string } }));

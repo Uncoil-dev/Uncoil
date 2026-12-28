@@ -8,6 +8,7 @@ const state = vi.hoisted(() => ({
   spans: [] as unknown[], reply: "", sent: [] as Array<{ url: string; system: string; user: string }>,
 }));
 
+vi.mock("@/lib/customer-fetch", () => ({ customerFetch: (...sent: Parameters<typeof fetch>) => fetch(...sent) }));
 vi.mock("@/lib/auth-server", () => ({ isAuthenticated: async () => true }));
 vi.mock("@/lib/redis-cache", () => ({ consumeRateLimit: async () => ({ allowed: true }) }));
 vi.mock("convex/_generated/api", () => ({ api: { agentRuns: { getByRunIdForViewer: "run" }, evaluators: { startAi: "start" }, freeAiBudget: { settle: "settle" }, aiChecks: { hostedAiProjects: "names" } } }));

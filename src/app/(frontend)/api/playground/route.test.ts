@@ -6,6 +6,7 @@ import schema from "../../../../../convex/schema";
 import { FREE_DAILY_AI_USD, freeDayMessage, utcDay } from "@/lib/plan-limits";
 import { getAuthedConvexClient } from "@/lib/convex-server";
 
+vi.mock("@/lib/customer-fetch", () => ({ customerFetch: (...sent: Parameters<typeof fetch>) => fetch(...sent) }));
 vi.mock("@/lib/convex-server", () => ({ getAuthedConvexClient: vi.fn(async () => ({ query: async () => ({ _id: "p1", canChange: true }) })) }));
 const ownConnection = vi.hoisted(() => ({ value: null as null | { apiKey: string; baseUrl: string; model: string | null; provider: string } }));
 vi.mock("@/lib/project-llm", async (load) => ({ ...(await load<typeof import("@/lib/project-llm")>()), getProjectLlm: async () => ownConnection.value }));

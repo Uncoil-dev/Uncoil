@@ -5,7 +5,7 @@ const BY_CODE: Record<string, string> = {
   INVALID_EMAIL_OR_PASSWORD: "That email and password do not match. Check both, or reset your password.",
   INVALID_EMAIL: "That email address does not look right. Check it and try again.",
   INVALID_PASSWORD: "That password does not match. Try again, or reset your password.",
-  PASSWORD_TOO_SHORT: "Use at least 8 characters for your password.",
+  PASSWORD_TOO_SHORT: "Use at least 10 characters for your password.",
   PASSWORD_TOO_LONG: "Use 128 characters or fewer for your password.",
   EMAIL_NOT_VERIFIED: "Confirm your email first. Open the link we sent when you signed up.",
   EMAIL_ALREADY_VERIFIED: "Your email is already confirmed. Sign in to carry on.",

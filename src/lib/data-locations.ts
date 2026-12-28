@@ -103,7 +103,7 @@ export const dataLocations: readonly DataLocation[] = [
     where: "Better Auth",
     place: "Can be in the United States",
     eu: "no",
-    note: "Browser details and the name of the page when you open a sign-in, sign-up or password page, sign in or out, change your account or team, or open a project in another team. It can also receive account and team activity with names, email addresses and IP addresses.",
+    note: "Cloudflare can also check that an email sign-up is not a bot, from details of the browser. Better Auth receives browser details and the name of the page when you open a sign-in, sign-up or password page, sign in or out, change your account or team, or open a project in another team. It can also receive account and team activity with names, email addresses and IP addresses.",
   },
 ];
 

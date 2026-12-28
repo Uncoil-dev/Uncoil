@@ -3,11 +3,12 @@
 import { siteHref } from "@/lib/app-links";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { type FormEvent, useEffect, useState } from "react";
+import { type FormEvent, useEffect, useRef, useState } from "react";
 import { ArrowRight, Eye, EyeOff, KeyRound } from "lucide-react";
 import { authClient, preloadBotCheck } from "@/lib/auth-client";
 import { friendlyAuthError } from "@/lib/auth-errors";
 import { captureAnalytics } from "@/lib/analytics";
+import { startSignUpCheck } from "@/lib/sign-up-check";
 import { checkEmailPath } from "@/components/auth/confirm-email";
 import { parseEntryIntent, safeRelativePath, withAuthContext } from "@/lib/navigation-context";
 
@@ -53,6 +54,20 @@ export function BetterAuthForm({ mode, titled = true }: { mode: "sign-in" | "sig
   const { data: session } = authClient.useSession();
   const signedInPath = session?.user ? signedInDestination(session.user, destination, mode) : null;
   useEffect(() => preloadBotCheck(), []);
+  // Cloudflare's check for email sign-ups. The box stays empty unless Cloudflare wants a click.
+  const checkBox = useRef<HTMLDivElement>(null);
+  const check = useRef<ReturnType<typeof startSignUpCheck> | null>(null);
+  const [checkShown, setCheckShown] = useState(false);
+  useEffect(() => {
+    const siteKey = process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY;
+    if (mode !== "sign-up" || !siteKey || !checkBox.current) return;
+    const started = startSignUpCheck(siteKey, checkBox.current, () => setCheckShown(true));
+    check.current = started;
+    return () => {
+      check.current = null;
+      started.stop();
+    };
+  }, [mode]);
   useEffect(() => {
     if (signedInPath) window.location.replace(signedInPath);
   }, [signedInPath]);
@@ -71,7 +86,13 @@ export function BetterAuthForm({ mode, titled = true }: { mode: "sign-in" | "sig
     try {
       if (mode === "sign-up") {
         // The link in the confirmation email goes through the same handoff.
-        const result = await authClient.signUp.email({ name: name.trim(), email: email.trim(), password, callbackURL: handoff.href });
+        const botCheck = check.current;
+        const token = await botCheck?.token();
+        const result = await authClient.signUp.email({
+          name: name.trim(), email: email.trim(), password, callbackURL: handoff.href,
+          ...(token ? { fetchOptions: { headers: { "x-captcha-response": token } } } : {}),
+          // A token works once, so another try needs a new one.
+        }).finally(() => botCheck?.reset());
         if (result.error) return setError(friendlyAuthError(result.error));
         captureAnalytics("sign_up", { method: "email" });
         if (!result.data?.user.emailVerified) return window.location.assign(new URL(checkEmailPath(destination), window.location.origin));
@@ -152,6 +173,8 @@ export function BetterAuthForm({ mode, titled = true }: { mode: "sign-in" | "sig
         </div>
 
         {error ? <p role="alert" aria-live="polite" className="flex gap-2.5 border-2 border-[#090909] bg-white p-3 text-xs leading-5 text-black"><span className="mt-1 size-2 shrink-0 bg-[#090909]" aria-hidden="true" />{error}</p> : null}
+
+        {mode === "sign-up" ? <div ref={checkBox} className={checkShown ? "" : "h-0 overflow-hidden"} style={checkShown ? undefined : { margin: 0 }} /> : null}
 
         <button className="flex h-12 w-full items-center laptop:h-11 justify-between border-2 border-[#090909] bg-[#f4d44d] px-4 font-mono text-[11px] font-medium uppercase tracking-[0.14em] text-black shadow-[5px_5px_0_0_#090909] transition-[transform,box-shadow] duration-200 ease-[cubic-bezier(0.23,1,0.32,1)] enabled:hover:-translate-x-0.5 enabled:hover:-translate-y-0.5 enabled:hover:shadow-[7px_7px_0_0_#090909] enabled:active:translate-x-0 enabled:active:translate-y-0 enabled:active:shadow-[3px_3px_0_0_#090909] disabled:cursor-not-allowed disabled:opacity-60 disabled:shadow-none" disabled={pending || !email.trim() || password.length < 8 || (mode === "sign-up" && !name.trim())}>
           <span>{pending ? "Connecting…" : mode === "sign-up" ? "Create account" : "Sign in"}</span><ArrowRight className="size-4" />

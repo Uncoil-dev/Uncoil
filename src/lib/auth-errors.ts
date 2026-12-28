@@ -9,6 +9,8 @@ const BY_CODE: Record<string, string> = {
   PASSWORD_TOO_LONG: "Use 128 characters or fewer for your password.",
   EMAIL_NOT_VERIFIED: "Confirm your email first. Open the link we sent when you signed up.",
   EMAIL_ALREADY_VERIFIED: "Your email is already confirmed. Sign in to carry on.",
+  MISSING_RESPONSE: "The bot check could not run. Turn off your ad blocker for this page and reload it, or continue with GitHub or Google.",
+  VERIFICATION_FAILED: "The bot check did not go through. Try again, or continue with GitHub or Google.",
   FAILED_TO_CREATE_USER: "We could not create your account just now. Try again in a minute.",
   FAILED_TO_CREATE_SESSION: "We could not sign you in just now. Try again in a minute.",
 };

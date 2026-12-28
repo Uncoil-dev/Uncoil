@@ -14,6 +14,7 @@ import schema from "./schema";
 import { ac, roles } from "./roles";
 import { orgClaims } from "./orgClaims";
 import { samlFinish } from "./samlFinish";
+import { signUpBotCheck } from "./signUpBotCheck";
 import { renderInviteEmail, type RenderedEmail } from "../../src/lib/email-templates";
 import { deliverEmail } from "../emailProviders";
 import { isWorkspaceOwner } from "../membership";
@@ -291,6 +292,7 @@ export const createAuthOptions = (ctx: GenericCtx<DataModel>) => {
       disableOrganizationDeletion: true,
     }),
     samlFinish(ctx),
+    ...signUpBotCheck(),
     dash({ apiKey: process.env.BETTER_AUTH_API_KEY }),
     sentinel({ apiKey: process.env.BETTER_AUTH_API_KEY }),
     convex({

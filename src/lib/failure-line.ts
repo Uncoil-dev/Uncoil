@@ -50,7 +50,7 @@ function tellingLine(message: string): string {
 export const safeToShow = (text: string) => sanitizePromptLabel(hideSecrets(text), 400).trim();
 
 /** What the error says, short enough to read at a glance, or nothing when it has no words. */
-function errorWords(step: FailedStep): string {
+export function errorWords(step: FailedStep): string {
   const text = [tellingLine(hideSecrets(step.errorMessage)), step.errorType.trim()].map(safeToShow).find((words) => !NO_WORDS.test(words)) ?? "";
   const chars = Array.from(text);
   return chars.length > MAX_ERROR ? `${chars.slice(0, MAX_ERROR - 1).join("")}…` : text;

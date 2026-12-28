@@ -1045,6 +1045,7 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
             view={traceView} onView={(view) => update({ view: view === "tree" ? "" : view }, false)}
             onClose={closeTrace}
             onFilter={(key, value) => update({ [key]: encodeValues([value]), trace: "" })}
+            onOpenRun={(runId) => update({ trace: runId, step: "" }, false)}
             onStep={selectIndex}
             hasPrev={selectedIndex > 0}
             hasNext={selectedIndex < rows.length - 1}

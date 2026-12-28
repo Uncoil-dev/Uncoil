@@ -15,6 +15,7 @@ from ._streams import elapsed_ms
 from .guard import GuardStep, GuardStopError, _current as _current_guard
 from .privacy import ALL_PARTS, hold_back, with_error_code
 from .stack import stack_trace
+from ._unfinished import step_closed, step_opened
 
 
 def _dict(value):
@@ -71,6 +72,9 @@ class Observation:
                 self.checked = True
         except GuardStopError:
             if not self.report_only: raise
+        # Held weakly: a framework can start a step and never say that it ended.
+        myself = weakref.ref(self)
+        step_opened(self.data["spanId"], self.client, self.data["parentSpanId"], lambda: getattr(myself(), "data", None))
 
     @property
     def all_text(self):
@@ -185,6 +189,7 @@ class Observation:
         `vague_error` tells the run's guard that the error text hides its cause, so it cannot show a repeat."""
         if self.ended: return
         self.ended = True
+        step_closed(self.data["spanId"])
         self.data["latencyMs"] = elapsed_ms(self.started, ended_at)
         streamed = [dict(message=dict(role="assistant", content=self.text or None, tool_calls=[self.tool_calls[key] for key in sorted(self.tool_calls)]))] if self.tool_calls else self.text
         result = output if output is not None else self.calls if self.calls is not None else streamed
@@ -553,6 +558,7 @@ def _traced_call(provider, path, value, args, kwargs, options, label=None, obser
     obs = Observation(label or provider, params.get("model", ""), input_data, options, dict(type="llm_call") if report else None)
     if report:
         obs.reported = True
+        step_closed(obs.data["spanId"])  # the tracing processor's own step for this call is the one that is watched
         report(obs)
     obs.hide_usage = hide_usage
     if hold: obs.hold()

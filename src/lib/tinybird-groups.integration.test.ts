@@ -4,7 +4,7 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { groupDetail, listGroups } from "./tinybird-groups";
 import { parseGroupFilters } from "./group-filters";
-import { traceGroupComparison, traceAgentPaths, traceActivity, getRunSummary, costBreakdown, deleteRunAnalytics, findSubjectErrorGroups, findSubjectRuns, getCostByUser, getDailyCosts, listTraces, traceAgentTable, traceFacets, traceHistogram, traceStats, traceSteps, traceErrorGroups, traceTopicInputs, errorGroupLimit, ERROR_GROUP_MAX_LIMIT } from "./tinybird";
+import { traceGroupComparison, traceAgentPaths, traceActivity, getRunSummary, costBreakdown, deleteRunAnalytics, findSubjectErrorGroups, findSubjectRuns, getCostByUser, getSpansForRun, ingestSpanRows, getDailyCosts, listTraces, traceAgentTable, traceFacets, traceHistogram, traceStats, traceSteps, traceErrorGroups, traceTopicInputs, errorGroupLimit, ERROR_GROUP_MAX_LIMIT } from "./tinybird";
 import { parseTraceFilters } from "./trace-filters";
 import { suggestGroupFix } from "./error-group-fix";
 import { traceCsv } from "./trace-csv";
@@ -47,6 +47,31 @@ describe.skipIf(!url)("sessions and users against ClickHouse", () => {
       { run: "r8", session: "s1", user: "anna", cost: 3, at: 60 * 24 * 40 },
     ]);
     await insert([{ run: "x1", session: "s1", user: "anna", cost: 100, at: 5 }], "other_project");
+  });
+  it("names the step a killed agent hung in, and drops the note once that step ends", async () => {
+    const project = "proj_unfinished_test";
+    await run(`ALTER TABLE spans DELETE WHERE projectId = '${project}' SETTINGS mutations_sync = 2`);
+    const row = (runId: string, spanId: string, spanType: string, minutesAgo: number, more = {}) => ({
+      runId, spanId, spanType, projectId: project, input: "", output: "", latencyMs: 1000, costUsd: 0, modelId: "", toolName: spanId, parentSpanId: "root",
+      metadata: {}, createdAt: new Date(NOW - minutesAgo * 60_000).toISOString(), ...more,
+    }) as Parameters<typeof ingestSpanRows>[0][number];
+    const note = (runId: string, minutesAgo: number) => row(runId, "hung:unfinished", "unfinished", minutesAgo);
+    await ingestSpanRows([
+      row("killed", "plan", "llm", 21), note("killed", 20),
+      note("killed-first-step", 20),
+      row("killed-after-error", "search", "tool", 21, { errorType: "Boom" }), note("killed-after-error", 20),
+      row("still-going", "plan", "llm", 2), note("still-going", 1),
+      row("slow", "plan", "llm", 21), note("slow", 20), row("slow", "hung", "tool", 20), row("slow", "root", "run_end", 21, { parentSpanId: "" }),
+      row("other-sender", "plan", "llm", 21),
+    ]);
+    const { rows } = await listTraces(project, parseTraceFilters(new URLSearchParams({ range: "24h" })));
+    const seen = Object.fromEntries(rows.map((t) => [t.runId, [Number(t.unfinished), Number(t.running), Number(t.recovered), t.errorCount, t.spanCount]]));
+    expect(seen).toEqual({
+      killed: [1, 0, 0, 0, 1], "killed-first-step": [1, 0, 0, 0, 0], "killed-after-error": [1, 0, 0, 1, 1],
+      "still-going": [0, 1, 0, 0, 1], slow: [0, 0, 0, 0, 3], "other-sender": [0, 0, 0, 0, 1],
+    });
+    expect((await getSpansForRun("killed", project)).map((span) => span.spanId)).toEqual(["plan", "hung:unfinished"]);
+    expect((await getSpansForRun("slow", project)).map((span) => span.spanId).sort()).toEqual(["hung", "plan", "root"]);
   });
   it("shows a chat by the customer's newest message, however the app passes the messages", async () => {
     const project = "proj_chat_preview_test";

@@ -162,6 +162,24 @@ describe("POST /api/ingest rejections", () => {
     expect(vi.mocked(refundPlanUsage).mock.calls[0][1]).toBe(1);
   });
 
+  it("takes the note about a step that is still open without billing it, and keeps no content or cost from it", async () => {
+    vi.mocked(planLimitResponse).mockClear();
+    const res = await call(JSON.stringify({ ...span, spanId: "s1:unfinished", spanType: "unfinished", toolName: "fetch (not finished)", output: "x".repeat(5000), costUsd: 3, metadata: { stepType: "tool", secret: "y" } }));
+    expect(res.status).toBe(202);
+    expect(vi.mocked(planLimitResponse).mock.calls[0][1]).toBe(0);
+    expect(vi.mocked(persistSpan).mock.calls[0][0]).toMatchObject({ toolName: "fetch (not finished)", input: "", output: "x".repeat(500), costUsd: 0 });
+    expect(JSON.stringify(vi.mocked(persistSpan).mock.calls[0][0].metadata)).not.toContain("secret");
+    // The step itself has another id, so it is stored and billed as usual when it ends.
+    expect((await (await call(JSON.stringify(span))).json()).duplicate).toBeUndefined();
+    expect(vi.mocked(planLimitResponse).mock.calls[1][1]).toBe(1);
+  });
+
+  it("bills a customer's own step that is only named unfinished", async () => {
+    vi.mocked(planLimitResponse).mockClear();
+    await call(JSON.stringify({ ...span, spanType: "unfinished" }));
+    expect(vi.mocked(planLimitResponse).mock.calls[0][1]).toBe(1);
+  });
+
   it("stores a retry of a span whose first storage attempt failed", async () => {
     vi.stubEnv("NODE_ENV", "production");
     vi.mocked(persistSpan).mockRejectedValueOnce(new Error("storage down"));

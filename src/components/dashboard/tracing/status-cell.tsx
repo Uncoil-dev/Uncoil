@@ -1,4 +1,4 @@
-import { runRecovered, runRunning } from "./format";
+import { runRecovered, runRunning, runUnfinished } from "./format";
 import { OLDER_CHECKS_NOT_READ } from "@/lib/run-verdict";
 import { failedStepsText, recoveredLabel } from "../recovered-badge";
 
@@ -12,6 +12,7 @@ export const STATUS_LABELS = {
   errors: (count: number) => `${count} error${count === 1 ? "" : "s"}`,
   failedSteps: failedStepsText,
   running: "running",
+  unfinished: "not finished",
   checkFailed: "check failed",
   checkPartial: "check partial",
   checksPassed: "checks passed",
@@ -20,7 +21,7 @@ export const STATUS_LABELS = {
 
 /** The Status column: a run still going with its failed steps so far, then execution errors, then a recorded failed check, then a recorded pass. A run with no recorded result reads "completed" (unchecked, never "passed") and a run whose results are still loading reads "loading". */
 export function StatusCell({ row, failedCheck, passedChecks, checksLoaded = true, checksIncomplete = false }: {
-  row: { errorCount: number; recovered?: number | boolean | string; running?: number | boolean | string }; failedCheck?: string; passedChecks?: string[]; checksLoaded?: boolean;
+  row: { errorCount: number; recovered?: number | boolean | string; running?: number | boolean | string; unfinished?: number | boolean | string }; failedCheck?: string; passedChecks?: string[]; checksLoaded?: boolean;
   /** The check read stopped at its limit, so a clean pass cannot be shown. */
   checksIncomplete?: boolean;
 }) {
@@ -28,6 +29,7 @@ export function StatusCell({ row, failedCheck, passedChecks, checksLoaded = true
   if (running && errors > 0) return <span title={`Still running. ${failedStepsText(errors)} so far.`} className="rounded bg-[#1B2027] px-2 py-0.5 font-mono text-xs text-[#C9CED6]">{STATUS_LABELS.running} · <span className="text-[#F4D44D]">{STATUS_LABELS.failedSteps(errors)}</span></span>;
   if (runRecovered(row)) return <span title={recoveredLabel(Number(row.errorCount))} className="rounded bg-[#2A2616] px-2 py-0.5 font-mono text-xs text-[#F4D44D]">{STATUS_LABELS.failedSteps(Number(row.errorCount))}</span>;
   if (Number(row.errorCount) > 0) return <span className="rounded bg-[#3A1C1F] px-2 py-0.5 font-mono text-xs text-[#FF8A8A]">{STATUS_LABELS.errors(Number(row.errorCount))}</span>;
+  if (runUnfinished(row)) return <span title="This run went quiet with a step still open. Open it to see which one. The agent may have hung or been killed." className="rounded bg-[#2A2616] px-2 py-0.5 font-mono text-xs text-[#F4D44D]">{STATUS_LABELS.unfinished}</span>;
   if (failedCheck) return <span title={`Run completed. Failed check: ${failedCheck}${checksIncomplete ? `. ${OLDER_CHECKS_NOT_READ}.` : ""}`} className="rounded bg-[#3A1C1F] px-2 py-0.5 font-mono text-xs text-[#FF8A8A]">{STATUS_LABELS.checkFailed}</span>;
   if (checksIncomplete) {
     const newest = passedChecks?.length ? ` Newest passed: ${passedChecks.join(", ")}.` : "";

@@ -37,6 +37,32 @@ export type SpanPayload = {
   deploymentId?: string;
 };
 
+/** The step type and id ending the SDK gives its note about a step that started and has not finished. */
+export const UNFINISHED_TYPE = "unfinished";
+const UNFINISHED_SUFFIX = `:${UNFINISHED_TYPE}`;
+const MAX_NOTE_LENGTH = 500;
+
+/** True for the SDK's note about a step that is still open. It is no step of its own: it is not billed or counted. */
+export function isUnfinishedNote(span: { spanId: string; spanType: string }) {
+  return span.spanType === UNFINISHED_TYPE && span.spanId.endsWith(UNFINISHED_SUFFIX);
+}
+
+/** The note without anything a real step would carry, so content and cost cannot be stored for free under its name. */
+export function noteOnly(note: SpanPayload): SpanPayload {
+  const { spanId, runId, spanType, createdAt, latencyMs, parentSpanId, sessionId, endUserId, environment, release, tags } = note;
+  const short = (value: unknown) => typeof value === "string" ? value.slice(0, MAX_NOTE_LENGTH) : undefined;
+  return {
+    spanId, runId, spanType, createdAt, latencyMs, parentSpanId, sessionId, endUserId, environment, release, tags,
+    toolName: short(note.toolName), traceName: short(note.traceName), input: "", output: short(note.output) ?? "", metadata: { stepType: short(note.metadata?.stepType) ?? "" },
+  };
+}
+
+/** Leaves out each note whose step has arrived since. */
+export function withoutFinishedNotes<T extends { spanId: string; spanType: string }>(spans: T[]): T[] {
+  const ids = new Set(spans.map((span) => span.spanId));
+  return spans.filter((span) => !isUnfinishedNote(span) || !ids.has(span.spanId.slice(0, -UNFINISHED_SUFFIX.length)));
+}
+
 const MAX_ID_LENGTH = 200;
 const MAX_METADATA_KEYS = 100;
 const MAX_DEPLOYMENT_ID_LENGTH = 128;

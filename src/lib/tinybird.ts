@@ -2,7 +2,7 @@ import { SAMPLE_ENVIRONMENT, SAMPLE_RUN_PREFIX, SAMPLE_TAG } from "./demo/sample
 import { releaseFieldsFromRow } from "./error-group-release";
 import { validTraceSort, TRACE_SORT_FIELDS } from "./trace-sort";
 import { AGENT_TABLE_LIMIT, type AgentRow } from "./agent-table";
-import { DURATION_EXPR, ERROR_COUNT_EXPR, FAILED_RUN, INTERNAL_CALL, IS_ERROR, CLOSES_RUN, closedEarlierSql, leanAggregate, runOutcomeSql, runState, UNKNOWN_COST, UNKNOWN_COST_STEPS, failedRunIdsSql, errorStepsSql, inPageOrder, isLeanSort, leanCountSql, leanPageSql, pageRowsSql, spansWithRunIdentity, uniqueSpans } from "./trace-list-sql";
+import { DURATION_EXPR, ERROR_COUNT_EXPR, FAILED_RUN, INTERNAL_CALL, IS_ERROR, CLOSES_RUN, closedEarlierSql, leanAggregate, runOutcomeSql, runState, STEP_COUNT, UNKNOWN_COST, UNKNOWN_COST_STEPS, failedRunIdsSql, errorStepsSql, inPageOrder, isLeanSort, leanCountSql, leanPageSql, pageRowsSql, spansWithRunIdentity, uniqueSpans } from "./trace-list-sql";
 export { IS_ERROR };
 import { TYPE_ALIASES } from "@/components/dashboard/tracing/format";
 import { flowGraph, collapseFlowReturns, flowPairId, median, type FlowEdge, type FlowStep } from "./trace-flow";
@@ -10,6 +10,7 @@ import { latestUserTextSql, RUN_NAME, START_MS, START_MS_EXPR, STEP_ORDER } from
 import { createHash } from "node:crypto";
 import { getJsonCache, setJsonCache } from "./redis-cache";
 import { TRACE_ID_KEY } from "./otel-agent-usage";
+import { withoutFinishedNotes } from "./ingest-payload";
 import { topicRunIds } from "./trace-topics";
 import { dropCutWords, readableError, shortError } from "./readable-error";
 import { CALL_ENDING, TOLD_IT_WORKED } from "./voice-calls/call-ending.ts";
@@ -272,7 +273,7 @@ export async function getSpansForRun(runId: string, projectId: string, columns =
     throw new Error(`Analytics query failed: ${res.status} ${body}`);
   }
   const data = await res.json();
-  return inStartOrder((data.data as SpanRow[]).map(restorePrecision));
+  return inStartOrder(withoutFinishedNotes((data.data as SpanRow[]).map(restorePrecision)));
 }
 
 /** Steps by start time. Steps of the same millisecond go parent first, then by id so the order never changes between loads. */
@@ -574,7 +575,7 @@ export type TraceListRow = {
   llmCalls?: number; toolCalls?: number; slowestStepMs?: number; slowestStepName?: string; avgStepMs?: number; ttftMs?: number; retries?: number; timeouts?: number;
   firstErrorType?: string; firstErrorMessage?: string; tools?: string; models?: string; rootType?: string;
   runId: string; traceName: string; startedAt: string; lastSeenAt: string; durationMs: number;
-  spanCount: number; errorCount: number; recovered?: number | boolean; running?: number | boolean; totalCostUsd: number; unknownCostSteps?: number; inputTokens: number; outputTokens: number;
+  spanCount: number; errorCount: number; recovered?: number | boolean; running?: number | boolean; unfinished?: number | boolean; totalCostUsd: number; unknownCostSteps?: number; inputTokens: number; outputTokens: number;
   modelId: string; endUserId: string; sessionId: string; environment: string; release: string;
   tags: string[]; inputPreview: string; outputPreview: string;
 };
@@ -674,7 +675,7 @@ const traceAggregate = (closedEarlier?: string) => `
   min(createdAt) AS startedAt,
   max(createdAt) AS lastSeenAt,
   ${DURATION_EXPR} AS durationMs,
-  count() AS spanCount,
+  ${STEP_COUNT} AS spanCount,
   ${runOutcomeSql(closedEarlier)},
   sum(costUsd) AS totalCostUsd,
   ${UNKNOWN_COST_STEPS},

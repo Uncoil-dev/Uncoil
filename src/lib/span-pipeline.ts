@@ -3,6 +3,7 @@ import type { Id } from "convex/_generated/dataModel";
 
 import { getConvexClient } from "@/lib/convex";
 import { getStrings, setStrings } from "@/lib/redis-cache";
+import { isUnfinishedNote } from "@/lib/ingest-payload";
 import { ingestSpan, ingestSpanRows } from "@/lib/tinybird";
 
 /** The normalized span event produced by /api/ingest (and the `uncoil/span.received` Inngest event). */
@@ -141,7 +142,7 @@ export async function persistSpan(span: SpanEvent) {
     if (done === "row") {
       const run = await recordRunSummary(span);
       done = run.created ? "new-run" : "run";
-      await recordSessionSummary(span, run.created);
+      if (run.created || !isUnfinishedNote(span)) await recordSessionSummary(span, run.created);
       return run;
     }
     await recordSessionSummary(span, done === "new-run");

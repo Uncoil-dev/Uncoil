@@ -90,6 +90,8 @@ export function explainFailure(spans: ExplainSpan[], run?: { totalCostUsd?: numb
   const endMs = startMs(failed) + (failed.latencyMs ?? 0);
   const after = ordered.filter((s) => startMs(s) > endMs);
   const afterUsd = after.reduce((sum, s) => sum + (s.costUsd ?? 0), 0);
+  // A shared page leaves the costs out, and then nothing may be said about them.
+  const hasCost = ordered.some((s) => s.costUsd !== undefined);
   const burnedUsd = ordered.reduce((sum, s) => sum + (s.costUsd ?? 0), 0);
   const burnedTokens = ordered.reduce((sum, s) => sum + tokens(s), 0);
   const afterTokens = after.reduce((sum, s) => sum + tokens(s), 0);
@@ -114,7 +116,7 @@ export function explainFailure(spans: ExplainSpan[], run?: { totalCostUsd?: numb
   } else if (isModel && /\b(401|403)\b|unauthorized|forbidden|invalid api key/i.test(error)) {
     sentence1 = `The call to ${modelOf(failed)} was rejected because the API key is missing or invalid, so the agent stopped at step ${n}.`;
   } else if (isModel && /\b429\b|rate[\s_-]?limit|too many requests/i.test(error)) {
-    sentence1 = `${modelOf(failed)} rate-limited the agent at step ${n}; the retries that followed cost ${money(afterUsd)} and still failed.`;
+    sentence1 = `${modelOf(failed)} rate-limited the agent at step ${n}${hasCost ? `; the retries that followed cost ${money(afterUsd)} and still failed` : ""}.`;
   } else if (earlierModel && /json|schema|parse|unexpected token/i.test(error)) {
     sentence1 = `${modelOf(earlierModel)} returned text your code couldn't parse, so \`${name}\` crashed on its output.`;
   } else if (isTool && loopCount(ordered, failed) >= 5) {

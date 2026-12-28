@@ -5,23 +5,11 @@ import { useRef, useState, type ReactNode } from "react";
 import type { SentencePart } from "@/lib/cause-from-steps";
 import { copyText } from "@/lib/clipboard";
 import type { FailureLine } from "@/lib/failure-line";
-import { claudeAppLink } from "@/lib/fix-prompt";
 import type { NextRun } from "@/lib/next-run";
+import { openInClaude } from "@/lib/open-in-claude";
 import { FixFeedback, useFirstFix } from "./fix-feedback";
 import { TypeIcon } from "./trace-views";
 import { useNextRun, type FailedRun } from "./use-next-run";
-
-const COPY_WAIT_MS = 300;
-
-/**
- * Copies the text, then opens the Claude app with it typed in. Copying comes first because the app takes the focus,
- * and browsers show nothing when no app is installed. Returns whether the text was copied.
- */
-export async function openInClaude(text: string, open = (href: string) => window.location.assign(href)) {
-  const copied = await Promise.race([copyText(text), new Promise<boolean>((resolve) => setTimeout(resolve, COPY_WAIT_MS, false))]);
-  open(claudeAppLink(text));
-  return copied;
-}
 
 /** Everything the strip says about one failure. */
 export type StripFailure = FailureLine & {

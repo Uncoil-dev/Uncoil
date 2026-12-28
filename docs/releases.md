@@ -21,6 +21,7 @@ Every pull request description has a Changelog section: one ticked category and 
 ### Features
 - A failed run now has one place to fix it. The strip at the top says what broke and why in one sentence, has one "Fix with Claude" button, and shows what to do next after you press it. If it isn't your code, "Send it" makes a link for someone else.
 - After you hand a failed run to Claude, its page waits for your agent's next run and says what it did at the step that failed: it went through, failed the same way, failed with another error, or never got there. It says when that run was asked something else. An older failed run says so too, in one line. "Did that help?" now shows once a later run went through.
+- The link you make from a failed run now opens on what broke and why, with "Fix with Claude" and a text to copy. The person you send it to needs no account. A link that hides inputs and outputs only names the step that failed.
 - The top row of a run is shorter: Ask AI, Share and More, which holds the downloads and other actions. A run where no step failed gets a thumbs up and down there, the same rating as in the Tracing list.
 - On the Projects page and on graph cards, the fix button is gone: open the run to fix it. Scores with a number or a label are still added under Evaluation, Scores.
 - "Fix with Claude" on a failed run now opens the Claude app on your computer with the failure typed in, instead of a terminal. It copies the text too, so you can paste it into any other coding agent.

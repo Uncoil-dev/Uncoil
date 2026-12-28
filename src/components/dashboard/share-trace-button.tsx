@@ -114,7 +114,7 @@ export function ShareTraceButton({ projectId, runId, variant = "light", label = 
         <div ref={popover} tabIndex={-1} role="dialog" aria-label="Share this run" className={`outline-none absolute right-0 z-50 mt-2 w-[min(22rem,calc(100vw-2rem))] space-y-4 max-sm:fixed max-sm:inset-x-4 max-sm:w-auto p-4 ${s.pop}`}>
           <div>
             <p className={`font-mono text-[10px] uppercase tracking-widest ${s.label}`}>Share this run</p>
-            <p className={`mt-1 text-[12px] leading-relaxed ${s.body}`}>{canManage === false ? "Your role can't see or create public links. Ask a developer or an admin in your workspace." : <>Anyone with the link can read the steps, inputs, outputs and cost, unless you hide them. No account needed. They can&apos;t see your other data or change anything.</>}</p>
+            <p className={`mt-1 text-[12px] leading-relaxed ${s.body}`}>{canManage === false ? "Your role can't see or create public links. Ask a developer or an admin in your workspace." : "Send this run to the person who can fix it. Anyone with the link can read what went in and out of each step. Uncoil hides keys, emails, phone and card numbers it recognizes, but not names or other text."}</p>
           </div>
           {canManage === false ? null : link === undefined || canManage === undefined ? <p className={`font-mono text-[11px] ${s.label}`}>Loading…</p> : link ? (
             <div className="space-y-2">

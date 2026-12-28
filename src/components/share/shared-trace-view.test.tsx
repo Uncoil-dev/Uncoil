@@ -44,3 +44,14 @@ it("keeps a failed tool visible when shared error text is hidden", () => {
   const html = renderToStaticMarkup(createElement(SharedTraceView, { run, spans, unavailable: false }));
   expect(html).toContain("1 failed step");
 });
+
+it("a failed run's page opens on the failing step and leaves out the numbers", () => {
+  const failure = { stepId: "s2", title: [{ step: "s2", name: "search" }, " failed"], line: ["“timeout”."], calm: false, text: "prompt", request: "Find it" };
+  const spans = [span({ cost: "$0.0000" }), span({ spanId: "s2", spanType: "tool", label: "search", errorMessage: "timeout", input: "the failing input" })];
+  const html = renderToStaticMarkup(createElement(SharedTraceView, { run, spans, unavailable: false, failure, runName: "helper", expiresAt: null }));
+  expect(html).toContain("the failing input");
+  expect(html).toContain("helper, 2 steps, 2.0s");
+  expect(html).toContain("Fix with Claude");
+  expect(html).toContain("Private link<");
+  expect(html).not.toMatch(/run_abc|\$0\.0000|Total cost|Copy link|Show failing step/);
+});

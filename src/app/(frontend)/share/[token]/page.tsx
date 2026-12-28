@@ -3,10 +3,11 @@ import { notFound } from "next/navigation";
 import { ConvexHttpClient } from "convex/browser";
 import { api } from "convex/_generated/api";
 import { ogImageUrl } from "@/lib/seo";
-import { costText, unknownCostStep } from "@/components/dashboard/tracing/format";
+import { costText, outputRepeatsError, parseTime, unknownCostStep } from "@/components/dashboard/tracing/format";
 import { formatCurrency } from "@/lib/utils";
 import { mapInTurns } from "@/lib/map-in-turns";
 import { redactForShare } from "@/lib/redaction";
+import { findFailure, sharedFailure, type SharedFailure } from "@/lib/shared-failure";
 import { isFailed } from "@/lib/trace-diff";
 import { AGENT_REPLY, CALLER, spokenLines } from "@/lib/voice-calls/spoken";
 import { getSpansForRun } from "@/lib/tinybird";
@@ -14,6 +15,9 @@ import { SharedTraceView, type SharedSpan } from "@/components/share/shared-trac
 
 export const dynamic = "force-dynamic";
 const MAX_SPANS = 500;
+
+/** One format for every time, because the steps are put in order by comparing them as text. */
+const iso = (value: string) => { const time = parseTime(value); return Number.isFinite(time) ? new Date(time).toISOString() : value; };
 
 /** Our SDKs write the amounts into the error when a spend limit stops a run, so a link without cost drops them there. */
 function withoutAmounts(text: string) {
@@ -74,33 +78,53 @@ export default async function SharedTracePage({ params }: { params: Promise<{ to
     return hideCost ? withoutAmounts(clean) : clean;
   };
   let spans: SharedSpan[] = [];
+  let failure: SharedFailure | null = null;
+  let runName = "";
   let unavailable = false;
   // The steps also carry the mark for runs saved before the run summary counted it.
   let unknownCostSteps = shared.unknownCostSteps ?? 0;
   try {
     const rows = await getSpansForRun(shared.runId, shared.projectId);
     unknownCostSteps = Math.max(unknownCostSteps, rows.filter(unknownCostStep).length);
-    // Only what is needed to read the trace. User ids, sessions, metadata and stack traces stay private.
-    spans = await mapInTurns(rows.slice(0, MAX_SPANS), (span) => {
-      const input = shown(span.input);
-      const output = shown(span.output);
-      return {
-        spanId: span.spanId,
-        parentSpanId: span.parentSpanId || "",
-        spanType: span.spanType,
-        failed: isFailed(span),
-        label: span.modelId || span.toolName || stepName(span.traceName, hideContent, shared.showNames === true) || span.spanType,
-        spoken: spokenLines({ ...span, input, output }),
-        input,
-        output,
-        latencyMs: Number(span.latencyMs) || 0,
-        cost: hideCost ? "" : costText(span.costUsd, Number(unknownCostStep(span)), formatCurrency),
-        inputTokens: hideCost ? 0 : Number(span.inputTokens) || 0,
-        outputTokens: hideCost ? 0 : Number(span.outputTokens) || 0,
-        errorMessage: shown(span.errorMessage),
-        createdAt: span.createdAt,
-      };
-    });
+    const recorded = rows.map((span) => ({ ...span, createdAt: iso(span.createdAt) }));
+    const listed = recorded.slice(0, MAX_SPANS);
+    // Only what is needed to read the trace. User ids, sessions, metadata, tags and stack traces stay private.
+    const cleaned = await mapInTurns(listed, (span) => ({
+      spanId: span.spanId,
+      parentSpanId: span.parentSpanId || "",
+      spanType: span.spanType,
+      modelId: span.modelId,
+      // A model call can carry a name of its own here. The page shows the model instead, and so does everything made from this.
+      toolName: span.modelId ? "" : span.toolName,
+      traceName: stepName(span.traceName, hideContent, shared.showNames === true),
+      input: shown(span.input),
+      output: shown(span.output),
+      errorType: shown(span.errorType),
+      errorMessage: shown(span.errorMessage),
+      timedOut: span.timedOut,
+      latencyMs: Number(span.latencyMs) || 0,
+      createdAt: span.createdAt,
+    }));
+    const labelOf = (span: (typeof cleaned)[number] | undefined) => span ? span.modelId || span.toolName || span.traceName || span.spanType : "";
+    const found = findFailure(recorded, { isRunning: shared.status === "running", hideContent });
+    failure = found && sharedFailure(cleaned, found, { nameOf: (id) => labelOf(cleaned.find((span) => span.spanId === id)), hideContent });
+    spans = cleaned.map((span, i) => ({
+      spanId: span.spanId,
+      parentSpanId: span.parentSpanId,
+      spanType: span.spanType,
+      failed: isFailed(listed[i]),
+      label: labelOf(span),
+      spoken: spokenLines({ ...listed[i], input: span.input, output: span.output }),
+      input: span.input,
+      output: failure && isFailed(listed[i]) && outputRepeatsError(span) ? "" : span.output,
+      latencyMs: span.latencyMs,
+      cost: hideCost ? "" : costText(listed[i].costUsd, Number(unknownCostStep(listed[i])), formatCurrency),
+      inputTokens: hideCost ? 0 : Number(listed[i].inputTokens) || 0,
+      outputTokens: hideCost ? 0 : Number(listed[i].outputTokens) || 0,
+      errorMessage: span.errorMessage,
+      createdAt: span.createdAt,
+    }));
+    runName = (cleaned.find((span) => !span.parentSpanId) ?? cleaned[0])?.traceName ?? "";
   } catch {
     unavailable = true;
   }
@@ -108,7 +132,8 @@ export default async function SharedTracePage({ params }: { params: Promise<{ to
   return (
     <SharedTraceView
       run={{
-        runId: shared.runId,
+        // The page of a failed run doesn't show the id, so it doesn't get it.
+        runId: failure ? "" : shared.runId,
         status: shared.status,
         spanCount: shared.spanCount,
         totalCost: shared.totalCostUsd === null ? "" : costText(shared.totalCostUsd, unknownCostSteps, formatCurrency),
@@ -117,6 +142,9 @@ export default async function SharedTracePage({ params }: { params: Promise<{ to
         primaryModel: shared.primaryModel ?? null,
       }}
       spans={spans}
+      failure={failure}
+      runName={runName}
+      expiresAt={shared.expiresAt ?? null}
       unavailable={unavailable}
     />
   );

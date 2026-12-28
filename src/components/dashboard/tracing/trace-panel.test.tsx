@@ -10,8 +10,8 @@ import { clearPrefetchedSpans, rememberSpans } from "./span-prefetch";
 import { useFeedback } from "./feedback";
 import { FixBox } from "./fix-box";
 import { StatusCell } from "./status-cell";
-import { questionStepId } from "./format";
-import { copyWithFlag, keepSpans, outputRepeatsError, sameSpans, stripFailure, TracePanel, traceStatusLabel, visibleStepId } from "./trace-panel";
+import { outputRepeatsError, questionStepId } from "./format";
+import { copyWithFlag, keepSpans, sameSpans, stripFailure, TracePanel, traceStatusLabel, visibleStepId } from "./trace-panel";
 import { sentenceText } from "@/lib/cause-from-steps";
 
 const panel = (extra: { projectId?: string; hasPrev?: boolean; hasNext?: boolean }) => renderToStaticMarkup(createElement(TracePanel, {

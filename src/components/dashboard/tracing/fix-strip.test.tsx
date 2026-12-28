@@ -5,7 +5,8 @@ import { afterEach, expect, test, vi } from "vitest";
 
 vi.mock("convex/react", async (orig) => ({ ...(await orig<object>()), useMutation: () => async () => {}, useQuery: () => null }));
 
-const { FixStrip, NextSteps, openInClaude } = await import("./fix-strip");
+const { FixStrip, NextSteps } = await import("./fix-strip");
+const { openInClaude } = await import("@/lib/open-in-claude");
 const failure = { title: [{ step: "s2", name: "issue_refund" }, " got no ", { code: "amount" }], line: ["It wasn't passed on."], others: 2, calm: false, text: "prompt" };
 const html = (over: object = {}, onSend?: () => void) => renderToStaticMarkup(createElement(FixStrip, { failure: { ...failure, ...over }, onOpenStep: () => {}, onSend, waiting: "Waiting" }));
 

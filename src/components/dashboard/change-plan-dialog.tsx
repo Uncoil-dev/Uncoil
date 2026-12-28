@@ -12,23 +12,31 @@ import { formatPrice, monthlyPrice, planById, plans, type PlanId } from "@/lib/p
 import { MEANING_SEARCHES_PER_DAY, PAID_INGEST_PER_MINUTE, V1_API_PER_MINUTE } from "@/lib/rate-limits";
 import { MEANING_SEARCH_ON } from "@/lib/hosted-ai";
 import { requestCheckoutUrl } from "./billing-plan";
+import { CountTo } from "./count-to";
 
 export type PickablePlan = PlanId | "enterprise";
-export type PlanTile = { label: string; from: string; to: string };
+export type PlanTile = { label: string; from: string; to: string; note?: string };
 
 const n = (value: number) => value.toLocaleString("en-US");
-const aiChecks = (id: PlanId) => (id === "free" ? `up to ${FREE_AI_CHECKS_PER_DAY} a day` : `up to ${n(INCLUDED_AI_CHECKS_PER_MONTH[id])} a month`);
+/** Free is limited per day, so its month is 30 full days. That puts every plan in the same unit. */
+const aiChecksPerMonth = (id: PlanId) => n(id === "free" ? FREE_AI_CHECKS_PER_DAY * 30 : INCLUDED_AI_CHECKS_PER_MONTH[id]);
 
-/** Every limit that differs between two plans, as "from -> to" tiles. Numbers come from the same constants the limits use. */
+/**
+ * Every limit that differs between two plans, as "from -> to" tiles. Numbers come from the same constants the limits use.
+ * Going from Free to Team, a limit Pro already has says so, so it does not read as a reason to pick Team.
+ */
 export function planTiles(fromId: PlanId, toId: PlanId): PlanTile[] {
-  const [a, b] = [planById(fromId), planById(toId)];
-  const row = (label: string, pick: (id: PlanId) => string) => ({ label, from: pick(fromId), to: pick(toId) });
+  const row = (label: string, pick: (id: PlanId) => string, note?: string): PlanTile => {
+    const sameOnPro = fromId === "free" && toId === "team" && pick("pro") === pick("team");
+    return { label, from: pick(fromId), to: pick(toId), note: note ?? (sameOnPro ? "Same on Pro" : undefined) };
+  };
+  const withFree = fromId === "free" || toId === "free";
   return [
-    { label: "Spans a month", from: a.spans, to: b.spans },
-    { label: "History", from: a.retention, to: b.retention },
-    { label: "Projects", from: a.projects, to: b.projects },
-    { label: "People", from: a.members, to: b.members },
-    row("AI checks", aiChecks),
+    row("Spans a month", (id) => planById(id).spans),
+    row("History", (id) => planById(id).retention),
+    row("Projects", (id) => planById(id).projects),
+    row("People", (id) => planById(id).members),
+    row("AI checks a month", aiChecksPerMonth, withFree ? `At most. Free stops at ${FREE_AI_CHECKS_PER_DAY} a day.` : "At most, per project."),
     row("Trace API calls a minute", (id) => n(ingestLimitPerMinute(id, PAID_INGEST_PER_MINUTE))),
     ...(MEANING_SEARCH_ON ? [row("Meaning searches a day", (id) => n(id === "free" ? MEANING_SEARCHES_PER_DAY.free : MEANING_SEARCHES_PER_DAY.paid))] : []),
   ].filter((tile) => tile.from !== tile.to);
@@ -151,8 +159,9 @@ export function ChangePlanDialog({ open, onOpenChange, current, initial, initial
                       <dd className="mt-1.5 flex flex-wrap items-baseline gap-x-1.5 font-mono text-[13px]">
                         <span className="text-[#6B7380]">{tile.from}</span>
                         <ArrowRight aria-label={up ? "up to" : "down to"} className={cn("size-3 self-center", up ? "-rotate-45" : "rotate-45", tone)} />
-                        <span className="font-semibold text-[#E6E9EE]">{tile.to}</span>
+                        <span className="font-semibold text-[#E6E9EE]"><CountTo value={tile.to} start={tile.from} /></span>
                       </dd>
+                      {tile.note ? <dd className="mt-1 font-mono text-[10px] text-[#6B7380]">{tile.note}</dd> : null}
                       {tile.label === "Spans a month" && usedSpans !== undefined ? <SpanBar used={usedSpans} from={planById(from).spanLimit} to={target.spanLimit} /> : null}
                     </div>
                   ))}
@@ -192,12 +201,18 @@ export function ChangePlanDialog({ open, onOpenChange, current, initial, initial
   );
 }
 
-/** This month's spans against the old and the new limit, so the jump reads against real use. */
+const GAIN = {
+  backgroundColor: "rgba(91,227,160,0.12)",
+  backgroundImage: "repeating-linear-gradient(135deg, rgba(91,227,160,0.6) 0 1px, transparent 1px 5px)",
+} as const;
+
+/** This month's spans against the old and the new limit, so the jump reads against real use. On an upgrade the added part is striped green. */
 function SpanBar({ used, from, to }: { used: number; from: number; to: number }) {
   const pct = (value: number) => `${Math.min(100, (value / Math.max(from, to)) * 100)}%`;
   return (
     <div className="mt-2">
-      <div className="relative h-1.5 bg-[#1F242C]" role="img" aria-label={`${n(used)} spans used this month`}>
+      <div className="relative h-2.5 bg-[#1F242C]" role="img" aria-label={`${n(used)} spans used this month`}>
+        {to > from ? <div className="absolute inset-y-0 right-0" style={{ left: pct(from), ...GAIN }} /> : null}
         <div className="absolute inset-y-0 left-0 bg-[#E6E9EE]" style={{ width: pct(used) }} />
         <div className="absolute -inset-y-0.5 w-px bg-[#F4D44D]" style={{ left: pct(Math.min(from, to)) }} />
       </div>

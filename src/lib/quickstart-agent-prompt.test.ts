@@ -60,11 +60,11 @@ describe("buildAgentPrompt", () => {
   });
 
   it.each([
-    ["python", "uncoil.wrap_google_genai(genai.Client())", "atexit.register(uncoil.flush)"],
-    ["typescript", "wrapGoogleGenAI(client)", ".finally(() => flush())"],
-  ] as const)("wraps Gemini, which init() does not see, and sends the last %s steps after a crash", (lang, wrapper, flush) => {
+    ["python", "uncoil.wrap_google_genai(genai.Client())"],
+    ["typescript", "wrapGoogleGenAI(client)"],
+  ] as const)("wraps Gemini in %s, which init() does not see", (lang, wrapper) => {
     const prompt = buildAgentPrompt({ lang, region: "eu", projectId: "p1" });
-    for (const text of [wrapper, flush]) expect(prompt).toContain(text);
+    expect(prompt).toContain(wrapper);
     expect(prompt).toMatch(/llm spans?, as below/);
   });
 
@@ -100,13 +100,16 @@ describe("buildAgentPrompt", () => {
     expect(agentLinks(prompt).map((link) => link.id)).toEqual(["claude-code", "cursor"]);
   });
 
-  it("groups a LangChain loop into one run and warns about agents that yield their answer", () => {
+  it("keeps init() next to a callback or trace processor, which SDK 0.9.0 no longer counts twice", () => {
     const python = buildAgentPrompt({ lang: "python", region: "eu", projectId: "p1" });
     const typescript = buildAgentPrompt({ lang: "typescript", region: "eu", projectId: "p1" });
     expect(python).toContain("- LangGraph: uncoil.init() already groups the run. Change nothing.");
-    expect(python).toMatch(/- LangChain in my own loop: put @uncoil\.trace_agent.*remove uncoil\.init\(\) .*uncoil\.langgraph_callback\(\).*no span or observe on tools made with @tool/);
-    expect(typescript).toMatch(/- LangChain or LangGraph: .*In my own loop, also use traceAgent\./);
-    for (const prompt of [python, typescript]) expect(prompt).toContain("must return its answer, not yield it");
+    expect(python).toMatch(/- LangChain in my own loop: put @uncoil\.trace_agent.*no span on tools made with @tool/);
+    expect(typescript).toMatch(/- LangChain or LangGraph: .*In my own loop, .*also use traceAgent\./);
+    for (const prompt of [python, typescript]) {
+      expect(prompt).toContain("version 0.9.0 or later");
+      expect(prompt).not.toMatch(/remove (uncoil\.)?init\(\)/);
+    }
   });
 
   it("says what coding agents had to look up: the key file, the awaited tool span and where model calls land", () => {

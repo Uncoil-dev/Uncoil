@@ -44,8 +44,8 @@ class ChaosConfig:
         "500": 0.15,
         "cost_overrun": 0.15,
     })
-    primary_model: str = "gpt-4o"
-    fallback_models: List[str] = field(default_factory=lambda: ["claude-sonnet-4-20250514", "gpt-4o-mini"])
+    primary_model: str = "gpt-6.2-sol"
+    fallback_models: List[str] = field(default_factory=lambda: ["claude-sonnet-5-6", "gpt-6-luna"])
     latency_budget_ms: int = 5000
     max_cost_per_run: float = 0.05
     max_cost_per_day: float = 0.50
@@ -91,7 +91,7 @@ def create_chaos_call(config: ChaosConfig, mode: str) -> Callable[[str, Cancella
                         json={
                             "model": model,
                             "messages": [{"role": "user", "content": "Say exactly: chaos test ok"}],
-                            "max_tokens": 10,
+                            "max_completion_tokens": 10,
                         },
                     )
                     if resp.status_code != 200:
@@ -110,7 +110,7 @@ def create_chaos_call(config: ChaosConfig, mode: str) -> Callable[[str, Cancella
                     json={
                         "model": model,
                         "messages": [{"role": "user", "content": "Say exactly: chaos test ok"}],
-                        "max_tokens": 10,
+                        "max_completion_tokens": 10,
                     },
                     timeout=30,
                 )

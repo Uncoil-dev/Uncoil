@@ -407,7 +407,7 @@ nim = uncoil.wrap_openai(
 )
 
 reply = nim.chat.completions.create(
-    model="meta/llama-3.1-8b-instruct",
+    model="nvidia/nemotron-3.5-lightning-30b-a3b",
     messages=[{"role": "user", "content": "Hello"}],
 )`,
     steps: [
@@ -425,7 +425,7 @@ nim = uncoil.wrap_openai(
 )
 
 reply = nim.chat.completions.create(
-    model="meta/llama-3.1-8b-instruct",
+    model="nvidia/nemotron-3.5-lightning-30b-a3b",
     messages=[{"role": "user", "content": "Hello"}],
 )` },
       { title: "Or use TypeScript", body: "The same setup works with the OpenAI client for Node.", language: "typescript", code: `import OpenAI from "openai";
@@ -439,7 +439,7 @@ const nim = wrapOpenAI(
 );
 
 const reply = await nim.chat.completions.create({
-  model: "meta/llama-3.1-8b-instruct",
+  model: "nvidia/nemotron-3.5-lightning-30b-a3b",
   messages: [{ role: "user", content: "Hello" }],
 });` },
       verify("Your NIM call"),
@@ -471,11 +471,11 @@ ollama = uncoil.wrap_openai(OpenAI(
 ))
 
 reply = ollama.chat.completions.create(
-    model="llama3.2",
+    model="mimo-v2.6",
     messages=[{"role": "user", "content": "Hello"}],
 )`,
     steps: [
-      { title: "Make sure Ollama is running", body: "Start Ollama and pull a model once. The compatible API listens on port 11434.", language: "bash", code: `ollama pull llama3.2` },
+      { title: "Make sure Ollama is running", body: "Start Ollama and pull a model once. The compatible API listens on port 11434.", language: "bash", code: `ollama pull mimo-v2.6` },
       { title: "Install", body: "The OpenAI library talks to Ollama, so no Ollama-specific package is needed.", language: "bash", code: `pip install uncoil-sdk openai` },
       KEY_STEP,
       { title: "Wrap the client", body: "Ollama ignores the API key but the library wants one, so any text works.", language: "python", code: `import uncoil
@@ -487,7 +487,7 @@ ollama = uncoil.wrap_openai(OpenAI(
 ))
 
 reply = ollama.chat.completions.create(
-    model="llama3.2",
+    model="mimo-v2.6",
     messages=[{"role": "user", "content": "Hello"}],
 )` },
       { title: "Or in TypeScript", body: "Same endpoint, same wrapper.", language: "typescript", code: `import OpenAI from "openai";
@@ -498,7 +498,7 @@ const ollama = wrapOpenAI(
 );
 
 const reply = await ollama.chat.completions.create({
-  model: "llama3.2",
+  model: "mimo-v2.6",
   messages: [{ role: "user", content: "Hello" }],
 });` },
       verify("Your local call"),

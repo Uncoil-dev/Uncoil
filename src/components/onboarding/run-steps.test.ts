@@ -17,6 +17,11 @@ describe("runStepRows", () => {
     expect(more).toBe(0);
   });
 
+  it("puts a tool that took no time before the model call that started in the same millisecond", () => {
+    const { rows } = runStepRows([root, tool(2, { spanType: "llm", latencyMs: 50 }), { ...tool(1), createdAt: at(200), latencyMs: 0 }]);
+    expect(rows.map((row) => row.id)).toEqual(["root", "s1", "s2"]);
+  });
+
   it("names a step like the trace view, with the agent it belongs to", () => {
     expect(runStepRows([tool(1, { metadata: '{"agentName":"refunds"}' })]).rows[0].name).toBe("refunds / tool_1");
   });

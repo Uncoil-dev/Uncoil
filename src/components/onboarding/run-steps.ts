@@ -24,7 +24,9 @@ const MAX_ROWS = 7;
  * five more, ending with the failed one when there is one; `more` counts the rest.
  */
 export function runStepRows(spans: readonly RunSpan[], failedId?: string): { rows: StepRow[]; more: number } {
-  const { roots } = buildSpanTree(spans.map((span) => ({
+  // Steps that start in the same millisecond keep the order they come in, so the one that ended first goes first.
+  const byLength = [...spans].sort((a, b) => (Number(a.latencyMs) || 0) - (Number(b.latencyMs) || 0));
+  const { roots } = buildSpanTree(byLength.map((span) => ({
     spanId: span.spanId, parentSpanId: span.parentSpanId ?? "", spanType: span.spanType, createdAt: isoTime(span.createdAt),
     latencyMs: Number(span.latencyMs) || 0, costUsd: 0, name: stepName(span),
   })));

@@ -43,7 +43,7 @@ function newestRequest(spans: { input?: string }[]): string | undefined {
     let value: unknown;
     try { value = JSON.parse(span.input ?? ""); } catch { continue; }
     const list = Array.isArray(value) ? value : (value as { messages?: unknown } | null)?.messages;
-    const message = Array.isArray(list) ? (list as { role?: string; content?: unknown }[]).filter((item) => item?.role === "user").at(-1) : undefined;
+    const message = Array.isArray(list) ? (list as { role?: string; content?: unknown }[]).filter((item) => item?.role === "user").pop() : undefined;
     if (message) return typeof message.content !== "string" || HIDDEN.test(message.content) ? undefined : message.content;
   }
 }

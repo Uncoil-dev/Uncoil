@@ -8,6 +8,7 @@ try:
 except ImportError as error:
     raise ImportError("Install uncoil-sdk[claude-agent] to use Claude Agent SDK tracing") from error
 from .guard import GuardStep, GuardStopError, _current as _current_guard
+from ._unfinished import step_closed
 from .integrations import Observation
 
 
@@ -163,6 +164,7 @@ class UncoilClaudeAgent:
                 self.open = turn
                 turn.step.began(min(self.asked_at or turn.step.started, turn.step.started))
                 if self.unheard and self.guard: self.guard.note_outran("Pass hooks=tracer.hooks() in ClaudeAgentOptions, so the Claude agent can be stopped.")
+            else: step_closed(turn.step.data["spanId"])  # never sent, so never noted as unfinished
         # Already sent. The rest of its messages only repeat the same usage.
         if turn.closed: return
         turn.last_at = time.time()

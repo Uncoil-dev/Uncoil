@@ -99,6 +99,17 @@ describe("UncoilClaudeAgent", () => {
     expect(turn.parentSpanId).toBe(root.spanId);
   });
 
+  it("does not report a subagent's turn as unfinished, because it is never sent", async () => {
+    vi.useFakeTimers();
+    try {
+      const watched = new UncoilClaudeAgent({ client: telemetry }).watch(stream([assistant("msg_sub", "subagent", { parent_tool_use_id: "toolu_1" })]));
+      await watched.next();
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(records.map((r) => r.spanId)).not.toContain("msg_sub:unfinished");
+      await drain(watched);
+    } finally { vi.useRealTimers(); }
+  });
+
   it("starts a model turn when Claude began it, before the tool it asked for", async () => {
     vi.useFakeTimers();
     try {

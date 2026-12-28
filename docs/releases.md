@@ -189,7 +189,7 @@ Every pull request description has a Changelog section: one ticked category and 
 - The chart on the Failures page keeps days and hours with no failed runs, so the time line is true.
 
 ### SDK changes
-- When an agent hangs and is killed, its run now names the step it was stuck in. The Python SDK (0.9.1) sends a small note once a step has been open and quiet for 30 seconds: its name and when it started, never its input. The run then reads "not finished" instead of "completed". The note is not billed, and it goes away when the step ends.
+- When an agent hangs and is killed, its run now names the step it was stuck in. Both SDKs, from version 0.9.1, send a small note once a step has been open and quiet for 30 seconds: its name and when it started, never its input. The run then reads "not finished" instead of "completed". The note is not billed, and it goes away when the step ends.
 - An agent called by another traced agent is now a step of that agent's run in both SDKs, so the run shows the full cost and every step. This changes how existing code shows up: see Breaking changes. It comes with version 0.9.1.
 - Python SDK, from version 0.9.1: failed steps can carry the file, line and function that raised the error. It is off until you set `UNCOIL_CAPTURE_ALL_TEXT=true` (or `capture_all_text=True` on the client), because a file path can hold a user name.
 - TypeScript SDK: when `login` saves the key to `~/.uncoil/.env` for a coding agent, its last line now says to start a new agent session so the Uncoil plugin picks up the key, instead of telling you to call `init()`.

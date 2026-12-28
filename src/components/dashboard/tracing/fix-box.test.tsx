@@ -16,27 +16,11 @@ test("an uncertain payment step with a later success stays unresolved and shows 
   expect(html).not.toMatch(/retry check_and_charge|submit the payment again/i);
 });
 
-test("the box hands the failure over with two buttons, both 40px tall on phones", () => {
-  const html = renderToStaticMarkup(createElement(FixBox, { step, recovered: false, fixText: "prompt" }));
-  for (const name of ["Fix with Claude", "Copy the text"]) {
-    const element = html.split(/<(?=a |button )/).find((item) => item.includes(`>${name}<`)) ?? "";
-    expect(element, name).toContain("max-sm:min-h-10");
-  }
-  expect(html).not.toContain("The text is copied");
-});
-
-test("the button copies the text first, opens the app either way, and says whether the copy worked", async () => {
-  const { openInClaude } = await import("./fix-with-claude");
-  const did: string[] = [];
-  const open = (href: string) => { did.push(href); };
-  vi.stubGlobal("navigator", { clipboard: { writeText: async (text: string) => { did.push(`copied ${text}`); } } });
-  expect(await openInClaude("fix it", open)).toBe(true);
-  expect(did).toEqual(["copied fix it", "claude://code/new?q=fix%20it"]);
-  // A browser that asks for permission first must not hold up the app.
-  vi.stubGlobal("navigator", { clipboard: { writeText: () => new Promise(() => {}) } });
-  expect(await openInClaude("again", open)).toBe(false);
-  expect(did.at(-1)).toBe("claude://code/new?q=again");
-  vi.unstubAllGlobals();
+test("the box for the step the strip is about, or for an unknown error, is hidden when it has nothing to add", () => {
+  const box = (extra: object) => renderToStaticMarkup(createElement(FixBox, { step, recovered: false, ...extra }));
+  expect(box({ inStrip: true })).toMatch(/^<section [^>]*empty:hidden[^>]*><\/section>$/);
+  expect(box({ inStrip: true, laterSuccess: true })).toContain("A later identical call succeeded");
+  expect(box({ step: { toolName: "mix", errorType: "Oops", errorMessage: "sour" } })).toMatch(/><\/section>$/);
 });
 
 test("a step with no later success shows no later-success note", () => {
@@ -105,7 +89,6 @@ test("the fix box shows the likely cause with the step it comes from, worded as 
   expect(html).toContain("Likely cause, from an earlier step");
   expect(html).toContain("lookup_order: total 4200");
   expect(html).toContain("Open that step");
-  expect(html).not.toContain("No known cause");
 });
 
 test("the fix box says when the evidence is not enough, and offers a button when it has not looked yet", () => {

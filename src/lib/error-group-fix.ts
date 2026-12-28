@@ -1,5 +1,5 @@
 import { sanitizePromptLabel } from "./prompt-sanitize.ts";
-import { isModelSpanType, isTimeoutEvidence } from "./delivery-uncertainty.ts";
+import { isModelSpanType, isTimeoutEvidence, TIMEOUT_WORDS } from "./delivery-uncertainty.ts";
 
 /** A short cause and a one-line fix for a group of similar errors, worked out from its tool, type and message without any model call. */
 export type GroupFix = { cause: string; fix: string; check?: string };
@@ -7,7 +7,14 @@ export type GroupFix = { cause: string; fix: string; check?: string };
 /** `spanType` and `modelId` are the step's recorded evidence of what kind of call it was; both are optional. */
 type GroupFixInput = { traces?: number; recoveredTraces?: number; tool?: string; errorType?: string; message?: string; sample?: string; spanType?: string; modelId?: string };
 
-type Rule = { test: RegExp; when?: (tool: string, billing?: BillingKind) => boolean; fix: (tool: string, billing?: BillingKind) => GroupFix };
+/** The cause in one short title and line, where there is room for no more. `{step}` stands for the step's name. Without a line, the error's own words say more than we can. */
+export type ShortFix = { title: string; line?: string };
+
+type Rule = {
+  test: RegExp; when?: (tool: string, billing?: BillingKind) => boolean; fix: (tool: string, billing?: BillingKind) => GroupFix;
+  /** `harmless` is true for model calls and for steps that only read data. */
+  short: (harmless: boolean, billing?: BillingKind) => ShortFix;
+};
 
 // A name that carries a provider word but is not a bare model id is a business tool when the span does not say it is a model call.
 const PROVIDER_WORD = /gpt|gemini|claude|openai|anthropic/i;
@@ -101,19 +108,25 @@ const OWN_FAILURE_TYPE = /^(?:\w+\.)*(?:Auth(?:entication|orization)?|Permission
 export const failsByItself = (step: { errorType?: string; errorMessage?: string }) =>
   OWN_FAILURE_TYPE.test(step.errorType?.trim() ?? "") || OWN_FAILURE.test(step.errorType ?? "") || OWN_FAILURE.test(step.errorMessage ?? "");
 
+const MAY_HAVE_RUN = "It may still have gone through. Check that before you run it again.";
+const REJECTED: ShortFix = { title: "{step} rejected what it was given" };
+
 const DELIVERY_RULES: Rule[] = [
   {
-    test: /timed?[\s_-]?out|timeout|ETIMEDOUT|deadline exceeded|\b(?:HTTP|status|code)[\s:/]*408\b|\b408\s+request\s+time/i,
+    test: new RegExp(String.raw`${TIMEOUT_WORDS}|\b(?:HTTP|status|code)[\s:/]*408\b|\b408\s+request\s+time`, "i"),
+    short: (harmless) => ({ title: "{step} took longer than its time limit", line: harmless ? "Try again, or give it more time." : MAY_HAVE_RUN }),
     fix: (tool) => ({ cause: `${tool || "A step"} took longer than its time limit. A timeout does not show the call failed.`, check: "Compare the next matching calls with the timeout. Check that they finish within the deadline without extra attempts.", fix: readsData(tool)
       ? `Open an example trace and compare ${possessive(tool)} duration with its time limit. If ${tool} only reads data, retry it once within the remaining time budget. ${READ_SIDE_EFFECTS}`
       : `Open an example trace and compare ${possessive(tool)} duration with its time limit. Retry only ${READ_ONLY}, within the remaining time budget. ${VERIFY_WRITE}` }),
   },
   {
     test: /ECONNRESET|ECONNREFUSED|connection (reset|refused|error|closed)|could not reach|network (?:error|request failed)|fetch failed|failed to fetch|request aborted|socket hang up|\bENOTFOUND|getaddrinfo|ECONNABORTED|EPIPE|EAI_AGAIN|connection lost|stream (?:terminated|closed)|closed (?:the )?stream|response (?:was )?(?:lost|not received)|never received (?:a )?response|connection (?:dropped|interrupted)|empty reply/i,
+    short: (harmless) => ({ title: "{step} couldn't connect", line: harmless ? "Check that the service is up and the address is right." : MAY_HAVE_RUN }),
     fix: (tool) => ({ cause: `${tool || "A step"} reported a network connection failure. It does not show whether the request arrived.`, check: AT_MOST_ONCE, fix: `Check the endpoint and service health from the agent host. ${VERIFY_WRITE}` }),
   },
   {
     test: new RegExp(`${status("500|502|503|504|529")}|overloaded|service unavailable|bad gateway|internal server error`, "i"),
+    short: (harmless) => ({ title: "The service behind {step} had an error", line: harmless ? "That is on their side. Try again later." : MAY_HAVE_RUN }),
     fix: (tool, billing) => ({ cause: "The service reported a server error or overload.", check: "Check the provider log for the original request and confirm that the next comparable calls succeed without extra writes.", fix: isModelStep(billing)
       ? `Check the upstream request log. Model calls cost money, so use bounded retries with backoff within a cost and time budget, and cap attempts at 3. ${VERIFY_WRITE}`
       : `Check the upstream request log. For ${READ_ONLY}, use bounded backoff. ${VERIFY_WRITE}` }),
@@ -135,10 +148,14 @@ function toldCallerFix(tool: string, known: GroupFix | null): GroupFix {
 const RULES: Rule[] = [
   {
     test: /expected (?:an? )?ISO (?:country )?code [a-z]{2,3},? got\b/i,
+    short: () => REJECTED,
     fix: (tool) => ({ cause: `${tool || "The tool"} expected an ISO code and rejected the supplied value.`, fix: "Normalize the value to the ISO code required by the tool schema before calling it. Add a test that checks the exact argument sent and the returned result." }),
   },
   {
     test: new RegExp(String.raw`insufficient[\s_-]?(?:quota|credits?)|${status("402")}|billing (?:limit|quota|disabled|problem|error)|credit balance|out of credits|exceeded your current quota`, "i"),
+    short: (_harmless, billing) => isModelStep(billing)
+      ? { title: "The model account is out of credit or quota", line: "Check the account at the provider. Trying again won't help." }
+      : { title: "{step} was refused over payment, credit or quota", line: "Check whose account it uses. Trying again won't help." },
     fix: (tool, billing) => billing?.neutral
       ? { cause: `${tool ? `A call to ${tool}` : "This step"} was rejected for billing or quota reasons.`, check: "Confirm whose account the quota belongs to, and that the next new request is accepted.", fix: `Find out whose account the quota belongs to before retrying, and do not replay a write. ${VERIFY_WRITE}` }
       : billing?.kind === "model_call"
@@ -147,6 +164,7 @@ const RULES: Rule[] = [
   },
   {
     test: new RegExp(String.raw`${status("429")}|rate[\s_-]?limit|too many requests|tokens per minute|requests per minute`, "i"),
+    short: () => ({ title: "The service behind {step} limits how often you can call it", line: "Make fewer calls at once, and wait before you try again." }),
     fix: (tool, billing) => ({ cause: `The service behind ${tool || "this step"} rate-limited the request.`, check: "Compare 429s per request at similar traffic before and after the change. Check that retries did not increase.", fix: isModelStep(billing)
       ? `Reduce concurrency. Check the response in an example trace of ${tool || "this step"} for a Retry-After or limit header. Model calls cost money, so use bounded retries with backoff within a cost and time budget, honor Retry-After, and cap attempts at 3. ${VERIFY_WRITE}`
       : readsData(tool)
@@ -155,46 +173,63 @@ const RULES: Rule[] = [
   },
   {
     test: /context[\s_-]?length|maximum context|too many tokens|prompt is too long|context window|token limit/i,
+    short: () => ({ title: "The prompt got too long for the model", line: "Shorten old messages and long tool results before each call." }),
     fix: () => ({ cause: "The prompt grew past the model's context window.", fix: "Trim or summarise older messages and long tool results before each model call, and cap how much history the agent keeps." }),
   },
   {
-    test: new RegExp(String.raw`${status("401|403")}|unauthori[sz]ed|forbidden|(?:invalid|incorrect)[\s_-]?api[\s_-]?key|authentication|permission denied`, "i"),
+    test: new RegExp(String.raw`${status("401|403")}|unauthori[sz]ed|forbidden|(?:invalid|incorrect)[\s_-]?api[\s_-]?key|authentication`, "i"),
+    short: () => ({ title: "{step} was refused: the key or token didn't work", line: "It is missing, wrong, expired or lacks access. Check the key the agent uses." }),
     fix: () => ({ cause: "A call was rejected because the key or token is missing, wrong or lacks access.", check: "Call a read-only endpoint with the key the agent loads in this environment and confirm it returns a 200.", fix: "Check the API key the agent loads in this environment, and that it has access to this model or endpoint." }),
   },
   {
+    test: /permission denied/i,
+    short: () => ({ title: "{step} wasn't allowed to do that" }),
+    fix: (tool) => ({ cause: `${tool || "A step"} tried something it has no permission for, such as a file, a table or a service.`, check: "Run the same operation in a test environment as the user or role the agent runs as, and confirm it is allowed.", fix: "Check which user, role or key the agent runs as in this environment, and give it only the access this step needs." }),
+  },
+  {
     test: /\b(?:malformed|invalid|bad)\b[\w\s]{0,20}\barguments?\b|\barguments?\b[^.\n]{0,40}\b(?:not valid JSON|malformed|could not be parsed|failed to parse)/i,
+    short: () => REJECTED,
     fix: (tool) => ({ cause: `${tool || "A tool"} rejected its arguments as malformed or invalid.`, check: "Test the rejected input against the schema without calling the live tool. Confirm that valid input passes and the original invalid input is rejected.", fix: argumentFix(tool) }),
   },
   {
     test: /invalid json|json[\s_.-]?(?:parse|decode|syntax)|unexpected end of json|unexpected token|parse error|could not parse|failed to parse|invalid syntax/i,
+    short: (_harmless, billing) => isModelStep(billing)
+      ? { title: "The code couldn't read the model's answer", line: "Ask the model for JSON only, and check the answer before the code uses it." }
+      : { title: "{step} couldn't read the text it got" },
     fix: (tool, billing) => isModelStep(billing)
       ? { cause: "The model returned text that the code could not parse.", check: "Run the parser on the recorded model output in a test. Confirm it rejects that output with a clear error and accepts valid output.", fix: "Ask for structured output (JSON mode or a tool schema) and validate it, re-asking the model once when it doesn't match." }
       : { cause: `${tool} reported text it could not parse.`, check: "Feed the recorded arguments or response to the parser in a test without calling the live tool. Confirm it returns a clear error instead of crashing.", fix: `Open an example trace and check whether ${tool} failed on its arguments or on a service response. Validate that input before parsing, and return a clear error instead of crashing. An unreadable response does not show that the call failed. ${VERIFY_WRITE}` },
   },
   {
     test: new RegExp(String.raw`not[\s_-]?found|${status("404")}|does not exist|no such`, "i"),
+    short: () => ({ title: "{step} couldn't find what it was asked for" }),
     fix: (tool) => ({ cause: `${tool || "A step"} was asked for something that doesn't exist.`, fix: `Return a plain "not found" result from ${tool || "the tool"} that the model can read and recover from, and check the id with the user before calling it.` }),
   },
   {
     test: /validation|invalid (argument|parameter|input)|schema|required (field|property)|missing (field|argument|parameter)/i,
+    short: () => REJECTED,
     fix: (tool) => ({ cause: `${tool || "A tool"} rejected the arguments it was called with.`, check: "Test the rejected input against the schema without calling the live tool. Confirm that valid input passes and the original invalid input is rejected.", fix: argumentFix(tool) }),
   },
   {
     test: /unknown tool|tool .*not (found|available)|no tool named|function .*not (found|defined)/i,
+    short: () => ({ title: "The model called a tool your agent doesn't have", line: "The tools the model is told about and the ones in the code don't match." }),
     fix: () => ({ cause: "The model called a tool that the agent doesn't have.", fix: "Make the tool list sent to the model match the tools the agent registers, and handle unknown tool names with a clear message." }),
   },
   {
     test: /max(imum)?[\s_-]?(steps|iterations|turns)|step limit|iteration limit|recursion limit/i,
+    short: () => ({ title: "The agent hit its step limit before it was done", line: "Look for a step it keeps repeating. Raise the limit only after that." }),
     fix: () => ({ cause: "The agent hit its step limit without finishing.", fix: "Look for a repeated step in an example trace, give the agent a stop condition, and only then raise the limit." }),
   },
   {
     test: /content[\s_-]?(?:filter|policy)|safety (?:system|filter|policy)|flagged by (?:the )?(?:content|safety|moderation)|moderation (?:filter|policy)|(?:model|assistant) (?:refused|declined) to (?:answer|comply|respond)|refused to (?:answer|comply)/i,
     when: (_tool, billing) => isModelStep(billing),
+    short: () => ({ title: "The model provider blocked the request or the answer", line: "Check what in the request set off the block." }),
     fix: () => ({ cause: "The model provider blocked the request or answer.", fix: "Check which input triggers the block in an example trace, and handle a refusal as a normal result instead of a crash." }),
   },
   {
     test: /refus(?:ed|al)/i,
     when: (tool, billing) => Boolean(tool) && !isModelStep(billing),
+    short: () => ({ title: "{step} refused the request" }),
     fix: (tool) => ({ cause: `${tool} refused the request, for example for a payment or business rule.`, check: "Check with the service that the refused operation was not recorded, and that the next new request is handled as expected.", fix: `Return the refusal to the agent as a normal result and check the rule or account ${tool} applies. Do not retry until that is understood. ${VERIFY_WRITE}` }),
   },
 ];
@@ -253,6 +288,9 @@ function shellStepFix(message: string): GroupFix | null {
   return null;
 }
 
+const ruleFor = (evidence: string, tool: string, billing: BillingKind) =>
+  RULES.find((candidate) => candidate.test.test(evidence) && (!candidate.when || candidate.when(tool, billing)));
+
 /** Cause and one-line fix for an error group, or null when no rule matches (the group then shows no fix line). */
 export function suggestGroupFix(group: GroupFixInput): GroupFix | null {
   const evidence = [group.errorType, group.message, group.sample].filter(Boolean).join(" ");
@@ -274,7 +312,7 @@ export function suggestGroupFix(group: GroupFixInput): GroupFix | null {
   // Only coding agent plugins send tool_error with this message shape; app agents keep the general rules below.
   const shell = group.errorType === "tool_error" && group.message ? shellStepFix(group.message) : null;
   if (shell) return shell;
-  const rule = delivery ?? RULES.find((candidate) => candidate.test.test(evidence) && (!candidate.when || candidate.when(tool, billing)));
+  const rule = delivery ?? ruleFor(evidence, tool, billing);
   const known = rule ? rule.fix(tool, billing) : null;
   return TOLD_CALLER.test(evidence) ? toldCallerFix(tool, known) : known;
 }
@@ -282,8 +320,25 @@ export function suggestGroupFix(group: GroupFixInput): GroupFix | null {
 /** A recorded step, in the shape the trace views and the fix prompt both hold. */
 export type StepFixInput = { toolName?: string; modelId?: string; spanType?: string; errorType?: string; errorMessage?: string; timedOut?: boolean };
 
+// One timeout test for every view of a step, so DEADLINE_EXCEEDED reads the same in all of them.
+const stepGroup = (step: StepFixInput) => ({ tool: step.toolName || step.modelId || "", errorType: isTimeoutEvidence(step) ? "Timeout" : step.errorType, message: step.errorMessage, spanType: step.spanType, modelId: step.modelId });
+
 /** The fix for one failed step. The step box and the copied prompt both call this, so they state the same cause and fix. */
-export function suggestStepFix(step: StepFixInput): GroupFix | null {
-  // One timeout test for the step box and the prompt, so DEADLINE_EXCEEDED reads the same in both.
-  return suggestGroupFix({ tool: step.toolName || step.modelId || "", errorType: isTimeoutEvidence(step) ? "Timeout" : step.errorType, message: step.errorMessage, spanType: step.spanType, modelId: step.modelId });
+export const suggestStepFix = (step: StepFixInput): GroupFix | null => suggestGroupFix(stepGroup(step));
+
+const firstSentence = (text: string) => /^.*?[.!?](?=\s+[A-Z]|$)/.exec(text)?.[0] ?? text;
+
+const MAX_LINE = 110;
+const shortEnough = (line: string) => (line.length <= MAX_LINE ? line : undefined);
+
+/** The short title and line for the rule that suggestStepFix applies to this step, or null when none does. */
+export function shortStepFix(step: StepFixInput): ShortFix | null {
+  const group = stepGroup(step);
+  const evidence = [group.errorType, group.message].filter(Boolean).join(" ");
+  const shell = group.errorType === "tool_error" && group.message ? shellStepFix(group.message) : null;
+  if (shell) return { title: firstSentence(shell.cause).replace(/\.$/, ""), line: shortEnough(firstSentence(shell.fix)) };
+  const tool = sanitizePromptLabel(group.tool, 60);
+  const billing = billingEvidence({ ...group, tool });
+  const rule = DELIVERY_RULES.find((candidate) => candidate.test.test(evidence)) ?? ruleFor(evidence, tool, billing);
+  return rule ? rule.short(isModelStep(billing) || readsData(tool), billing) : null;
 }

@@ -85,8 +85,8 @@ export function FeedbackCell({ runId, feedback }: { runId: string; feedback: Fee
   };
   return (
     <span className="flex items-center gap-1" role="group" aria-label="Rate this run">
-      {button(true, "Good run", "border-[#F4D44D] bg-[#F4D44D] text-[#0B0D10]")}
-      {button(false, "Bad run", "border-[#E6E9EE] bg-[#E6E9EE] text-[#0B0D10]")}
+      {button(true, "Good answer", "border-[#F4D44D] bg-[#F4D44D] text-[#0B0D10]")}
+      {button(false, "Bad answer", "border-[#E6E9EE] bg-[#E6E9EE] text-[#0B0D10]")}
     </span>
   );
 }

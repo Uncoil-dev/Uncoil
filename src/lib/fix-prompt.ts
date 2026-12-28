@@ -312,11 +312,3 @@ const runUrlLabel = (url: string) => {
   }
   return sanitizePromptLabel(url, 500);
 };
-
-const LONE_SURROGATE = new RegExp("[\\uD800-\\uDBFF](?![\\uDC00-\\uDFFF])|(?<![\\uD800-\\uDBFF])[\\uDC00-\\uDFFF]", "g");
-
-/** Opens the Claude app on a computer with this text typed in. The person picks the folder there and presses Enter. */
-export function claudeAppLink(text: string) {
-  // Half an emoji would make encodeURIComponent throw.
-  return `claude://code/new?q=${encodeURIComponent(text.replace(LONE_SURROGATE, ""))}`;
-}

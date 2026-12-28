@@ -11,7 +11,7 @@ import { buildSpanTree, type SpanTreeNode } from "@/lib/uncoil-ports/treeBuildin
 import { criticalSteps, slowestStep } from "@/lib/trace-critical-path";
 import { failedStepIds } from "@/lib/failed-steps";
 import { endingFailure } from "@/lib/ending-failure";
-import { runRecovered, runRunning, runUnfinished, runEndedFailed, argKeyDrift, type ArgKeyDrift, chatMessages, compactNumber, costNote, costText, imageDataUrl, missingImageNote, parseImageAttachments, type ImageAttachment, contentNotRecorded, questionStepId, listPriced, LIST_PRICE_NOTE, unknownCostStep, NO_PRICE_NOTE, hiddenErrorReason, downloadFile, formatCost, formatDuration, formatTime, parsePayload, traceJson, traceLinkUrl, editorRunUrl, isMalformedJson, finishReason, costShareLabel, firstProblemSpan, type ProblemReason, agentPrefixedName, unchangedPrefix, toolSchemaEstimate, detectPersonalData, tokenSplit, runTokenSplit } from "./format";
+import { runRecovered, runRunning, runUnfinished, runEndedFailed, argKeyDrift, type ArgKeyDrift, chatMessages, compactNumber, costNote, costText, imageDataUrl, missingImageNote, parseImageAttachments, type ImageAttachment, contentNotRecorded, questionStepId, listPriced, LIST_PRICE_NOTE, unknownCostStep, NO_PRICE_NOTE, hiddenErrorReason, outputRepeatsError, downloadFile, formatCost, formatDuration, formatTime, parsePayload, traceJson, traceLinkUrl, editorRunUrl, isMalformedJson, finishReason, costShareLabel, firstProblemSpan, type ProblemReason, agentPrefixedName, unchangedPrefix, toolSchemaEstimate, detectPersonalData, tokenSplit, runTokenSplit } from "./format";
 
 
 import { STATUS_LABELS } from "./status-cell";
@@ -768,14 +768,6 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
 
 function toIso(value: string) {
   return value.includes("T") ? value : `${value.replace(" ", "T")}Z`;
-}
-
-/** True when a failed step returned nothing, or only the error that is already shown above. */
-export function outputRepeatsError(span: Pick<Span, "output" | "errorType" | "errorMessage">) {
-  const parsed = parsePayload(span.output);
-  const fields = parsed && typeof parsed === "object" ? Object.values(parsed) : [parsed];
-  const known = new Set([span.errorType, span.errorMessage, `${span.errorType}: ${span.errorMessage}`].map((text) => text?.trim()));
-  return fields.every((value) => value === null || value === undefined || value === "" || value === false || (typeof value === "string" && known.has(value.trim())));
 }
 
 /** Good or bad answer for a run where no step failed: the same rating as in the list. */

@@ -18,8 +18,11 @@ describe("continueSetupHref", () => {
     expect(continueSetupHref("p1", "install")).toBe("/onboarding/install");
   });
 
-  it("resumes the key step, falls back to the quickstart, and starts with a project when there is none", () => {
-    expect(continueSetupHref("p1", "api-key")).toBe("/onboarding/api-key");
+  it("sends a project saved on the old key step to the install step", () => {
+    expect(continueSetupHref("p1", "api-key")).toBe("/onboarding/install");
+  });
+
+  it("falls back to the quickstart, and starts with a project when there is none", () => {
     expect(continueSetupHref("p1", "success")).toBe("/dashboard/p1/quickstart");
     expect(continueSetupHref("p1", null)).toBe("/dashboard/p1/quickstart");
     expect(continueSetupHref("", "waiting")).toBe("/onboarding/project");
@@ -79,14 +82,8 @@ describe("getOnboardingHref", () => {
     expect(getOnboardingHref("proj_1")).toBe("/onboarding/install");
   });
 
-  it("sends the user to the api-key step while a one-time key is uncopied", () => {
+  it("goes to the install step while the one-time key is still in this tab", () => {
     setOneTimeApiKey("uncoil_sk_live_test");
-    expect(getOnboardingHref("proj_1")).toBe("/onboarding/api-key");
-  });
-
-  it("moves on to install once the key has been copied", () => {
-    setOneTimeApiKey("uncoil_sk_live_test");
-    session.setItem("uncoil.onboarding.apiKeyCopied", "true");
     expect(getOnboardingHref("proj_1")).toBe("/onboarding/install");
   });
 

@@ -98,6 +98,22 @@ export function subscribeToOneTimeApiKey(listener: () => void) {
   return () => listeners.delete(listener);
 }
 
+const FIRST_TRACE_STORAGE_KEY = "uncoil.onboarding.firstTrace";
+
+/**
+ * True for the first setup page in this browser that sees the project's first run, so two open tabs do not count it
+ * twice. Where storage is blocked every page may count, and the saved setup step still stops a later visit.
+ */
+export function claimFirstTrace(projectId: string) {
+  try {
+    if (window.localStorage.getItem(FIRST_TRACE_STORAGE_KEY) === projectId) return false;
+    window.localStorage.setItem(FIRST_TRACE_STORAGE_KEY, projectId);
+  } catch {
+    // Storage can be blocked.
+  }
+  return true;
+}
+
 /**
  * Whole seconds between account creation and `now`, so activation can be
  * measured from sign-up rather than from opening the install step.

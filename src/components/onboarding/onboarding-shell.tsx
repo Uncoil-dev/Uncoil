@@ -45,7 +45,7 @@ export function OnboardingShell({
         scene={sideBySide ? undefined : <SetupScene kind={sceneFor[currentStep]} arrived={currentStep === "success"} />}
         aside={sideBySide ? <SetupRunsPanel hasProject={currentStep !== "project"} /> : undefined}
         progress={<PixelStepper activeIndex={activeIndex} />}
-        actions={<Suspense fallback={null}><OnboardingEscapeLink currentStep={currentStep} /></Suspense>}
+        actions={<Suspense fallback={null}><OnboardingEscapeLink /></Suspense>}
       >
         <OnboardingBackButton currentStep={currentStep} />
         {children}

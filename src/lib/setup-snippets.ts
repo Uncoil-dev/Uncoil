@@ -91,13 +91,6 @@ const AGENT = {
 /** Without init() there is nothing to wait for before the first model call. */
 const AGENT_WITHOUT_INIT = AGENT.typescript.replace(/^ {2}await tracing\.ready;.*\n/m, "");
 
-const PYTHON_INIT = `import atexit
-import uncoil
-
-uncoil.init()  # once, at the top. Reads UNCOIL_API_KEY
-
-${FLUSH.python}`;
-
 /** The same tracer without the comment marks, for someone who picked the Claude Agent SDK. */
 const claudeAgent = (lang: Lang) => CLAUDE_AGENT_CODE[lang].split("\n").slice(1).map((line) => line.replace(/^(#|\/\/) {3}/, "")).join("\n");
 
@@ -114,10 +107,56 @@ const MODEL_STEP = {
 }, { type: "llm", input: question });`,
 } as const;
 
-/** The setup code for one model library at a time, so nobody has to read past the code for the others. */
-export const LIBRARY_SETUPS: Record<Lang, readonly { id: string; label: string; code: string }[]> = {
+/** What to install for the by-hand setup. The Python extra brings the terminal sign-in. */
+export const INSTALL_COMMANDS = {
+  python: 'pip install "uncoil-sdk[login]"',
+  typescript: "npm install @uncoil.dev/sdk",
+} as const;
+
+/** init(), the tools and the agent, in as few lines as still make one question one run. */
+const SHORT_CODE = {
+  python: `import uncoil
+uncoil.init()  # once, at the top
+
+@uncoil.observe(type="tool")  # above each tool
+def search_orders(email): ...
+
+@uncoil.trace_agent(name="my-agent")  # above your agent
+def run_agent(question): ...`,
+  // No await at the top level: a CommonJS project can't run it.
+  typescript: `import { init, observe, traceAgent } from "@uncoil.dev/sdk";
+const tracing = init(); // once, at the top
+const search = observe(searchOrders, { type: "tool" });
+const run = traceAgent(async (question: string) => {
+  await tracing.ready;
+  return runAgent(question);
+}, { name: "my-agent" });
+// call search and run in place of your own functions`,
+  // Next.js bundles the model libraries, so init() needs its own file and the libraries have to stay outside the bundle.
+  nextjs: `// instrumentation.ts, next to your app folder
+export async function register() {
+  if (process.env.NEXT_RUNTIME !== "nodejs") return;
+  const { init } = await import("@uncoil.dev/sdk");
+  await init().ready;
+}
+
+// next.config.ts, inside nextConfig
+serverExternalPackages: [
+  "@uncoil.dev/sdk", "openai", "@anthropic-ai/sdk",
+],
+
+// where your agent is
+import { observe, traceAgent } from "@uncoil.dev/sdk";
+const search = observe(searchOrders, { type: "tool" });
+const run = traceAgent(runAgent, { name: "my-agent" });
+// call search and run in place of your own functions`,
+} as const;
+
+type LibrarySetup = { id: string; label: string; code: string };
+
+const LIBRARIES: Record<Lang, readonly LibrarySetup[]> = {
   python: [
-    { id: "openai", label: "OpenAI, Anthropic", code: `${PYTHON_INIT}\n\n${AGENT.python}` },
+    { id: "openai", label: "OpenAI, Anthropic", code: SHORT_CODE.python },
     {
       id: "gemini",
       label: "Gemini",
@@ -177,19 +216,7 @@ ${MODEL_STEP.python}
     },
   ],
   typescript: [
-    {
-      id: "openai",
-      label: "OpenAI, Anthropic",
-      code: `import { flush, init, observe, traceAgent } from "@uncoil.dev/sdk";
-
-const tracing = init(); // once, at the top. Reads UNCOIL_API_KEY
-
-${AGENT.typescript}
-
-${FLUSH.typescript}
-
-${NEXTJS_CODE}`,
-    },
+    { id: "openai", label: "OpenAI, Anthropic", code: SHORT_CODE.typescript },
     {
       id: "gemini",
       label: "Gemini",
@@ -251,4 +278,10 @@ ${FLUSH.typescript}
 // Agent frameworks: https://www.uncoil.dev/docs/provider-integrations`,
     },
   ],
+};
+
+/** The setup code for one model library at a time, so nobody has to read past the code for the others. */
+export const LIBRARY_SETUPS: Record<Lang | "nextjs", readonly LibrarySetup[]> = {
+  ...LIBRARIES,
+  nextjs: LIBRARIES.typescript.map((item) => (item.id === "openai" ? { ...item, code: SHORT_CODE.nextjs } : item)),
 };

@@ -1,13 +1,6 @@
-import type { Metadata } from "next";
-import { ApiKeyStep } from "@/components/onboarding/api-key-step";
-import { OnboardingShell } from "@/components/onboarding/onboarding-shell";
+import { redirect } from "next/navigation";
 
-export const metadata: Metadata = { title: "Create an API key · Uncoil" };
-
+// The key is part of "Connect your agent" now, so old links go there.
 export default function OnboardingApiKeyPage() {
-  return (
-    <OnboardingShell currentStep="api-key">
-      <ApiKeyStep />
-    </OnboardingShell>
-  );
+  redirect("/onboarding/install");
 }

@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  claimFirstTrace,
   clearOneTimeApiKey,
   clearReturnPath,
   dismissOnboarding,
@@ -45,6 +46,14 @@ describe("onboarding client state", () => {
   afterEach(() => {
     clearOneTimeApiKey();
     vi.unstubAllGlobals();
+  });
+
+  it("lets one setup page in this browser count a project's first run, and still counts where storage is blocked", () => {
+    expect(claimFirstTrace("p1")).toBe(true);
+    expect(claimFirstTrace("p1")).toBe(false);
+    expect(claimFirstTrace("p2")).toBe(true);
+    vi.stubGlobal("window", { sessionStorage: session, get localStorage() { throw new Error("blocked"); } });
+    expect(claimFirstTrace("p2")).toBe(true);
   });
 
   describe("one-time key", () => {

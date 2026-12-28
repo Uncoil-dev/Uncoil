@@ -89,4 +89,16 @@ describe("readFirstFailure", () => {
     expect(await read(unused, 1, () => false)).toEqual([]);
     expect(unused).not.toHaveBeenCalled();
   });
+
+  it("reports the steps of a good run until all of them can be read, and no failure", async () => {
+    const good = { ...root, errorType: "", errorMessage: "" };
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValueOnce(answer([])).mockResolvedValueOnce(answer([search])).mockResolvedValueOnce(answer([good, search]));
+    const steps: (number | null)[] = [], failures: unknown[] = [];
+    const options = { projectId: "p1", runId: "r1", spanCount: 2, failed: false, isLive: () => true, report: (failure: unknown) => void failures.push(failure), reportSteps: (read: unknown[] | null) => void steps.push(read?.length ?? null), wait: noWait };
+    await readFirstFailure({ ...options, fetcher });
+    expect([steps, failures]).toEqual([[1, 2], []]);
+    expect(fetcher).toHaveBeenCalledTimes(3);
+    await readFirstFailure({ ...options, fetcher: async () => new Response("", { status: 503 }) });
+    expect([steps, failures]).toEqual([[1, 2, null], []]);
+  });
 });

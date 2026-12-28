@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { keyEnvLines } from "@/lib/quickstart-env";
+import { buildAgentPrompt } from "@/lib/quickstart-agent-prompt";
 import { scoreSnippet } from "@/lib/score-snippets";
 import { SNIPPETS as SETUP_PAGE_SNIPPETS } from "@/components/dashboard/configure-tracing";
 import { FIRST_TRACE_SNIPPETS } from "@/components/dashboard/first-trace-snippet";
@@ -166,8 +166,8 @@ describe("quickstart snippets match the published SDKs", () => {
   });
 
   it("writes env vars that both SDKs read", () => {
-    const names = [...keyEnvLines("k", "eu").dotenv.matchAll(/^(\w+)=/gm)].map((match) => match[1]);
-    expect(names).toEqual(["UNCOIL_API_KEY", "UNCOIL_REGION"]);
+    const names = [...buildAgentPrompt({ lang: "both", region: "eu", projectId: "p1", apiKey: "k" }).matchAll(/^ *(UNCOIL_\w+)=/gm)].map((match) => match[1]);
+    expect(names).toEqual(["UNCOIL_API_KEY"]);
     for (const name of names) {
       expect(tsIndex + read("packages/ts-sdk/src/login.ts")).toContain(name);
       expect(pyInit).toContain(name);

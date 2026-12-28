@@ -123,7 +123,7 @@ This repository is public. Keep plans, task lists, memory files, scratch work an
 
 ### Auth / Onboarding
 `/sign-in`, `/sign-up` — Auth pages in one frame (`AuthFrame`, `src/components/auth/auth-frame.tsx`): pixel headline and the shared Better Auth form in a ruled box on the paper ground, beside a full-height dark side that dissolves into the paper, with a real product screen (sign-in copy in `auth-panels.ts`, sign-up in `sign-up-shell.tsx`). Password reset, sign-in error, team invitation and terminal sign-in (`/cli/login`) use the same frame.
-`/onboarding`, `/onboarding/project`, `/onboarding/api-key`, `/onboarding/install`, `/onboarding/waiting`, `/onboarding/success`
+`/onboarding` picks the next step, `/onboarding/project` names the project, `/onboarding/install` connects the agent and shows its first run. `/onboarding/api-key`, `/onboarding/waiting` and `/onboarding/success` only redirect old links
 
 ## Public product pages
 `/integrations`, `/contact`, `/security`, `/rate-limits` and `/status` are implemented public surfaces. Keep their claims grounded in the actual integrations, support path, security posture, and regional health checks; do not reintroduce them as missing-page work.

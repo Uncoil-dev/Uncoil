@@ -3,7 +3,6 @@ import test from "node:test";
 import {
   classifyRegionProbe,
   getApiKeyRegion,
-  getRegionKeyNote,
   UNCOIL_REGIONS,
   getRegionForHostname,
   getRegionalApiKeyPrefix,
@@ -70,18 +69,8 @@ test("classifies regional health responses", () => {
   assert.equal(classifyRegionProbe("eu", true, { region: "eu" }), "unavailable");
 });
 
-test("describes the key step region from the shared region data", () => {
-  for (const id of ["eu", "us"] as const) {
-    const region = UNCOIL_REGIONS[id];
-    const text = getRegionKeyNote(region);
-    assert.ok(text.includes(region.name));
-    assert.ok(text.includes(region.location));
-  }
-});
-
 test("names the country that stores traces, not the one that stores accounts", () => {
   assert.equal(UNCOIL_REGIONS.eu.location, "Lauterbourg, France");
-  assert.equal(getRegionKeyNote(UNCOIL_REGIONS.eu), "Your key is bound to Uncoil Europe. Traces are stored in Lauterbourg, France.");
 });
 
 test("status summary reflects the regions that are actually probed", () => {
@@ -98,7 +87,6 @@ test("setup steps on a self-hosted copy name its own address, and the cloud keep
     assert.equal(ownOrigin(), "https://traces.acme.example:8443");
     assert.equal(getUncoilRegion("eu").origin, "https://traces.acme.example:8443");
     assert.equal(getUncoilRegion("eu").hostname, "traces.acme.example:8443");
-    assert.equal(getRegionKeyNote(getUncoilRegion("eu")), "Your key works only on traces.acme.example:8443.");
     for (const cloud of [undefined, "", "https://eu.cloud.uncoil.dev", "https://www.uncoil.dev"]) {
       if (cloud === undefined) delete process.env.NEXT_PUBLIC_SITE_URL;
       else process.env.NEXT_PUBLIC_SITE_URL = cloud;

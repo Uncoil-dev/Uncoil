@@ -1,3 +1,4 @@
+import { customerFetch } from "@/lib/customer-fetch";
 import { NextResponse, type NextRequest } from "next/server";
 import { getAuthedConvexClient } from "@/lib/convex-server";
 import { AI_DOWN_MESSAGE } from "@/lib/ai-answer";
@@ -49,7 +50,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
   let raw = "";
   if (own) {
     const model = ownConnectionModel(own.provider, own.model, DEFAULT_SMALL_MODEL);
-    const { response, data } = await tracedJsonRequest<{ choices?: Array<{ message?: { content?: string } }> }>({ provider: own.provider, model, operation: "Plain-words filter", keySource: "project", usage: openAiUsage }, () => fetch(chatUrl(own.baseUrl), {
+    const { response, data } = await tracedJsonRequest<{ choices?: Array<{ message?: { content?: string } }> }>({ provider: own.provider, model, operation: "Plain-words filter", keySource: "project", usage: openAiUsage }, () => customerFetch(chatUrl(own.baseUrl), {
       method: "POST", redirect: "error", signal: AbortSignal.timeout(20_000),
       headers: { "content-type": "application/json", authorization: `Bearer ${own.apiKey}` },
       body: JSON.stringify(ownChatBody(model, [{ role: "system", content: system }, { role: "user", content: text }], { temperature: 0 })),

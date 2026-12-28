@@ -6,7 +6,8 @@ import { api, internal } from "./_generated/api";
 import { DEFAULT_JUDGE_MODEL, gradeFailureStatus, JudgeKeyMissingError, JudgeNoAnswerError, OwnConnectionUnusableError, judgeCost, judgeModel, judgeRubric, startOfUtcDay, stepMatches, templateMatches } from "./autoScoring";
 import { verifyUnsubscribeToken } from "./emailUnsubscribe";
 import { scopeAllows } from "./apiKeyAccess";
-import { chatUrl, checkBaseUrl, connectionModel, liveModel, ownChatBody, ownConnectionModel, ownKeyErrorMessage } from "../src/lib/llm-providers";
+import { webhookBlockReason } from "./webhookGuard";
+import { PROVIDER_PRESETS, chatUrl, checkBaseUrl, connectionModel, liveModel, ownChatBody, ownConnectionModel, ownKeyErrorMessage } from "../src/lib/llm-providers";
 import { hostedKey } from "../src/lib/hosted-keys";
 import { AiMeter, JUDGE_MAX_OUTPUT_TOKENS, retryBudgetWrite, totalMaxCostMicroUsd, type AiCall } from "../src/lib/ai-cost";
 import { AI_DOWN_MESSAGE, hostedProblem, noReply, readGrade } from "../src/lib/ai-answer";
@@ -272,6 +273,8 @@ http.route({
         } else {
           if (ownUnusable) throw new OwnConnectionUnusableError();
           if (!judgeKey) throw new JudgeKeyMissingError();
+          // A typed address is looked up right before each use, since its name can point somewhere else by now.
+          if (ownAddress?.ok && ownJudge && !PROVIDER_PRESETS.some((preset) => preset.baseUrl === ownAddress.url) && await webhookBlockReason(ownAddress.url)) throw new OwnConnectionUnusableError();
           const reply = await fetchJudge(ownJudge?.url ?? "https://api.openai.com/v1/chat/completions", { method: "POST", redirect: "error", headers: { "content-type": "application/json", authorization: `Bearer ${judgeKey}` }, body: JSON.stringify({ ...ownChatBody(model, messages, { temperature: 0, json: true }), ...(ownJudge ? {} : answerLimit(model, JUDGE_MAX_OUTPUT_TOKENS)) }) }, model, meter).catch(noReply(ownJudge));
           const chat = reply && { response: reply, data: reply.data };
           const problem = ownJudge ? null : hostedProblem(chat);

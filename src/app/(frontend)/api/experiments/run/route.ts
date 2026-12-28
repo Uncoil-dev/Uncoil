@@ -1,3 +1,4 @@
+import { customerFetch } from "@/lib/customer-fetch";
 import { NextRequest } from "next/server";
 import { api } from "convex/_generated/api";
 import { getAuthedConvexClient } from "@/lib/convex-server";
@@ -50,7 +51,7 @@ export async function POST(request: NextRequest) {
     if (!ai.ok) return ai;
     let failure = "Provider request failed";
     try {
-      const reply = await ai.run(() => tracedJsonRequest<{ choices?: Array<{ message?: { content?: string } }>; error?: { message?: string } }>({ provider: own?.provider ?? "openai", model, operation: "Experiment", keySource: own ? "project" : "server", usage: openAiUsage }, () => fetch(own ? chatUrl(own.baseUrl) : "https://api.openai.com/v1/chat/completions", { method: "POST", redirect: "error", headers: { "content-type": "application/json", authorization: "Bearer " + key }, body: JSON.stringify({ ...ownChatBody(model, messages, { temperature: 0.2 }), ...ai.limit(model, ANSWER_MAX_OUTPUT_TOKENS) }) })), hasText).catch(noReply(own));
+      const reply = await ai.run(() => tracedJsonRequest<{ choices?: Array<{ message?: { content?: string } }>; error?: { message?: string } }>({ provider: own?.provider ?? "openai", model, operation: "Experiment", keySource: own ? "project" : "server", usage: openAiUsage }, () => (own ? customerFetch : fetch)(own ? chatUrl(own.baseUrl) : "https://api.openai.com/v1/chat/completions", { method: "POST", redirect: "error", headers: { "content-type": "application/json", authorization: "Bearer " + key }, body: JSON.stringify({ ...ownChatBody(model, messages, { temperature: 0.2 }), ...ai.limit(model, ANSWER_MAX_OUTPUT_TOKENS) }) })), hasText).catch(noReply(own));
       const switchedOff = reply?.response.status === 404 ? switchedOffNotice(model) : null;
       const problem = switchedOff ?? (own ? null : hostedProblem(reply));
       if (problem || !reply) { failure = problem ?? AI_DOWN_MESSAGE; throw new Error(failure); }

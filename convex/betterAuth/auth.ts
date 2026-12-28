@@ -18,6 +18,7 @@ import { signUpBotCheck } from "./signUpBotCheck";
 import { renderConfirmEmail, renderInviteEmail, renderResetPasswordEmail, type RenderedEmail } from "../../src/lib/email-templates";
 import { deliverEmail } from "../emailProviders";
 import { isWorkspaceOwner } from "../membership";
+import { VISITOR_HEADER, withVisitor } from "../../src/lib/caller-address";
 
 const authFunctions: AuthFunctions = internal.memberAudit;
 
@@ -172,6 +173,8 @@ export const createAuthOptions = (ctx: GenericCtx<DataModel>) => {
     // The Next.js auth handler overwrites these headers from the actual request
     // URL before proxying to Convex, and allowedHosts rejects every unknown host.
     trustedProxyHeaders: true,
+    // Written by withVisitor below, never taken from the visitor.
+    ipAddress: { ipAddressHeaders: [VISITOR_HEADER] },
   },
   // Stay signed in for 30 days. Each visit older than a day silently extends the
   // session, so active users are never asked to sign in again. The cookie is
@@ -305,5 +308,8 @@ export const createAuthOptions = (ctx: GenericCtx<DataModel>) => {
 };
 
 export const options = createAuthOptions({} as GenericCtx<DataModel>);
-export const createAuth = (ctx: GenericCtx<DataModel>) =>
-  betterAuth(createAuthOptions(ctx));
+export const createAuth = (ctx: GenericCtx<DataModel>) => {
+  const auth = betterAuth(createAuthOptions(ctx));
+  const { handler } = auth;
+  return Object.assign(auth, { handler: async (request: Request) => handler(await withVisitor(request)) });
+};

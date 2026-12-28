@@ -46,6 +46,20 @@ test("runs tagged as test traces stay listed but do not count toward usage or to
   expect(summary?.recentRuns.map((run: { runId: string }) => run.runId).sort()).toEqual(["real", "sample"]);
 });
 
+test("a note about a step that is still open opens a run but is never counted as a step", async () => {
+  const t = convexTest(schema, modules);
+  const projectId = await t.run((ctx) => ctx.db.insert("projects", { name: "Test", clerkOrgId: "org", clerkUserId: "owner" }));
+  const createdAt = new Date().toISOString();
+  const send = (spanId: string, spanType: string) => t.mutation(api.agentRuns.upsertRunFromSpan, { serverSecret, runId: "r1", projectId, costUsd: 0, spanType, createdAt, spanId });
+  expect((await send("a:unfinished", "unfinished")).created).toBe(true);
+  expect(await t.run((ctx) => ctx.db.query("agentRuns").first())).toMatchObject({ status: "running", spanCount: 0 });
+  await send("a", "tool");
+  await send("root", "run_end");
+  await send("b:unfinished", "unfinished");
+  expect(await t.run((ctx) => ctx.db.query("agentRuns").first())).toMatchObject({ status: "completed", spanCount: 2 });
+  expect((await t.withIdentity({ subject: "owner", orgId: "org" }).query(api.billing.getMonthlyUsage, { projectId }))?.spans).toBe(2);
+});
+
 test("the unchecked run lookup is not callable by clients", async () => {
   const t = convexTest(schema, modules);
   const projectId = await t.run((ctx) => ctx.db.insert("projects", { name: "Test", clerkOrgId: "org", clerkUserId: "owner" }));

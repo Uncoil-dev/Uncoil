@@ -12,6 +12,7 @@ import { currentChainId, openChainSteps } from "./integrations/langchain-context
 import { isFinalStatus, sendUnsentSpans, unsentSpans, type UnsentSpan } from "./exit-send";
 import { noteStart, notesAreOff, rememberRun } from "./recent-runs";
 import * as signals from "./signals";
+import { setKeepContext, stepOpened } from "./unfinished";
 import { redactNumericParts } from "./diagnostic-tokens";
 import { GuardStopError, SpendGuard, describeStop, resolveGuard, setCurrentAgent, type GuardPolicy, type GuardReceipt, type GuardStepResult } from "./guard";
 
@@ -253,6 +254,10 @@ function hasNoAnswer(output: unknown): boolean {
 type StepContext = { runId: string; spanId?: string; traceName?: string; client?: UncoilClient; agent?: AgentScope; stepLimit?: StepLimit; guard?: SpendGuard; brokenStream?: BrokenStream; chainId?: string };
 const stepContext = new AsyncLocalStorage<StepContext>();
 setCurrentAgent(() => stepContext.getStore()?.agent);
+setKeepContext(() => {
+  const context = stepContext.getStore();
+  return (fn) => context ? stepContext.run(context, fn) : fn();
+});
 
 /** The innermost step in progress: one of ours, or the LangChain or LangGraph step that was started inside it. */
 function activeStep() {
@@ -1584,7 +1589,11 @@ export async function span<T>(name: string, fn: (step: Step) => T | Promise<T>, 
   let reserved = 0, reported = false;
   // The guard hears of this step once, also when a stop turns its good end into an error.
   const report = (result: GuardStepResult) => { if (!reported) guard?.afterStep(guardStep, result, reserved); reported = true; };
+  // A step started under another run id has no parent there, so the trace tree never links across runs.
+  const parentSpanId = options.root ? undefined : ownRunRoot ?? (parent?.runId !== runId ? undefined : parent?.spanId);
+  let closed: (() => void) | undefined;
   const finish = (error?: unknown, alreadySent = false) => {
+    closed?.();
     const failed = error !== undefined;
     if (isAgent) {
       // Agents still running inside from here on are no longer held to this one's limits.
@@ -1603,8 +1612,7 @@ export async function span<T>(name: string, fn: (step: Step) => T | Promise<T>, 
     const sent: SpanData = {
       spanId: step.id,
       runId,
-      // A step started under another run id has no parent there, so the trace tree never links across runs.
-      parentSpanId: endsRun ? undefined : ownRunRoot ?? (parent?.runId !== runId ? undefined : parent?.spanId),
+      parentSpanId: endsRun ? undefined : parentSpanId,
       spanType: endsRun ? (failed ? 'error' : 'run_end') : step.type,
       toolName: step.name,
       input: step.input,
@@ -1651,6 +1659,7 @@ export async function span<T>(name: string, fn: (step: Step) => T | Promise<T>, 
     const deadline = ownGuard && guardPolicy?.maxDurationMs !== undefined
       ? setTimeout(() => ownGuard?.enforceDeadline(), guardPolicy!.maxDurationMs) : undefined;
     (deadline as { unref?: () => void } | undefined)?.unref?.();
+    closed = stepOpened(step.id, started, () => ({ runId, parentSpanId, spanType: step.type, toolName: name }), client);
     try {
       // A run whose agent was killed earlier refuses to start until someone resumes that agent.
       if (ownGuard) await ownGuard.start();

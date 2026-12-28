@@ -61,7 +61,7 @@ import { SkipToTraces, focusFirstTrace } from "./skip-to-traces";
 import { earlyTracesNow, takeEarlyTraces, writeLastList } from "./early-traces";
 
 type TraceRow = TraceRowExtras & {
-  runId: string; traceName: string; startedAt: string; durationMs: number; spanCount: number; errorCount: number; recovered?: number | boolean; running?: number | boolean;
+  runId: string; traceName: string; startedAt: string; durationMs: number; spanCount: number; errorCount: number; recovered?: number | boolean; running?: number | boolean; unfinished?: number | boolean;
   totalCostUsd: number; unknownCostSteps?: number; inputTokens: number; outputTokens: number; modelId: string; endUserId: string;
   sessionId: string; environment: string; release: string; tags: string[]; inputPreview: string; outputPreview: string;
 };

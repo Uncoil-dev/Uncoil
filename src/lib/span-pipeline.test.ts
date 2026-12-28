@@ -38,6 +38,7 @@ const hooks = `
     if (specifier in stubs) {
       return { url: "data:text/javascript," + encodeURIComponent(stubs[specifier]), shortCircuit: true };
     }
+    if (specifier === "@/lib/ingest-payload") return next(${JSON.stringify(new URL("./ingest-payload.ts", import.meta.url).href)}, context);
     return next(specifier, context);
   }`;
 register("data:text/javascript," + encodeURIComponent(hooks));
@@ -92,6 +93,16 @@ test("persistSpan does not add the cost to the run again when only the session w
   assert.deepEqual(await persistSpan(span), { created: true });
   assert.deepEqual(g.__calls.map((c) => c[1]), ["sessions.upsertFromSpan"]);
   assert.equal((g.__calls[0][2] as { isNewTrace: boolean }).isNewTrace, true);
+});
+
+test("persistSpan leaves the session alone for a note about an open step, unless the note opened the run", async () => {
+  const note = (spanId: string) => makeSpan({ spanId, spanType: "unfinished", sessionId: "sess" });
+  g.__created = false;
+  await persistSpan(note("a:unfinished"));
+  assert.equal(g.__calls.some((c) => c[1] === "sessions.upsertFromSpan"), false);
+  g.__created = true;
+  await persistSpan(note("b:unfinished"));
+  assert.equal(g.__calls.at(-1)?.[1], "sessions.upsertFromSpan");
 });
 
 test("persistSpan saves the row again when saving it is what failed", async () => {

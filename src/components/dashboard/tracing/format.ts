@@ -579,9 +579,9 @@ export function questionStepId(step: { spanId: string; parentSpanId?: string; sp
 }
 
 /** Accessible name for a trace row: its name (or short run id), whether it is running or failed, and when it started. */
-export function traceRowLabel(row: { traceName: string; runId: string; errorCount: number; startedAt: string; recovered?: number | boolean | string; running?: number | boolean | string }, failedCheck?: string) {
+export function traceRowLabel(row: { traceName: string; runId: string; errorCount: number; startedAt: string; recovered?: number | boolean | string; running?: number | boolean | string; unfinished?: number | boolean | string }, failedCheck?: string) {
   const status = runRunning(row) ? Number(row.errorCount) > 0 ? "running with failed steps" : "running"
-    : runRecovered(row) ? "finished with failed steps" : Number(row.errorCount) > 0 ? "failed" : "succeeded";
+    : runRecovered(row) ? "finished with failed steps" : Number(row.errorCount) > 0 ? "failed" : runUnfinished(row) ? "not finished" : "succeeded";
   const outcome = failedCheck ? `${status === "succeeded" ? "completed" : status}, failed check ${failedCheck}` : status;
   return `${row.traceName || row.runId.slice(0, 12)}, ${outcome}, ${formatTime(row.startedAt)}`;
 }
@@ -715,6 +715,11 @@ export function runRecovered(row: { recovered?: number | boolean | string }) {
 /** The trace row's running flag: the run has not ended and was heard from in the last five minutes. */
 export function runRunning(row: { running?: number | boolean | string }) {
   return Number(row.running) > 0 || row.running === true;
+}
+
+/** The trace row's unfinished flag: the run went quiet with a step still open, as when the agent hung and was killed. */
+export function runUnfinished(row: { unfinished?: number | boolean | string }) {
+  return Number(row.unfinished) > 0 || row.unfinished === true;
 }
 
 /** A run that ended failed: it has errors, is not still going and did not get past them. Runs without the flags count as failed. */

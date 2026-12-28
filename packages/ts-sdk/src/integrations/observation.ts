@@ -7,6 +7,7 @@ import {
   type SpanData,
 } from "../index";
 import type { GuardStep } from "../guard";
+import { stepOpened } from "../unfinished";
 import { holdBack, mapToolArguments, withErrorCode, type SpanPart } from "../privacy";
 /** Web Crypto is available on Node 19+, edge runtimes and Workers, so no Node-only import is needed. */
 function randomUUID(): string {
@@ -58,7 +59,7 @@ export function observation(
     context?: ReturnType<typeof currentTraceContext>;
     /** The integration checks and counts this step with the guard itself. */
     ownGuard?: boolean;
-    /** A tracing processor sends this call and reads what it needs from here, so nothing is sent. */
+    /** Nothing is sent: a tracing processor sends this call, or the integration only reads the usage and cost from here. */
     unsent?: boolean;
     /** When the step began, for frameworks that only report it later. */
     startedAt?: number;
@@ -112,6 +113,7 @@ export function observation(
       /* Telemetry cannot change application behavior. */
     }
   };
+  const closed = scope?.unsent ? undefined : stepOpened(id, start, () => data, client);
   /** The cost and tokens that the guard has for this step. */
   let counted: { cost: number; tokens: number } | undefined;
   /** How the call ended, for a tracing processor that sends it. */
@@ -194,6 +196,7 @@ export function observation(
     finish(output?: unknown, error?: unknown, cancelled = false, facts: { input?: unknown; vagueError?: boolean; endedAt?: number } = {}) {
       if (ended) return;
       ended = true;
+      closed?.();
       data.latencyMs = (facts.endedAt ?? Date.now()) - start;
       data.output =
         options.captureOutput === false ? "[not captured]" : (output ?? "");

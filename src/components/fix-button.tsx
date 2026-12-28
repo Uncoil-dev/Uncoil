@@ -8,12 +8,16 @@ import { readLocalStorage, writeLocalStorage } from "@/lib/safe-storage";
 import { cn } from "@/lib/utils";
 
 const PICK_STORAGE = "uncoil.fixWith";
-const COPY = "copy";
 const listeners = new Set<() => void>();
 const subscribe = (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; };
 
-/** What this browser used last to fix a run: a tool, or nothing for a plain copy. */
-const useLastTool = () => findTool(useSyncExternalStore(subscribe, () => readLocalStorage(PICK_STORAGE), () => null));
+/** The tool this browser used last to fix a run, or nothing when it copied the text. */
+export const lastTool = () => findTool(readLocalStorage(PICK_STORAGE));
+
+export function rememberTool(tool?: Tool) {
+  writeLocalStorage(PICK_STORAGE, tool?.id ?? "copy");
+  listeners.forEach((listener) => listener());
+}
 
 const item = "cursor-pointer gap-2.5 px-2.5 py-2 font-[family-name:var(--font-geist-sans)] text-[13.5px] normal-case text-[#E6E9EE] focus:bg-[#ECEAE3] focus:text-[#090909]";
 
@@ -28,10 +32,9 @@ export function FixButton({ onCopy, onOpen, className, arrowClassName, wrapClass
   /** The side of the button the menu lines up with. */
   align?: "start" | "end";
 }) {
-  const last = useLastTool();
+  const last = useSyncExternalStore(subscribe, lastTool, () => undefined);
   const pick = (tool?: Tool) => {
-    writeLocalStorage(PICK_STORAGE, tool?.id ?? COPY);
-    listeners.forEach((listener) => listener());
+    rememberTool(tool);
     if (tool) onOpen(tool); else onCopy();
   };
   const copyLabel = <><Copy className={iconClassName} aria-hidden />Copy fix</>;
@@ -46,13 +49,13 @@ export function FixButton({ onCopy, onOpen, className, arrowClassName, wrapClass
         <DropdownMenu>
           <DropdownMenuTrigger aria-label="Other ways to fix it" className={arrowClassName}><ChevronDown className={iconClassName} aria-hidden /></DropdownMenuTrigger>
           <DropdownMenuContent align={align} sideOffset={8} className="w-60 border-[#38404C] bg-[#14181E] text-[#E6E9EE] shadow-[0_16px_40px_rgba(0,0,0,0.6)]">
-            <DropdownMenuItem className={item} onSelect={() => pick()}><Copy className="size-4" aria-hidden />Copy fix{last ? null : <Check className="ml-auto size-4" aria-label="The button does this now" />}</DropdownMenuItem>
+            <DropdownMenuItem role="menuitemradio" aria-checked={!last} className={item} onSelect={() => pick()}><Copy className="size-4" aria-hidden />Copy fix{last ? null : <Check className="ml-auto size-4" aria-hidden />}</DropdownMenuItem>
             <DropdownMenuSeparator className="bg-[#38404C]" />
             <DropdownMenuLabel className="px-2.5 font-[family-name:var(--font-geist-sans)] text-[12px] normal-case tracking-normal text-[#9BA3AF]">Open in</DropdownMenuLabel>
             {TOOLS.map((tool) => (
-              <DropdownMenuItem key={tool.id} className={`group ${item}`} onSelect={() => pick(tool)}>
+              <DropdownMenuItem key={tool.id} role="menuitemradio" aria-checked={last?.id === tool.id} className={`group ${item}`} onSelect={() => pick(tool)}>
                 {tool.name}{"note" in tool ? <span className="text-[12px] text-[#9BA3AF] group-focus:text-[#090909]/70">{tool.note}</span> : null}
-                {last?.id === tool.id ? <Check className="ml-auto size-4" aria-label="The button does this now" /> : null}
+                {last?.id === tool.id ? <Check className="ml-auto size-4" aria-hidden /> : null}
               </DropdownMenuItem>
             ))}
           </DropdownMenuContent>

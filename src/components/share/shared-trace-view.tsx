@@ -195,10 +195,10 @@ function WhatBroke({ failure, others, onOpenStep }: { failure: SharedFailure; ot
   const { text, calm } = failure;
   const pasteIt = "Paste it into any coding tool, in the agent's folder.";
   const blocked = "Your browser didn't allow copying.";
-  const openIn = async (tool: Tool) => {
+  const openTool = async (tool: Tool) => {
     if (!text) return;
     const { copied, cut } = await openInTool(tool, text);
-    if (!copied) setSaid("Nothing opened, or text missing? Pick Copy fix and paste it into any coding tool.");
+    if (!copied) setSaid(`${cut ? "The text was too long to type in." : "Nothing opened, or text missing?"} Pick Copy fix under the arrow and paste it into any coding tool.`);
     else setSaid(cut ? `The text was too long to type in, so it is copied. Paste it into ${tool.name} and press Enter.` : `${tool.name} opens with this failure typed in. Nothing opened, or text missing? It is copied too. ${pasteIt}`);
   };
   const copy = async () => { if (text) setSaid(await copyText(text) ? `The fix text is copied. ${pasteIt}` : blocked); };
@@ -211,11 +211,11 @@ function WhatBroke({ failure, others, onOpenStep }: { failure: SharedFailure; ot
       {text ? (
         <>
           <div className="mt-7">
-            <FixButton onCopy={() => void copy()} onOpen={(tool) => void openIn(tool)} iconClassName="size-[17px]" align="start"
+            <FixButton onCopy={() => void copy()} onOpen={(tool) => void openTool(tool)} iconClassName="size-[17px]" align="start"
               className={`${yellow} gap-2 px-6 max-sm:w-full`} arrowClassName={`${yellow} w-12 border-l border-[#090909]/30`} wrapClassName="shadow-[5px_5px_0_#eceae3]" />
           </div>
           <p className="mt-5 max-w-3xl text-[14px] leading-[22px] text-[#eceae3]/70">
-            Paste it into your coding tool in the agent&apos;s folder and press Enter. <span className="max-sm:hidden">The arrow opens a tool with it typed in.</span><span className="sm:hidden">On a computer, this page can open the tool for you.</span> You don&apos;t need an Uncoil account. Only do this if you know who sent you the link.
+            <span className="max-sm:hidden">Copy the text, or let the arrow open your coding tool with it typed in. Then press Enter there, in the agent&apos;s folder.</span><span className="sm:hidden">Paste it into your coding tool in the agent&apos;s folder. On a computer, this page can open the tool for you.</span> You don&apos;t need an Uncoil account. Only do this if you know who sent you the link.
           </p>
           <p role="status" className="mt-2 text-[14px] leading-[22px] text-[#f4d44d] empty:hidden">{said}</p>
         </>

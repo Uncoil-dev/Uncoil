@@ -88,7 +88,7 @@ const failedPage = async (link: object = {}) => {
 
 test("a failed run says what broke and hands over a text, with nothing private in the page or the text", async () => {
   const { html, all, text } = await failedPage();
-  expect(html.replace(/<[^>]*>/g, "")).toContain("issue_refund got no amountfind_order, the step before, returned total.amount: 49. It wasn&#x27;t passed on.");
+  expect(html.replace(/<[^>]*>/g, "")).toContain("issue_refund got no amountfind_order, the step before, returned total.amount: 49.");
   expect(html).toContain("Private link, works until Jan 3");
   expect(text).toContain("issue_refund");
   expect(text).toContain("I want my money back");

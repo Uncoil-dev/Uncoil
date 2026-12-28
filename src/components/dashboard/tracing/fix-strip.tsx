@@ -40,8 +40,8 @@ const box = "shrink-0 border-b border-[#262C35] bg-[#14181E] px-4 py-3.5 max-sm:
 
 const Name = ({ children }: { children: ReactNode }) => <span className={mono}>{children}</span>;
 
-/** How the text left: into a tool, whole or too long for its link, or only copied. */
-export type HandOff = { tool: Tool; cut: boolean } | null;
+/** How the text left: into a tool, or only copied. `cut` means it was too long for the tool's link and has to be pasted there. */
+export type HandOff = { tool: Tool; cut: boolean; copied: boolean } | null;
 
 /** A sentence whose step names open that step. */
 function Sentence({ parts, onOpenStep }: { parts: SentencePart[]; onOpenStep: (id: string) => void }) {
@@ -66,7 +66,7 @@ export function FixStrip({ failure: latest, onOpenStep, onSend, askFeedback = fa
   /** Where the next run will show up. */
   waiting: string;
 }) {
-  const [handed, setHanded] = useState<{ failure: StripFailure; to: HandOff; copied: boolean } | null>(null);
+  const [handed, setHanded] = useState<{ failure: StripFailure; to: HandOff } | null>(null);
   const [blocked, setBlocked] = useState(false);
   const [showCause, setShowCause] = useState(false);
   const firstFix = useFirstFix();
@@ -79,12 +79,12 @@ export function FixStrip({ failure: latest, onOpenStep, onSend, askFeedback = fa
   const show = (to: typeof handed) => { setBlocked(false); setHanded(to); setShowCause(!to); section.current?.focus({ preventScroll: true }); };
   // Copying the text again from the steps is the same hand-off, so the runs made since still count.
   const handedOff = () => { if (handed) return; if (askFeedback) firstFix(); onHanded?.(); };
-  const openIn = async (tool: Tool) => { if (!text) return; const { copied, cut } = await openInTool(tool, text); handedOff(); show({ failure, to: { tool, cut }, copied }); };
+  const openTool = async (tool: Tool) => { if (!text) return; const { copied, cut } = await openInTool(tool, text); handedOff(); show({ failure, to: { tool, cut, copied } }); };
   const copy = async () => {
     if (!text) return;
     if (!(await copyText(text))) { setBlocked(true); return; }
     handedOff();
-    show({ failure, to: null, copied: true });
+    show({ failure, to: null });
   };
 
   const result = next && (handed || wasHanded) && !showCause ? next : null;
@@ -100,8 +100,8 @@ export function FixStrip({ failure: latest, onOpenStep, onSend, askFeedback = fa
           <div className="mt-3 flex flex-wrap items-center gap-x-6 gap-y-1.5 border-t border-[#262C35] pt-2.5 text-[12.5px] text-[#C9CED6]">
             <span>{waiting}</span>
             <span className="ml-auto flex flex-wrap items-center gap-x-4 max-sm:ml-0">
-              {!handed.to ? null : handed.copied ? <span>Nothing opened, or text missing? It is copied too: paste it into any coding tool.</span>
-                : <span>Nothing opened? <button type="button" onClick={() => void copy()} className={quiet}>Copy the text</button> and paste it into any coding tool.</span>}
+              {!handed.to ? null : handed.to.copied ? <span>Nothing opened, or text missing? It is copied too: paste it into any coding tool.</span>
+                : <span>{handed.to.cut ? "The text is not copied yet." : "Nothing opened, or text missing?"} <button type="button" onClick={() => void copy()} className={quiet}>Copy the text</button> and paste it into any coding tool.</span>}
               {blocked ? <span role="alert">Your browser didn&apos;t allow copying.</span> : null}
               <button type="button" onClick={() => show(null)} className={quiet}>Back</button>
             </span>
@@ -126,7 +126,7 @@ export function FixStrip({ failure: latest, onOpenStep, onSend, askFeedback = fa
           </div>
           {text ? (
             <div className="flex shrink-0 flex-col items-end gap-2.5 max-sm:w-full max-sm:items-stretch max-sm:pr-1">
-              <FixButton onCopy={() => void copy()} onOpen={(tool) => void openIn(tool)} iconClassName="size-[15px]"
+              <FixButton onCopy={() => void copy()} onOpen={(tool) => void openTool(tool)} iconClassName="size-[15px]"
                 className={`${bigButton} max-sm:h-11 ${failure.calm ? "text-[#E6E9EE] hover:bg-[#1F242C]" : yellowPart}`}
                 arrowClassName={`inline-flex h-9 w-9 items-center justify-center border-l ${focusRing} ${failure.calm ? "border-[#38404C] text-[#E6E9EE] hover:bg-[#1F242C]" : `border-[#090909]/30 ${yellowPart}`}`}
                 wrapClassName={failure.calm ? "border border-[#38404C]" : yellowShadow} />
@@ -177,7 +177,7 @@ export function NextSteps({ failure, to }: { failure: StripFailure; to: HandOff 
     !to ? ["Paste it into your coding tool", <>Claude, Codex, Grok Build or any other. Open it in your agent&apos;s folder first{failure.file ? <>, the one with <Name>{failure.file}</Name></> : null}.</>]
       : to.tool.id === "claude" ? ["Pick your agent's folder", <>{where}The folder button is next to the text box.{where ? null : " Code on GitHub? Pick the repository there."}</>]
         : ["Check it has your agent's folder open", where ?? "It can only fix code it can see."],
-    [to?.cut ? "Paste the text and press Enter" : "Press Enter", `${to?.cut ? "It was too long to type in, so it is copied. " : ""}${to ? to.tool.name : "It"} looks for the cause, fixes it and tests the fix. It may ask before it changes a file.`],
+    [to?.cut ? "Paste the text and press Enter" : "Press Enter", `${to?.cut ? `It was too long to type in${to.copied ? ", so it is copied" : ". Copy it below first"}. ` : ""}${to ? to.tool.name : "It"} looks for the cause, fixes it and tests the fix. It may ask before it changes a file.`],
     ["Run your agent again", <>Ask it the same{failure.request ? <>: “{failure.request}”</> : null}.{failure.changes ? <> Use test data, <Name>{failure.changes}</Name> changes something real.</> : null}</>],
   ];
   return (

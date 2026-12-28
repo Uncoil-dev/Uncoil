@@ -45,7 +45,7 @@ import { escapeSearch } from "./search-escape";
 import { ShareTraceButton } from "../share-trace-button";
 import { RunRecoveredBadge } from "../run-recovered-badge";
 import { KeepRunButton } from "../keep-run-button";
-import { AddToTestSetButton, runInputForTestSet } from "../add-to-test-set-button";
+import { AddToTestSetButton, runInputForTestSet, suggestedRequest } from "../add-to-test-set-button";
 import { DEMO_PROJECT_ID } from "@/lib/demo/demo-config";
 import { toggleStarred, useStarred } from "./starred";
 import { ContextGrowth } from "./context-growth";
@@ -575,6 +575,7 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
     ? <StaticRunInvestigation runId={runId} summary={summary} spans={spans} className={className} />
     : <RunInvestigationWithChecks projectId={projectId} runId={runId} summary={summary} spans={spans} className={className} />) : null;
   const starred = useStarred().includes(runId);
+  const suggestion = useMemo(() => suggestedRequest(spans), [spans]);
   const toolButton = "h-7 max-sm:h-10 rounded-md border border-[#262C35] px-2 text-xs text-[#C9CED6] hover:border-[#4A5260]";
   const menuItem = "block w-full px-2 py-1.5 text-left text-xs text-[#C9CED6] hover:bg-[#1F242C] hover:text-white disabled:opacity-40 max-sm:min-h-10";
   const statusLabel = traceStatusLabel(summary);
@@ -599,7 +600,7 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
               <>
                 <FindSimilarButton projectId={projectId} runId={runId} className={menuItem} onFilter={onFilter} />
                 <KeepRunButton projectId={projectId} runId={runId} className={menuItem} />
-                <AddToTestSetButton key={runId} projectId={projectId} runId={runId} input={runInputForTestSet(spans)} className={menuItem} />
+                <AddToTestSetButton key={runId} projectId={projectId} runId={runId} input={runInputForTestSet(spans)} suggestion={suggestion} className={menuItem} />
               </>
             )}
             <button type="button" aria-pressed={starred} title={starred ? "Starred in this browser. Click to remove." : "Star this trace to find it again in this browser"} onClick={() => toggleStarred(runId)} className={menuItem}>{starred ? "★ Starred" : "☆ Star"}</button>

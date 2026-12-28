@@ -12,8 +12,10 @@ export default async function QuickstartPage({
   return (
     <div className="flex flex-col">
       <DashboardTopbar />
-      <div className="flex h-11 items-center justify-end"><SkipSetupLink projectId={projectId} /></div>
-      <QuickstartGuide projectId={projectId} />
+      <div className="px-4 pb-6 font-sans lg:px-6">
+        <div className="flex h-9 items-center justify-end"><SkipSetupLink projectId={projectId} /></div>
+        <QuickstartGuide projectId={projectId} />
+      </div>
     </div>
   );
 }

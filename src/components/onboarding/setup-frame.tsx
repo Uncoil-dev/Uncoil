@@ -58,8 +58,9 @@ type BarProps = {
 };
 
 const YELLOW = "bg-[#f4d44d] !text-[#090909] hover:bg-[#fff4b5] focus-visible:outline-[#090909] disabled:bg-[#f4d44d]/70";
-const OUTLINE = "border-t-2 border-[#ECEAE3] bg-[#090909] !text-[#ECEAE3] focus-visible:outline-[#f4d44d]";
-const OUTLINE_NARROW = "@max-[939px]:border-t-2 @max-[939px]:border-[#ECEAE3] @max-[939px]:bg-[#090909] @max-[939px]:!text-[#ECEAE3] @max-[939px]:focus-visible:outline-[#f4d44d]";
+// The line above is a shadow, so a bar keeps its height when it changes from one to the other.
+const OUTLINE = "shadow-[inset_0_2px_0_#ECEAE3] bg-[#090909] !text-[#ECEAE3] focus-visible:outline-[#f4d44d]";
+const OUTLINE_NARROW = "@max-[939px]:shadow-[inset_0_2px_0_#ECEAE3] @max-[939px]:bg-[#090909] @max-[939px]:!text-[#ECEAE3] @max-[939px]:focus-visible:outline-[#f4d44d]";
 
 function barClass({ tone = "yellow", outlineWhenNarrow }: Pick<BarProps, "tone" | "outlineWhenNarrow">) {
   return `group flex w-full shrink-0 items-center justify-between gap-4 py-3.5 pl-6 pr-3.5 text-left font-mono outline-none transition-colors focus-visible:outline-2 focus-visible:-outline-offset-4 ${tone === "done" ? OUTLINE : `${YELLOW} ${outlineWhenNarrow ? OUTLINE_NARROW : ""}`}`;

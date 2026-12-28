@@ -44,11 +44,17 @@ export function ConnectAgent({ tab, onTab, offer, ...props }: Props) {
     ? "Paste one prompt into Claude Code, Cursor, Codex or similar."
     : handDone ? "Now run your agent once." : "Two things to copy, then run your agent once.";
 
+  function show(next: SetupTab) {
+    // Another tab starts over, with nothing copied yet.
+    if (next !== tab) setHandDone(false);
+    onTab(next);
+  }
+
   function onKeyDown(event: KeyboardEvent, index: number) {
     const next = nextTab(event.key, index, CONNECT_TABS.length);
     if (next === null) return;
     event.preventDefault();
-    onTab(CONNECT_TABS[next].id);
+    show(CONNECT_TABS[next].id);
     tabs.current[next]?.focus();
   }
 
@@ -59,8 +65,8 @@ export function ConnectAgent({ tab, onTab, offer, ...props }: Props) {
       <div className={`${SETUP_BOX} mt-[22px] min-h-0 flex-1`}>
         <div role="tablist" aria-label="How to connect" className="grid shrink-0 grid-cols-2 border-b-2 border-[#ECEAE3] font-mono text-[11px] font-medium uppercase tracking-[0.06em] @min-[940px]:tracking-[0.12em]">
           {CONNECT_TABS.map(({ id, label }, index) => (
-            <button key={id} ref={(element) => { tabs.current[index] = element; }} type="button" role="tab" id={`connect-tab-${id}`} aria-selected={tab === id} aria-controls="connect-panel" tabIndex={tab === id ? 0 : -1} onClick={() => onTab(id)} onKeyDown={(event) => onKeyDown(event, index)}
-              className={`relative h-11 px-1 transition-colors ${FOCUS} ${tab === id ? "bg-[#ECEAE3] !text-[#090909]" : "!text-[#ECEAE3]/55 hover:bg-[#ECEAE3]/10 hover:!text-[#ECEAE3]"}`}>
+            <button key={id} ref={(element) => { tabs.current[index] = element; }} type="button" role="tab" id={`connect-tab-${id}`} aria-selected={tab === id} aria-controls="connect-panel" tabIndex={tab === id ? 0 : -1} onClick={() => show(id)} onKeyDown={(event) => onKeyDown(event, index)}
+              className={`relative h-11 px-1 uppercase transition-colors ${FOCUS} ${tab === id ? "bg-[#ECEAE3] !text-[#090909]" : "!text-[#ECEAE3]/55 hover:bg-[#ECEAE3]/10 hover:!text-[#ECEAE3]"}`}>
               {label}
               {tab === id ? <span aria-hidden="true" className="absolute inset-x-0 bottom-0 h-1 bg-[#f4d44d]" /> : null}
             </button>
@@ -177,7 +183,7 @@ function ByHand({ projectId, apiKey, ready = true, sdk, onPickSdk, onCopied, onA
       <div className="flex shrink-0 flex-wrap items-stretch justify-between border-b border-[#ECEAE3]/15">
         <div role="group" aria-label="Language" className="flex font-mono text-[11px] font-medium uppercase tracking-[0.06em] @min-[940px]:tracking-[0.12em]">
           {HAND_LANGS.map((item) => (
-            <button key={item.id} type="button" aria-pressed={lang === item.id} onClick={() => { setPicked(item.id); choose(item.id, library); onPickSdk(item.sdk); }} className={`h-11 px-3 @min-[940px]:h-10 @min-[940px]:px-4 ${FOCUS} ${lang === item.id ? "!text-[#ECEAE3] shadow-[inset_0_-3px_0_#f4d44d]" : "!text-[#ECEAE3]/55 hover:!text-[#ECEAE3]"}`}>{item.label}</button>
+            <button key={item.id} type="button" aria-pressed={lang === item.id} onClick={() => { setPicked(item.id); choose(item.id, library); onPickSdk(item.sdk); }} className={`h-11 px-3 uppercase @min-[940px]:h-10 @min-[940px]:px-4 ${FOCUS} ${lang === item.id ? "!text-[#ECEAE3] shadow-[inset_0_-3px_0_#f4d44d]" : "!text-[#ECEAE3]/55 hover:!text-[#ECEAE3]"}`}>{item.label}</button>
           ))}
         </div>
         <label className="relative flex min-w-0 items-center border-[#ECEAE3]/15 @max-[939px]:w-full @max-[939px]:border-t @min-[940px]:flex-1 @min-[940px]:border-l">

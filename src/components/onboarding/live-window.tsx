@@ -104,10 +104,10 @@ function Body({ state, steps, failedId, links, onSendTest }: Pick<Parameters<typ
 }
 
 const STEP_GRID = "grid max-h-[38px] min-h-0 flex-1 grid-cols-[152px_minmax(0,1fr)_56px] items-center gap-3 font-mono text-[12.5px] @min-[1080px]:grid-cols-[178px_minmax(0,1fr)_56px]";
-const KIND_ICON: Record<string, typeof Bot> = { agent: Bot, llm: Sparkle, retrieval: Search, search: Search, retriever: Search };
+const KIND_ICON: Record<string, typeof Bot> = { agent: Bot, llm: Sparkle, retrieval: Search, search: Search, retriever: Search, tool: Wrench };
 
 function Step({ row, index }: { row: StepRow; index: number }) {
-  const Icon = KIND_ICON[row.kind] ?? Wrench;
+  const Icon = KIND_ICON[row.kind] ?? (row.nested ? Wrench : Bot);
   return (
     <li className={`${STEP_GRID} ${row.failed ? "text-[#FF8A8A]" : ""}`}>
       <span className={`flex min-w-0 items-center gap-2 ${row.nested ? "pl-4" : ""}`} title={row.name}>

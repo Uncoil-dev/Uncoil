@@ -116,6 +116,41 @@ export function renderSetupEmail(args: { name?: string; projectId: string; origi
   return { subject: "Your Uncoil setup steps", html, text };
 }
 
+/**
+ * The emails someone has to act on to get in: confirm the address, choose a new password. They are kept plain on purpose. Spam
+ * filters are strict with a first email that asks for a click, so these have no pictures, say who sent them and why, and tell
+ * someone who did not ask for it what to do. The full link is only in the text version; the HTML has it behind words.
+ */
+function accountEmail(args: { subject: string; heading: string; body: string; action: string; url: string; why: string }): RenderedEmail {
+  const url = escapeHtml(args.url);
+  const small = `margin:0 0 12px;font-family:${SANS};font-size:13px;line-height:20px;color:#4a4a45;`;
+  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(args.subject)}</title></head><body style="margin:0;background:#ffffff;"><div style="max-width:480px;margin:0 auto;padding:24px;"><h1 style="margin:0 0 12px;font-family:${SANS};font-size:20px;line-height:28px;color:${INK};">${escapeHtml(args.heading)}</h1><p style="margin:0 0 20px;font-family:${SANS};font-size:15px;line-height:24px;color:${INK};">${escapeHtml(args.body)}</p><p style="margin:0 0 20px;"><a href="${url}" style="display:inline-block;background:${YELLOW};color:${INK};padding:12px 20px;font-family:${SANS};font-size:15px;font-weight:700;text-decoration:none;">${escapeHtml(args.action)}</a></p><p style="${small}">If the button does not work, <a href="${url}" style="color:${INK};">use this link</a>.</p><p style="${small}">${escapeHtml(args.why)}</p><p style="${small}">Questions? Reply to this email.<br>Uncoil, <a href="https://www.uncoil.dev" style="color:${INK};">www.uncoil.dev</a></p></div></body></html>`;
+  const text = `${args.heading}\n\n${args.body}\n\n${args.action}: ${args.url}\n\n${args.why}\n\nQuestions? Reply to this email.\nUncoil, https://www.uncoil.dev`;
+  return { subject: args.subject, html, text };
+}
+
+export function renderConfirmEmail(args: { url: string }): RenderedEmail {
+  return accountEmail({
+    subject: "Confirm your email for Uncoil",
+    heading: "Confirm your email",
+    body: "You signed up for Uncoil with this address. Confirm it to finish setting up your account. The link works for 60 minutes, on any device.",
+    action: "Confirm email",
+    url: args.url,
+    why: "If you did not sign up, do not press the button. You can ignore this email, and the address stays unconfirmed.",
+  });
+}
+
+export function renderResetPasswordEmail(args: { url: string }): RenderedEmail {
+  return accountEmail({
+    subject: "Reset your Uncoil password",
+    heading: "Reset your password",
+    body: "Someone asked for a new password for the Uncoil account with this address. Use the button to choose one. The link works for 60 minutes.",
+    action: "Choose a new password",
+    url: args.url,
+    why: "If that was not you, ignore this email. Your password stays the same.",
+  });
+}
+
 /** Team invitation: who invited them, to which workspace, and one button to accept. The link lasts 7 days. */
 export function renderInviteEmail(args: { inviterName?: string; inviterEmail?: string; workspace: string; role: string; url: string; origin: string; assets?: string }): RenderedEmail {
   const name = (args.inviterName ?? "").trim().slice(0, 80);

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { asksOnLoad, bannerSide } from "./consent-banner";
+import { asksOnLoad, CONSENT_POSITION } from "./consent-banner";
 
 describe("privacy banner", () => {
   it("asks on the public site only, never by itself on the cloud app", () => {
@@ -10,16 +10,9 @@ describe("privacy banner", () => {
 });
 
 describe("privacy banner position", () => {
-  it("sits on the right on sign-in and sign-up pages, clear of the form", () => {
-    expect(bannerSide("/sign-up")).toBe("right");
-    expect(bannerSide("/sign-in")).toBe("right");
-    expect(bannerSide("/forgot-password")).toBe("right");
-    expect(bannerSide("/reset-password/abc")).toBe("right");
-  });
-
-  it("stays on the left elsewhere", () => {
-    expect(bannerSide("/")).toBe("left");
-    expect(bannerSide("/pricing")).toBe("left");
-    expect(bannerSide("/sign-upgrade")).toBe("left");
+  it("sits on the right on wide screens, clear of Start free and the sign-up form on the left", () => {
+    const css = CONSENT_POSITION.split(" ");
+    expect(css).toContain("md:right-5");
+    expect(css).toContain("md:left-auto");
   });
 });

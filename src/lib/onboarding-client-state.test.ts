@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  claimFirstTrace,
   clearOneTimeApiKey,
   clearReturnPath,
   dismissOnboarding,
@@ -12,7 +13,6 @@ import {
   setOneTimeApiKey,
   setReturnPath,
   subscribeToOneTimeApiKey,
-  SDK_ENV_FILE_NOTE,
 } from "./onboarding-client-state";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -45,6 +45,14 @@ describe("onboarding client state", () => {
   afterEach(() => {
     clearOneTimeApiKey();
     vi.unstubAllGlobals();
+  });
+
+  it("lets one setup page in this browser count a project's first run, and still counts where storage is blocked", () => {
+    expect(claimFirstTrace("p1")).toBe(true);
+    expect(claimFirstTrace("p1")).toBe(false);
+    expect(claimFirstTrace("p2")).toBe(true);
+    vi.stubGlobal("window", { sessionStorage: session, get localStorage() { throw new Error("blocked"); } });
+    expect(claimFirstTrace("p2")).toBe(true);
   });
 
   describe("one-time key", () => {
@@ -190,8 +198,8 @@ describe("onboarding client state", () => {
     });
   });
 
-  describe("SDK_ENV_FILE_NOTE", () => {
-    it("names the files the SDK really reads the key from", () => {
+  describe("the .env files the setup page names", () => {
+    it("are the files the SDK reads the key from", () => {
       const dir = mkdtempSync(join(tmpdir(), "uncoil-env-note-"));
       const name = "UNCOIL_ENV_NOTE_CHECK";
       try {
@@ -200,7 +208,6 @@ describe("onboarding client state", () => {
           writeFileSync(join(dir, file), `${name}=from-${file}\n`);
           loadUncoilEnv(dir, [file]);
           expect(process.env[name]).toBe(`from-${file}`);
-          expect(SDK_ENV_FILE_NOTE).toContain(file);
           rmSync(join(dir, file));
         }
       } finally {

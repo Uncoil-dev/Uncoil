@@ -1,23 +1,24 @@
 "use client";
 
-import { FormEvent, useEffect, useRef, useState } from "react";
+import { Suspense, useEffect, useRef, useState, useSyncExternalStore, type FormEvent, type ReactNode } from "react";
 import { authClient } from "@/lib/auth-client";
 import { useMutation } from "convex/react";
 import { api } from "convex/_generated/api";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Button } from "@/components/ui/button";
+import { ArrowRight, RefreshCw } from "lucide-react";
 import { captureAnalytics } from "@/lib/analytics";
 import { MAX_PROJECT_NAME_LENGTH, projectCreateError, projectNameError, type ProjectCreateFailure } from "@/lib/project-errors";
 
-import { publishOnboardingDraft } from "@/components/onboarding/onboarding-draft";
-import { setOneTimeApiKey } from "@/lib/onboarding-client-state";
-import { ConvexAuthState } from "@/components/auth/convex-auth-state";
+import { hasOneTimeApiKey, setOneTimeApiKey, subscribeToOneTimeApiKey } from "@/lib/onboarding-client-state";
+import { LiveWindow } from "@/components/onboarding/live-window";
+import { NAME_STATE } from "@/components/onboarding/live-state";
+import { OnboardingEscapeLink } from "@/components/onboarding/onboarding-escape-link";
+import { ActionBar, ActionLink, SETUP_BOX, SETUP_LINK, SetupColumns, SetupFrame, SetupHeading } from "@/components/onboarding/setup-frame";
 import { DomainJoinOffer } from "@/components/dashboard/domain-join";
 import { useConvexAuthReadiness } from "@/hooks/use-convex-auth-readiness";
 import { queuedSubmitAction, verificationSentMessage } from "@/components/onboarding/project-step-queue";
 
-const API_KEY_COPIED_STORAGE_KEY = "uncoil.onboarding.apiKeyCopied";
 const PROJECT_ID_STORAGE_KEY = "uncoil.onboarding.projectId";
 const PROJECT_NAME_STORAGE_KEY = "uncoil.onboarding.projectName";
 const LAST_PROJECT_STORAGE_KEY = "uncoil.lastProjectId";
@@ -26,6 +27,14 @@ const isPostHogConfigured = Boolean(
     process.env.NEXT_PUBLIC_POSTHOG_HOST,
 );
 
+const RETURN_HERE = encodeURIComponent("/onboarding/project");
+
+/** The project this tab made whose key was never used, for someone who came back here with the browser's Back button. */
+function unusedProjectName() {
+  return hasOneTimeApiKey() ? window.sessionStorage.getItem(PROJECT_NAME_STORAGE_KEY) ?? "" : "";
+}
+
+/** The first setup page: one name, with the live window that the next page fills. */
 export function ProjectStep() {
   const router = useRouter();
   const { data: session, isPending: isSessionPending } = authClient.useSession();
@@ -35,7 +44,7 @@ export function ProjectStep() {
   const createProject = useMutation(api.projects.createProject);
   const saveAnswer = useMutation(api.onboardingAnswers.submit);
   const [goal, setGoal] = useState("");
-  // A ready name lets people press Enter straight away; it is selected on focus so typing replaces it.
+  // A ready name lets people press Enter straight away. It is selected on focus, so typing replaces it.
   const [name, setName] = useState("my-first-agent");
   const [error, setError] = useState("");
   const [hint, setHint] = useState<ProjectCreateFailure["hint"]>();
@@ -64,7 +73,7 @@ export function ProjectStep() {
     }
 
     if (!isSessionPending && !session) {
-      router.push("/sign-in");
+      router.push(`/sign-in?redirect_url=${RETURN_HERE}`);
       return;
     }
 
@@ -102,17 +111,16 @@ export function ProjectStep() {
         captureAnalytics("project_created", { creation_flow: "onboarding" });
       }
       setOneTimeApiKey(result.plaintextApiKey);
-      window.sessionStorage.removeItem(API_KEY_COPIED_STORAGE_KEY);
       window.sessionStorage.setItem(PROJECT_ID_STORAGE_KEY, result.projectId);
       window.sessionStorage.setItem(PROJECT_NAME_STORAGE_KEY, result.name);
       window.localStorage.setItem(LAST_PROJECT_STORAGE_KEY, result.projectId);
-      router.push("/onboarding/api-key");
+      router.push("/onboarding/install");
     } catch (err) {
       const failure = projectCreateError(err);
       setNeedsVerification(failure.code === "email_not_verified");
       setError(failure.message);
       setHint(failure.hint);
-    } finally {
+      // After a success the page stays locked until the next one opens.
       setIsCreating(false);
     }
   }
@@ -123,101 +131,100 @@ export function ProjectStep() {
     readyWaiter.current = null;
   }, [auth.status]);
 
-  if (isSessionPending) {
-    return (
-      <div className="border border-[#1F242C] bg-[#0E1115] px-4 py-3 font-mono text-[13px] text-[#8B93A1]">
-        Checking your sign-in...
-      </div>
-    );
-  }
+  // On a computer people can type or press Enter at once. On a phone the keyboard would cover the button.
+  const input = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (window.matchMedia("(min-width: 1024px)").matches && document.activeElement === document.body) input.current?.focus();
+  }, []);
 
-  if (!session) {
-    return (
-      <div className="border border-[#1F242C] bg-[#0E1115] px-5 py-5">
-        <p className="font-mono text-[13px] text-[#E6E9EE]">Sign in to create a project.</p>
-        <div className="mt-4 flex flex-wrap items-center gap-x-6 gap-y-2">
-          <Link href={`/sign-in?redirect_url=${encodeURIComponent("/onboarding/project")}`} className="inline-flex min-h-11 items-center bg-[#f4d44d] px-5 font-mono text-[11px] uppercase tracking-[0.12em] text-[#090909] transition-colors hover:bg-[#fff4b5]">Sign in</Link>
-          <Link href={`/sign-up?redirect_url=${encodeURIComponent("/onboarding/project")}`} className="inline-flex min-h-11 items-center font-mono text-[11px] uppercase tracking-[0.12em] text-[#E6E9EE] underline underline-offset-4 hover:no-underline">Create a free account</Link>
+  const madeBefore = useSyncExternalStore(subscribeToOneTimeApiKey, unusedProjectName, () => "");
+
+  const box = `${SETUP_BOX} mt-[22px] shrink-0`;
+  const field = "w-full border-2 border-[#ECEAE3]/40 bg-[#090909] px-4 font-mono text-[#ECEAE3] outline-none transition-colors placeholder:text-[#ECEAE3]/55 focus:border-[#f4d44d]";
+  let left: ReactNode;
+  if (!isSessionPending && !session) {
+    left = (
+      <>
+        <SetupHeading title="Sign in first" line="Your project belongs to an account." />
+        <div className={box}>
+          <ActionLink href={`/sign-in?redirect_url=${RETURN_HERE}`} title="Sign in" icon={<ArrowRight />} />
         </div>
-      </div>
+        <p className="mt-2"><Link href={`/sign-up?redirect_url=${RETURN_HERE}`} className={`${SETUP_LINK} underline underline-offset-4`}>Create a free account</Link></p>
+      </>
+    );
+  } else if (auth.status === "error") {
+    left = (
+      <>
+        <SetupHeading title="Name your project" line="One project per agent. You can rename it later." />
+        <div className={box}>
+          <p role="alert" className="px-6 py-6 text-[16px] leading-6">Your workspace did not load.</p>
+          <ActionBar onClick={() => window.location.reload()} title="Reload" icon={<RefreshCw />} />
+        </div>
+        <p className="mt-2"><Link href={`/sign-in?redirect_url=${RETURN_HERE}`} className={`${SETUP_LINK} underline underline-offset-4`}>Sign in again</Link></p>
+      </>
+    );
+  } else {
+    left = (
+      <>
+        <SetupHeading title="Name your project" line="One project per agent. You can rename it later." />
+        {isAuthenticated ? <div className="mt-[22px] empty:hidden"><DomainJoinOffer /></div> : null}
+        {madeBefore && !isCreating ? (
+          <p className="mt-3 text-[14px] leading-5 text-[#ECEAE3]/70 [overflow-wrap:anywhere]">
+            You already made {madeBefore}. <Link href="/onboarding/install" className="underline underline-offset-4 outline-none !text-[#ECEAE3] hover:!text-[#f4d44d] focus-visible:outline-2 focus-visible:outline-[#f4d44d]">Keep connecting it</Link>
+          </p>
+        ) : null}
+        <form onSubmit={onSubmit} className={box}>
+          <div className="px-6 pb-2 pt-[22px]">
+            <label htmlFor="project-name" className="block font-mono text-[11px] font-medium uppercase leading-none tracking-[0.14em] text-[#ECEAE3]/70">Project name</label>
+            <input
+              ref={input}
+              id="project-name"
+              value={name}
+              maxLength={MAX_PROJECT_NAME_LENGTH}
+              disabled={isCreating}
+              aria-invalid={Boolean(error) || undefined}
+              aria-describedby="project-error"
+              onFocus={(event) => event.currentTarget.select()}
+              onChange={(event) => setName(event.target.value)}
+              className={`mt-3 h-[60px] text-[20px] disabled:opacity-70 ${field}`}
+            />
+            <div id="project-error" role="alert">{error ? <p className="mt-3 text-[14px] leading-5 text-[#FF8A8A]">{error}{hint ? <> <Link href={hint.href} className="!text-[#ECEAE3] underline underline-offset-4">{hint.label}</Link></> : null}</p> : null}</div>
+            {needsVerification ? (
+              <button
+                type="button"
+                onClick={() => void resendVerification()}
+                disabled={verificationSent}
+                className="inline-flex min-h-11 items-center text-left text-[14px] leading-5 !text-[#ECEAE3] underline underline-offset-4 outline-none focus-visible:outline-2 focus-visible:outline-[#f4d44d] disabled:!text-[#ECEAE3]/70 disabled:no-underline"
+              >
+                {verificationSent ? verificationSentMessage(sentTo) : "Send the confirmation email again"}
+              </button>
+            ) : null}
+            <details className="group mt-1.5">
+              <summary className="flex min-h-11 cursor-pointer list-none items-center font-mono text-[12px] text-[#ECEAE3]/55 outline-none transition-colors hover:text-[#ECEAE3] focus-visible:outline-2 focus-visible:outline-[#f4d44d] [&::-webkit-details-marker]:hidden">
+                <span className="group-open:hidden">+ Tell us what you want to fix (optional)</span>
+                <span className="hidden group-open:inline">What do you want to fix with Uncoil? (optional)</span>
+              </summary>
+              <textarea
+                id="project-goal"
+                aria-label="What do you want to fix with Uncoil?"
+                value={goal}
+                onChange={(event) => setGoal(event.target.value.slice(0, 500))}
+                rows={3}
+                maxLength={500}
+                placeholder="e.g. my agent loops and burns money, and I can't see why"
+                className={`mb-3 block resize-none py-3 text-[16px] leading-6 @min-[940px]:text-[14px] @min-[940px]:leading-5 ${field}`}
+              />
+            </details>
+          </div>
+          <ActionBar type="submit" disabled={isCreating} title={isCreating ? "Creating..." : "Create project"} note="Or just press Enter." noteOnlyWide icon={<ArrowRight />} />
+        </form>
+      </>
     );
   }
 
-  if (auth.status === "error") return <ConvexAuthState mode="error" redirectPath="/onboarding/project" />;
-
-  if (isConvexLoading || !isAuthenticated) {
-    return (
-      <div className="border border-[#1F242C] bg-[#0E1115] px-4 py-3 font-mono text-[13px] text-[#8B93A1]">
-        Getting your workspace ready...
-      </div>
-    );
-  }
-
-  const field = "w-full border border-[#262C35] bg-[#0E1115] px-4 font-mono text-[#E6E9EE] outline-none transition-colors placeholder:text-[#6B7380] focus:border-[#f4d44d]";
   return (
-    <form onSubmit={onSubmit}>
-      <div className="mb-6 empty:hidden"><DomainJoinOffer /></div>
-      <label
-        htmlFor="project-name"
-        className="mb-2 block text-[11px] uppercase tracking-wide text-[#8B93A1]"
-      >
-        Project name
-      </label>
-      <input
-        id="project-name"
-        value={name}
-        autoFocus
-        maxLength={MAX_PROJECT_NAME_LENGTH}
-        onFocus={(event) => event.currentTarget.select()}
-        onChange={(event) => { setName(event.target.value); publishOnboardingDraft({ name: event.target.value }); }}
-        placeholder="research-agent-prod"
-        className={`h-12 text-base ${field}`}
-      />
-      <details className="mt-6 group">
-        <summary className="cursor-pointer list-none font-mono text-[11px] uppercase tracking-wide text-[#8B93A1] transition-colors hover:text-[#E6E9EE] focus-visible:outline focus-visible:outline-1 focus-visible:outline-[#f4d44d]">
-          <span className="group-open:hidden">+ Tell us what you want to fix (optional)</span>
-          <span className="hidden group-open:inline">What do you want to fix with Uncoil? (optional)</span>
-        </summary>
-        <textarea
-          id="project-goal"
-          aria-label="What do you want to fix with Uncoil?"
-          value={goal}
-          onChange={(event) => setGoal(event.target.value.slice(0, 500))}
-          rows={3}
-          maxLength={500}
-          placeholder="e.g. my agent loops and burns money, and I can't see why"
-          className={`mt-2 resize-none py-3 text-sm ${field}`}
-        />
-      </details>
-      <div role="alert">{error ? <p className="mt-3 text-sm text-[#FF8A8A]">{error}{hint ? <> <Link href={hint.href} className="text-[#E6E9EE] underline underline-offset-4">{hint.label}</Link></> : null}</p> : null}</div>
-      {needsVerification ? (
-        <button
-          type="button"
-          onClick={() => void resendVerification()}
-          disabled={verificationSent}
-          className="mt-2 font-mono text-[12px] text-[#E6E9EE] underline underline-offset-4 disabled:text-[#8B93A1] disabled:no-underline"
-        >
-          {verificationSent ? verificationSentMessage(sentTo) : "Send the confirmation email again"}
-        </button>
-      ) : null}
-
-      <div className="mt-6 flex flex-wrap items-center gap-4">
-        <Button
-          type="submit"
-          variant="default"
-          disabled={!name.trim() || isCreating}
-          className="h-11 rounded-none bg-[#f4d44d] px-6 uppercase !text-[#090909] shadow-[4px_4px_0_#000] hover:bg-[#fff4b5]"
-        >
-          {isCreating ? "Creating..." : "Create project →"}
-        </Button>
-        <button
-          type="button"
-          onClick={() => router.push("/dashboard")}
-          className="h-10 font-mono text-[11px] text-[#8B93A1] transition-colors hover:text-[#E6E9EE] focus-visible:outline focus-visible:outline-1 focus-visible:outline-[#f4d44d]"
-        >
-          Skip for now
-        </button>
-      </div>
-    </form>
+    <SetupFrame exit={<Suspense fallback={null}><OnboardingEscapeLink /></Suspense>}>
+      <SetupColumns left={left} right={<LiveWindow name={name.trim() || "your-project"} state={NAME_STATE} />} />
+    </SetupFrame>
   );
 }

@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import test from "node:test";
-import { renderAlertEmail, renderDayLimitEmail, renderFailureEmail, renderFirstTraceEmail, renderInviteEmail, renderKeyAddedEmail, renderKeyPausedEmail, renderLatePaymentEmail, renderSetupEmail, renderWelcomeEmail } from "./email-templates.ts";
+import { renderAlertEmail, renderConfirmEmail, renderDayLimitEmail, renderFailureEmail, renderFirstTraceEmail, renderInviteEmail, renderKeyAddedEmail, renderKeyPausedEmail, renderLatePaymentEmail, renderResetPasswordEmail, renderSetupEmail, renderWelcomeEmail } from "./email-templates.ts";
 
 const origin = "https://www.uncoil.dev";
 
@@ -20,8 +20,8 @@ test("welcome email sends people to the setup page instead of showing init() alo
     assert.ok(body.includes("Mark your agent and its tools"), "says what keeps one question in one run");
     assert.ok(!body.includes("init("), "init() alone splits one question into several runs");
   }
-  const guide = readFileSync(new URL("../components/dashboard/quickstart-guide.tsx", import.meta.url), "utf8");
-  for (const choice of ["Use my coding agent", "Do it step by step"]) {
+  const guide = readFileSync(new URL("../components/onboarding/connect-agent.tsx", import.meta.url), "utf8");
+  for (const choice of ["With my coding agent", "By hand"]) {
     assert.ok(email.html.includes(choice) && email.text.includes(choice), `names the choice ${choice}`);
     assert.ok(guide.includes(`label: "${choice}"`), `the setup page still has ${choice}`);
   }
@@ -44,6 +44,21 @@ test("setup email carries the whole prompt and escapes the name", () => {
   assert.ok(email.html.includes("Install &lt;sdk&gt;"));
   assert.ok(!email.html.includes("<b>Eve</b>"));
   assert.ok(email.html.includes(`${origin}/dashboard/abc123/quickstart`));
+});
+
+test("account emails say who sent them, what to do if you did not ask, and show no raw link or picture", () => {
+  const url = 'https://eu.cloud.uncoil.dev/api/auth/verify-email?token=a.b.c&callbackURL="x"';
+  for (const email of [renderConfirmEmail({ url }), renderResetPasswordEmail({ url })]) {
+    assert.ok(email.text.includes(url));
+    assert.ok(email.html.includes('href="https://eu.cloud.uncoil.dev/api/auth/verify-email?token=a.b.c&amp;callbackURL=&quot;x&quot;"'));
+    assert.equal(email.html.split("/verify-email").length, email.html.split('href="https://eu.cloud.uncoil.dev/api/auth/verify-email').length, "the link is behind words");
+    assert.ok(!email.html.includes("<img"));
+    for (const body of [email.html, email.text]) {
+      assert.match(body, /60 minutes/);
+      assert.match(body, /ignore this email/);
+      assert.match(body, /www\.uncoil\.dev/);
+    }
+  }
 });
 
 test("invite email names the inviter and workspace, links the invitation and escapes both", () => {

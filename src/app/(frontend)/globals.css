@@ -923,6 +923,8 @@ html,html *{scrollbar-width:thin;scrollbar-color:#3a3a3a transparent}
 
 @keyframes cursor-blink { 50% { opacity: 0; } }
 
+@keyframes setup-bar-grow { from { transform: scaleX(0); } }
+
 /* Article reading column: one centered measure. Each part opens with a pixel strip that breaks
    up like the Dissolve logo, a hollow pixel number in the margin and a pixel headline. */
 @layer components {

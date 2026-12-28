@@ -34,6 +34,15 @@ describe("POST /api/lifecycle/setup-email", () => {
     expect(sent[0].html).not.toContain("someone-else@example.com");
   });
 
+  it("covers both languages when the request names none it knows", async () => {
+    for (const lang of ["both", undefined, "ruby"]) await call({ projectId: "p1", lang });
+    expect(sent).toHaveLength(3);
+    for (const message of sent) {
+      expect(message.text).toContain("pip install");
+      expect(message.text).toContain("npm install @uncoil.dev/sdk");
+    }
+  });
+
   it("sends nothing when the project is not the signed-in user's", async () => {
     recipient = null;
     expect((await call({ projectId: "p1" })).status).toBe(401);

@@ -4,19 +4,30 @@ import { CUSTOMER_IDS_CALL } from "@/lib/setup-snippets";
 
 export type QuickstartLang = "python" | "typescript";
 
+const PYTHON_LABEL = "Python:";
+const TYPESCRIPT_LABEL = "TypeScript or JavaScript:";
+
+/** The terminal sign-in, with the address of a self-hosted copy or the region when it is not the default one. */
+export function loginCommand(lang: QuickstartLang, region: UncoilRegionId): string {
+  const host = ownOrigin();
+  return `${lang === "python" ? "uncoil login" : "npx @uncoil.dev/sdk login"}${host ? ` --host ${host}` : region === "us" ? " --region us" : ""}`;
+}
+
 const CUSTOMER_LINE_START = "If the app serves many customers or chats";
 
 /**
  * The prompt the in-app quickstart copies for a coding agent. Mirrors the steps on the agent setup docs page.
  * With the project's one-time key it hands that key over. Without one it signs in, which makes the project a new key,
  * and `projectName` says which project to choose in the browser.
+ * `lang: "both"` covers both languages in one text and lets the coding agent pick the one that fits the code.
  */
-export function buildAgentPrompt({ lang, region, projectId, apiKey, projectName }: { lang: QuickstartLang; region: UncoilRegionId; projectId: string; apiKey?: string; projectName?: string }): string {
+export function buildAgentPrompt({ lang, ...options }: { lang: QuickstartLang | "both"; region: UncoilRegionId; projectId: string; apiKey?: string; projectName?: string }): string {
+  if (lang === "both") return mergeLanguages(buildAgentPrompt({ lang: "python", ...options }), buildAgentPrompt({ lang: "typescript", ...options }));
+  const { region, projectId, apiKey, projectName } = options;
   const python = lang === "python";
   // A self-hosted copy is not in the key, so the SDKs have to be told its address.
   const host = ownOrigin();
-  const loginCommand = python ? "uncoil login" : "npx @uncoil.dev/sdk login";
-  const login = `${loginCommand}${host ? ` --host ${host}` : region === "us" ? " --region us" : ""}`;
+  const login = loginCommand(lang, region);
   const install = python
     ? `pip install ${apiKey ? "uncoil-sdk" : '"uncoil-sdk[login]"'} (version 0.9.0 or later, in the project's own virtual environment, with its own tool, such as uv or poetry, if it has one). Add uncoil-sdk to requirements.txt or pyproject.toml.`
     : "npm install @uncoil.dev/sdk (version 0.9.0 or later, with the project's own package manager)";
@@ -83,6 +94,32 @@ ${where}
    If step 9 did not pass, or you could not run the agent, tell me plainly that setup is not finished and why.`;
 }
 
+/** Joins the two versions step by step: lines they share appear once, the others under their language. */
+function mergeLanguages(python: string, typescript: string): string {
+  const [intro, ...pythonSteps] = python.split(/\n(?=\d+\. )/);
+  const typescriptSteps = typescript.split(/\n(?=\d+\. )/).slice(1);
+  const steps = pythonSteps.map((step, index) => {
+    if (index === 0) {
+      return "1. Look at the project first: find the code that calls the model. Is it Python, or TypeScript or JavaScript? Which model SDK or agent framework does it use? Tell me in one line.\n   Where a step below names both languages, follow only the lines for that code's language, even if the project has code in the other one too.";
+    }
+    const a = step.split("\n");
+    const b = typescriptSteps[index].split("\n");
+    if (step === typescriptSteps[index]) return step;
+    let start = 0;
+    while (a[start] === b[start]) start += 1;
+    let end = 0;
+    while (end < Math.min(a.length, b.length) - start && a[a.length - 1 - end] === b[b.length - 1 - end]) end += 1;
+    const own = (lines: string[]) => lines.slice(start, lines.length - end);
+    const shared = a.slice(a.length - end);
+    if (start > 0) return [...a.slice(0, start), `   ${PYTHON_LABEL}`, ...own(a), `   ${TYPESCRIPT_LABEL}`, ...own(b), ...shared].join("\n");
+    const number = `${index + 1}. `;
+    const [pythonFirst, ...pythonRest] = own(a);
+    const [typescriptFirst, ...typescriptRest] = own(b);
+    return [`${number}${PYTHON_LABEL} ${pythonFirst.slice(number.length)}`, ...pythonRest, `   ${TYPESCRIPT_LABEL} ${typescriptFirst.slice(number.length)}`, ...typescriptRest, ...shared].join("\n");
+  });
+  return [intro, ...steps].join("\n");
+}
+
 export type AgentLink = { id: "claude-code" | "cursor"; label: string; href: string };
 
 /**
@@ -102,42 +139,4 @@ export function agentLinks(prompt: string): AgentLink[] {
   const cursor = texts.map((text) => `https://cursor.com/link/prompt?text=${encodeURIComponent(text)}`).find((href) => href.length <= 10_000);
   if (cursor) links.push({ id: "cursor", label: "Open Cursor", href: cursor });
   return links;
-}
-
-export type AgentTarget = { id: "claude-code" | "codex" | "cursor" | "grok" | "other"; label: string; where: string };
-
-/** The coding agents the quickstart names, with where to paste the prompt in each. */
-export const AGENT_TARGETS: readonly AgentTarget[] = [
-  { id: "claude-code", label: "Claude Code", where: "Start Claude Code in your project folder and paste it." },
-  { id: "codex", label: "Codex", where: "Start Codex in your project folder, or open the project in the Codex app, and paste it." },
-  { id: "cursor", label: "Cursor", where: "Open your project in Cursor, open the Agent chat and paste it." },
-  { id: "grok", label: "Grok", where: "Open Grok's coding agent in your project folder and paste it." },
-  { id: "other", label: "Other", where: "Any agent that can run commands works, such as Windsurf, Gemini CLI, OpenCode or Copilot. Paste it there." },
-];
-
-/**
- * The same prompt as a Markdown file: a heading, the steps as a list, and commands and code in code
- * formatting, so it reads well saved as AGENTS.md-style notes or pasted into a chat that renders Markdown.
- */
-export function agentPromptMarkdown(prompt: string): string {
-  const [intro, ...rest] = prompt.split("\n");
-  const out: string[] = ["# Set up Uncoil tracing", "", intro];
-  let code: string[] = [];
-  const flush = () => {
-    if (!code.length) return;
-    out.push("", "   ```", ...code.map((line) => `   ${line}`), "   ```");
-    code = [];
-  };
-  for (const line of rest) {
-    if (/^ {5}\S/.test(line)) {
-      code.push(line.trim());
-      continue;
-    }
-    flush();
-    // Only the numbered steps carry commands. Other lines can hold a project name, which must stay plain text.
-    const text = line.replace(/^(\d+\. .*?)Run: (.+)$/, "$1Run: `$2`");
-    out.push(text);
-  }
-  flush();
-  return `${out.join("\n")}\n`;
 }

@@ -1,21 +1,23 @@
 "use client";
 
 import { useState } from "react";
-import { Mail } from "lucide-react";
+import { Check, Mail } from "lucide-react";
+import { ActionBar, SETUP_BOX } from "@/components/onboarding/setup-frame";
 
 type SendState = "idle" | "sending" | "sent" | "error";
 
 /**
- * Phone-only offer to mail the setup prompt and steps to the address the person signed up with,
- * since the prompt gets pasted into a coding agent on a computer. Hidden from the medium breakpoint up.
+ * Offer to mail the setup prompt to the address the person signed up with, since the prompt gets pasted into a coding
+ * agent on a computer. Only on phones and tablets, where the page has one column.
  */
-export function EmailSetupCard({ projectId, lang }: { projectId: string; lang: "python" | "typescript" }) {
+export function EmailSetupCard({ projectId }: { projectId: string }) {
   const [state, setState] = useState<SendState>("idle");
 
   async function send() {
+    if (state === "sending" || state === "sent") return;
     setState("sending");
     try {
-      const response = await fetch("/api/lifecycle/setup-email", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ projectId, lang }) });
+      const response = await fetch("/api/lifecycle/setup-email", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ projectId, lang: "both" }) });
       const body = await response.json().catch(() => null) as { ok?: boolean } | null;
       setState(response.ok && body?.ok ? "sent" : "error");
     } catch {
@@ -24,19 +26,17 @@ export function EmailSetupCard({ projectId, lang }: { projectId: string; lang: "
   }
 
   return (
-    <div className="mb-4 border border-[#1F242C] bg-[#0E1115] p-4 md:hidden" data-testid="email-setup-card">
-      <p className="font-sans text-[14px] leading-5 text-[#E6E9EE]">Setting up from your phone? Get the steps by email and finish on your computer.</p>
-      <button
-        type="button"
-        onClick={send}
-        disabled={state === "sending" || state === "sent"}
-        className="mt-3 inline-flex h-11 w-full items-center justify-center gap-2 bg-[#f4d44d] px-5 font-mono text-[11px] uppercase tracking-[0.14em] !text-[#090909] transition-colors hover:bg-[#fff4b5] disabled:opacity-70"
-      >
-        <Mail className="size-4" />
-        {state === "sending" ? "Sending…" : state === "sent" ? "Sent" : "Email me the setup"}
-      </button>
-      <p role="status" className="mt-2 font-sans text-[12px] leading-5 text-[#8B93A1]">
-        {state === "sent" ? "Check your sign-in email. The prompt and steps are in it." : state === "error" ? "That did not send. Try again in a moment." : "Sent to the email you signed up with."}
+    <div className={`${SETUP_BOX} mt-[22px] @min-[940px]:hidden`} data-testid="email-setup-card">
+      <p className="px-4 py-4 text-[15px] leading-[22px] text-[#ECEAE3]">On your phone? Get this by email and finish on your computer.</p>
+      <ActionBar
+        onClick={() => void send()}
+        disabled={!projectId || state === "sending"}
+        tone={state === "sent" ? "done" : "yellow"}
+        title={state === "sending" ? "Sending..." : state === "sent" ? "Sent" : "Email me the setup"}
+        icon={state === "sent" ? <Check strokeWidth={3} /> : <Mail />}
+      />
+      <p role="status" className="px-4 text-[14px] leading-5 text-[#ECEAE3]/70 [&:not(:empty)]:py-3">
+        {state === "sent" ? "Sent. Open it on your computer." : state === "error" ? "That did not send. Try again in a moment." : ""}
       </p>
     </div>
   );

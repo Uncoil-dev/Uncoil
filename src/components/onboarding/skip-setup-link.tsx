@@ -5,6 +5,7 @@ import { useMutation, useQuery } from "convex/react";
 import { useRouter } from "next/navigation";
 
 import { useProjectAccess } from "@/components/dashboard/project-access";
+import { SETUP_LINK } from "@/components/onboarding/setup-frame";
 import { api } from "convex/_generated/api";
 import type { Id } from "convex/_generated/dataModel";
 import { needsSetup } from "@/lib/onboarding-navigation";
@@ -29,7 +30,7 @@ export function SkipSetupLink({ projectId }: { projectId: string }) {
   }
 
   return (
-    <button type="button" onClick={skip} className="-my-3 inline-flex min-h-11 items-center !text-[#E6E9EE] underline underline-offset-4 outline-none hover:!text-[#f4d44d] focus-visible:outline focus-visible:outline-1 focus-visible:outline-[#f4d44d]">
+    <button type="button" onClick={skip} className={SETUP_LINK}>
       {failed ? "Could not skip. Try again" : "Skip setup"}
     </button>
   );

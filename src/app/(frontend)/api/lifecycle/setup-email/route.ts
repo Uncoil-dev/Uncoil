@@ -14,7 +14,7 @@ import { getUncoilRegion } from "@/lib/regions";
 export async function POST(request: NextRequest) {
   const body = await request.json().catch(() => null) as { projectId?: unknown; lang?: unknown } | null;
   if (typeof body?.projectId !== "string") return NextResponse.json({ error: "Invalid request" }, { status: 422 });
-  const lang = body.lang === "typescript" ? "typescript" : "python";
+  const lang = body.lang === "typescript" || body.lang === "python" ? body.lang : "both";
   const recipient = await fetchAuthQuery(api.projects.lifecycleRecipient, { projectId: body.projectId as Id<"projects"> }).catch(() => null);
   if (!recipient) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   const region = getUncoilRegion();

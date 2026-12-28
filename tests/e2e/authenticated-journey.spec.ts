@@ -31,18 +31,17 @@ test("authenticated onboarding to investigation journey", async ({ page, request
 
   await test.step("create a project and use its real onboarding key", async () => {
     await page.goto("/onboarding/project");
-    await expect(page.getByRole("heading", { name: "Create your first project." })).toBeVisible({ timeout: 30_000 });
     await page.getByLabel("Project name").fill(`Playwright QA ${identity}`);
-    await page.getByRole("button", { name: "Create project" }).click();
-    await expect(page).toHaveURL(/\/onboarding\/api-key$/, { timeout: 30_000 });
-    apiKey = (await page.getByText(/^uncoil_sk_live_/).textContent())?.trim() ?? "";
-    expect(apiKey).toMatch(/^uncoil_sk_live_/);
     await page.context().grantPermissions(["clipboard-read", "clipboard-write"], { origin: new URL(page.url()).origin });
-    await page.getByRole("button", { name: "Copy key" }).click();
-    await page.getByRole("button", { name: "Continue" }).click();
+    await page.getByRole("button", { name: "Create project" }).click();
     await expect(page).toHaveURL(/\/onboarding\/install$/, { timeout: 30_000 });
-    await page.getByRole("button", { name: "I'm ready" }).click();
-    await expect(page).toHaveURL(/\/onboarding\/waiting$/, { timeout: 30_000 });
+    await expect(page.getByRole("heading", { name: "Connect your agent" })).toBeVisible();
+    await page.getByRole("tab", { name: "By hand" }).click();
+    await page.getByRole("button", { name: "Copy key" }).click();
+    apiKey = await page.evaluate(() => navigator.clipboard.readText());
+    expect(apiKey).toMatch(/^uncoil_sk_live_/);
+    projectId = await page.evaluate(() => window.sessionStorage.getItem("uncoil.onboarding.projectId") ?? "");
+    expect(projectId).not.toBe("");
   });
 
   await test.step("ingest the first trace through the real ingest endpoint", async () => {
@@ -62,12 +61,8 @@ test("authenticated onboarding to investigation journey", async ({ page, request
       },
     });
     expect(response.ok(), await response.text()).toBeTruthy();
-    await expect(page).toHaveURL(/\/onboarding\/success\?projectId=[^&]+&runId=.+/, { timeout: 90_000 });
-    const url = new URL(page.url());
-    projectId = url.searchParams.get("projectId") ?? "";
-    runId = url.searchParams.get("runId") ?? "";
-    expect(projectId).not.toBe("");
-    expect(runId).not.toBe("");
+    await expect(page.getByRole("heading", { name: "Your first run is in" })).toBeVisible({ timeout: 90_000 });
+    runId = ingestRunId;
   });
 
   await test.step("open the authenticated dashboard and confirm the run is listed", async () => {

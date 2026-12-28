@@ -14,18 +14,17 @@ import { authClient } from "@/lib/auth-client";
 import { projectCreateError } from "@/lib/project-errors";
 import { CHECK_EMAIL_PATH } from "@/components/auth/confirm-email";
 
-const API_KEY_COPIED_STORAGE_KEY = "uncoil.onboarding.apiKeyCopied";
 const PROJECT_ID_STORAGE_KEY = "uncoil.onboarding.projectId";
 const PROJECT_NAME_STORAGE_KEY = "uncoil.onboarding.projectName";
 const LAST_PROJECT_STORAGE_KEY = "uncoil.lastProjectId";
 
 const STEPS = [
-  ["1", "Create a project", "One click. It holds your traces, costs and alerts."],
-  ["2", "Copy your key", "Shown once, so you can paste it into your agent."],
-  ["3", "Send a trace", "Add two lines of code and your first run shows up here."],
+  ["1", "Create a project", "One click. It holds your agent's runs, costs and alerts."],
+  ["2", "Connect your agent", "Paste one prompt into your coding agent, or do it by hand."],
+  ["3", "See your first run", "Every step, what it cost and what broke."],
 ];
 
-/** Start screen for a signed-in account with no project: one button makes a project and goes to the key step. */
+/** Start screen for a signed-in account with no project: one button makes a project and goes to the connect step. */
 export function NoProjectStart() {
   const router = useRouter();
   const createProject = useMutation(api.projects.createProject);
@@ -46,11 +45,10 @@ export function NoProjectStart() {
     try {
       const result = await createProject({ name: "my-first-project" });
       setOneTimeApiKey(result.plaintextApiKey);
-      window.sessionStorage.removeItem(API_KEY_COPIED_STORAGE_KEY);
       window.sessionStorage.setItem(PROJECT_ID_STORAGE_KEY, result.projectId);
       window.sessionStorage.setItem(PROJECT_NAME_STORAGE_KEY, result.name);
       window.localStorage.setItem(LAST_PROJECT_STORAGE_KEY, result.projectId);
-      router.push("/onboarding/api-key");
+      router.push("/onboarding/install");
     } catch (err) {
       const failure = projectCreateError(err, "Could not create the project. Try again.");
       if (failure.code === "email_not_verified") return router.replace(CHECK_EMAIL_PATH);
@@ -67,7 +65,7 @@ export function NoProjectStart() {
         <p className={`${eyebrow} !text-[#F4D44D]`}>Welcome to Uncoil</p>
         <h1 className="mt-3 font-pixel text-3xl normal-case tracking-[-0.04em] text-[#E6E9EE] md:text-4xl">See what your AI agent really did.</h1>
         <p className="mt-4 max-w-xl font-sans text-[13px] leading-6 text-[#8B93A1]">
-          Create a project to get an API key. Next you copy the key, add two lines of code, and your first run appears here.
+          Create a project, paste one prompt into your coding agent, and your first run appears here.
         </p>
         <div className="mt-7 flex flex-wrap items-center gap-4">
           <Button tone="primary" onClick={create} disabled={busy} className="h-11 px-6 text-[11px]">

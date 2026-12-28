@@ -98,6 +98,22 @@ export function subscribeToOneTimeApiKey(listener: () => void) {
   return () => listeners.delete(listener);
 }
 
+const FIRST_TRACE_STORAGE_KEY = "uncoil.onboarding.firstTrace";
+
+/**
+ * True for the first setup page in this browser that sees the project's first run, so two open tabs do not count it
+ * twice. Where storage is blocked every page may count, and the saved setup step still stops a later visit.
+ */
+export function claimFirstTrace(projectId: string) {
+  try {
+    if (window.localStorage.getItem(FIRST_TRACE_STORAGE_KEY) === projectId) return false;
+    window.localStorage.setItem(FIRST_TRACE_STORAGE_KEY, projectId);
+  } catch {
+    // Storage can be blocked.
+  }
+  return true;
+}
+
 /**
  * Whole seconds between account creation and `now`, so activation can be
  * measured from sign-up rather than from opening the install step.
@@ -109,6 +125,3 @@ export function secondsSinceSignup(createdAt: Date | string | number | null | un
   if (!Number.isFinite(created) || created > now) return null;
   return Math.floor((now - created) / 1000);
 }
-
-/** Shown on the API key step: both SDKs load UNCOIL_ lines from these files when no key is set. */
-export const SDK_ENV_FILE_NOTE = "The Python and TypeScript SDKs read UNCOIL_ variables from .env.local or .env in your working folder when no key is set.";

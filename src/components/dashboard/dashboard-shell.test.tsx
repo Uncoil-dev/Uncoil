@@ -21,9 +21,4 @@ describe("dashboard sizes", () => {
     nav.pathname = "/demo/project/tracing";
     expect(renderToStaticMarkup(<DashboardShell preview demo>page</DashboardShell>)).toContain(SMALL);
   });
-
-  it("keeps the normal sizes in setup", () => {
-    nav.pathname = "/onboarding/install";
-    expect(renderToStaticMarkup(<DashboardShell preview>page</DashboardShell>)).not.toContain(SMALL);
-  });
 });

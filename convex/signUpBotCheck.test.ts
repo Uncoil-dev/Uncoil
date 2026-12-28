@@ -24,6 +24,7 @@ beforeEach(() => {
     const url = input instanceof Request ? input.url : String(input);
     if (puzzle && url.includes("/identify/")) return Response.json({ visitorId: "v1", requestId: "r1" });
     if (puzzle && url.endsWith("/security/check")) return Response.json({ action: "challenge", reason: "rate_limited", challenge: "puzzle" });
+    if (url.startsWith("https://api.pwnedpasswords.com/")) return new Response("");
     if (!url.startsWith(SITEVERIFY)) return realFetch(input, init);
     asked.push(JSON.parse(String(init?.body)));
     return answer();
@@ -38,7 +39,7 @@ function setup() {
   const post = (path: string, headers: Record<string, string> = {}) =>
     t.fetch(`/api/auth/${path}`, {
       method: "POST",
-      headers: { host: "eu.cloud.uncoil.dev", origin: "https://eu.cloud.uncoil.dev", "content-type": "application/json", "x-forwarded-for": `203.0.113.${++n}`, ...headers },
+      headers: { host: "eu.cloud.uncoil.dev", origin: "https://eu.cloud.uncoil.dev", "content-type": "application/json", "cf-connecting-ip": `203.0.113.${++n}`, ...headers },
       body: JSON.stringify({ name: "Dev", email: "dev@acme.com", password: "long-enough-password" }),
     });
   const account = () => t.query(components.betterAuth.adapter.findOne, { model: "user", where: [{ field: "email", value: "dev@acme.com" }] } as never);

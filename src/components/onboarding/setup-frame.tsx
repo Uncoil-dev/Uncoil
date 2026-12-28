@@ -50,6 +50,8 @@ export const SETUP_LINK = "inline-flex min-h-11 items-center font-mono text-[11p
 type BarProps = {
   title: string;
   note?: string;
+  /** A note about the keyboard says nothing on a phone. */
+  noteOnlyWide?: boolean;
   icon: ReactNode;
   /** "done" is the black bar after a copy. */
   tone?: "yellow" | "done";
@@ -66,12 +68,12 @@ function barClass({ tone = "yellow", outlineWhenNarrow }: Pick<BarProps, "tone" 
   return `group flex w-full shrink-0 items-center justify-between gap-4 py-3.5 pl-6 pr-3.5 text-left font-mono outline-none transition-colors focus-visible:outline-2 focus-visible:-outline-offset-4 ${tone === "done" ? OUTLINE : `${YELLOW} ${outlineWhenNarrow ? OUTLINE_NARROW : ""}`}`;
 }
 
-function BarContent({ title, note, icon, tone = "yellow", outlineWhenNarrow }: BarProps) {
+function BarContent({ title, note, noteOnlyWide, icon, tone = "yellow", outlineWhenNarrow }: BarProps) {
   return (
     <>
       <span className="min-w-0">
         <span className="block text-[14px] font-medium uppercase leading-5 tracking-[0.12em] @min-[940px]:text-[15px]">{title}</span>
-        {note === undefined ? null : <span className="mt-1 block min-h-4 font-sans text-[12px] leading-4 opacity-70">{note}</span>}
+        {note === undefined ? null : <span className={`mt-1 block min-h-4 font-sans text-[12px] leading-4 opacity-70 ${noteOnlyWide ? "@max-[939px]:hidden" : ""}`}>{note}</span>}
       </span>
       <span aria-hidden="true" className={`grid size-11 shrink-0 place-items-center text-[#f4d44d] [&_svg]:size-5 ${tone === "done" ? "" : `bg-[#090909] ${outlineWhenNarrow ? "@max-[939px]:text-[#ECEAE3]" : ""}`}`}>{icon}</span>
     </>

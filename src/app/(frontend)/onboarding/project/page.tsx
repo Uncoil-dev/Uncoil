@@ -1,13 +1,14 @@
 import type { Metadata } from "next";
-import { OnboardingShell } from "@/components/onboarding/onboarding-shell";
+import { OnboardingStepViewed } from "@/components/onboarding/onboarding-step-viewed";
 import { ProjectStep } from "@/components/onboarding/project-step";
 
-export const metadata: Metadata = { title: "Create a project · Uncoil" };
+export const metadata: Metadata = { title: "Name your project" };
 
 export default function OnboardingProjectPage() {
   return (
-    <OnboardingShell currentStep="project">
+    <>
+      <OnboardingStepViewed step="project" />
       <ProjectStep />
-    </OnboardingShell>
+    </>
   );
 }

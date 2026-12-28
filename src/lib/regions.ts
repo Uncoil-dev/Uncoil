@@ -133,12 +133,6 @@ export function classifyRegionProbe(regionId: UncoilRegionId, httpOk: boolean, b
   return ok === false ? "degraded" : "unavailable";
 }
 
-/** One sentence naming where a new API key works: the region it is bound to, or the address of a self-hosted copy. */
-export function getRegionKeyNote(region: UncoilRegion = getUncoilRegion()) {
-  if (ownOrigin()) return `Your key works only on ${region.hostname}.`;
-  return `Your key is bound to Uncoil ${region.name}. Traces are stored in ${region.location}.`;
-}
-
 /** Stat-strip entries for the status page, derived from the regions the board actually probes. */
 export function getStatusRegionSummary(): [[string, string], [string, string]] {
   const regions = getAvailableRegions();

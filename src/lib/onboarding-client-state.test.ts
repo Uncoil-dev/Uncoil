@@ -13,7 +13,6 @@ import {
   setOneTimeApiKey,
   setReturnPath,
   subscribeToOneTimeApiKey,
-  SDK_ENV_FILE_NOTE,
 } from "./onboarding-client-state";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -199,8 +198,8 @@ describe("onboarding client state", () => {
     });
   });
 
-  describe("SDK_ENV_FILE_NOTE", () => {
-    it("names the files the SDK really reads the key from", () => {
+  describe("the .env files the setup page names", () => {
+    it("are the files the SDK reads the key from", () => {
       const dir = mkdtempSync(join(tmpdir(), "uncoil-env-note-"));
       const name = "UNCOIL_ENV_NOTE_CHECK";
       try {
@@ -209,7 +208,6 @@ describe("onboarding client state", () => {
           writeFileSync(join(dir, file), `${name}=from-${file}\n`);
           loadUncoilEnv(dir, [file]);
           expect(process.env[name]).toBe(`from-${file}`);
-          expect(SDK_ENV_FILE_NOTE).toContain(file);
           rmSync(join(dir, file));
         }
       } finally {

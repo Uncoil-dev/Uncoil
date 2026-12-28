@@ -3,16 +3,16 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 
 // External services and framework pieces only: Convex, the auth client, the Next.js router and image.
-const authState = vi.hoisted(() => ({ signedIn: true }));
+const authState = vi.hoisted(() => ({ signedIn: true, loading: false }));
 vi.mock("convex/react", () => ({
   useMutation: () => vi.fn(),
-  useConvexAuth: () => ({ isAuthenticated: true, isLoading: false }),
+  useConvexAuth: () => ({ isAuthenticated: !authState.loading, isLoading: authState.loading }),
 }));
 vi.mock("next/image", () => ({ default: () => null }));
 vi.mock("@/components/dashboard/domain-join", () => ({ DomainJoinOffer: () => null }));
-vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }), useSearchParams: () => new URLSearchParams() }));
 vi.mock("@/lib/auth-client", () => ({
-  authClient: { useSession: () => ({ data: authState.signedIn ? { user: { email: "a@example.com", name: "A" } } : null, isPending: false }) },
+  authClient: { useSession: () => ({ data: authState.signedIn && !authState.loading ? { user: { email: "a@example.com", name: "A" } } : null, isPending: authState.loading }) },
 }));
 
 const { ProjectStep } = await import("./project-step");
@@ -25,6 +25,17 @@ describe("ProjectStep", () => {
     const submit = html.match(/<button[^>]*type="submit"[^>]*>/)?.[0] ?? "";
     expect(submit).toContain('type="submit"');
     expect(submit).not.toMatch(/\sdisabled(=|\s|>)/);
+  });
+
+  it("shows the form at once while sign-in still loads", () => {
+    authState.loading = true;
+    try {
+      const html = renderToStaticMarkup(createElement(ProjectStep));
+      expect(html).toContain('id="project-name"');
+      expect(html).not.toMatch(/<button[^>]*type="submit"[^>]*\sdisabled=/);
+    } finally {
+      authState.loading = false;
+    }
   });
 
   it("keeps the optional goal question folded away and offers no name chips, so the page asks for one thing", () => {
@@ -55,6 +66,7 @@ describe("ProjectStep", () => {
       const html = renderToStaticMarkup(createElement(ProjectStep));
       expect(html).toContain('href="/sign-in?redirect_url=%2Fonboarding%2Fproject"');
       expect(html).toContain("Create a free account");
+      expect(html).not.toContain('id="project-name"');
     } finally {
       authState.signedIn = true;
     }

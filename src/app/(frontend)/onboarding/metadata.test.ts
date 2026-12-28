@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
 vi.mock("@/components/onboarding/onboarding-entry-router", () => ({}));
-vi.mock("@/components/onboarding/onboarding-shell", () => ({}));
+vi.mock("@/components/onboarding/onboarding-step-viewed", () => ({}));
 vi.mock("@/components/onboarding/project-step", () => ({}));
 vi.mock("@/components/onboarding/install-step", () => ({}));
 
@@ -12,9 +12,9 @@ import { metadata as install } from "./install/page";
 
 describe("onboarding page titles", () => {
   it("gives each step its own title", () => {
-    expect(entry.title).toBe("Set up Uncoil · Uncoil");
-    expect(project.title).toBe("Create a project · Uncoil");
-    expect(install.title).toBe("Connect your agent · Uncoil");
+    expect(entry.title).toBe("Set up Uncoil");
+    expect(project.title).toBe("Name your project");
+    expect(install.title).toBe("Connect your agent");
   });
 
   it("keeps the layout noindex", () => {

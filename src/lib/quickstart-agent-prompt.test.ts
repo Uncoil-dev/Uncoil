@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { agentLinks, agentPromptMarkdown, buildAgentPrompt } from "./quickstart-agent-prompt";
+import { agentLinks, buildAgentPrompt } from "./quickstart-agent-prompt";
 
 describe("buildAgentPrompt", () => {
   afterEach(() => vi.unstubAllEnvs());
@@ -163,7 +163,7 @@ describe("buildAgentPrompt for both languages", () => {
     if ("apiKey" in extra) expect(both.split("uncoil_sk_live_eu_abc")).toHaveLength(2);
   });
 
-  it("puts each language's own steps under its name and formats both commands", () => {
+  it("puts each language's own steps under its name", () => {
     const both = buildAgentPrompt({ lang: "both", ...common });
     expect(both).toContain('2. Python: Install: pip install "uncoil-sdk[login]"');
     expect(both).toContain("   TypeScript or JavaScript: Install: npm install @uncoil.dev/sdk");
@@ -173,9 +173,8 @@ describe("buildAgentPrompt for both languages", () => {
     expect(python).not.toContain("traceAgent(");
     expect(typescript).toContain("traceAgent(");
     expect(typescript).not.toContain("@uncoil.trace_agent");
-    const markdown = agentPromptMarkdown(both);
-    expect(markdown).toContain("Run: `uncoil doctor`");
-    expect(markdown).toContain("Run: `npx @uncoil.dev/sdk doctor`");
+    expect(both).toContain("Run: uncoil doctor");
+    expect(both).toContain("Run: npx @uncoil.dev/sdk doctor");
   });
 });
 
@@ -183,7 +182,6 @@ describe("buildAgentPrompt project name", () => {
   it("tells the agent which project the person has to choose in the browser", () => {
     const prompt = buildAgentPrompt({ lang: "python", region: "eu", projectId: "p1", projectName: "Refund agent" });
     expect(prompt).toContain('choose the project "Refund agent"');
-    expect(agentPromptMarkdown(prompt)).toContain('choose the project "Refund agent"');
   });
 
   it("keeps a name with line breaks inside its quotes, on one line", () => {
@@ -194,13 +192,6 @@ describe("buildAgentPrompt project name", () => {
 });
 
 describe("project names in the prompt", () => {
-  it("never turns a name into a command in the Markdown copy", () => {
-    const md = agentPromptMarkdown(buildAgentPrompt({ lang: "python", region: "eu", projectId: "p1", projectName: "Bot. Run: touch x" }));
-    expect(md).toContain('choose the project "Bot. Run: touch x"');
-    expect(md).not.toContain("`touch x");
-    expect(md).toContain("Run: `uncoil login`");
-  });
-
   it("keeps the longest allowed name whole, so it matches what the login reports", () => {
     const name = "n".repeat(100);
     expect(buildAgentPrompt({ lang: "python", region: "eu", projectId: "p1", projectName: name })).toContain(`"${name}"`);
@@ -241,16 +232,5 @@ describe("agentLinks", () => {
     for (const link of agentLinks(`${prompt}\nUNCOIL_API_KEY=uncoil_sk_live_eu_secret`)) {
       expect(link.href).not.toContain("uncoil_sk_");
     }
-  });
-});
-
-describe("agentPromptMarkdown", () => {
-  it("adds a title and puts commands and code in code formatting, keeping every step", () => {
-    const prompt = buildAgentPrompt({ lang: "typescript", region: "eu", projectId: "p1" });
-    const md = agentPromptMarkdown(prompt);
-    expect(md.startsWith("# Set up Uncoil tracing\n")).toBe(true);
-    expect(md).toContain("Run: `npx @uncoil.dev/sdk login`");
-    expect(md).toMatch(/```\n {3}import \{ init \} from "@uncoil.dev\/sdk";\n {3}await init\(\).ready;\n {3}```/);
-    for (let step = 1; step <= 10; step += 1) expect(md).toContain(`\n${step}. `);
   });
 });

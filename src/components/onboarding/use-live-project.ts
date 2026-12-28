@@ -136,7 +136,7 @@ export function useLiveProject(projectId: string, { apiKey: handedKey = "", ownP
   const failed = run?.status === "failed";
   useEffect(() => {
     if (!settled) return;
-    return setTemporaryTitle(document, failed ? "Your agent failed · Uncoil" : "First run in · Uncoil");
+    return setTemporaryTitle(document, failed ? "Your agent failed | Uncoil" : "First run in | Uncoil");
   }, [settled, failed]);
 
   async function sendTest() {

@@ -7,6 +7,7 @@ import { ArrowLeft, KeyRound, LogOut, Monitor, ShieldCheck, UserRound, Bell, Gau
 import { useMutation, useQuery } from "convex/react";
 import { api } from "convex/_generated/api";
 import { authClient } from "@/lib/auth-client";
+import { MIN_PASSWORD_LENGTH } from "@/lib/password-rule";
 import { UserAvatar } from "@/components/dashboard/user-avatar";
 import { PixelFace } from "@/components/dashboard/pixel-face";
 import { NewWorkspaceForm } from "@/components/dashboard/workspace-switcher";
@@ -205,7 +206,7 @@ function Password() {
 
   async function save(event: FormEvent) {
     event.preventDefault();
-    if (next.length < 8) return setNote({ tone: "error", text: "Use at least 8 characters." });
+    if (next.length < MIN_PASSWORD_LENGTH) return setNote({ tone: "error", text: `Use at least ${MIN_PASSWORD_LENGTH} characters.` });
     setBusy(true);
     setNote(null);
     const result = await authClient.changePassword({ currentPassword: current, newPassword: next, revokeOtherSessions: true });

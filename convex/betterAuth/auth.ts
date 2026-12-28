@@ -15,6 +15,8 @@ import { ac, roles } from "./roles";
 import { orgClaims } from "./orgClaims";
 import { samlFinish } from "./samlFinish";
 import { signUpBotCheck } from "./signUpBotCheck";
+import { checkNewPassword } from "./passwordRule";
+import { MIN_PASSWORD_LENGTH } from "../../src/lib/password-rule";
 import { renderConfirmEmail, renderInviteEmail, renderResetPasswordEmail, type RenderedEmail } from "../../src/lib/email-templates";
 import { deliverEmail } from "../emailProviders";
 import { isWorkspaceOwner } from "../membership";
@@ -142,7 +144,7 @@ export const createAuthOptions = (ctx: GenericCtx<DataModel>) => {
     // Auth requests run as Convex HTTP actions. Hash in the Node.js runtime there: the
     // default runtime's pure JavaScript scrypt held every sign-up and sign-in for ~15 s.
     ...(isActionCtx(ctx) ? { password: nativePasswordHashing(ctx) } : {}),
-    minPasswordLength: 8,
+    minPasswordLength: MIN_PASSWORD_LENGTH,
     maxPasswordLength: 128,
     resetPasswordTokenExpiresIn: 60 * 60,
     revokeSessionsOnPasswordReset: true,
@@ -233,7 +235,10 @@ export const createAuthOptions = (ctx: GenericCtx<DataModel>) => {
     },
   },
   hooks: {
-    before: createAuthMiddleware(async () => { requestStartedAt = Date.now(); }),
+    before: createAuthMiddleware(async (request) => {
+      requestStartedAt = Date.now();
+      await checkNewPassword(request.path, request.body);
+    }),
     // Puts the name of the person who made a member change on its audit entries. The change is already saved, so a
     // problem here is logged and leaves the entry without a name.
     after: createAuthMiddleware(async (request) => {

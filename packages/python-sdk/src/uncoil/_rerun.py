@@ -7,6 +7,11 @@ _steps: Optional[List[Dict[str, Any]]] = None
 _of = ""
 
 
+def running() -> bool:
+    """Whether a rerun is going on. It needs every step, so sampling is off meanwhile."""
+    return _steps is not None
+
+
 def note(span: Dict[str, Any]) -> None:
     """Keeps the step while a rerun is going on, and marks the new run with the run it repeats."""
     if _steps is None:

@@ -49,7 +49,7 @@ except ImportError:
 import requests as _requests_fallback
 
 from .images import extract_images, hide_image_data, without_images, without_image_data
-from ._rerun import note as note_for_rerun
+from ._rerun import note as note_for_rerun, running as rerun_running
 from .privacy import resolve_capture_all_text, resolve_capture_content, resolve_capture_images, resolve_enabled, mask_feedback_content, strip_feedback_content, strip_span_content, turns_content_off, with_error_code
 from .stack import MAX_STACK_TRACE_CHARS, stack_trace
 
@@ -1281,7 +1281,7 @@ class UncoilClient:
         # Inside a nested agent the run was started by another client, whose sampling holds for the whole run.
         agent = _current_agent.get()
         sampler = agent.client if agent and agent.nested and span["runId"] == current_run_id() and isinstance(agent.client, UncoilClient) else self
-        if sampler._sampled_out(span):
+        if not rerun_running() and sampler._sampled_out(span):
             self._log(f"dropped span {span.get('toolName') or span.get('spanType')!r}: run not kept by sampling (sample_rate {self.sample_rate})")
             return
         self._log(f"sending span {span.get('toolName') or span.get('spanType')!r} to {self.ingest_url}")

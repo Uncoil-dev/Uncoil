@@ -1,4 +1,5 @@
 import json
+import sys
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
@@ -41,6 +42,12 @@ def test_passes_only_when_the_step_was_reached_and_got_through():
 def test_a_later_retry_counts_but_a_call_beside_it_does_not():
     assert judge_rerun("issue_refund", [step("issue_refund", 0, "busy"), step("issue_refund", 5)])["status"] == "passed"
     assert judge_rerun("issue_refund", [step("issue_refund", 0, "refused"), step("issue_refund", 1)])["status"] == "still_failing"
+
+
+def test_a_call_with_another_input_is_no_proof_that_the_failed_one_works():
+    first, second = {**step("issue_refund", 0, "refused"), "input": '["ord_1"]'}, step("issue_refund", 5)
+    assert judge_rerun("issue_refund", [first, {**second, "input": '["ord_2"]'}])["status"] == "other_input"
+    assert judge_rerun("issue_refund", [first, {**second, "input": '["ord_1"]'}])["status"] == "passed"
 
 
 def test_names_the_other_step_when_the_run_fails_somewhere_else():
@@ -95,6 +102,8 @@ def write_agent(tmp_path, name, body, kind="def", decorator='@uncoil.trace_agent
 @pytest.mark.parametrize("name, kind, body, code, words", [
     ("rerun_fixed", "def", "issue_refund(49)", 0, "Passed: issue_refund went through"),
     ("rerun_broken", "async def", "issue_refund(None)", 1, "Still failing: issue_refund failed again.\nValueError: amount must be above 0"),
+    ("rerun_own_loop", "def", "import asyncio; asyncio.run(asyncio.sleep(0)); issue_refund(49); yield 'a'", 0, "Passed"),
+    ("rerun_exits", "def", "raise SystemExit(0)", 1, "failed at another step"),
     ("rerun_stream", "async def", "yield 'a'; issue_refund(49)", 0, "Passed"),
 ])
 def test_runs_the_agent_with_the_recorded_request(uncoil_server, tmp_path, capsys, name, kind, body, code, words):
@@ -112,7 +121,7 @@ def test_does_not_run_the_agent_without_a_yes_or_with_a_hidden_request(uncoil_se
     uncoil_server["input"] = '["[REDACTED_EMAIL]"]'
     assert main(["rerun", "run_old", target, "--yes"]) == 1
     assert "hidden or cut" in capsys.readouterr().err
-    assert __import__("rerun_unasked").calls == [] and uncoil_server["sent"] == []
+    assert "rerun_unasked" not in sys.modules and uncoil_server["sent"] == []
 
 
 def test_traces_a_function_that_is_not_traced_yet_as_one_run(uncoil_server, tmp_path):

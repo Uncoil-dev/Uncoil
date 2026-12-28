@@ -27,6 +27,12 @@ describe("judgeRerun", () => {
     expect(judgeRerun("issue_refund", [step("issue_refund", 0, "refused"), step("issue_refund", 5)]).status).toBe("still_failing");
   });
 
+  it("does not take a call with another input as proof that the failed one works", () => {
+    const refund = (order: string, at: number, error?: string) => ({ ...step("issue_refund", at, error), input: { order } });
+    expect(judgeRerun("issue_refund", [refund("ord_1", 0, "refused"), refund("ord_2", 50)]).status).toBe("other_input");
+    expect(judgeRerun("issue_refund", [refund("ord_1", 0, "busy"), refund("ord_1", 50)]).status).toBe("passed");
+  });
+
   it("names the other step when the run now fails somewhere else", () => {
     const verdict = judgeRerun("issue_refund", [step("issue_refund", 0), step("send_email", 20, "no address")], new Error("no address"));
     expect(verdict.status).toBe("other_failure");
@@ -86,9 +92,18 @@ describe("runRerun", () => {
     expect(new Set(sent.map((item) => item.runId)).size).toBe(1);
   });
 
+  it("checks an agent that samples its runs away and gets its key from the command only", async () => {
+    vi.stubEnv("UNCOIL_API_KEY", "");
+    const options = agentFile(() => traceAgent(async () => { await span("issue_refund", async () => "done", { type: "tool" }); }, { sampleRate: 0 })());
+    expect((await runRerun({ ...options, apiKey: KEY }))?.status).toBe("passed");
+  });
+
   it("does not run the agent without a yes", async () => {
     const agent = vi.fn();
-    expect(await runRerun({ ...agentFile(agent), confirm: async () => false })).toBeNull();
+    const options = agentFile(agent);
+    // A file can start its agent while it loads, so it is not even loaded.
+    writeFileSync(join(options.cwd, "agent.mjs"), "globalThis.testAgent();\n");
+    expect(await runRerun({ ...options, confirm: async () => false })).toBeNull();
     expect(agent).not.toHaveBeenCalled();
   });
 

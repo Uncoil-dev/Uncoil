@@ -375,12 +375,16 @@ export async function main(argv: string[]) {
   if (command === "rerun") {
     if (!runId || !target) return fail(json, "usage", "Usage: uncoil rerun <runId> <file>:<function> [--input <json or text>] [--yes]", 2);
     loadAgentEnv(process.cwd());
+    // An agent can end the program itself, or wait for something that never comes. Neither may look like a pass.
+    const ended = () => { process.exitCode = 1; console.error("Not checked: the program ended before the agent was done."); };
+    process.once("exit", ended);
     try {
       const verdict = await runRerun({ ...options, runId, target, input, confirm: yes ? undefined : askYes });
       if (!verdict) return fail(json, "not_run", "Not run. Add --yes to run it without this question.");
       console.log(json ? JSON.stringify({ ok: verdict.status === "passed", ...verdict }) : verdict.message);
       return verdict.status === "passed" ? 0 : 1;
     } catch (error) { return fail(json, "rerun_failed", (error as Error).message); }
+    finally { process.removeListener("exit", ended); }
   }
   if (command === "fix") {
     if (!runId || !note) return fail(json, "usage", `Usage: uncoil fix <runId> "what fixed it"\n\n${HELP}`, 2);

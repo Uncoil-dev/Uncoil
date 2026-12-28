@@ -917,7 +917,9 @@ export class UncoilClient {
     const sameRun = !data.runId || data.runId === context?.runId;
     const outer = outerRun(data.runId);
     const run = outer ? fillGaps(outer.fields, this.runFields()) : this.runFields();
-    if ((outer?.client ?? this).sampledOut(data.runId || currentRunId(), data)) { this.log(`dropped span "${data.toolName ?? data.spanType}": run not kept by sampling (sampleRate ${this.sampleRate})`); return; }
+    // `uncoil rerun` reads the steps of the agent it runs, all of them. A global, because the agent can load another copy of this package.
+    const rerun = (globalThis as { __uncoilRerun?: { of: string; steps: SpanData[] } }).__uncoilRerun;
+    if (!rerun && (outer?.client ?? this).sampledOut(data.runId || currentRunId(), data)) { this.log(`dropped span "${data.toolName ?? data.spanType}": run not kept by sampling (sampleRate ${this.sampleRate})`); return; }
     const parentSpanId = data.parentSpanId || (sameRun && context?.spanId && context.spanId !== spanId ? context.spanId : undefined);
     // JSON turns NaN and Infinity into null, which ingest refuses together with the whole step. Send the step without a cost instead.
     const badCost = data.costUsd !== undefined && !isUsableNumber(data.costUsd);
@@ -942,8 +944,6 @@ export class UncoilClient {
     if (this.notesRuns) rememberRun(span.runId);
     // Cut to size last: a long list of tool calls becomes one text here, and its arguments could not be left out any more.
     const sent = { ...span, metadata: capMetadata(span.metadata ?? {}) };
-    // `uncoil rerun` reads the steps of the agent it runs. A global, because the agent can load another copy of this package.
-    const rerun = (globalThis as { __uncoilRerun?: { of: string; steps: SpanData[] } }).__uncoilRerun;
     if (rerun) {
       rerun.steps.push(sent);
       if (!sent.parentSpanId) sent.metadata = { ...sent.metadata, rerunOf: rerun.of };

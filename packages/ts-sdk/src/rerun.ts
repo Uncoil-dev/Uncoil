@@ -21,10 +21,10 @@ export interface RerunOptions {
   env?: NodeJS.ProcessEnv;
 }
 
-export interface RecordedStep { runId?: string; parentSpanId?: string | null; spanType: string; toolName?: string | null; modelId?: string | null; errorType?: string | null; errorMessage?: string | null; createdAt?: string; latencyMs?: number }
-export interface RerunVerdict { status: "passed" | "still_failing" | "other_failure" | "not_reached" | "nothing_recorded"; message: string }
+export interface RecordedStep { runId?: string; parentSpanId?: string | null; spanType: string; input?: unknown; toolName?: string | null; modelId?: string | null; errorType?: string | null; errorMessage?: string | null; createdAt?: string; latencyMs?: number }
+export interface RerunVerdict { status: "passed" | "still_failing" | "other_failure" | "not_reached" | "other_input" | "nothing_recorded"; message: string }
 
-const HIDDEN = /\[redacted\]|\[REDACTED[A-Z0-9_ -]*\]|… \[truncated \d+ chars\]/i;
+const HIDDEN = /\[redacted\]|\[REDACTED[A-Z0-9_ -]*\]|… \[truncated \d+ chars\]|\[[^\[\]\n]{0,60}\bnot sent\]|\[Circular\]/i;
 const nameOf = (step: RecordedStep) => step.toolName || step.modelId || step.spanType;
 const failed = (step: RecordedStep) => Boolean(step.errorType) || step.spanType === "error";
 const startOf = (step: RecordedStep) => Date.parse(step.createdAt ?? "") || 0;
@@ -48,36 +48,44 @@ function firstUserMessage(spans: { input?: string }[]): string | undefined {
   }
 }
 
-/** Failed steps that no later call of the same step made up for. A call that ran beside the failed one does not count. */
+const inputOf = (step: RecordedStep) => (typeof step.input === "string" ? step.input : JSON.stringify(step.input ?? ""));
+const after = (later: RecordedStep, step: RecordedStep) => !failed(later) && nameOf(later) === nameOf(step) && startOf(later) >= startOf(step) + (step.latencyMs ?? 0);
+
+/** Failed steps that no retry made up for. A retry is a later call of the same step with the same input. */
 function unrecovered(steps: RecordedStep[]) {
-  return steps.filter((step) => failed(step) && !steps.some((later) => !failed(later) && nameOf(later) === nameOf(step) && startOf(later) >= startOf(step) + (step.latencyMs ?? 0)));
+  return steps.filter((step) => failed(step) && !steps.some((later) => after(later, step) && inputOf(later) === inputOf(step)));
 }
 
 /** Compares the steps of the new run with the step that failed before. */
-export function judgeRerun(before: string | null, steps: RecordedStep[], thrown?: unknown): RerunVerdict {
+export function judgeRerun(before: string, steps: RecordedStep[], thrown?: unknown): RerunVerdict {
   const crash = thrown === undefined ? "" : thrown instanceof Error ? `${thrown.name}: ${thrown.message}` : String(thrown);
-  if (!steps.length) return { status: "nothing_recorded", message: `Not checked: the agent ran, but recorded no steps${crash ? ` and stopped with ${crash}` : ""}. Is the function traced, and is UNCOIL_DISABLED unset?` };
+  if (!steps.length) return { status: "nothing_recorded", message: `Not checked: the agent ran, but recorded no steps${crash ? ` and stopped with ${crash}` : ""}.` };
   const open = unrecovered(steps);
-  const again = before === null ? undefined : open.find((step) => nameOf(step) === before);
+  const again = open.find((step) => nameOf(step) === before);
+  if (again && !crash && steps.some((later) => after(later, again))) return { status: "other_input", message: `Not proven: ${before} failed, and only a later call with another input went through.\n${errorOf(again)}` };
   if (again) return { status: "still_failing", message: `Still failing: ${before} failed again.\n${errorOf(again)}` };
-  const reached = before === null || steps.some((step) => nameOf(step) === before);
+  const reached = steps.some((step) => nameOf(step) === before);
   if (crash) {
     const other = open.find((step) => step.parentSpanId) ?? open[0];
     const where = other ? `${nameOf(other)} failed. ${errorOf(other)}` : crash;
-    return { status: "other_failure", message: `${reached && before ? `${before} works now, but the run failed at another step` : "The run failed at another step"}: ${where}` };
+    return { status: "other_failure", message: `${reached ? `${before} works now, but the run failed at another step` : "The run failed at another step"}: ${where}` };
   }
   if (!reached) return { status: "not_reached", message: `Not proven: the run ended without an error, but it never got to ${before}.` };
   const rest = open.filter((step) => step.parentSpanId).map(nameOf);
   const note = rest.length ? `\nThe agent went on after an error in ${[...new Set(rest)].join(", ")}.` : "";
-  return { status: "passed", message: `Passed: ${before ? `${before} went through` : "the run ended without an error"} this time.${note}` };
+  return { status: "passed", message: `Passed: ${before} went through this time.${note}` };
 }
 
-async function loadAgent(target: string, cwd: string) {
-  // The last colon after the file name, so C:\agent.ts stays a path.
+/** The file and the function in it. The colon that parts them is the last one, so C:\\agent.ts stays a path. */
+function findAgent(target: string, cwd: string) {
   const at = target.lastIndexOf(":");
   const [file, name] = at > 1 ? [target.slice(0, at), target.slice(at + 1)] : [target, "default"];
   const path = resolve(cwd, file);
   if (!existsSync(path)) throw new Error(`No file at ${path}. Name the agent as ./agent.ts:functionName.`);
+  return { file, name, path, shown: name === "default" ? file : name };
+}
+
+async function loadAgent({ file, name, path }: ReturnType<typeof findAgent>) {
   let loaded: Record<string, unknown>;
   try { loaded = await import(pathToFileURL(path).href) as Record<string, unknown>; }
   catch (error) {
@@ -89,13 +97,15 @@ async function loadAgent(target: string, cwd: string) {
   const inner = loaded.default as Record<string, unknown> | undefined;
   const agent = name === "default" && typeof inner === "object" ? inner?.default : loaded[name] ?? inner?.[name];
   if (typeof agent !== "function") throw new Error(`${file} exports no function called ${name}.`);
-  return { agent: agent as (...args: unknown[]) => unknown, name: name === "default" ? file : name };
+  return agent as (...args: unknown[]) => unknown;
 }
 
 /** Waits for the agent, and reads a streamed answer to its end, since a stream only runs while it is read. */
 async function finish(result: unknown) {
   const value = await result;
+  const consume = (value as { consumeStream?: unknown } | undefined)?.consumeStream;
   if (value instanceof Response) await value.text();
+  else if (typeof consume === "function") await consume.call(value);
   else if (value && typeof value === "object" && Symbol.asyncIterator in value) for await (const part of value as AsyncIterable<unknown>) void part;
 }
 
@@ -117,6 +127,9 @@ export async function runRerun(options: RerunOptions): Promise<RerunVerdict | nu
   const { run, failure } = (await load("")) as { run: { status: string; name?: string }; failure: { stepName: string } | null };
   if (run.status !== "failed") throw new Error(`Run ${options.runId} did not fail, so there is nothing to check.`);
   const out = options.out ?? console.error;
+  if (!failure) throw new Error("Uncoil could not say which step failed in this run, so a rerun would prove nothing. Try again in a moment.");
+  if (/^(1|true|yes|on)$/i.test(env.UNCOIL_DISABLED ?? "")) throw new Error("UNCOIL_DISABLED is on, so the agent would record no steps to check. Unset it for this command.");
+  const found = findAgent(options.target, options.cwd ?? process.cwd());
   let input = options.input;
   if (input === undefined) {
     const { spans } = (await load("/spans?limit=500")) as { spans: { parentSpanId: string | null; input?: string }[] };
@@ -129,14 +142,17 @@ export async function runRerun(options: RerunOptions): Promise<RerunVerdict | nu
     }
     if (HIDDEN.test(input)) throw new Error("Part of this run's request was hidden or cut before it was saved, so it cannot be repeated as it was. Pass it with --input.");
   }
-  const { agent: loaded, name } = await loadAgent(options.target, options.cwd ?? process.cwd());
   const args = argumentsFrom(input);
   const shown = args.map((arg) => JSON.stringify(arg)).join(", ");
-  out(`${name}(${shown.length > 300 ? `${shown.slice(0, 300)}…` : shown})`);
+  out(`${found.shown}(${shown.length > 300 ? `${shown.slice(0, 300)}…` : shown})`);
   if (options.confirm && !(await options.confirm("This runs your agent for real, with its real tools. Go on? [y/N] "))) return null;
 
+  // The agent's own client reads these when it is made, which can be while its file loads.
+  process.env.UNCOIL_API_KEY = apiKey;
+  process.env.UNCOIL_HOST = host;
+  const loaded = await loadAgent(found);
   // Untraced, every step would become a run of its own.
-  const agent = Symbol.for("uncoil.tracedAgent") in loaded ? loaded : traceAgent(loaded as (...args: any[]) => Promise<any>, { name: run.name || name });
+  const agent = Symbol.for("uncoil.tracedAgent") in loaded ? loaded : traceAgent(loaded as (...args: any[]) => Promise<any>, { name: run.name || found.shown });
   const steps: RecordedStep[] = [];
   const shared = globalThis as { __uncoilRerun?: { of: string; steps: RecordedStep[] } };
   shared.__uncoilRerun = { of: options.runId, steps };
@@ -144,5 +160,5 @@ export async function runRerun(options: RerunOptions): Promise<RerunVerdict | nu
   try { await finish(agent(...args)); } catch (error) { thrown = error ?? new Error("The agent stopped without an error message."); }
   await flush();
   delete shared.__uncoilRerun;
-  return judgeRerun(failure?.stepName ?? null, steps, thrown);
+  return judgeRerun(failure.stepName, steps, thrown);
 }

@@ -292,9 +292,10 @@ export const createAuthOptions = (ctx: GenericCtx<DataModel>) => {
       disableOrganizationDeletion: true,
     }),
     samlFinish(ctx),
-    ...signUpBotCheck(),
     dash({ apiKey: process.env.BETTER_AUTH_API_KEY }),
     sentinel({ apiKey: process.env.BETTER_AUTH_API_KEY }),
+    // After sentinel: its puzzle makes the browser send the sign-up twice, and a Turnstile token works once.
+    ...signUpBotCheck(),
     convex({
       authConfig,
       jwt: {

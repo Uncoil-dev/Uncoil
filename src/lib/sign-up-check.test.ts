@@ -51,7 +51,7 @@ it("names another way in when an ad blocker stops the check, or it never answers
   vi.useFakeTimers();
   const silent = startSignUpCheck("site-key", box, () => {}, () => new Promise(() => {}));
   const waiting = silent.token().catch((error: unknown) => error);
-  await vi.advanceTimersByTimeAsync(20_000);
+  await vi.advanceTimersByTimeAsync(10_000);
   expect(await waiting).toMatchObject({ code: "MISSING_RESPONSE" });
 });
 

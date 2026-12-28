@@ -10,15 +10,21 @@ const SITEVERIFY = "https://challenges.cloudflare.com/turnstile/v0/siteverify";
 let n = 0;
 let asked: Record<string, unknown>[] = [];
 let answer: () => Response;
+// Better Auth's own bot check answers with a puzzle, which the browser solves before it sends the same sign-up again.
+let puzzle = false;
 
 beforeEach(() => {
   asked = [];
+  puzzle = false;
   answer = () => Response.json({ success: true, action: "sign-up" });
   vi.stubEnv("BETTER_AUTH_SECRET", "test-secret-".padEnd(40, "x"));
   vi.stubEnv("TURNSTILE_SECRET_KEY", "cloudflare-test-secret");
   const realFetch = globalThis.fetch;
   vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
-    if (!String(input).startsWith(SITEVERIFY)) return realFetch(input, init);
+    const url = input instanceof Request ? input.url : String(input);
+    if (puzzle && url.includes("/identify/")) return Response.json({ visitorId: "v1", requestId: "r1" });
+    if (puzzle && url.endsWith("/security/check")) return Response.json({ action: "challenge", reason: "rate_limited", challenge: "puzzle" });
+    if (!url.startsWith(SITEVERIFY)) return realFetch(input, init);
     asked.push(JSON.parse(String(init?.body)));
     return answer();
   });
@@ -72,5 +78,13 @@ test("sign-in is never held up by the bot check", async () => {
 test("without a secret, as on a self-hosted copy, sign-up works as before", async () => {
   vi.stubEnv("TURNSTILE_SECRET_KEY", "");
   expect((await setup().post("sign-up/email")).status).toBe(200);
+  expect(asked).toHaveLength(0);
+});
+
+test("a puzzle from Better Auth's bot check does not use up the token the second try needs", async () => {
+  puzzle = true;
+  vi.stubEnv("BETTER_AUTH_API_KEY", "test-only");
+  const headers = { "x-captcha-response": "good", "x-visitor-id": "v1", "x-request-id": "r1" };
+  expect((await setup().post("sign-up/email", headers)).status).toBe(423);
   expect(asked).toHaveLength(0);
 });

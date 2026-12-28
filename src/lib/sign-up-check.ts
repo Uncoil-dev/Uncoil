@@ -18,7 +18,7 @@ export type Turnstile = {
 
 // Cloudflare asks for this exact address: a copy or a proxy breaks when it updates the script.
 const SCRIPT = "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit";
-const ANSWER_WITHIN_MS = 20_000;
+const ANSWER_WITHIN_MS = 10_000;
 /** The same code the server gives a sign-up without a token, so both read the same to the person. */
 const COULD_NOT_RUN = { code: "MISSING_RESPONSE" };
 

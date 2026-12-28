@@ -30,6 +30,11 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
       const facets = await traceFacets(projectId, filters);
       return NextResponse.json({ facets, range: { from: filters.fromMs, to: filters.toMs } }, { headers: { "Server-Timing": `traces;dur=${Date.now() - startedAt}` } });
     }
+    // rows=only: just the runs, for a page that looks for new ones and shows no totals or chart.
+    if (search.get("rows") === "only") {
+      const { rows } = await listTraces(projectId, filters);
+      return NextResponse.json({ rows: await hideListSecrets(projectId, rows) }, { headers: { "Server-Timing": `traces;dur=${Date.now() - startedAt}` } });
+    }
     const wantsErrors = search.get("errors") === "1";
     const showResolved = search.get("showResolved") === "1";
     // Resolve times load alongside the trace queries; a failure leaves the groups unfiltered.

@@ -35,7 +35,7 @@ import { pruneEmpty, isEmptyToolResult } from "../collapsible-payload.helpers";
 import { copyText } from "@/lib/clipboard";
 import { failedOrTimedOut as isFailed, laterSuccessAfterUncertain, recoveredFailures, runEndedWell } from "@/lib/step-fix";
 import { FixBox } from "./fix-box";
-import { FixStrip, type StripFailure } from "./fix-strip";
+import { FollowedFixStrip, type StripFailure } from "./fix-strip";
 import { LikelyCause } from "./likely-cause";
 import { RunInvestigationPanel, StaticRunInvestigation } from "./run-investigation";
 import { FeedbackCell, useFeedback } from "./feedback";
@@ -260,9 +260,9 @@ function RunInvestigationWithChecks(props: React.ComponentProps<typeof RunInvest
   return <RunInvestigationPanel {...props} feedback={feedback} />;
 }
 
-export function TracePanel({ projectId, runId, summary, view, onView, onClose, onFilter, onStep, hasPrev = true, hasNext = true, initialStepId, askQuestion }: {
+export function TracePanel({ projectId, runId, summary, view, onView, onClose, onFilter, onStep, onOpenRun, hasPrev = true, hasNext = true, initialStepId, askQuestion }: {
   initialStepId?: string; askQuestion?: string; projectId: string; runId: string; summary: Summary; view: TraceView; onView: (view: TraceView) => void;
-  onClose: () => void; onFilter: (key: string, value: string) => void; onStep: (delta: number) => void; hasPrev?: boolean; hasNext?: boolean;
+  onClose: () => void; onFilter: (key: string, value: string) => void; onStep: (delta: number) => void; onOpenRun?: (runId: string) => void; hasPrev?: boolean; hasNext?: boolean;
 }) {
   // A trace opened in the last few minutes draws its steps at once; the read below replaces them with fresh ones.
   const [spans, setSpans] = useState<Span[] | null>(() => rememberedSpans<Span>(projectId, runId) ?? null);
@@ -468,17 +468,17 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
   const runBroke = Boolean(firstError) && firstReason === "error";
   // Without recorded inputs no single step can be proven retried, but the run itself got past the failure or is still going.
   const finishedAnyway = useMemo(() => firstReason === "error" && (Boolean(summary && (runRunning(summary) || runRecovered(summary))) || runEndedWell((spans ?? []).map((span) => ({ ...span, createdAt: toIso(span.createdAt) })))), [spans, firstReason, summary]);
+  const promptSpans = useMemo(() => shownSpans.map((span) => ({
+    ...span, createdAt: toIso(span.createdAt), input: span.input ?? "", output: span.output ?? "", modelId: span.modelId ?? "",
+    toolName: span.toolName ?? "", errorType: span.errorType ?? "", errorMessage: span.errorMessage ?? "",
+  })), [shownSpans]);
   const failure = useMemo(() => {
     if (!problem) return null;
-    const promptSpans = shownSpans.map((span) => ({
-      ...span, createdAt: toIso(span.createdAt), input: span.input ?? "", output: span.output ?? "", modelId: span.modelId ?? "",
-      toolName: span.toolName ?? "", errorType: span.errorType ?? "", errorMessage: span.errorMessage ?? "",
-    }));
     return stripFailure(promptSpans, problem, {
       others: failures.size - (failures.has(problem.spanId) ? 1 : 0), nameOf: (id) => spanName(bySpanId.get(id)!), tags: summary?.tags, after: !finishedAnyway ? undefined : summary && runRunning(summary) ? "running" : "went on",
       textFor: (prompt) => (typeof window === "undefined" ? prompt : fixPromptText(prompt, { runId, url: editorRunUrl(window.location.href, runId, problem.spanId) })),
     });
-  }, [shownSpans, problem, failures, finishedAnyway, summary, runId, bySpanId]);
+  }, [promptSpans, problem, failures, finishedAnyway, summary, runId, bySpanId]);
   const retryEvidence = useMemo(() => {
     const dated = shownSpans.map((span) => ({ ...span, createdAt: toIso(span.createdAt) }));
     return { recovered: recoveredFailures(dated), laterSuccess: laterSuccessAfterUncertain(dated) };
@@ -518,7 +518,8 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
   }, [reveal, view, visibleRows]);
 
   const totalMs = Math.max(1, ...tree.roots.map((root) => root.subtreeWallClockDurationMs));
-  const name = summary?.traceName || spans?.find((span) => span.traceName)?.traceName || "Trace";
+  const runName = summary?.traceName || spans?.find((span) => span.traceName)?.traceName;
+  const name = runName || "Trace";
   // Tells the Assistant which run is open, so a chat started here is about this run.
   const failedStep = firstError && firstReason === "error" ? spanName(firstError) : undefined;
   const runFailed = Boolean(failedStep) || /^(failed|error|timed_out)$/.test(summary?.status ?? "");
@@ -667,7 +668,11 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
         {(summary?.tags ?? []).map((tag) => <button key={tag} type="button" className="rounded bg-[#1A1F27] px-1.5 py-0.5 hover:bg-[#232A34] max-sm:inline-flex max-sm:min-h-10 max-sm:items-center" onClick={() => onFilter("tag", tag)}>{tag}</button>)}
       </div>
 
-      {spans ? <FixStrip key={runId} failure={failure} onOpenStep={jumpToStep} onSend={isDemo ? undefined : () => setShareOpen(true)} askFeedback={!isDemo} /> : null}
+      {spans ? (
+        <FollowedFixStrip key={runId} failure={failure} onOpenStep={jumpToStep} onSend={isDemo ? undefined : () => setShareOpen(true)} askFeedback={!isDemo} onOpenRun={onOpenRun}
+          run={!isDemo && runName && failure?.text && problem ? { projectId, runId, traceName: runName, steps: promptSpans, step: { step: problem.spanId, name: spanName(bySpanId.get(problem.spanId)!) }, request: failure.request } : null}
+          waiting={isDemo ? "With your own agent, the result of the next run shows up here." : "The new run shows up at the top of the Tracing list."} />
+      ) : null}
 
       {error ? (
         <div role="alert" className="m-4 rounded-lg border border-[#5A2A2A] bg-[#1E1314] p-4 text-sm">

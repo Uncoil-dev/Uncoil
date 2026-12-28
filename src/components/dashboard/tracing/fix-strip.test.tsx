@@ -7,7 +7,7 @@ vi.mock("convex/react", async (orig) => ({ ...(await orig<object>()), useMutatio
 
 const { FixStrip, NextSteps, openInClaude } = await import("./fix-strip");
 const failure = { title: [{ step: "s2", name: "issue_refund" }, " got no ", { code: "amount" }], line: ["It wasn't passed on."], others: 2, calm: false, text: "prompt" };
-const html = (over: object = {}, onSend?: () => void) => renderToStaticMarkup(createElement(FixStrip, { failure: { ...failure, ...over }, onOpenStep: () => {}, onSend }));
+const html = (over: object = {}, onSend?: () => void) => renderToStaticMarkup(createElement(FixStrip, { failure: { ...failure, ...over }, onOpenStep: () => {}, onSend, waiting: "Waiting" }));
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -49,5 +49,17 @@ test("the steps after the click name the folder, the question and what a repeat 
 });
 
 test("nothing shows when no step needs fixing", () => {
-  expect(renderToStaticMarkup(createElement(FixStrip, { failure: null, onOpenStep: () => {} }))).toBe("");
+  expect(renderToStaticMarkup(createElement(FixStrip, { failure: null, onOpenStep: () => {}, waiting: "" }))).toBe("");
+});
+
+test("a result replaces the strip only after a hand-off; before one it is a line under the cause", () => {
+  const next = { runId: "r2", tone: "good" as const, title: [{ step: "s2", name: "issue_refund" }, " went through in the next run"], line: "Asked the same.", since: [{ step: "s2", name: "issue_refund" }, " went through."] };
+  const strip = (over: object = {}) => renderToStaticMarkup(createElement(FixStrip, { failure, onOpenStep: () => {}, onOpenRun: () => {}, waiting: "", next, ...over }));
+  expect(strip()).toMatch(/Fix with Claude/);
+  expect(strip()).toContain("Since then: ");
+  expect(strip({ wasHanded: true })).not.toContain("Fix with Claude");
+  expect(strip({ wasHanded: true })).toContain("Open that run");
+  expect(strip({ wasHanded: true, next: { ...next, tone: "bad" } })).toContain("Open the new run");
+  // Nothing new yet: the strip is as it was.
+  expect(strip({ wasHanded: true, next: null })).toContain("Fix with Claude");
 });

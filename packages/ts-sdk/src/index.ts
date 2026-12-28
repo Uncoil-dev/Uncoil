@@ -917,7 +917,9 @@ export class UncoilClient {
     const sameRun = !data.runId || data.runId === context?.runId;
     const outer = outerRun(data.runId);
     const run = outer ? fillGaps(outer.fields, this.runFields()) : this.runFields();
-    if ((outer?.client ?? this).sampledOut(data.runId || currentRunId(), data)) { this.log(`dropped span "${data.toolName ?? data.spanType}": run not kept by sampling (sampleRate ${this.sampleRate})`); return; }
+    // `uncoil rerun` reads the steps of the agent it runs, all of them. A global, because the agent can load another copy of this package.
+    const rerun = (globalThis as { __uncoilRerun?: { of: string; steps: SpanData[] } }).__uncoilRerun;
+    if (!rerun && (outer?.client ?? this).sampledOut(data.runId || currentRunId(), data)) { this.log(`dropped span "${data.toolName ?? data.spanType}": run not kept by sampling (sampleRate ${this.sampleRate})`); return; }
     const parentSpanId = data.parentSpanId || (sameRun && context?.spanId && context.spanId !== spanId ? context.spanId : undefined);
     // JSON turns NaN and Infinity into null, which ingest refuses together with the whole step. Send the step without a cost instead.
     const badCost = data.costUsd !== undefined && !isUsableNumber(data.costUsd);
@@ -941,7 +943,12 @@ export class UncoilClient {
     });
     if (this.notesRuns) rememberRun(span.runId);
     // Cut to size last: a long list of tool calls becomes one text here, and its arguments could not be left out any more.
-    this.send({ ...span, metadata: capMetadata(span.metadata ?? {}) });
+    const sent = { ...span, metadata: capMetadata(span.metadata ?? {}) };
+    if (rerun) {
+      rerun.steps.push(sent);
+      if (!sent.parentSpanId) sent.metadata = { ...sent.metadata, rerunOf: rerun.of };
+    }
+    this.send(sent);
   }
 
   private async ingestAlone(data: SpanData) {
@@ -1914,6 +1921,9 @@ function traceResponse(response: Response, step: Step, args: unknown[], finished
   return { response: traced, ended };
 }
 
+/** Marks what `traceAgent` returns, so `uncoil rerun` traces only a function that is not traced yet. */
+const markTraced = <T>(agent: T): T => Object.defineProperty(agent as object, Symbol.for('uncoil.tracedAgent'), { value: true }) as T;
+
 /**
  * Wrap an agent's entry point. Each call is one trace: a new run id, and a root step that every step recorded
  * inside it hangs from. The root is sent as run_end (or error) when the call settles, or when the stream ends for an
@@ -1937,11 +1947,11 @@ export function traceAgent<T extends (...args: any[]) => Promise<any> | AsyncGen
     return span<R>(name, fn, { type: 'agent', client, input: client.captureAllText ? args : undefined, maxSteps: config.maxSteps, guard: config.guard, ...place });
   };
   if (Object.prototype.toString.call(func) === '[object AsyncGeneratorFunction]') {
-    return function (this: unknown, ...args: any[]) {
+    return markTraced(function (this: unknown, ...args: any[]) {
       return traceStream(func.apply(this, args) as AsyncGenerator, client.captureAllText, (body) => record(args, body));
-    } as T;
+    }) as unknown as T;
   }
-  return function (this: unknown, ...args: any[]) {
+  return markTraced(function (this: unknown, ...args: any[]) {
     return new Promise((resolve, reject) => {
       const run: Promise<unknown> = record<unknown>(args, async (step) => {
         const result = await func.apply(this, args);
@@ -1952,7 +1962,7 @@ export function traceAgent<T extends (...args: any[]) => Promise<any> | AsyncGen
       });
       run.then(resolve, reject);
     });
-  } as T;
+  }) as unknown as T;
 }
 
 /** The client of the active trace (for example the one traceAgent was given), or the shared default. */

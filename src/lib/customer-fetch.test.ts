@@ -5,7 +5,7 @@ import { Agent, createServer, type Server } from "node:https";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, beforeAll, expect, it } from "vitest";
+import { beforeAll, expect, it } from "vitest";
 import { customerFetch, publicLookup } from "./customer-fetch";
 
 /** A name server that answers with these addresses, one set per question. */
@@ -45,7 +45,7 @@ let server: Server;
 let folder: string;
 beforeAll(async () => {
   folder = mkdtempSync(join(tmpdir(), "customer-fetch-"));
-  execFileSync("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-subj", "/CN=models.example.com", "-keyout", join(folder, "key"), "-out", join(folder, "cert")], { stdio: "ignore" });
+  execFileSync("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-subj", "/CN=models.example.com", "-addext", "subjectAltName=DNS:models.example.com", "-keyout", join(folder, "key"), "-out", join(folder, "cert")], { stdio: "ignore" });
   server = createServer({ key: readFileSync(join(folder, "key")), cert: readFileSync(join(folder, "cert")) }, (request, response) => {
     if (request.url === "/moved") return void response.writeHead(302, { location: "https://10.0.0.1/" }).end();
     if (request.url === "/odd") return void response.writeHead(999).end();
@@ -54,12 +54,12 @@ beforeAll(async () => {
     request.on("end", () => response.writeHead(201, { "content-type": "application/json" }).end(JSON.stringify({ method: request.method, key: request.headers.authorization, body })));
   });
   await new Promise<void>((ready) => { server.listen(0, "127.0.0.1", ready); });
+  return () => { server.close(); rmSync(folder, { recursive: true }); };
 });
-afterAll(() => { server.close(); rmSync(folder, { recursive: true }); });
 
 it("otherwise answers like fetch, and does not follow a redirect", async () => {
   // Our own test server, so this agent goes to it whatever the name says.
-  const local = new Agent({ rejectUnauthorized: false, lookup: (_host, options, done) => (options.all ? done(null, [{ address: "127.0.0.1", family: 4 }]) : done(null, "127.0.0.1", 4)) });
+  const local = new Agent({ ca: readFileSync(join(folder, "cert")), lookup: (_host, options, done) => (options.all ? done(null, [{ address: "127.0.0.1", family: 4 }]) : done(null, "127.0.0.1", 4)) });
   const base = `https://models.example.com:${(server.address() as AddressInfo).port}`;
   const answer = await customerFetch(`${base}/v1`, { headers: { authorization: "Bearer k" }, body: "hei på deg" }, local);
   expect([answer.status, answer.ok, answer.headers.get("content-type")]).toEqual([201, true, "application/json"]);

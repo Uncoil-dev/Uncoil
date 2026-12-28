@@ -8,6 +8,8 @@ function withPublicHost(request: Request): Request {
   if (!host || /^(localhost|127\.0\.0\.1)(:|$)/.test(host)) return request;
   const url = new URL(request.url);
   url.protocol = "https:";
+  // Setting a host without a port keeps the old one, and the backend does not trust "our-site:3000".
+  url.port = "";
   url.host = host;
   return new Request(url, request);
 }

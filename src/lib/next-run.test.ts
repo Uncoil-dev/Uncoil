@@ -56,7 +56,7 @@ describe("describeNextRun", () => {
     expect(said([later(2)])).toBe("good: `issue_refund` went through in the next run | The agent was asked the same thing, 2 minutes ago.");
     expect(said([later(2, { asked: "other" })])).toBe("unsure: `issue_refund` went through in the next run, but it was asked something else | To be sure, ask it the same: “Refund order 7”.");
     expect(said([later(2, { asked: "unknown" })])).toBe("unknown: `issue_refund` went through in the next run | We can't see what it was asked, so check that run.");
-    expect(said([later(2, { outcome: "same error" })])).toBe("bad: `issue_refund` failed the same way again | In the next run, 2 minutes ago. If that run had the fix, tell Claude it still fails.");
+    expect(said([later(2, { outcome: "same error" })])).toBe("bad: `issue_refund` failed the same way again | In the next run, 2 minutes ago. If that run had the fix, tell your coding tool it still fails.");
     expect(said([later(2, { outcome: "other error", error: "card declined." })])).toBe("bad: `issue_refund` now fails with another error | “card declined”.");
     expect(said([later(2, { outcome: "not reached" })])).toBe("unsure: The next run didn't get to `issue_refund` | It may have ended before that, or taken another way.");
     expect(said([later(2, { brokeAt: "send_mail" })])).toMatch(/^unsure: `issue_refund` went through in the next run, but `send_mail` failed/);

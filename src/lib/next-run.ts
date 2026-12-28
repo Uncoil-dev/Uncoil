@@ -103,7 +103,7 @@ export function describeNextRun(checks: RunCheck[], failed: {
   const base = { runId: shown.runId };
 
   if (shown.outcome === "same error") {
-    return { ...base, tone: "bad", title: [step, " failed the same way again"], line: say(`In ${which}, ${when}.`, places, "If that run had the fix, tell Claude it still fails."), since: [step, ` failed the same way in ${which}, ${when}.`] };
+    return { ...base, tone: "bad", title: [step, " failed the same way again"], line: say(`In ${which}, ${when}.`, places, "If that run had the fix, tell your coding tool it still fails."), since: [step, ` failed the same way in ${which}, ${when}.`] };
   }
   if (shown.outcome === "other error") {
     return { ...base, tone: "bad", title: [step, " now fails with another error"], line: say(shown.error ? `“${shown.error.replace(/\.+$/, "")}”.` : `In ${which}, ${when}. It gave no message.`, places), since: [step, ` failed with another error in ${which}, ${when}.`] };

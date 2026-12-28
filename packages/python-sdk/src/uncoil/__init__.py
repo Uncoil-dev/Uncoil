@@ -49,6 +49,7 @@ except ImportError:
 import requests as _requests_fallback
 
 from .images import extract_images, hide_image_data, without_images, without_image_data
+from ._rerun import note as note_for_rerun
 from .privacy import resolve_capture_all_text, resolve_capture_content, resolve_capture_images, resolve_enabled, mask_feedback_content, strip_feedback_content, strip_span_content, turns_content_off, with_error_code
 from .stack import MAX_STACK_TRACE_CHARS, stack_trace
 
@@ -1286,6 +1287,7 @@ class UncoilClient:
         self._log(f"sending span {span.get('toolName') or span.get('spanType')!r} to {self.ingest_url}")
         if self._notes_runs and isinstance(span.get("runId"), str):
             remember_run(span["runId"])
+        note_for_rerun(span)
         self._send_span(span)
 
     def guard_halt(self, run_id: str, agent: Optional[str] = None) -> Dict[str, Any]:
@@ -2163,7 +2165,12 @@ def trace_agent(client: Optional[UncoilClient] = None, environment: Optional[str
                 # An agent with a separate run called from inside this one set its own id; the outermost call has the last word.
                 _last_run.keep(run_id)
         return cast(_F, sync_wrapper)
-    return decorator
+
+    def marked(func: _F) -> _F:
+        agent = decorator(func)
+        setattr(agent, "__uncoil_agent__", True)  # `uncoil rerun` traces a function without this mark itself
+        return agent
+    return marked
 
 
 def _overrides(session_id: Optional[str], end_user_id: Optional[str], environment: Optional[str], release: Optional[str], tags: Optional[List[str]], trace_name: Optional[str]) -> Dict[str, Any]:

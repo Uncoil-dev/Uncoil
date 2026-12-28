@@ -8,6 +8,7 @@ import schema from "../../../../../../convex/schema";
 import { freeDayMessage } from "@/lib/plan-limits";
 
 const getAuthedConvexClient = vi.fn();
+vi.mock("@/lib/customer-fetch", () => ({ customerFetch: (...sent: Parameters<typeof fetch>) => fetch(...sent) }));
 vi.mock("@/lib/convex-server", () => ({ getAuthedConvexClient: () => getAuthedConvexClient() }));
 const own = vi.hoisted(() => ({ current: null as object | null }));
 vi.mock("@/lib/project-llm", async (original) => ({ ...await original<object>(), getProjectLlm: async () => own.current }));

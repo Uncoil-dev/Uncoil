@@ -1,3 +1,4 @@
+import { customerFetch } from "@/lib/customer-fetch";
 import { api } from "convex/_generated/api";
 import type { Id } from "convex/_generated/dataModel";
 
@@ -34,7 +35,7 @@ async function projectModel(projectId: Id<"projects">, secret: string): Promise<
   return async (prompt) => {
     let response: Response;
     try {
-      response = await fetch(chatUrl(address.url), {
+      response = await customerFetch(chatUrl(address.url), {
         method: "POST",
         headers: { "content-type": "application/json", authorization: `Bearer ${apiKey}` },
         body: JSON.stringify(ownChatBody(connectionModel(connection.provider, connection.defaultModel) ?? DEFAULT_MODEL, [{ role: "user", content: prompt }], { temperature: 0, json: true })),

@@ -44,6 +44,12 @@ test("private addresses and non-Slack links are refused", async () => {
   await expect(owner.mutation(api.automations.create, { projectId, ...base, actionType: "slack", destination: "https://example.com/hook" })).rejects.toThrow(/Slack/);
 });
 
+/** Answers name lookups with one address and hands every other request to `send`. */
+function stubSends(send: (url: string, init?: RequestInit) => Promise<Response>, pointsAt = "93.184.216.34") {
+  vi.stubGlobal("fetch", async (url: string, init?: RequestInit) =>
+    url.startsWith("https://cloudflare-dns.com/") ? Response.json({ Answer: [{ type: 1, data: pointsAt }] }) : send(url, init));
+}
+
 describe("delivery", () => {
   afterEach(() => vi.unstubAllGlobals());
 
@@ -63,7 +69,7 @@ describe("delivery", () => {
   test("dispatch sends to active matching rules only, records the result and throttles failures", async () => {
     const { t, owner, projectId } = await setup();
     const fetchMock = vi.fn().mockResolvedValueOnce(new Response("ok")).mockResolvedValueOnce(new Response("no", { status: 500 }));
-    vi.stubGlobal("fetch", fetchMock);
+    stubSends(fetchMock);
     const good = await owner.mutation(api.automations.create, { projectId, ...base, name: "good" });
     const bad = await owner.mutation(api.automations.create, { projectId, ...base, name: "bad" });
     const paused = await owner.mutation(api.automations.create, { projectId, ...base, name: "paused" });
@@ -128,9 +134,20 @@ describe("saved web addresses", () => {
   test("a send that cannot reach the address leaves the address out of the stored error", async () => {
     const { t, projectId, owner } = await setup();
     const id = await owner.mutation(api.automations.create, { projectId, ...base, destination: hook });
-    vi.stubGlobal("fetch", vi.fn(async () => { throw new TypeError(`error sending request for url (${hook})`); }));
+    stubSends(async () => { throw new TypeError(`error sending request for url (${hook})`); });
     await t.action(internal.automationRuntime.dispatch, { projectId, source: "run.failed", title: "t", message: "m" });
     vi.unstubAllGlobals();
     expect(await t.run((ctx) => ctx.db.get(id))).toMatchObject({ lastStatus: "failed", lastError: "Could not reach the destination" });
+  });
+
+  test("a web address whose name now points inside a private network gets nothing", async () => {
+    const { t, projectId, owner } = await setup();
+    const id = await owner.mutation(api.automations.create, { projectId, ...base, destination: hook });
+    const sent = vi.fn(async () => new Response("ok"));
+    stubSends(sent, "10.0.0.5");
+    await t.action(internal.automationRuntime.dispatch, { projectId, source: "run.failed", title: "t", message: "m" });
+    vi.unstubAllGlobals();
+    expect(sent).not.toHaveBeenCalled();
+    expect((await t.run((ctx) => ctx.db.get(id)))?.lastError).toMatch(/private network/);
   });
 });

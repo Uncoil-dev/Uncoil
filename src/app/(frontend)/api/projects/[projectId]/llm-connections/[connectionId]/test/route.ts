@@ -1,3 +1,4 @@
+import { customerFetch } from "@/lib/customer-fetch";
 import { NextRequest, NextResponse } from "next/server";
 import { api } from "convex/_generated/api";
 import type { Id } from "convex/_generated/dataModel";
@@ -24,7 +25,7 @@ export async function POST(_request: NextRequest, { params }: { params: Promise<
   if (!address.ok) message = address.reason;
   else {
     try {
-      const response = await fetch(`${address.url}/models`, { headers: { authorization: `Bearer ${await decryptIntegrationSecret(secret.ciphertext, secretKey, projectId, true)}` }, signal: AbortSignal.timeout(10_000), redirect: "error" });
+      const response = await customerFetch(`${address.url}/models`, { method: "GET", headers: { authorization: `Bearer ${await decryptIntegrationSecret(secret.ciphertext, secretKey, projectId, true)}` }, signal: AbortSignal.timeout(10_000), redirect: "error" });
       ok = response.ok;
       message = ok ? "The provider accepted the key." : response.status === 401 || response.status === 403 ? "The provider rejected this key." : `The provider answered with status ${response.status}.`;
     } catch (error) {

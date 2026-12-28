@@ -1,3 +1,4 @@
+import { customerFetch } from "@/lib/customer-fetch";
 import { NextRequest, NextResponse } from "next/server";
 import { getAuthedConvexClient } from "@/lib/convex-server";
 import { denyWithoutEditAccess } from "@/lib/edit-access";
@@ -61,7 +62,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     const messages: ChatMessage[] = [{ role: "system", content: `${judgeRubric({ prompt: criteria, template: body.template }, criteria)}\nReturn only JSON: {"passed": boolean, "explanation": string}.` }, { role: "user", content: JSON.stringify(whole ? { input: redactJudgeText(whole.input), ...whole.run, output: redactJudgeText(whole.output) } : { input: run.inputPreview, output: run.outputPreview }) }];
     const ai = await startAi({ convex, projectId, own, check: true, calls: [{ model, input: messages.map((message) => message.content), maxOutputTokens: JUDGE_MAX_OUTPUT_TOKENS }] });
     if (!ai.ok) { note = ai.error; break; }
-    const reply = await ai.run(() => tracedJsonRequest<{ choices?: Array<{ message?: { content?: string } }>; error?: { message?: string } }>({ provider: own?.provider ?? "openai", model, operation: "Evaluator test", keySource: own ? "project" : "server", usage: openAiUsage }, () => fetch(own ? chatUrl(own.baseUrl) : "https://api.openai.com/v1/chat/completions", { method: "POST", redirect: "error", headers: { "content-type": "application/json", authorization: `Bearer ${key}` }, body: JSON.stringify({ ...ownChatBody(model, messages, { temperature: 0, json: true }), ...ai.judgeLimit(model) }) })), hasVerdict).catch(noReply(own));
+    const reply = await ai.run(() => tracedJsonRequest<{ choices?: Array<{ message?: { content?: string } }>; error?: { message?: string } }>({ provider: own?.provider ?? "openai", model, operation: "Evaluator test", keySource: own ? "project" : "server", usage: openAiUsage }, () => (own ? customerFetch : fetch)(own ? chatUrl(own.baseUrl) : "https://api.openai.com/v1/chat/completions", { method: "POST", redirect: "error", headers: { "content-type": "application/json", authorization: `Bearer ${key}` }, body: JSON.stringify({ ...ownChatBody(model, messages, { temperature: 0, json: true }), ...ai.judgeLimit(model) }) })), hasVerdict).catch(noReply(own));
     const problem = own ? null : hostedProblem(reply);
     if (problem || !reply) { note = problem; break; }
     const { response } = reply;

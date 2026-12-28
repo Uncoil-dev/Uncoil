@@ -1,5 +1,5 @@
 import { convexTest } from "convex-test";
-import { afterEach, beforeEach, expect, test } from "vitest";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { api, components } from "./_generated/api";
 import authSchema from "./betterAuth/schema";
 import schema from "./schema";
@@ -8,8 +8,8 @@ const modules = import.meta.glob("./**/*.ts");
 const HEADERS = { host: "eu.cloud.uncoil.dev", origin: "https://eu.cloud.uncoil.dev", "content-type": "application/json" };
 // Each request comes from its own address, because sign-ins are limited per address.
 let n = 0;
-beforeEach(() => { process.env.BETTER_AUTH_SECRET = "test-secret-".padEnd(40, "x"); });
-afterEach(() => { delete process.env.BETTER_AUTH_SECRET; });
+beforeEach(() => { vi.stubGlobal("fetch", async () => new Response("")); process.env.BETTER_AUTH_SECRET = "test-secret-".padEnd(40, "x"); });
+afterEach(() => { vi.unstubAllGlobals(); delete process.env.BETTER_AUTH_SECRET; });
 
 /** People sign up and in, switch and leave through the real auth endpoints. */
 async function setup() {
@@ -21,7 +21,7 @@ async function setup() {
   const find = (model: string, where: Record<string, string>) =>
     t.query(adapter.findOne, { model, where: Object.entries(where).map(([field, value]) => ({ field, value })) } as never) as Promise<Record<string, unknown> | null>;
   const post = (path: string, body: object, cookie = "") =>
-    t.fetch(`/api/auth/${path}`, { method: "POST", headers: { ...HEADERS, cookie, "x-forwarded-for": `203.0.113.${++n}` }, body: JSON.stringify(body) });
+    t.fetch(`/api/auth/${path}`, { method: "POST", headers: { ...HEADERS, cookie, "cf-connecting-ip": `203.0.113.${++n}` }, body: JSON.stringify(body) });
   const cookieOf = (response: Response) => /([^\s,;]*session_token=[^;]+)/.exec(response.headers.get("set-cookie") ?? "")?.[1] ?? "";
   const signUp = async (email: string) => {
     const response = await post("sign-up/email", { name: "Dev", email, password: "long-enough-password" });

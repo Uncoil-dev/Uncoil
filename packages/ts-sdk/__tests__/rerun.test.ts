@@ -55,7 +55,7 @@ describe("runRerun", () => {
       request.on("data", (part) => { body += part; });
       request.on("end", () => {
         if (request.method === "POST") sent.push(...[JSON.parse(body)].flat());
-        const spans = [{ parentSpanId: null, input: rootInput }, { parentSpanId: "root", input: '[{"role":"user","content":"refund ord_1"}]' }];
+        const spans = [{ parentSpanId: null, input: rootInput }, { parentSpanId: "root", input: '[{"role":"user","content":"refund ord_0"},{"role":"assistant","content":"Done"},{"role":"user","content":"refund ord_1"}]' }];
         response.setHeader("content-type", "application/json");
         response.end(JSON.stringify(request.url?.includes("/spans") ? { spans } : FAILED_RUN));
       });
@@ -107,7 +107,7 @@ describe("runRerun", () => {
     expect(agent).not.toHaveBeenCalled();
   });
 
-  it("refuses a request that was partly hidden, and offers the first message when none was kept", async () => {
+  it("refuses a request that was partly hidden, and offers the newest message when none was kept", async () => {
     const agent = vi.fn(async () => "done");
     rootInput = '["refund for [REDACTED_EMAIL]"]';
     await expect(runRerun({ ...agentFile(agent) })).rejects.toThrow("hidden or cut");

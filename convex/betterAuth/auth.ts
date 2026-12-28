@@ -14,6 +14,7 @@ import schema from "./schema";
 import { ac, roles } from "./roles";
 import { orgClaims } from "./orgClaims";
 import { samlFinish } from "./samlFinish";
+import { signUpBotCheck } from "./signUpBotCheck";
 import { renderConfirmEmail, renderInviteEmail, renderResetPasswordEmail, type RenderedEmail } from "../../src/lib/email-templates";
 import { deliverEmail } from "../emailProviders";
 import { isWorkspaceOwner } from "../membership";
@@ -270,6 +271,8 @@ export const createAuthOptions = (ctx: GenericCtx<DataModel>) => {
     samlFinish(ctx),
     dash({ apiKey: process.env.BETTER_AUTH_API_KEY }),
     sentinel({ apiKey: process.env.BETTER_AUTH_API_KEY }),
+    // After sentinel: its puzzle makes the browser send the sign-up twice, and a Turnstile token works once.
+    ...signUpBotCheck(),
     convex({
       authConfig,
       jwt: {

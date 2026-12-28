@@ -4,7 +4,7 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { groupDetail, listGroups } from "./tinybird-groups";
 import { parseGroupFilters } from "./group-filters";
-import { traceGroupComparison, traceAgentPaths, traceActivity, getRunSummary, costBreakdown, deleteRunAnalytics, findSubjectErrorGroups, findSubjectRuns, getCostByUser, getSpansForRun, ingestSpanRows, getDailyCosts, listTraces, traceAgentTable, traceFacets, traceHistogram, traceStats, traceSteps, traceErrorGroups, traceTopicInputs, errorGroupLimit, ERROR_GROUP_MAX_LIMIT } from "./tinybird";
+import { traceGroupComparison, traceAgentPaths, traceActivity, getRunSummary, costBreakdown, deleteRunAnalytics, findSubjectErrorGroups, findSubjectRuns, getCostByUser, getSpansForRun, ingestSpanRows, getDailyCosts, listTraces, traceAgentMap, traceAgentTable, traceFacets, traceHistogram, traceStats, traceSteps, traceErrorGroups, traceTopicInputs, errorGroupLimit, ERROR_GROUP_MAX_LIMIT } from "./tinybird";
 import { parseTraceFilters } from "./trace-filters";
 import { suggestGroupFix } from "./error-group-fix";
 import { traceCsv } from "./trace-csv";
@@ -72,6 +72,13 @@ describe.skipIf(!url)("sessions and users against ClickHouse", () => {
     });
     expect((await getSpansForRun("killed", project)).map((span) => span.spanId)).toEqual(["plan", "hung:unfinished"]);
     expect((await getSpansForRun("slow", project)).map((span) => span.spanId).sort()).toEqual(["hung", "plan", "root"]);
+    // Pages that list or count steps show the note of a step that is still open, and not the one of a step that ended.
+    const range = { fromMs: NOW - 86_400_000, toMs: NOW };
+    const noted = ["killed", "killed-after-error", "killed-first-step", "still-going"];
+    expect((await traceSteps(project, range)).rows.filter((step) => step.type === "unfinished").map((step) => step.runId).sort()).toEqual(noted);
+    expect((await traceFacets(project, range)).spanType).toContainEqual({ value: "unfinished", traces: noted.length });
+    expect((await traceAgentMap(project, range)).nodes.find((node) => node.kind === "unfinished")?.count).toBe(noted.length);
+    expect((await traceAgentPaths(project, range)).paths.filter((path) => path.steps.includes("unfinished:hung:unfinished"))).toHaveLength(3);
   });
   it("shows a chat by the customer's newest message, however the app passes the messages", async () => {
     const project = "proj_chat_preview_test";

@@ -2,7 +2,7 @@ import { SAMPLE_ENVIRONMENT, SAMPLE_RUN_PREFIX, SAMPLE_TAG } from "./demo/sample
 import { releaseFieldsFromRow } from "./error-group-release";
 import { validTraceSort, TRACE_SORT_FIELDS } from "./trace-sort";
 import { AGENT_TABLE_LIMIT, type AgentRow } from "./agent-table";
-import { DURATION_EXPR, ERROR_COUNT_EXPR, FAILED_RUN, INTERNAL_CALL, IS_ERROR, CLOSES_RUN, closedEarlierSql, leanAggregate, runOutcomeSql, runState, STEP_COUNT, UNKNOWN_COST, UNKNOWN_COST_STEPS, failedRunIdsSql, errorStepsSql, inPageOrder, isLeanSort, leanCountSql, leanPageSql, pageRowsSql, spansWithRunIdentity, uniqueSpans } from "./trace-list-sql";
+import { DURATION_EXPR, ERROR_COUNT_EXPR, FAILED_RUN, INTERNAL_CALL, IS_ERROR, CLOSES_RUN, closedEarlierSql, leanAggregate, runOutcomeSql, runState, STEP_COUNT, withoutFinishedNotesSql, UNKNOWN_COST, UNKNOWN_COST_STEPS, failedRunIdsSql, errorStepsSql, inPageOrder, isLeanSort, leanCountSql, leanPageSql, pageRowsSql, spansWithRunIdentity, uniqueSpans } from "./trace-list-sql";
 export { IS_ERROR };
 import { TYPE_ALIASES } from "@/components/dashboard/tracing/format";
 import { flowGraph, collapseFlowReturns, flowPairId, median, type FlowEdge, type FlowStep } from "./trace-flow";
@@ -1181,7 +1181,7 @@ type FlowRow = { runId: string; steps: Array<[string, string, string, string, nu
 async function* flowRuns(projectId: string, filters: TraceListFilters) {
   const { where, having } = traceListClauses(projectId, filters);
   const sql = `SELECT runId, groupArray(tuple(spanId, parentSpanId, spanType, ${STEP_NAME}, latencyMs, costUsd, toUnixTimestamp(createdAt) * 1000 + ${START_MS_EXPR}, toUInt8(${IS_ERROR}))) AS steps
-    FROM spans WHERE ${where} AND runId IN (${matchingRunIds(where, having)}) GROUP BY runId ORDER BY min(createdAt), runId`;
+    FROM spans WHERE ${withoutFinishedNotesSql(where)} AND runId IN (${matchingRunIds(where, having)}) GROUP BY runId ORDER BY min(createdAt), runId`;
   const convert = (row: FlowRow) => ({ runId: row.runId, steps: row.steps.map(([id, parentSpanId, type, name, latencyMs, costUsd, startedAt, failed]): FlowStep => ({ id, parentSpanId, type, name, latencyMs: Number(latencyMs), costUsd: Number(costUsd), startedAt: Number(startedAt), failed: Boolean(failed) })) });
   if (!CLICKHOUSE_URL) {
     for (const row of await tinybirdRows<FlowRow>(sql)) yield convert(row);
@@ -1244,7 +1244,7 @@ export async function resolveTraceFlowFilters(projectId: string, filters: TraceL
 /** Every matching run contributes to one agent's Flow; node statistics stay exact in ClickHouse. */
 export async function traceAgentMap(projectId: string, filters: TraceListFilters) {
   const { where, having } = traceListClauses(projectId, filters);
-  const scope = `${where} AND runId IN (${matchingRunIds(where, having)})`;
+  const scope = `${withoutFinishedNotesSql(where)} AND runId IN (${matchingRunIds(where, having)})`;
   const rows = await tinybirdRows<MapNode & { totalNodes: number }>(`SELECT ${NODE_KEY} AS id, count() AS count, uniqExact(runId) AS traces, countIf(${IS_ERROR}) AS errors,
     quantileExact(0.5)(latencyMs) AS p50LatencyMs, count() OVER () AS totalNodes FROM spans WHERE ${scope}
     GROUP BY id ORDER BY count DESC, id LIMIT ${MAP_NODE_LIMIT - 2}`);
@@ -1307,7 +1307,7 @@ function pathRunsSql(where: string, having = "", closedEarlier?: string) {
         SELECT runId, ${RUN_NAME} AS agent, min(createdAt) AS startedAt, ${DURATION_EXPR} AS durationMs, ${runOutcomeSql(closedEarlier)}, sum(costUsd) AS totalCostUsd, ${UNKNOWN_COST_STEPS}, sum(inputTokens) AS inputTokens, sum(outputTokens) AS outputTokens,
           arraySort(groupArrayIf(tuple(toUnixTimestamp(createdAt) * 1000 + startMs, ${NODE_KEY}, parentSpanId = '', cityHash64(parentSpanId), latencyMs), NOT isStreamChunk AND spanType != 'run_end')) AS raw,
           if(arrayExists(x -> NOT x.3, raw), arrayFilter(x -> NOT x.3, raw), raw) AS ordered
-        FROM ${uniqueSpans(where, `*, ${START_MS_EXPR} AS startMs`)} GROUP BY runId ${having}))`;
+        FROM ${uniqueSpans(withoutFinishedNotesSql(where), `*, ${START_MS_EXPR} AS startMs`)} GROUP BY runId ${having}))`;
 }
 
 /** Path id of one run, the same id the Tracing path filter uses, or null when the run has no steps. */
@@ -1516,7 +1516,7 @@ export function facetScanSql(where: string, having: string, keys: readonly Facet
   return `SELECT field, value, traces FROM (
       SELECT facet.1 AS field, facet.2 AS value, uniqExact(runId) AS traces
       FROM spans ARRAY JOIN ${pairs} AS facet
-      WHERE ${scope} AND facet.2 != ''
+      WHERE ${withoutFinishedNotesSql(scope)} AND facet.2 != ''
       GROUP BY field, value)
     ORDER BY field, traces DESC, value LIMIT 100 BY field`;
 }
@@ -1712,7 +1712,7 @@ export function validStepSort(value?: string | null) { return value && Object.ha
 function stepsWhere(projectId: string, filters: TraceListFilters, excluding?: FacetKey) {
   // Step filters apply to actual steps, not all siblings of a matching trace.
   const { where } = traceListClauses(projectId, { ...filters, facets: {}, query: undefined, status: "all", minTokens: undefined, maxTokens: undefined, minLatencyMs: undefined, maxLatencyMs: undefined, minCostUsd: undefined, maxCostUsd: undefined });
-  const clauses = [where];
+  const clauses = [withoutFinishedNotesSql(where)];
   for (const key of FACET_KEYS) {const values=filters.facets?.[key];if(key!==excluding && values?.length)clauses.push(facetCondition(key,values));}
   if(filters.query) {const q=sqlString(filters.query);clauses.push(`(${["spanId","runId","traceName","toolName","modelId","input","output","errorMessage"].map(column=>`positionCaseInsensitive(${column}, '${q}') > 0`).join(" OR ")})`);}
   if(filters.status==="error")clauses.push(IS_ERROR);

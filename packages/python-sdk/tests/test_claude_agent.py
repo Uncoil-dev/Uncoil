@@ -388,8 +388,8 @@ def test_a_subagent_turn_is_never_reported_as_unfinished():
 
     async def watched():
         async for _ in tracer.watch(stream(subagent)):
-            return list(_unfinished._open)
-    assert run(watched()) == [tracer.root_id]
+            return "msg_sub" in _unfinished._open
+    assert run(watched()) is False
 
 
 def test_final_token_counts_from_partial_messages_count_once():

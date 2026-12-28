@@ -63,6 +63,9 @@ export const CLOSES_RUN = `(spanType = 'run_end' OR (spanType = 'error' AND NOT 
 /** The SDK's note that a step started and has not finished. It is no step of its own, so it is not counted as one. */
 const IS_NOTE = `(spanType = 'unfinished' AND endsWith(spanId, ':unfinished'))`;
 export const STEP_COUNT = `countIf(NOT ${IS_NOTE})`;
+/** `where` without the notes of steps that finished after all, for pages that list or count steps. */
+export const withoutFinishedNotesSql = (where: string) => `${where} AND NOT (${IS_NOTE} AND (runId, spanId) IN (
+  SELECT runId, concat(spanId, ':unfinished') FROM spans WHERE ${where} AND runId IN (SELECT runId FROM spans WHERE ${where} AND ${IS_NOTE})))`;
 /** Nothing ended in the five minutes before `now`. An end far in the future is a wrong clock and does not keep a run open. */
 const quietSql = (now: string) => `(countIf(${END_MS} BETWEEN (${now} - 300) * 1000 AND (${now} + 300) * 1000) = 0)`;
 /** Longest run whose end is still found when it started before the time range of a query. */

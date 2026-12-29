@@ -6,6 +6,8 @@ import { initialIdentity } from "@/lib/project-gate-state";
 import { dashboardCache } from "@/lib/client-cache";
 import { clearPrefetchedSpans } from "@/components/dashboard/tracing/span-prefetch";
 
+import { dropUnownedLists } from "@/lib/account-storage";
+import { claimSetupFor } from "@/lib/onboarding-client-state";
 import { announceIdentity, onOtherIdentity } from "@/lib/identity-tabs";
 import { AuthIdentityContext, useAuthIdentity } from "./auth-identity-context";
 
@@ -20,6 +22,9 @@ export function AuthIdentityProvider({ children, initialToken }: { children: Rea
     if (isPending && identity === null) return;
     if (dashboardCache.stats().scope !== identity) clearPrefetchedSpans();
     dashboardCache.setScope(identity);
+    if (!identity) return;
+    dropUnownedLists();
+    claimSetupFor(identity.split(":")[0]!);
   }, [identity, isPending]);
   // Tabs share one session, so a switch in one tab changes the workspace of all of them.
   useEffect(() => {

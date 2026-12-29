@@ -40,6 +40,23 @@ export function clearOneTimeApiKey() {
   emit();
 }
 
+const SETUP_ACCOUNT_STORAGE_KEY = "uncoil.onboarding.account";
+const PROJECT_NAME_STORAGE_KEY = "uncoil.onboarding.projectName";
+
+/** Setup in this tab belongs to one account. Its key and project name are dropped when another account signs in here. */
+export function claimSetupFor(account: string) {
+  try {
+    const before = window.sessionStorage.getItem(SETUP_ACCOUNT_STORAGE_KEY);
+    if (before === account) return;
+    window.sessionStorage.setItem(SETUP_ACCOUNT_STORAGE_KEY, account);
+    if (!before) return;
+    window.sessionStorage.removeItem(PROJECT_NAME_STORAGE_KEY);
+    clearOneTimeApiKey();
+  } catch {
+    // Storage can be blocked, and then there is nothing to drop.
+  }
+}
+
 /**
  * False once the project's key no longer ends like the one-time key, which happens when a
  * terminal sign-in replaced it. Unknown endings (still loading) keep the key.

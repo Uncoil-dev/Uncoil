@@ -27,6 +27,7 @@ const { BudgetsPanel } = await import("@/components/dashboard/alerts/budgets-pan
 const { DashboardAssistant } = await import("@/components/dashboard/assistant/assistant-panel");
 
 /** Queries that add up many runs. Pages refresh them about once a minute instead of keeping them live. */
+const READS_MANY_RUNS = ["alertRules:overview", "projects:getProjectManagementSummary", "projects:getHubSummaries", "billing:getDailyUsage", "budgets:overview"];
 
 it.each<[string, ReactNode]>([
   ["the report", <ProjectReport key="1" projectId="p1" />],

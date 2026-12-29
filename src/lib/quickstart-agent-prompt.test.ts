@@ -92,11 +92,11 @@ describe("buildAgentPrompt", () => {
   });
 
   it.each([
-    ["typescript", ["plain fetch", "step.set({ model, inputTokens, outputTokens })"]],
-    ["python", ["virtual environment", "requirements.txt", "plain requests", "step.set(model=", "step.set_output("]],
+    ["typescript", ["plain fetch and any library step 6 does not name", 'await span("chat", async (step) => {', "step.set({ model, inputTokens, outputTokens })"]],
+    ["python", ["virtual environment", "requirements.txt", "plain requests", "any library step 6 does not name", 'with uncoil.span("chat", type="llm", input=messages) as step:', "step.set(model=", "step.set_output("]],
   ] as const)("covers %s calls that init() does not see, the wait for sign-in and the hosted app", (lang, names) => {
     const prompt = buildAgentPrompt({ lang, region: "us", projectId: "p".repeat(32) });
-    for (const name of [...names, "run it in the background", "where this app is hosted"]) expect(prompt).toContain(name);
+    for (const name of [...names, "create one if missing", "run it in the background", "where this app is hosted"]) expect(prompt).toContain(name);
     expect(agentLinks(prompt).map((link) => link.id)).toEqual(["claude-code", "cursor"]);
   });
 

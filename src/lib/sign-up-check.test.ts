@@ -43,16 +43,21 @@ it("never hands out a token that has expired", async () => {
   expect(await next).toBe("fresh");
 });
 
-it("names another way in when an ad blocker stops the check, or it never answers", async () => {
+it("lets the sign-up go on without a token when an ad blocker stops the check, or it never answers", async () => {
   const blocked = startSignUpCheck("site-key", box, () => {}, () => Promise.reject(new Error("blocked")));
-  const refusal = await blocked.token().catch((error: unknown) => error);
-  expect(friendlyAuthError(refusal)).toMatch(/ad blocker.*GitHub or Google/);
+  expect(await blocked.token()).toBeNull();
+  // Asked again after the failure, as on a second press of the button.
+  expect(await blocked.token()).toBeNull();
 
   vi.useFakeTimers();
   const silent = startSignUpCheck("site-key", box, () => {}, () => new Promise(() => {}));
-  const waiting = silent.token().catch((error: unknown) => error);
+  const waiting = silent.token();
   await vi.advanceTimersByTimeAsync(10_000);
-  expect(await waiting).toMatchObject({ code: "MISSING_RESPONSE" });
+  expect(await waiting).toBeNull();
+});
+
+it("names another way in when the server asks for the check that could not run", () => {
+  expect(friendlyAuthError({ code: "MISSING_RESPONSE", status: 400 })).toMatch(/ad blocker.*GitHub or Google/);
 });
 
 it("gives someone all the time they need once Cloudflare asks them to tick the box", async () => {

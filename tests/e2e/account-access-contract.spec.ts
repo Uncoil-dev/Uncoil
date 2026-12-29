@@ -66,6 +66,31 @@ test.describe("account access contract", () => {
     expect(pageErrors, "an unauthenticated project route must not surface a Convex ID error").toEqual([]);
   });
 
+  test("a typed email and password follow the visitor between sign-in and sign-up, and are kept nowhere else", async ({ page }) => {
+    const email = page.getByLabel("Email address");
+    const password = page.locator("#auth-password");
+    await page.goto("/sign-in?redirect_url=%2Fdashboard%2Fp1%2Fruns", { waitUntil: "networkidle" });
+    await email.fill("new.person@example.com");
+    await password.fill("made-up-Pass-4821");
+
+    await page.getByRole("link", { name: "Create one" }).click();
+    await expect(page).toHaveURL(/\/sign-up\?redirect_url=%2Fdashboard%2Fp1%2Fruns$/, { timeout: 30_000 });
+    await expect(email).toHaveValue("new.person@example.com");
+    await expect(password).toHaveValue("made-up-Pass-4821");
+    await expect(password).toHaveAttribute("type", "password");
+
+    await password.fill("made-up-Pass-9999");
+    await page.getByRole("link", { name: "Sign in", exact: true }).click();
+    await expect(page).toHaveURL(/\/sign-in\?redirect_url=%2Fdashboard%2Fp1%2Fruns$/, { timeout: 30_000 });
+    await expect(email).toHaveValue("new.person@example.com");
+    await expect(password).toHaveValue("made-up-Pass-9999");
+
+    const kept = await page.evaluate(() => JSON.stringify([{ ...localStorage }, { ...sessionStorage }, document.cookie, history.state, location.href]));
+    expect(kept).not.toContain("made-up-Pass");
+    await page.reload({ waitUntil: "networkidle" });
+    await expect(password).toHaveValue("");
+  });
+
   test("sign-up and sign-in fit a small laptop window without scrolling", async ({ page }) => {
     // What a 14 inch laptop leaves for the page once the browser and taskbar take their share.
     await page.setViewportSize({ width: 1280, height: 631 });

@@ -41,12 +41,22 @@ export function newAccountPath(path: string) {
   return path.split(/[?#]/)[0] === "/dashboard" ? "/onboarding" : path;
 }
 
+/**
+ * What was typed before the visitor pressed the link to the other form, so nobody types it twice.
+ * It holds a password: keep it in this variable only, never in the address, storage or a log.
+ * The next form empties it as soon as it opens, and a page load forgets it.
+ */
+let typedOnOtherForm = { email: "", password: "" };
+
 /** `titled={false}` leaves the heading to the page around the form. */
 export function BetterAuthForm({ mode, titled = true }: { mode: "sign-in" | "sign-up"; titled?: boolean }) {
   const searchParams = useSearchParams();
   const [name, setName] = useState("");
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
+  const [email, setEmail] = useState(() => typedOnOtherForm.email);
+  const [password, setPassword] = useState(() => typedOnOtherForm.password);
+  useEffect(() => {
+    typedOnOtherForm = { email: "", password: "" };
+  }, []);
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState(() => SSO_PROBLEMS[searchParams.get("sso") ?? ""] ?? "");
   const [pending, setPending] = useState(false);
@@ -192,7 +202,7 @@ export function BetterAuthForm({ mode, titled = true }: { mode: "sign-in" | "sig
 
       <p className="mt-6 text-center text-sm laptop:mt-4 text-black/65">
         {mode === "sign-up" ? "Already have an account? " : "New to Uncoil? "}
-        <Link className="font-medium text-black underline underline-offset-4" href={`${mode === "sign-up" ? "/sign-in" : "/sign-up"}?redirect_url=${encodeURIComponent(callbackPath)}`}>{mode === "sign-up" ? "Sign in" : "Create one"}</Link>
+        <Link className="font-medium text-black underline underline-offset-4" onNavigate={() => { typedOnOtherForm = { email, password }; }} href={`${mode === "sign-up" ? "/sign-in" : "/sign-up"}?redirect_url=${encodeURIComponent(callbackPath)}`}>{mode === "sign-up" ? "Sign in" : "Create one"}</Link>
       </p>
       {mode === "sign-up" ? <p className="mt-4 text-center text-[10px] leading-5 text-black/55 laptop:mt-1">By continuing, you agree to our <Link href={siteHref("/terms")} className="underline underline-offset-2">Terms</Link> and <Link href={siteHref("/privacy")} className="underline underline-offset-2">Privacy Policy</Link>.</p> : null}
     </div>

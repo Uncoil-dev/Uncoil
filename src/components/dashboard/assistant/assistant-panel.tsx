@@ -18,12 +18,13 @@ import { ASK_EVENT, type AskDetail } from "@/lib/assistant-ask";
 import { getOpenRun, readSavedRun, runQuestions, sameRun, subscribeOpenRun, type OpenRun } from "@/lib/open-run";
 import { chatContinues, describeAction, findByName, partialReply, partialThinking, TOOL_RISK, tracingHref, type AssistantAction, type AssistantContext, type AssistantTurn } from "@/lib/assistant";
 import { splitUpgradeUrl } from "@/lib/plan-limits";
+import { FreeAiUsedUp, isUsedUp, type UsedUp } from "./free-ai-used-up";
 
 type Status = "pending" | "running" | "done" | "denied" | "failed";
 type Message =
   | { kind: "user"; text: string }
   | { kind: "assistant"; text: string; thinking?: string; action?: AssistantAction; status?: Status }
-  | { kind: "result"; text: string; ok: boolean; title?: string; secret?: string; href?: string; linkLabel?: string };
+  | { kind: "result"; text: string; ok: boolean; title?: string; secret?: string; href?: string; linkLabel?: string; usedUp?: UsedUp };
 
 const SUGGESTIONS = [
   { icon: Plus, title: "Create a project", sub: "Set up a project and get its key", prompt: "Create a project for my support agent" },
@@ -312,8 +313,8 @@ export function DashboardAssistant() {
     setLiveThinking("");
     const response = await fetch("/api/assistant", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ messages: turns(history), context: await context(about), stream: true }) });
     if (!response.ok || !response.body) {
-      const failed = await response.json().catch(() => ({})) as { error?: string };
-      throw new Error(failed.error ?? "Something went wrong. Try again.");
+      const failed = await response.json().catch(() => ({})) as { error?: string; reason?: string };
+      throw new Error(failed.error ?? "Something went wrong. Try again.", { cause: failed.reason });
     }
     const body = await readReply(response.body, (text, thinking) => { setLive(text); setLiveThinking(thinking); });
     if (!body.reply) throw new Error("Something went wrong. Try again.");
@@ -334,7 +335,7 @@ export function DashboardAssistant() {
       if (message.kind === "assistant" && message.action && TOOL_RISK[message.action.tool] === "none") await carryOut(next, next.length - 1, message.action);
     } catch (error) {
       const { text, upgrade } = splitUpgradeUrl(error instanceof Error ? error.message : "Something went wrong. Try again.");
-      setMessages([...history, { kind: "result", text, ok: false, ...(upgrade ? { href: currentId ? tracingHref(currentId, "billing") : "/pricing", linkLabel: "See plans" } : {}) }]);
+      setMessages([...history, { kind: "result", text, ok: false, ...(error instanceof Error && isUsedUp(error.cause) ? { usedUp: error.cause } : upgrade ? { href: currentId ? tracingHref(currentId, "billing") : "/pricing", linkLabel: "See plans" } : {}) }]);
     } finally {
       setBusy(false);
       setLive("");
@@ -626,6 +627,11 @@ export function DashboardAssistant() {
                   <ol aria-live="polite" data-reading className="flex flex-col gap-4">
                     {messages.map((message, index) => {
                       if (message.kind === "user") return <li key={index} className="asst-rise max-w-[88%] self-end bg-[#232323] px-3 py-2 text-[12px] leading-5 text-white">{message.text}</li>;
+                      if (message.kind === "result" && message.usedUp) return (
+                        <li key={index} className="asst-rise">
+                          <FreeAiUsedUp reason={message.usedUp} onAddKey={aiProject && hostedAi?.canChange !== false ? () => router.push(`/dashboard/${aiProject}/settings/llm-connections`) : undefined} onPlans={() => router.push(aiProject ? tracingHref(aiProject, "billing") : "/pricing")} />
+                        </li>
+                      );
                       if (message.kind === "result") return (
                         <li key={index} className={`asst-rise text-[12px] leading-5 ${message.ok ? "border-l-2 border-[#f4d44d] bg-[#0b0b0b]/70 px-3 py-1.5 text-white/80" : "border border-red-500/70 bg-red-950/60 p-3 text-red-100"}`}>
                           {!message.ok ? <p className="mb-1 flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-widest text-red-300"><ShieldAlert className="size-3.5" />{message.title ? "Didn't work" : "Something went wrong"}</p> : null}

@@ -20,7 +20,7 @@ const failedSteps = vi.hoisted(() => [
 ]);
 vi.mock("./convex.ts", () => ({ getConvexClient: () => backend.client }));
 vi.mock("@/lib/convex-server", () => ({ getAuthedConvexClient: async () => backend.owner }));
-vi.mock("@/lib/auth-server", () => ({ isAuthenticated: async () => true }));
+vi.mock("@/lib/auth-server", () => ({ isAuthenticated: async () => true, getToken: async () => null }));
 vi.mock("@/lib/project-route-access", () => ({ denyProjectAccess: async () => null }));
 vi.mock("@/lib/project-llm", () => ({ getProjectLlm: async () => null, chatUrl: () => "" }));
 vi.mock("@/lib/redis-cache", () => ({ consumeRateLimit: async () => ({ allowed: true }), getJsonCache: async () => null, setJsonCache: async () => {} }));

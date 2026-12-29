@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 
-import { isAuthenticated } from "@/lib/auth-server";
+import { getToken, isAuthenticated } from "@/lib/auth-server";
 import { ASSISTANT_SYSTEM_PROMPT, buildAssistantPrompt, failureReply, parseAssistantReply, sanitizeContext, sanitizeTurns, type AssistantContext } from "@/lib/assistant";
 import { startAi } from "@/lib/free-ai";
 import { chainCalls, completeWithFallback, streamWithFallback } from "@/lib/llm-chain";
@@ -15,6 +15,7 @@ import { buildRunChatPrompt, RUN_CHAT_SYSTEM_PROMPT } from "@/lib/assistant-run"
 import { hostedAltKey, hostedKey } from "@/lib/hosted-keys";
 import { askOwnModel } from "@/lib/own-chat";
 import { openOwnConnection } from "@/lib/own-connection";
+import { initialIdentity } from "@/lib/project-gate-state";
 import { AI_USED_UP_TODAY_MESSAGE } from "@/lib/plan-limits";
 
 /** The steps of the run a chat is about, for a person who may open that run. */
@@ -26,6 +27,8 @@ async function readRun(convex: Awaited<ReturnType<typeof getAuthedConvexClient>>
 export const maxDuration = 30;
 
 const recent = new Map<string, number[]>();
+/** How many people's worth of messages one network address may send. */
+const NETWORK_FACTOR = 5;
 
 function limit(name: string, fallback: number) {
   const value = Number((process.env[name] ?? process.env[name.replace("UNCOIL_", "TRACIFY_")]) ?? fallback);
@@ -44,17 +47,27 @@ export async function POST(req: NextRequest) {
   if (!turns.length || turns[turns.length - 1].role === "assistant") return NextResponse.json({ error: "Say something first." }, { status: 422 });
 
   const context = sanitizeContext(body?.context);
+  // Counted per signed-in person, so people behind one office or mobile network don't use up each other's messages.
+  // The network has its own, much higher limit, because the account is read from the token before Convex has verified it.
   const ip = getClientIp(req.headers, "anonymous");
-  const perMinute = limit("UNCOIL_ASSISTANT_ACTIONS_PER_MINUTE", 15);
+  const person = initialIdentity(await getToken())?.split(":")[0];
+  const perMinute = limit("UNCOIL_ASSISTANT_ACTIONS_PER_MINUTE", 20);
   const perDay = limit("UNCOIL_ASSISTANT_ACTIONS_PER_DAY", 300);
   const now = Date.now();
-  const hits = (recent.get(ip) ?? []).filter((time) => now - time < 60_000);
-  if (hits.length >= perMinute) return NextResponse.json({ error: "Too many messages. Wait a moment." }, { status: 429 });
-  recent.set(ip, [...hits, now]);
+  const counters = [{ key: `ip:${ip}`, perMinute: perMinute * NETWORK_FACTOR, perDay: perDay * NETWORK_FACTOR }, ...(person ? [{ key: `person:${person}`, perMinute, perDay }] : [])];
+  const tooFast = () => NextResponse.json({ error: "That was a lot of messages in one minute. Wait a minute, then send it again." }, { status: 429 });
+  for (const counter of counters) {
+    const hits = (recent.get(counter.key) ?? []).filter((time) => now - time < 60_000);
+    if (hits.length >= counter.perMinute) return tooFast();
+    recent.set(counter.key, [...hits, now]);
+  }
   try {
-    const minute = await consumeRateLimit(`uncoil:dashassist:min:${ip}`, 1, perMinute, 60);
-    const day = await consumeRateLimit(`uncoil:dashassist:day:${ip}:${new Date(now).toISOString().slice(0, 10)}`, 1, perDay, 86_400);
-    if (!minute.allowed || !day.allowed) return NextResponse.json({ error: !day.allowed ? "You've reached today's assistant limit." : "Too many messages. Wait a moment." }, { status: 429 });
+    for (const counter of counters) {
+      const minute = await consumeRateLimit(`uncoil:dashassist:min:${counter.key}`, 1, counter.perMinute, 60);
+      const day = await consumeRateLimit(`uncoil:dashassist:day:${counter.key}:${new Date(now).toISOString().slice(0, 10)}`, 1, counter.perDay, 86_400);
+      if (!day.allowed) return NextResponse.json({ error: "You've reached today's assistant limit." }, { status: 429 });
+      if (!minute.allowed) return tooFast();
+    }
   } catch {
     // Redis is optional; the in-memory guard stays active.
   }
@@ -108,7 +121,7 @@ export async function POST(req: NextRequest) {
   const shared = { ...context, projects: context.projects.filter((project) => allowed.has(project.id)) };
   const prompt = promptFor(context.projectId ? shared : { ...shared, projectName: null, alerts: [], views: [] });
   const ai = await startAi({ convex: client, projectId: context.projectId, check: aboutRun, calls: chainCalls(keys, models, prompt) });
-  if (!ai.ok) return NextResponse.json({ error: ai.error }, { status: ai.status });
+  if (!ai.ok) return NextResponse.json({ error: ai.error, reason: ai.reason }, { status: ai.status });
 
   // The chat page asks for a stream: pieces of the answer arrive as they are written, then one final message with the parsed reply.
   if (body?.stream === true) {

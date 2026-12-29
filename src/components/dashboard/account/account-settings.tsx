@@ -215,7 +215,24 @@ function Devices() {
   );
 }
 
-/** Everything about the person: who they are, how they sign in and which emails they get. One page, reached at its old tab addresses too. */
+/** Everything about the person: who they are, how they sign in and which emails they get. */
+export function AccountBlocks() {
+  return (
+    <>
+      <Profile />
+      <SettingsBlock title="Sign-in"><Password /></SettingsBlock>
+      <Devices />
+      <SettingsBlock id="email" title="Emails and cookies">
+        <EmailRows />
+        <SettingsRow name="Cookies" text="Which cookies this browser may keep for Uncoil.">
+          <button type="button" className={settingsButton} onClick={() => window.dispatchEvent(new Event("uncoil:open-consent"))}>Cookie and privacy choices</button>
+        </SettingsRow>
+      </SettingsBlock>
+    </>
+  );
+}
+
+/** Account at an address without a project: for people who have none yet, and for the tab addresses that emails link to. */
 export function AccountSettings() {
   const tab = useSearchParams().get("tab");
   const { data: session } = authClient.useSession();
@@ -235,15 +252,7 @@ export function AccountSettings() {
 
   return (
     <SettingsPageFrame title="Account" about={session?.user.name || session?.user.email} menuHref={projectId ? `/dashboard/${projectId}/settings` : "/dashboard"}>
-      <Profile />
-      <SettingsBlock title="Sign-in"><Password /></SettingsBlock>
-      <Devices />
-      <SettingsBlock id="email" title="Emails and cookies">
-        <EmailRows />
-        <SettingsRow name="Cookies" text="Which cookies this browser may keep for Uncoil.">
-          <button type="button" className={settingsButton} onClick={() => window.dispatchEvent(new Event("uncoil:open-consent"))}>Cookie and privacy choices</button>
-        </SettingsRow>
-      </SettingsBlock>
+      <AccountBlocks />
     </SettingsPageFrame>
   );
 }

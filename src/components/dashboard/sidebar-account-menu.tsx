@@ -95,7 +95,7 @@ export function SidebarAccountMenu({
           </DropdownMenuItem>
         ) : null}
         <DropdownMenuItem asChild>
-          <Link href="/dashboard/account">
+          <Link href={settingsHref(projectId ?? currentProject?._id, "account")}>
             <UserPen className="size-4" />
             <span>Account</span>
           </Link>

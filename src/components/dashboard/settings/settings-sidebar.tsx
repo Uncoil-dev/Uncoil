@@ -1,6 +1,7 @@
 "use client";
 
 import { useSyncExternalStore } from "react";
+import { useConvex } from "convex/react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { ArrowLeft, LogOut, Plus } from "lucide-react";
@@ -11,6 +12,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSepara
 import { authClient } from "@/lib/auth-client";
 import { SETTINGS_BACK_KEY, SETTINGS_PAGES, backToAppHref, settingsHref, settingsPageAt, type SettingsGroup } from "@/lib/settings-pages";
 import { cn } from "@/lib/utils";
+import { warmSettingsPage } from "./settings-queries";
 import { useSettingsProject } from "./use-settings-project";
 
 const never = () => () => undefined;
@@ -30,6 +32,7 @@ function readBack() {
 export function SettingsSidebar({ fullPage }: { fullPage: boolean }) {
   const router = useRouter();
   const pathname = usePathname();
+  const convex = useConvex();
   const tab = useSearchParams().get("tab");
   const page = settingsPageAt(pathname, tab);
   const { projects, project, projectId } = useSettingsProject();
@@ -88,11 +91,23 @@ export function SettingsSidebar({ fullPage }: { fullPage: boolean }) {
             </p>
             {SETTINGS_PAGES.filter((item) => item.group === group.id).map((item) => {
               const on = item.id === page;
+              const href = settingsHref(projectId, item.id);
+              const warm = () => { if (project) warmSettingsPage(convex, item.id, project); };
               return (
                 <Link
                   key={item.id}
                   ref={on ? (node) => node?.scrollIntoView?.({ block: "nearest" }) : undefined}
-                  href={settingsHref(projectId, item.id)}
+                  href={href}
+                  onPointerEnter={warm}
+                  onFocus={warm}
+                  onNavigate={(event) => {
+                    if (href.split("?")[0] !== pathname) return;
+                    // The page is already here with all its parts, so only the address changes. Asking the server again would make the switch wait.
+                    event.preventDefault();
+                    warm();
+                    if (!on || fullPage) window.history.pushState(null, "", href);
+                    document.querySelector("main")?.scrollTo(0, 0);
+                  }}
                   aria-current={on ? "page" : undefined}
                   // The plain settings address shows General on computers. On phones it is this menu, where nothing is picked yet.
                   className={cn(rowClass, row, on ? rowActive : rowIdle, on && fullPage && "max-[700px]:!bg-transparent max-[700px]:font-normal max-[700px]:before:hidden")}

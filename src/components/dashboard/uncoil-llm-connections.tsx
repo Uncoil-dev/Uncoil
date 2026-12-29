@@ -11,6 +11,7 @@ import { NO_PLAN_SIGN_IN, claudeCodeLink, connectPrompt, gradePrompt } from "@/l
 import { UNCOIL_REGIONS } from "@/lib/regions";
 import { HostedAiSettings } from "./hosted-ai-switch";
 import { Button, Notice, PanelHeading, card, cleanError, eyebrow, field, label } from "./settings-kit";
+import { SettingsLoading } from "./settings/settings-ui";
 import { RoleNote, useProjectAccess } from "@/components/dashboard/project-access";
 
 const OPENROUTER_RESULTS: Record<string, { text: string; bad?: boolean }> = {
@@ -51,7 +52,7 @@ export function UncoilLlmConnections({ projectId }: { projectId: string }) {
     return () => { alive = false; };
   }, [projectId]);
 
-  if (connections === undefined) return <div className={`${card} p-6 ${eyebrow}`}>Loading connections…</div>;
+  if (connections === undefined) return <SettingsLoading />;
   if (connections === null) return <div className={`${card} p-6 ${eyebrow}`}>You do not have access to this project.</div>;
   const preset = presetFor(provider)!;
 

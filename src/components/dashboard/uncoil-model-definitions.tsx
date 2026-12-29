@@ -7,6 +7,7 @@ import { api } from "../../../convex/_generated/api";
 import type { Id } from "../../../convex/_generated/dataModel";
 import { checkPrices, costFromTokens, findPrice, suggestedPricesAt, type ModelPrice } from "../../../convex/modelPricing";
 import { Button, Notice, PanelHeading, card, cleanError, eyebrow, field, usd } from "./settings-kit";
+import { SettingsLoading } from "./settings/settings-ui";
 import { toPrice, toRow, withCommonPrices, type PriceRow } from "@/lib/model-price-rows";
 import { RoleNote, useProjectAccess } from "@/components/dashboard/project-access";
 
@@ -37,7 +38,7 @@ export function UncoilModelDefinitions({ projectId }: { projectId: string }) {
   const problem = checkPrices(prices);
   const dirty = draft !== null && JSON.stringify(draft) !== JSON.stringify(saved);
 
-  if (data === undefined) return <div className={`${card} p-6 ${eyebrow}`}>Loading model prices…</div>;
+  if (data === undefined) return <SettingsLoading />;
   if (data === null) return <div className={`${card} p-6 ${eyebrow}`}>You do not have access to this project.</div>;
 
   const edit = (next: PriceRow[]) => { setDraft(next); setNotice({ text: "" }); };

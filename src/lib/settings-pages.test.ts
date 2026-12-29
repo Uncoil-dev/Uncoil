@@ -3,7 +3,7 @@ import { SETTINGS_PAGES, backToAppHref, isSettingsPath, movedSettingsHref, setti
 
 describe("settings addresses", () => {
   it.each([
-    [null, "general"], ["", "general"], ["General", "general"], ["nonsense", "general"], ["account", "general"],
+    [null, "general"], ["", "general"], ["General", "general"], ["nonsense", "general"], ["account", "account"],
     ["Members", "members"], ["Privacy", "data"], ["Data", "data"], ["Billing", "billing"], ["Usage", "billing"],
     ["API Keys", "api-keys"], ["api-keys", "api-keys"], ["LLM Connections", "ai"], ["Model Definitions", "model-prices"],
     ["MCP & CLI", "integrations"], ["Integrations", "integrations"], ["Notifications", "integrations"],
@@ -33,6 +33,7 @@ describe("settings addresses", () => {
 
   it("has somewhere to go for people without a project", () => {
     expect(settingsHref(null, "members")).toBe("/dashboard/organization-settings");
+    expect(settingsHref(null, "account")).toBe("/dashboard/account");
     expect(settingsHref(null, "billing")).toBe("/dashboard/projects");
   });
 

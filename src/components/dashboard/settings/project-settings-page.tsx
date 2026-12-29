@@ -5,6 +5,7 @@ import { useSearchParams } from "next/navigation";
 import { useQuery } from "convex/react";
 import { api } from "convex/_generated/api";
 import type { Id } from "convex/_generated/dataModel";
+import { AccountBlocks } from "@/components/dashboard/account/account-settings";
 import { ApiKeysManager } from "@/components/dashboard/api-keys-manager";
 import { OrganizationSettings } from "@/components/dashboard/organization-settings";
 import { DeleteProject, ProjectDataControls } from "@/components/dashboard/project-data-controls";
@@ -33,7 +34,7 @@ export function ProjectSettingsPage({ projectId, showFounding }: { projectId: st
   const inOpenWorkspace = Boolean(workspaceId) && active?.id === workspaceId;
   const about = group === "you" ? session?.user.name || session?.user.email : page === "members" && inOpenWorkspace ? active?.name : project?.name;
 
-  const content: Record<Exclude<SettingsPageId, "account">, () => ReactNode> = {
+  const content: Record<SettingsPageId, () => ReactNode> = {
     general: () => <><ProjectGeneral projectId={projectId} project={project!} workspace={workspaceId ? (inOpenWorkspace ? active!.name : "its workspace") : null} /><DeleteProject projectId={projectId} projectName={project!.name} /></>,
     "api-keys": () => <ApiKeysManager projectId={projectId} />,
     integrations: () => <><UncoilIntegrations projectId={projectId} /><UncoilMcpCli projectId={projectId} /></>,
@@ -44,12 +45,13 @@ export function ProjectSettingsPage({ projectId, showFounding }: { projectId: st
     "audit-log": () => <UncoilAuditLogs projectId={projectId} />,
     // A team's people belong to the workspace that is open. A project of another workspace, or a personal one, says how to get there.
     members: () => (inOpenWorkspace ? <OrganizationSettings /> : <ProjectWorkspacePanel projectId={projectId} projectName={project!.name} workspaceId={workspaceId} />),
+    account: () => <AccountBlocks />,
     billing: () => <BillingAndUsage projectId={projectId} projectName={project!.name} showFounding={showFounding} />,
   };
 
   return (
     <SettingsPageFrame title={title} about={about || undefined} menuHref={`/dashboard/${projectId}/settings`}>
-      {project ? <div key={`${projectId}-${page}`} className="contents">{content[page as Exclude<SettingsPageId, "account">]()}</div> : <SettingsLoading />}
+      {project ? <div key={`${projectId}-${page}`} className="contents">{content[page]()}</div> : <SettingsLoading />}
     </SettingsPageFrame>
   );
 }

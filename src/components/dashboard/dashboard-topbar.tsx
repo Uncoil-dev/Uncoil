@@ -40,6 +40,7 @@ import {
 
 import { DashboardBreadcrumb } from "./dashboard-breadcrumb";
 import { DashboardCommandMenu } from "./dashboard-command-menu";
+import { settingsHref } from "@/lib/settings-pages";
 import { cn } from "@/lib/utils";
 
 interface DashboardTopbarProps {
@@ -167,7 +168,7 @@ export function DashboardTopbar({ title, description }: DashboardTopbarProps) {
             <DropdownMenuSeparator />
             <DropdownMenuGroup>
               <DropdownMenuItem asChild>
-                <Link href="/dashboard/account">
+                <Link href={settingsHref(projectId, "account")}>
                   <UserPen size={14} className="opacity-60" />
                   <span>Account</span>
                 </Link>

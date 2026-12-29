@@ -44,8 +44,7 @@ const shortName = (tab: string) => tab.trim().toLowerCase().replace(/[^a-z0-9]+/
 /** The page a `?tab=` value opens, by its short name or an old one. Anything unknown opens General. */
 export function settingsPageFor(tab: string | null | undefined): SettingsPageId {
   const wanted = shortName(tab ?? "");
-  // Account has an address of its own, so it is never a tab.
-  return SETTINGS_PAGES.find((page) => page.id !== "account" && (page.id === wanted || page.was?.includes(wanted)))?.id ?? "general";
+  return SETTINGS_PAGES.find((page) => page.id === wanted || page.was?.includes(wanted))?.id ?? "general";
 }
 
 /** Where a tab that left settings lives now, or null when it is still a settings page. */
@@ -60,7 +59,8 @@ type Query = Record<string, string | string[] | undefined>;
 
 /** Address of one settings page. The old stand-alone pages pass their query along, such as Stripe's checkout=success. */
 export function settingsHref(projectId: string | null | undefined, id: SettingsPageId, query: Query = {}): string {
-  if (id === "account") return "/dashboard/account";
+  // Without a project, Account and Members open on addresses of their own.
+  if (!projectId && id === "account") return "/dashboard/account";
   if (!projectId) return id === "members" ? "/dashboard/organization-settings" : "/dashboard/projects";
   const params = new URLSearchParams({ tab: id });
   for (const [key, value] of Object.entries(query)) {

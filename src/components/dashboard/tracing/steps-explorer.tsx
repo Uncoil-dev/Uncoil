@@ -25,7 +25,6 @@ import { stepsShortcut } from "./steps-shortcuts";
 import { ShortcutHelpDialog } from "./shortcut-help-dialog";
 import { TracePanel, TRACE_VIEWS, type TraceView } from "./trace-panel";
 import { TypeIcon } from "./trace-views";
-import { SampleSteps } from "../empty/samples";
 import { UnpricedNote } from "../costs/unpriced-note";
 import { DEMO_PROJECT_ID } from "@/lib/demo/demo-config";
 
@@ -144,6 +143,9 @@ export function StepsExplorer({
       `${window.location.pathname}?${new URLSearchParams(query)}`,
     );
   }, [query]);
+  // Nothing in the widest range and no filter on: the project has no runs, so the page waits for the first one, also when Live is paused.
+  const noStepsYet = projectId !== DEMO_PROJECT_ID && data?.stats.steps === 0 && settled === key && !error && !query.trace && query.range === "90d" &&
+    !query.from && !query.to && !Object.keys(query).some((k) => !VIEW_KEYS.has(k) && !["groupBy", "sort", "dir"].includes(k));
   // Browser-only preferences are read after hydration, without restarting the initial data request.
   useEffect(() => {
     const open = setTimeout(() => setFiltersOpen(window.innerWidth >= 768), 0);
@@ -187,7 +189,7 @@ export function StepsExplorer({
     return () => controller.abort();
   }, [url, key, attempt]);
   useEffect(() => {
-    if (!live || query.from || query.to) return;
+    if (!(live || noStepsYet) || query.from || query.to) return;
     const controller = new AbortController();
     let stopped = false,
       delay = 5000;
@@ -250,7 +252,7 @@ export function StepsExplorer({
       controller.abort();
       clearTimeout(timer);
     };
-  }, [live, query.from, query.to, query.range, key, url]);
+  }, [live, noStepsYet, query.from, query.to, query.range, key, url]);
   useEffect(() => {
     const keydown = (e: KeyboardEvent) => {
       const shortcut = stepsShortcut(e);
@@ -353,6 +355,14 @@ export function StepsExplorer({
     window.addEventListener("keydown", move);
     return () => window.removeEventListener("keydown", move);
   }, [rows, openStepId]);
+
+  if (noStepsYet) {
+    return (
+      <div className="flex min-h-svh flex-col">
+        <FirstTraceEmpty projectId={projectId} title="No steps yet" line="Connect your agent and run it once. Every model call and tool call shows up here." />
+      </div>
+    );
+  }
 
   return (
     <div className="flex min-h-svh min-w-0 flex-col bg-[#0B0D10] font-[family-name:var(--font-geist-sans)] text-[13px] text-[#E6E9EE]">
@@ -626,8 +636,6 @@ export function StepsExplorer({
               <p role="status" className="py-8 text-[#8B93A1]">
                 Loading steps…
               </p>
-            ) : !rows.length && !error && !Object.keys(query).some((k) => !VIEW_KEYS.has(k) && k !== "range" && k !== "groupBy") ? (
-              <FirstTraceEmpty projectId={projectId} sample={<SampleSteps />} eyebrow="Steps" showSnippet={false} title="Every model call and tool call, one row each" description="Steps are the individual actions your agent took. They appear here once your first trace arrives." />
             ) : !rows.length && !error ? (
               <div className="py-12 text-center">
                 <p>No actions match these filters</p>

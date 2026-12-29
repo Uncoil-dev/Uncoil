@@ -294,6 +294,8 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
   // The first window matches the one the page's early list request used, so that request can be taken over.
   const [now, setNow] = useState(() => (typeof window === "undefined" ? null : earlyTracesNow(window, projectId)) ?? Date.now());
   const [live, setLive] = useTracingLive();
+  // True while the project has no runs at all. The page then waits for the first one, also when Live is paused.
+  const [waiting, setWaiting] = useState(false);
   const [clock, setClock] = useState(() => Date.now());
   const [fresh, setFresh] = useState<Set<string>>(() => new Set());
   const [starredOnly, setStarredOnly] = useState(false);
@@ -529,7 +531,7 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
   // load is pending. A successful poll clears an earlier error. The cadence follows the project's activity
   // mark: every 5s while data is arriving, once a minute when quiet, and at once when the mark moves.
   useEffect(() => {
-    if (!live || query.from || query.to) return;
+    if (!(live || waiting) || query.from || query.to) return;
     const rangeMs = RANGES.find((item) => item.id === query.range)?.ms ?? 86_400_000;
     const hasMark = activityMark !== undefined;
     const markChangedAt = markChangedAtFn();
@@ -573,7 +575,7 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
     // Back in the tab, or back online: refresh now rather than waiting out a long idle interval.
     const stopCatchUp = catchUpOnReturn(() => { if (stopped || Date.now() - lastTick < 2000) return; clearTimeout(timer); timer = setTimeout(tick, 0); });
     return () => { stopped = true; clearTimeout(timer); stopCatchUp(); };
-  }, [markChangedAtFn, takeFreshMark, activityMark, listParams, live, projectId, query.from, query.range, query.to, requestKey, settledKey]);
+  }, [markChangedAtFn, takeFreshMark, activityMark, listParams, live, waiting, projectId, query.from, query.range, query.to, requestKey, settledKey]);
 
   const rows = useMemo(() => (data?.rows ?? []).filter((row) => !starredOnly || starredIds.includes(row.runId)), [data, starredOnly, starredIds]);
   const totals = useMemo(() => traceTotals(rows), [rows]);
@@ -779,11 +781,14 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
     ...(query.edge ? [{ key: "edge", label: `Path: ${query.edge.split(EDGE_SEPARATOR).map(stepLabel).join(" → ")}` }] : []),
   ];
   const emptyState = emptyTracesState({
-    filtered: activeFilters.length > 0 || Boolean(query.q),
+    filtered: activeFilters.length > 0 || Boolean(query.q) || starredOnly,
     range: query.range ?? "90d",
     rangeLabel: RANGES.find((item) => item.id === (query.range ?? "90d"))?.label,
     custom: Boolean(query.from || query.to),
   });
+  // A view kept from an earlier visit counts as an answer, so coming back to an empty project does not flash the filters.
+  const noRunsYet = projectId !== DEMO_PROJECT_ID && emptyState.kind === "setup" && !error && !selected && data?.total === 0 && (!loading || keptView !== undefined);
+  if (waiting !== noRunsYet) setWaiting(noRunsYet);
 
   const costScale = useMemo(() => {
     const costs = rows.map((row) => Number(row.totalCostUsd) || 0).filter((cost) => cost > 0).sort((a, b) => a - b);
@@ -814,6 +819,14 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
       ))}
     </div>
   );
+
+  if (noRunsYet) {
+    return (
+      <div className="flex min-h-svh flex-col">
+        <FirstTraceEmpty projectId={projectId} onSampleLoaded={() => setRefreshKey((key) => key + 1)} title="No traces yet" line="Connect your agent and run it once. The first trace shows up here by itself." />
+      </div>
+    );
+  }
 
   return (
     <div className="flex min-h-svh flex-col bg-[#0B0D10] pb-16 font-[family-name:var(--font-geist-sans)] text-[13px] text-[#E6E9EE]">
@@ -951,15 +964,13 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
               <LoadError message={error} onRetry={() => setNow(Date.now())} />
             ) : chartMode ? (
               <TraceCharts projectId={projectId} filterParams={activityParams} histogram={data?.histogram} range={data?.range} onZoom={pickWindow} />
-            ) : !loading && rows.length === 0 && emptyState.kind === "setup" && projectId !== DEMO_PROJECT_ID ? (
-              <FirstTraceEmpty projectId={projectId} onSampleLoaded={() => setRefreshKey((key) => key + 1)} title="Every run of your agent will land here" description="Each trace shows the steps, the model calls, what it cost and where it failed. Send one and this page fills in within seconds." />
             ) : !loading && rows.length === 0 && emptyState.kind === "range" ? (
               <div className="my-10"><EmptyNotice art="filtered" title={emptyState.title} description="Older traces may still be in this project. Widen the time range to see them."
                 action="Show 90 days" onClick={() => { setNow(Date.now()); writeTimeRange(projectId, { range: "90d" }); update({ range: "90d", from: "", to: "" }); }} /></div>
             ) : !loading && rows.length === 0 ? (
-              <div className="my-10"><EmptyNotice art="filtered" title="No traces in this range" description={activeFilters.length || query.q ? "Try removing a filter or widening the time range." : "Send traces with the Uncoil SDK and they appear here within seconds."}
-                {...(activeFilters.length || query.q
-                  ? { action: "Clear filters and show 30 days", onClick: () => { setSearchDraft(""); writeTimeRange(projectId, { range: "30d" }); update({ ...Object.fromEntries(activeFilters.map((f) => [f.key, ""])), q: "", range: "30d" }); } }
+              <div className="my-10"><EmptyNotice art="filtered" title="No traces in this range" description={emptyState.kind === "filtered" ? "Try removing a filter or widening the time range." : "Send traces with the Uncoil SDK and they appear here within seconds."}
+                {...(emptyState.kind === "filtered"
+                  ? { action: "Clear filters and show 30 days", onClick: () => { setStarredOnly(false); setSearchDraft(""); writeTimeRange(projectId, { range: "30d" }); update({ ...Object.fromEntries(activeFilters.map((f) => [f.key, ""])), q: "", range: "30d" }); } }
                   : { action: projectId === DEMO_PROJECT_ID ? "Back to the overview" : "Open quickstart", href: projectId === DEMO_PROJECT_ID ? `${DEMO_BASE_PATH}` : `/dashboard/${projectId}/quickstart` })} /></div>
             ) : (
               <>

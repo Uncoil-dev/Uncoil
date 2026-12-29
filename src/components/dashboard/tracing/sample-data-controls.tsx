@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { useMutation } from "convex/react";
+import { ArrowRight } from "lucide-react";
 import { api } from "convex/_generated/api";
 import type { Id } from "convex/_generated/dataModel";
 
@@ -35,13 +36,12 @@ export function LoadSampleDataButton({ projectId, onDone }: { projectId: string;
     onDone();
   });
   return (
-    <div className="mt-4 flex flex-wrap items-center gap-3">
-      <button type="button" onClick={run} disabled={busy} className="inline-flex h-10 items-center border border-[#262C35] px-5 font-mono text-[11px] uppercase tracking-[0.1em] text-[#E6E9EE] transition-colors hover:border-[#f4d44d] disabled:opacity-50">
-        {busy ? "Loading sample data" : "Load sample data"}
+    <>
+      <button type="button" onClick={run} disabled={busy} className="mt-1 inline-flex min-h-11 items-center gap-2 font-mono text-[12px] text-[#ECEAE3] underline underline-offset-4 outline-none hover:text-[#f4d44d] focus-visible:outline-2 focus-visible:outline-[#f4d44d] disabled:opacity-50">
+        {busy ? "Loading sample data" : "Load sample data"} <ArrowRight aria-hidden="true" className="size-3.5" />
       </button>
-      <span className="font-mono text-[11px] text-[#8B93A1]">Failures, retries and cost spikes. Marked as sample, removed in one click.</span>
-      {error ? <p role="alert" className="w-full font-mono text-[11px] text-[#FF8A8A]">{error}</p> : null}
-    </div>
+      {error ? <p role="alert" className="text-[13px] leading-5 text-[#FF8A8A]">{error}</p> : null}
+    </>
   );
 }
 

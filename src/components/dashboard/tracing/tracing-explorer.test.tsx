@@ -278,3 +278,29 @@ describe("facet counts belong to one exact query", () => {
     expect(at({ range: "custom", from: "2026-01-01", to: "2026-01-02" }, 1)).not.toBe(at({ range: "custom", from: "2026-01-03", to: "2026-01-04" }, 1));
   });
 });
+
+describe("a project without any run", () => {
+  const empty = { rows: [], total: 0, page: 0, pageSize: 50, histogram: { bucketSeconds: 3600, buckets: [] }, range: { from: 0, to: 1 } };
+  const open = (search: string, query: Record<string, string>) => {
+    vi.stubGlobal("window", { location: { search, pathname: "/dashboard/quiet/tracing" } });
+    dashboardCache.put(null, listViewKey("quiet", traceRequestParams(query, Date.now()), query), empty);
+    return renderToStaticMarkup(createElement(TracingExplorer, { projectId: "quiet", initialQuery: {} }));
+  };
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("shows only the next step, without filters, numbers or a search box", () => {
+    const html = open("", { range: "90d" });
+    expect(html).toContain("No traces yet");
+    expect(html).toContain("Copy setup prompt");
+    for (const part of ["trace-search", 'aria-label="Filters"', "Error rate", "trace-toolbar"]) expect(html).not.toContain(part);
+  });
+
+  it.each([
+    ["a filter", "?status=error", { range: "90d", status: "error" }],
+    ["a shorter time range", "?range=1h", { range: "1h" }],
+  ])("keeps the controls when %s can be what hides the runs", (_, search, query) => {
+    const html = open(search, query as Record<string, string>);
+    expect(html).not.toContain("No traces yet");
+    expect(html).toContain("trace-search");
+  });
+});

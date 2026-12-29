@@ -19,8 +19,6 @@ export type Turnstile = {
 // Cloudflare asks for this exact address: a copy or a proxy breaks when it updates the script.
 const SCRIPT = "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit";
 const ANSWER_WITHIN_MS = 10_000;
-/** The same code the server gives a sign-up without a token, so both read the same to the person. */
-const COULD_NOT_RUN = { code: "MISSING_RESPONSE" };
 
 let script: Promise<Turnstile> | null = null;
 
@@ -53,11 +51,11 @@ export function startSignUpCheck(siteKey: string, box: HTMLElement, onShown: () 
   let failed = false;
   let asking = false;
   let stopped = false;
-  let waiting: { resolve: (token: string) => void; reject: (reason: unknown) => void } | null = null;
+  let waiting: ((token: string | null) => void) | null = null;
 
   function fail() {
     failed = true;
-    waiting?.reject(COULD_NOT_RUN);
+    waiting?.(null);
     waiting = null;
   }
 
@@ -74,7 +72,7 @@ export function startSignUpCheck(siteKey: string, box: HTMLElement, onShown: () 
       callback: (token) => {
         failed = asking = false;
         ready = token;
-        waiting?.resolve(token);
+        waiting?.(token);
         waiting = null;
       },
       "expired-callback": () => { ready = null; },
@@ -85,13 +83,16 @@ export function startSignUpCheck(siteKey: string, box: HTMLElement, onShown: () 
   }).catch(fail);
 
   return {
-    /** The token for one sign-up. Rejects with an error that `friendlyAuthError` can explain. */
-    token(): Promise<string> {
+    /**
+     * The token for one sign-up, or null when the check could not run. The form sends the sign-up
+     * either way: only the server knows whether it asks for the check, and it refuses a sign-up without one then.
+     */
+    token(): Promise<string | null> {
       if (ready) return Promise.resolve(ready);
-      if (failed) return Promise.reject(COULD_NOT_RUN);
-      return new Promise((resolve, reject) => {
-        waiting = { resolve, reject };
-        setTimeout(() => { if (!asking) reject(COULD_NOT_RUN); }, ANSWER_WITHIN_MS);
+      if (failed) return Promise.resolve(null);
+      return new Promise((resolve) => {
+        waiting = resolve;
+        setTimeout(() => { if (!asking) resolve(null); }, ANSWER_WITHIN_MS);
       });
     },
     /** Tokens work once: call this after a sign-up that did not go through. */

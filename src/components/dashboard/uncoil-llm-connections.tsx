@@ -127,8 +127,6 @@ export function UncoilLlmConnections({ projectId }: { projectId: string }) {
         <div className="mt-4"><Notice text={notice.text} bad={notice.bad} /></div>
       </section>
 
-      <OwnPlanGrading projectId={projectId} />
-
       {canAdmin ? <><section className={`${card} p-6`}>
         <p className={eyebrow}>Use your own AI account</p>
         <p className="mt-3 max-w-2xl text-[13px] leading-6 text-[#8B93A1]">Sign in on OpenRouter and approve. You get a key on your own OpenRouter account, with your own credit and spend limit, and it works with Claude, GPT, Gemini, Grok and hundreds of other models. You can delete it on OpenRouter at any time.</p>
@@ -153,6 +151,8 @@ export function UncoilLlmConnections({ projectId }: { projectId: string }) {
         <p className="mt-4 max-w-2xl text-[12px] leading-5 text-[#8B93A1]">The key is locked on our server before it is stored. It is never shown again, only its last four characters. Only project administrators can add or remove connections.</p>
         <div className="mt-4"><Button tone="primary" disabled={!form.apiKey.trim() || ready === false || busy === "add"} onClick={() => void add()}><Plus className="size-3.5" />{busy === "add" ? "Saving…" : "Save connection"}</Button></div>
       </section></> : null}
+
+      <OwnPlanGrading projectId={projectId} />
     </div>
   );
 }

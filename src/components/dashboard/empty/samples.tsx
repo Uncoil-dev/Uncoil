@@ -192,45 +192,10 @@ export function SampleReview() {
   );
 }
 
-export function SampleTrace() {
-  const steps = [
-    { n: "agent.run", w: 100, l: 0, c: "bg-[#F4D44D]" },
-    { n: "llm · plan", w: 22, l: 2, c: "bg-[#8AB4FF]" },
-    { n: "tool · search_docs", w: 30, l: 26, c: "bg-[#5BE3A0]" },
-    { n: "tool · create_ticket", w: 14, l: 58, c: "bg-[#FF6B6B]" },
-    { n: "llm · answer", w: 24, l: 74, c: "bg-[#8AB4FF]" },
-  ];
-  return (
-    <div className="grid gap-1.5">
-      {steps.map((s) => <div key={s.n} className="grid grid-cols-[110px_1fr] items-center gap-2"><span className={`truncate ${MONO} text-[10px] text-[#8B93A1]`}>{s.n}</span><div className="relative h-3 bg-[#161B22]"><i className={`absolute inset-y-0 ${s.c}`} style={{ left: `${s.l}%`, width: `${s.w}%` }} /></div></div>)}
-    </div>
-  );
-}
-
-export function SampleCosts() {
-  const days = [22, 30, 26, 41, 38, 52, 47, 63, 58, 71];
-  return (
-    <div>
-      <div className="flex items-baseline justify-between"><span className={`${MONO} text-2xl text-[#E6E9EE]`}>$184.20</span><span className={`${MONO} text-[10px] text-[#6B7380]`}>last 30 days</span></div>
-      <div className="mt-3 flex h-24 items-end gap-1">{days.map((h, i) => <i key={i} className={`flex-1 ${i === days.length - 1 ? YELLOW : "bg-[#2A313B]"}`} style={{ height: `${h * 1.3}px` }} />)}</div>
-      {[["gpt-class", "$118.40"], ["claude-class", "$51.90"], ["embeddings", "$13.90"]].map(([n, v]) => <div key={n} className={`mt-1.5 flex justify-between ${MONO} text-[10px] text-[#8B93A1]`}><span>{n}</span><span>{v}</span></div>)}
-    </div>
-  );
-}
-
 export function SampleCompare() {
   return <SampleRows grid="1.1fr 0.9fr 0.9fr 0.8fr" head={["Release", "Runs", "Errors", "Cost / run"]} rows={[
     ["v1.4.0", "1,204", <Pill key="a" tone="ok">1.2%</Pill>, "$0.061"],
     ["v1.5.0", "986", <Pill key="b" tone="bad">6.8%</Pill>, "$0.094"],
     ["v1.5.1", "412", <Pill key="c" tone="ok">1.4%</Pill>, "$0.058"],
-  ]} />;
-}
-
-export function SampleSteps() {
-  return <SampleRows grid="1.2fr 0.6fr 1fr 0.6fr" head={["Step", "Type", "Name", "Time"]} rows={[
-    ["step_01", <Pill key="a" tone="link">llm</Pill>, "plan", "1.2s"],
-    ["step_02", <Pill key="b" tone="ok">tool</Pill>, "search_docs", "0.4s"],
-    ["step_03", <Pill key="c" tone="bad">tool</Pill>, "create_ticket", "0.1s"],
-    ["step_04", <Pill key="d" tone="link">llm</Pill>, "answer", "2.3s"],
   ]} />;
 }

@@ -3,7 +3,6 @@ import { describe, expect, it } from "vitest";
 import { buildAgentPrompt } from "@/lib/quickstart-agent-prompt";
 import { scoreSnippet } from "@/lib/score-snippets";
 import { SNIPPETS as SETUP_PAGE_SNIPPETS } from "@/components/dashboard/configure-tracing";
-import { FIRST_TRACE_SNIPPETS } from "@/components/dashboard/first-trace-snippet";
 import { INSTALL_COMMANDS, LIBRARY_SETUPS, SETUP_SNIPPETS as SNIPPETS } from "@/lib/setup-snippets";
 
 const read = (path: string) => readFileSync(new URL(`../../${path}`, import.meta.url), "utf8");
@@ -48,9 +47,8 @@ describe("quickstart instrument snippets", () => {
     expect(SNIPPETS.typescript.code).toMatch(/^\/\/   const answer = await traceAgent\(runAgent, \{.*endUserId: customerId, sessionId: chatId \}\)\(question\);$/m);
   });
 
-  it("gives the same code in the empty Tracing page and the setup page", () => {
+  it("gives the same code on the setup page", () => {
     for (const lang of ["python", "typescript"] as const) {
-      expect(FIRST_TRACE_SNIPPETS[lang]).toBe(SNIPPETS[lang].code);
       expect(SETUP_PAGE_SNIPPETS[lang].code).toBe(SNIPPETS[lang].code);
     }
   });
@@ -61,7 +59,7 @@ describe("Claude Agent SDK, which init() cannot see", () => {
     ["python", "uncoil.claude_agent_tracer("],
     ["typescript", "new UncoilClaudeAgent("],
   ] as const)("gets its own working %s code wherever a setup snippet calls init()", (lang, tracer) => {
-    for (const code of [SNIPPETS[lang].code, SETUP_PAGE_SNIPPETS[lang].code, FIRST_TRACE_SNIPPETS[lang]]) {
+    for (const code of [SNIPPETS[lang].code, SETUP_PAGE_SNIPPETS[lang].code]) {
       expect(code).toContain("Claude Agent SDK: init() does not see it. Use this for it:");
       expect(code).toContain(tracer);
       expect(code).toContain("tracer.hooks()");
@@ -75,7 +73,6 @@ describe("Next.js, which hides the model libraries from init()", () => {
     for (const snippets of [
       { typescript: SNIPPETS.typescript.code, python: SNIPPETS.python.code },
       { typescript: SETUP_PAGE_SNIPPETS.typescript.code, python: SETUP_PAGE_SNIPPETS.python.code },
-      FIRST_TRACE_SNIPPETS,
     ]) {
       expect(snippets.typescript).toMatch(/next\.config[\s\S]*serverExternalPackages[\s\S]*"@uncoil\.dev\/sdk", "openai", "@anthropic-ai\/sdk"/);
       expect(snippets.python).not.toContain("Next.js");

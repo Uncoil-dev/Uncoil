@@ -26,6 +26,13 @@ export const V1_ENDPOINTS: readonly ApiEndpoint[] = [
     ],
   },
   {
+    method: "GET",
+    path: "/api/v1/datasets",
+    description: "The rows of one test set, oldest first, with the project's redaction rules applied. Restricted sets cannot be read with a key.",
+    auth: "api-key",
+    query: [{ name: "name", description: "Required. The test set's name." }, { name: "cursor", description: "The next_cursor value from the previous page." }],
+  },
+  {
     method: "GET, POST",
     path: "/api/v1/fixes",
     description: "GET lists fix notes saved for a failure fingerprint, newest first. POST saves a note (up to 500 characters) under a fingerprint; JSON body: fingerprint, note, optional runId and release.",

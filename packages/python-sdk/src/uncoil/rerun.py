@@ -1,4 +1,4 @@
-"""`uncoil rerun`: calls your agent with the request of a failed run and says whether the step that failed gets through now."""
+"""`uncoil rerun`: calls your agent with the request of a failed run, or with every row of a saved test set, and says what gets through now."""
 
 import argparse
 import asyncio
@@ -8,8 +8,9 @@ import json
 import os
 import re
 import sys
+import time
 from datetime import datetime
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, NamedTuple, Optional, Set, Tuple
 from urllib.parse import quote
 
 from . import _rerun
@@ -52,18 +53,18 @@ def arguments_from(text: str) -> Tuple[List[Any], Dict[str, Any]]:
     return [value], {}
 
 
-def _first_user_message(spans: List[Dict[str, Any]]) -> Optional[str]:
-    """What the first model call was asked. A guess at the request: the agent's function may take something else."""
+def _newest_request(spans: List[Dict[str, Any]]) -> Optional[str]:
+    """The newest thing the user said in the first model call. An older message of the chat would repeat an earlier request. A guess: the agent may take something else."""
     for span in spans:
         try:
             value = json.loads(span.get("input") or "")
         except ValueError:
             continue
         messages = value.get("messages") if isinstance(value, dict) else value
-        for message in messages if isinstance(messages, list) else []:
-            if isinstance(message, dict) and message.get("role") == "user":
-                text = message.get("content")
-                return text if isinstance(text, str) and not _HIDDEN.search(text) else None
+        asked = [m for m in messages if isinstance(m, dict) and m.get("role") == "user"] if isinstance(messages, list) else []
+        if asked:
+            text = asked[-1].get("content")
+            return text if isinstance(text, str) and not _HIDDEN.search(text) else None
     return None
 
 
@@ -76,13 +77,18 @@ def _unrecovered(steps: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     return [step for step in steps if _failed(step) and not any(_went_through_after(later, step) and later.get("input") == step.get("input") for later in steps)]
 
 
-def judge_rerun(before: str, steps: List[Dict[str, Any]], thrown: Optional[BaseException] = None) -> Dict[str, str]:
-    """Compares the steps of the new run with the step that failed before."""
+def judge_rerun(before: Optional[str], steps: List[Dict[str, Any]], thrown: Optional[BaseException] = None) -> Dict[str, str]:
+    """Compares the steps of the new run with the step that failed before. Without such a step, any error that no retry made up for counts."""
     crash = f"{type(thrown).__name__}: {thrown}" if thrown is not None else ""
     if not steps:
         stopped = f" and stopped with {crash}" if crash else ""
         return {"status": "nothing_recorded", "message": f"Not checked: the agent ran, but recorded no steps{stopped}."}
     still = _unrecovered(steps)
+    if before is None:
+        bad = next((step for step in still if step.get("parentSpanId")), still[0] if still else None)
+        if bad or crash:
+            return {"status": "failed", "message": f"Failed: {f'{_name(bad)} failed. {_error(bad)}' if bad else crash}"}
+        return {"status": "passed", "message": "Passed: ran without an error."}
     again = next((step for step in still if _name(step) == before), None)
     if again and not crash and any(_went_through_after(later, again) for later in steps):
         return {"status": "other_input", "message": f"Not proven: {before} failed, and only a later call with another input went through.\n{_error(again)}"}
@@ -144,24 +150,56 @@ async def _finish(value: Any) -> Any:
     if hasattr(value, "__aiter__"):
         async for _ in value:
             pass
+        return None
     return value
 
 
-def _run(agent: Callable[..., Any], args: List[Any], kwargs: Dict[str, Any]) -> None:
+def _run(agent: Callable[..., Any], args: List[Any], kwargs: Dict[str, Any], loop: Optional[asyncio.AbstractEventLoop] = None) -> Any:
+    """Calls the agent and gives its answer. A streamed one is read to its end and gives none."""
     value = agent(*args, **kwargs)
     if inspect.isawaitable(value) or hasattr(value, "__aiter__"):
-        value = asyncio.run(_finish(value))
+        value = loop.run_until_complete(_finish(value)) if loop else asyncio.run(_finish(value))
     # Read outside an event loop, because the code behind a plain stream may start its own.
     if inspect.isgenerator(value):
         for _ in value:
             pass
+        return None
+    return value
 
 
-def run_rerun(run_id: str, target: str, confirm: Optional[Callable[[str], bool]], input_text: Optional[str] = None, api_key: Optional[str] = None,
-              region: Optional[str] = None, host: Optional[str] = None, timeout: float = 15.0) -> Optional[Dict[str, str]]:
-    """Runs the agent once and returns the verdict, or None when `confirm` said no. Without `confirm` it runs unasked.
-    Raises RuntimeError with a plain message."""
-    from . import flush, load_uncoil_env, trace_agent
+class _Host(NamedTuple):
+    key: str
+    base: str
+    timeout: float
+
+    def load(self, path: str, missing: Optional[str]) -> Optional[Dict[str, Any]]:
+        """Reads one path. `missing` is the error for a 404, or None to get None back."""
+        for attempt in range(3):
+            try:
+                status, text = _get(f"{self.base}/api/v1/{path}", self.key, self.timeout)
+            except Exception:
+                raise RuntimeError(f"Could not reach {self.base}. Check your connection, region and UNCOIL_HOST.")
+            if status != 429 or attempt == 2:
+                break
+            # A long set reads more than the host allows in a minute.
+            try:
+                wait = float(json.loads(text)["retryAfterSeconds"])
+            except (ValueError, KeyError, TypeError):
+                wait = 1.0
+            time.sleep(min(max(wait, 0.0), 60.0))
+        if status in (401, 403):
+            raise RuntimeError("The host rejected this API key. Check the key and region.")
+        if status == 404:
+            if missing is None:
+                return None
+            raise RuntimeError(missing)
+        if not 200 <= status < 300:
+            raise RuntimeError(f"Could not load the {'run' if path.startswith('runs/') else 'test set'} (HTTP {status}).")
+        return json.loads(text)  # type: ignore[no-any-return]
+
+
+def _connect(api_key: Optional[str], region: Optional[str], host: Optional[str], timeout: float) -> _Host:
+    from . import load_uncoil_env
     _load_agent_env()
     load_uncoil_env()
     key = (api_key or os.environ.get("UNCOIL_API_KEY") or os.environ.get("TRACIFY_API_KEY") or "").strip()
@@ -169,64 +207,161 @@ def run_rerun(run_id: str, target: str, confirm: Optional[Callable[[str], bool]]
         raise RuntimeError("No API key was found. Set UNCOIL_API_KEY, run `uncoil login`, or pass --key.")
     env_region = (os.environ.get("UNCOIL_REGION") or "").strip().lower()
     wanted = region or (env_region if env_region in REGION_HOSTS else "") or _key_region(key) or "eu"
-    base = (host or os.environ.get("UNCOIL_HOST") or REGION_HOSTS[wanted]).rstrip("/")
+    return _Host(key, (host or os.environ.get("UNCOIL_HOST") or REGION_HOSTS[wanted]).rstrip("/"), timeout)
 
-    def load(path: str) -> Dict[str, Any]:
+
+def _refuse_when_disabled() -> None:
+    if (os.environ.get("UNCOIL_DISABLED") or "").strip().lower() in ("1", "true", "yes", "on"):
+        raise RuntimeError("UNCOIL_DISABLED is on, so the agent would record no steps to check. Unset it for this command.")
+
+
+def _short(text: str, limit: int) -> str:
+    return text[:limit] + "…" if len(text) > limit else text
+
+
+def _show_call(name: str, args: List[Any], kwargs: Dict[str, Any], limit: int = 300) -> str:
+    shown = ", ".join([json.dumps(a, ensure_ascii=False) for a in args] + [f"{k}={json.dumps(v, ensure_ascii=False)}" for k, v in kwargs.items()])
+    return f"{name}({_short(shown, limit)})"
+
+
+def _prepare(host: _Host, where: str, name: str) -> Callable[..., Any]:
+    # The agent's own client reads these when it is made, which can be while its file loads.
+    os.environ["UNCOIL_API_KEY"], os.environ["UNCOIL_HOST"] = host.key, host.base
+    return _load_agent(where, name)
+
+
+def _call_agent(agent: Callable[..., Any], name: str, args: List[Any], kwargs: Dict[str, Any], of: str = "",
+                loop: Optional[asyncio.AbstractEventLoop] = None) -> Tuple[List[Dict[str, Any]], Optional[BaseException], Any]:
+    """Calls the agent once and gives back the steps it recorded, what stopped it and its answer. `of` is the run it repeats."""
+    from . import flush, trace_agent
+    if not getattr(agent, "__uncoil_agent__", False):
+        # Untraced, every step would become a run of its own.
+        agent = trace_agent(name=name)(agent)
+    thrown: Optional[BaseException] = None
+    answer: Any = None
+    with _rerun.collecting(of) as steps:
         try:
-            status, text = _get(f"{base}/api/v1/runs/{quote(run_id, safe='')}{path}", key, timeout)
-        except Exception:
-            raise RuntimeError(f"Could not reach {base}. Check your connection, region and UNCOIL_HOST.")
-        if status in (401, 403):
-            raise RuntimeError("The host rejected this API key. Check the key and region.")
-        if status == 404:
-            raise RuntimeError(f"Run {run_id} was not found in this project.")
-        if not 200 <= status < 300:
-            raise RuntimeError(f"Could not load the run (HTTP {status}).")
-        return json.loads(text)
+            answer = _run(agent, args, kwargs, loop)
+        except (Exception, SystemExit) as error:
+            thrown = error
+        flush()
+    return steps, thrown, answer
 
-    body = load("")
+
+def run_rerun(run_id: str, target: str, confirm: Optional[Callable[[str], bool]], input_text: Optional[str] = None, api_key: Optional[str] = None,
+              region: Optional[str] = None, host: Optional[str] = None, timeout: float = 15.0) -> Optional[Dict[str, str]]:
+    """Runs the agent once and returns the verdict, or None when `confirm` said no. Without `confirm` it runs unasked.
+    Raises RuntimeError with a plain message."""
+    server = _connect(api_key, region, host, timeout)
+    path, missing = f"runs/{quote(run_id, safe='')}", f"Run {run_id} was not found in this project."
+    body = server.load(path, missing) or {}
     if body["run"]["status"] != "failed":
         raise RuntimeError(f"Run {run_id} did not fail, so there is nothing to check.")
     failure = body.get("failure")
     if not failure:
         raise RuntimeError("Uncoil could not say which step failed in this run, so a rerun would prove nothing. Try again in a moment.")
-    if (os.environ.get("UNCOIL_DISABLED") or "").strip().lower() in ("1", "true", "yes", "on"):
-        raise RuntimeError("UNCOIL_DISABLED is on, so the agent would record no steps to check. Unset it for this command.")
+    _refuse_when_disabled()
     where, name = _find_agent(target)
     if input_text is None:
-        spans = load("/spans?limit=500").get("spans") or []
+        spans = (server.load(f"{path}/spans?limit=500", missing) or {}).get("spans") or []
         input_text = next((s["input"] for s in spans if not s.get("parentSpanId") and (s.get("input") or "").strip()), None)
         if not input_text:
-            guess = _first_user_message(spans)
+            guess = _newest_request(spans)
             if confirm is None or not guess:
                 shown_guess = json.dumps(guess, ensure_ascii=False) if guess else "'the request'"
                 raise RuntimeError(f"This run has no recorded request, so say what to call your agent with: --input {shown_guess}"
-                                   + ("\nThat is the first message its model got. Change it if your function takes something else." if guess else "")
+                                   + ("\nThat is the newest message in its first model call. Change it if your function takes something else." if guess else "")
                                    + "\nWith capture_all_text=True on the client, later runs keep their request.")
-            print("This run has no recorded request. Its model was first asked this:", file=sys.stderr)
+            print("This run has no recorded request. The newest message in its first model call was:", file=sys.stderr)
             input_text = json.dumps([guess])
         if _HIDDEN.search(input_text):
             raise RuntimeError("Part of this run's request was hidden or cut before it was saved, so it cannot be repeated as it was. Pass it with --input.")
     args, kwargs = arguments_from(input_text)
-    shown = ", ".join([json.dumps(a, ensure_ascii=False) for a in args] + [f"{k}={json.dumps(v, ensure_ascii=False)}" for k, v in kwargs.items()])
-    print(f"{name}({shown[:300] + '…' if len(shown) > 300 else shown})", file=sys.stderr, flush=True)
+    print(_show_call(name, args, kwargs), file=sys.stderr, flush=True)
     if confirm and not confirm("This runs your agent for real, with its real tools. Go on? [y/N] "):
         return None
-
-    # The agent's own client reads these when it is made, which can be while its file loads.
-    os.environ["UNCOIL_API_KEY"], os.environ["UNCOIL_HOST"] = key, base
-    agent = _load_agent(where, name)
-    if not getattr(agent, "__uncoil_agent__", False):
-        # Untraced, every step would become a run of its own.
-        agent = trace_agent(name=body["run"].get("name") or name)(agent)
-    thrown: Optional[BaseException] = None
-    with _rerun.collecting(run_id) as steps:
-        try:
-            _run(agent, args, kwargs)
-        except (Exception, SystemExit) as error:
-            thrown = error
-        flush()
+    steps, thrown, _ = _call_agent(_prepare(server, where, name), body["run"].get("name") or name, args, kwargs, run_id)
     return judge_rerun(failure["stepName"], steps, thrown)
+
+
+def _same_answer(answer: Any, expected: str) -> bool:
+    """The dashboard's rule for a matching answer: letter case and spacing don't count. An answer that is not text is compared as JSON."""
+    if isinstance(answer, str):
+        return " ".join(answer.lower().split()) == " ".join(expected.lower().split())
+    try:
+        wanted = json.loads(expected)
+        # In Python False equals 0 and True equals 1.
+        return isinstance(answer, bool) == isinstance(wanted, bool) and bool(json.loads(json.dumps(answer)) == wanted)
+    except (TypeError, ValueError):
+        return False
+
+
+def run_rerun_set(set_name: str, target: str, confirm: Optional[Callable[[str], bool]], api_key: Optional[str] = None,
+                  region: Optional[str] = None, host: Optional[str] = None, timeout: float = 15.0) -> Optional[List[Dict[str, Any]]]:
+    """Runs the agent once per row of a saved test set, one after the other, and returns a verdict for each, or None when `confirm` said no."""
+    server = _connect(api_key, region, host, timeout)
+    rows: List[Dict[str, Any]] = []
+    cursor: Optional[str] = ""
+    while cursor is not None:
+        page = server.load(f"datasets?name={quote(set_name, safe='')}" + (f"&cursor={quote(cursor, safe='')}" if cursor else ""),
+                           f'No test set called "{set_name}" that this key can read. A restricted set can\'t be read with a key.') or {}
+        rows.extend(page["items"])
+        cursor = page.get("next_cursor")
+    if not rows:
+        raise RuntimeError(f'The test set "{set_name}" is empty.')
+    _refuse_when_disabled()
+    where, name = _find_agent(target)
+    calls = [None if _HIDDEN.search(row["input"]) or _HIDDEN.search(row.get("expectedOutput") or "") else arguments_from(row["input"]) for row in rows]
+    count = sum(call is not None for call in calls)
+    if count and confirm:
+        for call in calls:
+            if call is not None:
+                print(_show_call(name, *call, limit=100), file=sys.stderr)
+        if not confirm(f"This runs your agent {'once' if count == 1 else f'{count} times'} for real, with its real tools. Go on? [y/N] "):
+            return None
+    agent = _prepare(server, where, name) if count else None
+    results: List[Dict[str, Any]] = []
+    earlier: Set[Any] = set()
+    # One loop for the whole set: an async client the agent made while its file loaded breaks when its loop is closed.
+    loop = asyncio.new_event_loop()
+    for index, (row, call) in enumerate(zip(rows, calls), 1):
+        if call is None or agent is None:
+            verdict = {"status": "not_run", "message": "Not run: part of this request or its expected answer is hidden or cut."}
+        else:
+            verdict = _run_row(server, agent, name, row, call, earlier, loop)
+        results.append({**verdict, "input": row["input"], "runId": row.get("runId")})
+        shown = _show_call(name, *call, limit=100) if call else _short(row["input"], 100)
+        print(f"{index}/{len(rows)} {shown}\n    " + verdict["message"].replace("\n", "\n    "), file=sys.stderr, flush=True)
+    loop.run_until_complete(loop.shutdown_asyncgens())
+    loop.close()
+    return results
+
+
+def _run_row(server: _Host, agent: Callable[..., Any], name: str, row: Dict[str, Any], call: Tuple[List[Any], Dict[str, Any]], earlier: Set[Any],
+             loop: asyncio.AbstractEventLoop) -> Dict[str, str]:
+    run_id, expected = row.get("runId") or "", row.get("expectedOutput")
+    try:
+        old = server.load(f"runs/{quote(run_id, safe='')}", None) if run_id else None
+    except RuntimeError as error:
+        return {"status": "not_run", "message": f"Not run: {error}"}
+    failure = (old or {}).get("failure")
+    if old and old["run"]["status"] == "failed" and not failure:
+        return {"status": "not_run", "message": "Not run: Uncoil could not say which step failed in the run this came from. Try again in a moment."}
+    steps, thrown, answer = _call_agent(agent, (old or {}).get("run", {}).get("name") or name, *call, of=run_id if old else "", loop=loop)
+    # Work an earlier row left running can still record steps while this one runs.
+    roots = [step for step in steps if not step.get("parentSpanId")]
+    root = next((step.get("runId") for step in reversed(roots) if step.get("spanType") == "run_end"), roots[-1].get("runId") if roots else None)
+    own = [step for step in steps if step.get("runId") == root or step.get("runId") not in earlier]
+    earlier.add(root)
+    verdict = judge_rerun(failure["stepName"] if failure else None, own, thrown)
+    if verdict["status"] == "passed" and run_id and not old:
+        verdict["message"] += " The run it came from is no longer stored, so the step that failed there could not be looked for."
+    if verdict["status"] != "passed" or expected is None or _same_answer(answer, expected):
+        return verdict
+    if answer is None:
+        return {"status": "other_answer", "message": "Not proven: no error, but the agent returned no answer to compare with the expected one."}
+    got = answer if isinstance(answer, str) else json.dumps(answer, ensure_ascii=False, default=str)
+    return {"status": "other_answer", "message": f"Another answer: no error, but not the expected answer.\nExpected: {_short(expected, 300)}\nGot: {_short(got, 300)}"}
 
 
 def _ask(question: str) -> bool:
@@ -238,17 +373,31 @@ def _ask(question: str) -> bool:
 
 
 def main(argv: Optional[List[str]] = None) -> int:
-    parser = argparse.ArgumentParser(prog="uncoil rerun", description="Runs your agent again with the request of a failed run, and says whether the step that failed gets through now. Your agent's real tools are called, so it asks first. Exit code 1 unless it passed.")
-    parser.add_argument("run_id", help="The failed run's id")
-    parser.add_argument("agent", help="Your agent's function: agent.py:function_name or package.module:function_name")
+    parser = argparse.ArgumentParser(prog="uncoil rerun", description="Runs your agent again with the request of a failed run, and says whether the step that failed gets through now. With --set, runs it once for every row of a saved test set. Your agent's real tools are called, so it asks first. Exit code 1 unless everything passed.")
+    parser.add_argument("run_id", nargs="?", help="The failed run's id. Leave it out with --set")
+    parser.add_argument("agent", nargs="?", help="Your agent's function: agent.py:function_name or package.module:function_name")
     parser.add_argument("--input", help="Use this request instead of the recorded one: JSON or plain text; a JSON list is the function's arguments")
+    parser.add_argument("--set", metavar="NAME", help="Run every row of this saved test set instead of one failed run: uncoil rerun --set NAME agent.py:function_name")
     parser.add_argument("--yes", action="store_true", help="Run without asking first")
     parser.add_argument("--key", help="API key (default: UNCOIL_API_KEY)")
     parser.add_argument("--region", choices=["eu", "us"], help="Data region (default: UNCOIL_REGION, else from the key)")
     parser.add_argument("--host", help="Custom host (default: UNCOIL_HOST)")
-    args = parser.parse_args(argv)
+    # Plain parsing gives up on the agent when an option stands before it (Python 3.12 and older).
+    args = parser.parse_intermixed_args(argv)
+    # With --set the agent is the only name left, so it lands in the first place.
+    if (not args.run_id or args.agent or args.input is not None) if args.set is not None else not args.agent:
+        parser.error("use `uncoil rerun <run_id> agent.py:function_name` or `uncoil rerun --set NAME agent.py:function_name`")
+    ask = None if args.yes else _ask
     try:
-        verdict = run_rerun(args.run_id, args.agent, None if args.yes else _ask, args.input, args.key, args.region, args.host)
+        if args.set is not None:
+            results = run_rerun_set(args.set, args.run_id, ask, args.key, args.region, args.host)
+            if results is None:
+                print("Not run. Add --yes to run it without this question.", file=sys.stderr)
+                return 1
+            passed = sum(result["status"] == "passed" for result in results)
+            print(f"{passed} of {len(results)} passed.")
+            return 0 if passed == len(results) else 1
+        verdict = run_rerun(args.run_id, args.agent, ask, args.input, args.key, args.region, args.host)
     except RuntimeError as error:
         print(str(error), file=sys.stderr)
         return 1

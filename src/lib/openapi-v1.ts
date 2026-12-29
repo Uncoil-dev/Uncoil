@@ -151,6 +151,29 @@ export const openApiV1 = {
         },
       },
     },
+    "/api/v1/datasets": {
+      get: {
+        operationId: "readDataset",
+        summary: "The rows of one test set",
+        description: "Returns one page of a test set in the key's own project, oldest row first, with the project's redaction rules applied. Restricted sets cannot be read with a key and answer 404.",
+        parameters: [
+          { name: "name", in: "query", required: true, schema: { type: "string", maxLength: 500 } },
+          { name: "cursor", in: "query", description: "The next_cursor value from the previous page.", schema: { type: "string" } },
+        ],
+        responses: {
+          "200": {
+            description: "The set and one page of its rows. runId is the run a row was added from.",
+            content: { "application/json": { schema: { type: "object", properties: { dataset: { type: "object", properties: { name: { type: "string" }, version: { type: "integer" } }, required: ["name", "version"] }, items: { type: "array", items: { type: "object", properties: { id: { type: "string" }, input: { type: "string" }, expectedOutput: { type: ["string", "null"] }, runId: { type: ["string", "null"] } }, required: ["id", "input", "expectedOutput", "runId"] } }, next_cursor: { type: ["string", "null"] } }, required: ["dataset", "items", "next_cursor"] }, example: { dataset: { name: "Refunds", version: 4 }, items: [{ id: "item_01example", input: "Refund order 1042", expectedOutput: null, runId: "run_01example" }], next_cursor: null } } },
+          },
+          "400": { $ref: "#/components/responses/Error" },
+          "401": { $ref: "#/components/responses/Error" },
+          "403": { $ref: "#/components/responses/Error" },
+          "404": { $ref: "#/components/responses/Error" },
+          "429": { $ref: "#/components/responses/Error" },
+          "503": { $ref: "#/components/responses/Error" },
+        },
+      },
+    },
     "/api/v1/fixes": {
       get: {
         operationId: "listFixes",

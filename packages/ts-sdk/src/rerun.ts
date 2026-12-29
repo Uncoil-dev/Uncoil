@@ -37,14 +37,14 @@ export function argumentsFrom(input: string): unknown[] {
   return Array.isArray(value) ? value : [value];
 }
 
-/** What the first model call was asked. A guess at the request: the agent's function may take something else. */
-function firstUserMessage(spans: { input?: string }[]): string | undefined {
+/** The newest thing the user said in the first model call. An older message of the chat would repeat an earlier request. A guess: the agent may take something else. */
+function newestRequest(spans: { input?: string }[]): string | undefined {
   for (const span of spans) {
     let value: unknown;
     try { value = JSON.parse(span.input ?? ""); } catch { continue; }
     const list = Array.isArray(value) ? value : (value as { messages?: unknown } | null)?.messages;
-    const message = Array.isArray(list) ? (list as { role?: string; content?: unknown }[]).find((item) => item?.role === "user") : undefined;
-    if (typeof message?.content === "string") return HIDDEN.test(message.content) ? undefined : message.content;
+    const message = Array.isArray(list) ? (list as { role?: string; content?: unknown }[]).filter((item) => item?.role === "user").pop() : undefined;
+    if (message) return typeof message.content !== "string" || HIDDEN.test(message.content) ? undefined : message.content;
   }
 }
 
@@ -135,9 +135,9 @@ export async function runRerun(options: RerunOptions): Promise<RerunVerdict | nu
     const { spans } = (await load("/spans?limit=500")) as { spans: { parentSpanId: string | null; input?: string }[] };
     input = spans.find((span) => !span.parentSpanId && span.input?.trim())?.input;
     if (!input) {
-      const guess = firstUserMessage(spans);
-      if (!guess || !options.confirm) throw new Error(`This run has no recorded request, so say what to call your agent with: --input ${guess ? `${JSON.stringify(guess)}\nThat is the first message its model got. Change it if your function takes something else.` : "'the request'"}\nWith captureAllText: true in traceAgent, later runs keep their request.`);
-      out("This run has no recorded request. Its model was first asked this:");
+      const guess = newestRequest(spans);
+      if (!guess || !options.confirm) throw new Error(`This run has no recorded request, so say what to call your agent with: --input ${guess ? `${JSON.stringify(guess)}\nThat is the newest message in its first model call. Change it if your function takes something else.` : "'the request'"}\nWith captureAllText: true in traceAgent, later runs keep their request.`);
+      out("This run has no recorded request. The newest message in its first model call was:");
       input = JSON.stringify([guess]);
     }
     if (HIDDEN.test(input)) throw new Error("Part of this run's request was hidden or cut before it was saved, so it cannot be repeated as it was. Pass it with --input.");

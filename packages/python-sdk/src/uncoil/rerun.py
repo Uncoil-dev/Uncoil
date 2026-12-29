@@ -52,18 +52,18 @@ def arguments_from(text: str) -> Tuple[List[Any], Dict[str, Any]]:
     return [value], {}
 
 
-def _first_user_message(spans: List[Dict[str, Any]]) -> Optional[str]:
-    """What the first model call was asked. A guess at the request: the agent's function may take something else."""
+def _newest_request(spans: List[Dict[str, Any]]) -> Optional[str]:
+    """The newest thing the user said in the first model call. An older message of the chat would repeat an earlier request. A guess: the agent may take something else."""
     for span in spans:
         try:
             value = json.loads(span.get("input") or "")
         except ValueError:
             continue
         messages = value.get("messages") if isinstance(value, dict) else value
-        for message in messages if isinstance(messages, list) else []:
-            if isinstance(message, dict) and message.get("role") == "user":
-                text = message.get("content")
-                return text if isinstance(text, str) and not _HIDDEN.search(text) else None
+        asked = [m for m in messages if isinstance(m, dict) and m.get("role") == "user"] if isinstance(messages, list) else []
+        if asked:
+            text = asked[-1].get("content")
+            return text if isinstance(text, str) and not _HIDDEN.search(text) else None
     return None
 
 
@@ -197,13 +197,13 @@ def run_rerun(run_id: str, target: str, confirm: Optional[Callable[[str], bool]]
         spans = load("/spans?limit=500").get("spans") or []
         input_text = next((s["input"] for s in spans if not s.get("parentSpanId") and (s.get("input") or "").strip()), None)
         if not input_text:
-            guess = _first_user_message(spans)
+            guess = _newest_request(spans)
             if confirm is None or not guess:
                 shown_guess = json.dumps(guess, ensure_ascii=False) if guess else "'the request'"
                 raise RuntimeError(f"This run has no recorded request, so say what to call your agent with: --input {shown_guess}"
-                                   + ("\nThat is the first message its model got. Change it if your function takes something else." if guess else "")
+                                   + ("\nThat is the newest message in its first model call. Change it if your function takes something else." if guess else "")
                                    + "\nWith capture_all_text=True on the client, later runs keep their request.")
-            print("This run has no recorded request. Its model was first asked this:", file=sys.stderr)
+            print("This run has no recorded request. The newest message in its first model call was:", file=sys.stderr)
             input_text = json.dumps([guess])
         if _HIDDEN.search(input_text):
             raise RuntimeError("Part of this run's request was hidden or cut before it was saved, so it cannot be repeated as it was. Pass it with --input.")

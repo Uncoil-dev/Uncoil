@@ -10,7 +10,10 @@ const state = vi.hoisted(() => ({
 }));
 
 vi.mock("@/lib/customer-fetch", () => ({ customerFetch: (...sent: Parameters<typeof fetch>) => fetch(...sent) }));
-vi.mock("@/lib/auth-server", () => ({ isAuthenticated: async () => true }));
+// Each call has its own person and address, so the per-minute limit does not carry over between tests.
+let caller = 0;
+let person: string | null = null;
+vi.mock("@/lib/auth-server", () => ({ isAuthenticated: async () => true, getToken: async () => `h.${btoa(JSON.stringify({ sub: person ?? `person-${caller}` }))}.s` }));
 vi.mock("@/lib/redis-cache", () => ({ consumeRateLimit: async () => ({ allowed: true }) }));
 vi.mock("convex/_generated/api", () => ({ api: { agentRuns: { getByRunIdForViewer: "run" }, evaluators: { startAi: "start" }, freeAiBudget: { settle: "settle" }, aiChecks: { hostedAiProjects: "names" } } }));
 vi.mock("@/lib/convex-server", () => ({
@@ -42,10 +45,9 @@ const failedRun = [
   step({ spanId: "a", toolName: "search_orders", output: '{"orders": "none found"}' }),
   step({ spanId: "b", toolName: "issue_refund", createdAt: "2026-12-22T10:00:01Z", errorType: "ApiError", errorMessage: "order_id is required" }),
 ];
-let caller = 0;
-async function post(runId: string | null, { text = "Why did this run fail?", stream = false } = {}) {
-  // Each call has its own address, so the per-minute limit does not carry over between tests.
-  const headers = new Headers({ "x-forwarded-for": `10.0.0.${++caller}` });
+async function post(runId: string | null, { text = "Why did this run fail?", stream = false, address = "" } = {}) {
+  caller += 1;
+  const headers = new Headers({ "x-forwarded-for": address || `10.0.0.${caller}` });
   const response = await POST({ headers, json: async () => ({ stream, messages: [{ role: "user", text }], context: { projectId: "p1", projectName: "Refunds", projects: [{ id: "p1", name: "Refunds" }], page: "/dashboard/p1/tracing", runId } }) } as never);
   if (!stream) return { status: response.status, body: await response.json() as { reply?: string; action?: unknown; error?: string } };
   const last = (await response.text()).trim().split("\n").at(-1)!;
@@ -175,6 +177,27 @@ describe("a question about something else", () => {
     }
     expect(state.sent).toHaveLength(8);
     for (const { system } of state.sent) expect(system).toContain(AI_SCOPE);
+  });
+});
+
+describe("the limit per minute", () => {
+  it("counts each person on their own, also behind one shared address", async () => {
+    const address = "203.0.113.7";
+    const statuses = async (name: string, count: number) => {
+      person = name;
+      const seen: number[] = [];
+      for (let i = 0; i < count; i += 1) seen.push((await post(null, { address })).status);
+      person = null;
+      return seen;
+    };
+    expect(await statuses("busy", 21)).toEqual([...Array(20).fill(200), 429]);
+    expect(await statuses("calm", 3)).toEqual([200, 200, 200]);
+  });
+
+  it("still stops one address that sends for many people", async () => {
+    const statuses: number[] = [];
+    for (let i = 0; i < 101; i += 1) statuses.push((await post(null, { address: "203.0.113.8" })).status);
+    expect(statuses.filter((status) => status === 429)).toHaveLength(1);
   });
 });
 

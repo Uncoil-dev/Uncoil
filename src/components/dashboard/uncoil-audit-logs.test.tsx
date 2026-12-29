@@ -6,12 +6,10 @@ import { describe, expect, it } from "vitest";
 import { AuditEmptyState, AuditLogTable, SAMPLE_AUDIT_EVENTS } from "./uncoil-audit-logs";
 
 describe("audit log", () => {
-  it("shows the labelled sample and tab buttons when there are no events", () => {
-    const html = renderToStaticMarkup(createElement(AuditEmptyState, { onOpenTab: () => {} }));
+  it("shows the labelled sample when there are no events", () => {
+    const html = renderToStaticMarkup(createElement(AuditEmptyState));
     expect(html).toContain("Nothing logged yet");
-    expect(html).toContain("Sample · not your data");
-    expect(html).toContain("Open LLM Connections");
-    expect(html).toContain("Open Scores");
+    expect(html).toContain("Sample, not your data");
     for (const event of SAMPLE_AUDIT_EVENTS) expect(html).toContain(event.action);
   });
 

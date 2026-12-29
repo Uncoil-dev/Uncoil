@@ -64,7 +64,7 @@ export function UncoilBatchActions({ projectId }: { projectId: string }) {
   return (
     <div className="uncoil-settings-panel grid gap-5">
       <section className={`${card} p-6`}>
-        <PanelHeading kicker="Project settings / Bulk" title="Fix many runs in one go.">
+        <PanelHeading title="Fix many runs in one go.">
           Choose what to do, narrow down which runs, and check the exact count before anything changes. Each run handles up to {BATCH_RUN_LIMIT} runs at a time.
         </PanelHeading>
         <div className="grid gap-3 md:grid-cols-3">
@@ -102,7 +102,7 @@ export function UncoilBatchActions({ projectId }: { projectId: string }) {
             {config?.dataType === "boolean" ? <label className={label}>Value<select className={field} value={scoreValue} onChange={(event) => setScoreValue(event.target.value)}><option value="">Choose…</option><option value="true">Yes</option><option value="false">No</option></select></label>
               : config?.dataType === "categorical" ? <label className={label}>Value<select className={field} value={scoreValue} onChange={(event) => setScoreValue(event.target.value)}><option value="">Choose…</option>{config.categories?.map((item) => <option key={item}>{item}</option>)}</select></label>
               : <label className={label}>Value<input className={field} inputMode="decimal" disabled={!config} value={scoreValue} placeholder={config ? `${config.min ?? ""} to ${config.max ?? ""}` : "Pick a score first"} onChange={(event) => setScoreValue(event.target.value)} /></label>}
-            {scoreTypes && scoreTypes.configs.length === 0 ? <p className="text-[12px] text-[#8B93A1] md:col-span-2">No scores are defined yet. Add one in the Scores tab first.</p> : null}
+            {scoreTypes && scoreTypes.configs.length === 0 ? <p className="text-[12px] text-[#8B93A1] md:col-span-2">No scores are defined yet. Add one on the Score types page first.</p> : null}
           </div>
         ) : null}
 

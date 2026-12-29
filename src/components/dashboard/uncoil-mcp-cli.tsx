@@ -2,10 +2,11 @@
 
 import { useQuery } from "convex/react";
 import { useEffect, useState } from "react";
-import { Check, Copy } from "lucide-react";
+import Link from "next/link";
+import { Check, ChevronDown, Copy } from "lucide-react";
 import { api } from "../../../convex/_generated/api";
 import type { Id } from "../../../convex/_generated/dataModel";
-import { card, eyebrow } from "./settings-kit";
+import { SettingsBlock, SettingsRow, settingsButton } from "./settings/settings-ui";
 import { MCP_CLIENT_TABS, mcpSetup, type McpClientId } from "@/lib/mcp-clients";
 
 const DOCS_MCP = "https://www.uncoil.dev/api/docs/mcp";
@@ -27,8 +28,8 @@ function Snippet({ title, note, code }: { title: string; note?: string; code: st
   return (
     <div>
       <div className="flex items-center justify-between gap-3">
-        <p className="font-mono text-[11px] uppercase tracking-widest text-[#E6E9EE]">{title}</p>
-        <button type="button" onClick={() => void copy()} aria-label={`Copy ${title}`} className="inline-flex items-center gap-1.5 border border-[#262C35] !bg-transparent px-2 py-1 font-mono text-[9px] uppercase tracking-widest !text-[#E6E9EE] hover:border-[#F4D44D]">
+        <p className="text-[13px] text-[#E6E9EE]">{title}</p>
+        <button type="button" onClick={() => void copy()} aria-label={`Copy ${title}`} className="inline-flex items-center gap-1.5 border border-[#262C35] !bg-transparent px-2 py-1 text-[12px] !text-[#E6E9EE] hover:border-[#F4D44D]">
           {copied ? <Check className="size-3" /> : <Copy className="size-3" />}{copied ? "Copied" : "Copy"}
         </button>
       </div>
@@ -53,7 +54,7 @@ export function UncoilMcpCli({ projectId }: { projectId: string }) {
   const used = project?.apiKeyLastUsedAt ?? null;
   const steps = [
     { n: "1", title: "Sign in from your terminal", body: (
-      <div className="uncoil-settings-panel grid gap-5">
+      <div className="grid gap-5">
         <Snippet title="Log in and save the key" note="Opens your browser, you pick this project, and the key is saved to .env.local in the current folder. Nothing to copy by hand." code={`npx @uncoil.dev/sdk login`} />
         <Snippet title="Check that everything works" note="Checks the key, the region and the network, then sends one test trace that shows up in Tracing." code={`npx @uncoil.dev/sdk doctor`} />
       </div>
@@ -62,7 +63,7 @@ export function UncoilMcpCli({ projectId }: { projectId: string }) {
       <div className="grid gap-4">
         <div className="flex flex-wrap gap-2">
           {MCP_CLIENT_TABS.map((tab) => (
-            <button key={tab.id} type="button" onClick={() => setEditor(tab.id)} className={`border px-3 py-1.5 font-mono text-[10px] uppercase tracking-widest ${editor === tab.id ? "border-[#F4D44D] !bg-[#F4D44D] !text-[#0B0D10]" : "border-[#262C35] !bg-transparent !text-[#E6E9EE] hover:border-[#F4D44D]"}`}>{tab.label}</button>
+            <button key={tab.id} type="button" onClick={() => setEditor(tab.id)} className={`border px-3 py-1.5 text-[12px] ${editor === tab.id ? "border-[#F4D44D] !bg-[#F4D44D] !text-[#0B0D10]" : "border-[#262C35] !bg-transparent !text-[#E6E9EE] hover:border-[#F4D44D]"}`}>{tab.label}</button>
           ))}
         </div>
         <Snippet title={`Add the trace server to ${editorTab.label}`} note={editorSetup.kind === "command"
@@ -75,7 +76,7 @@ export function UncoilMcpCli({ projectId }: { projectId: string }) {
       <div className="grid gap-4">
         <div className="flex gap-2">
           {([["claude", "Claude Code"], ["json", "Cursor / VS Code / others"]] as const).map(([key, text]) => (
-            <button key={key} type="button" onClick={() => setClient(key)} className={`border px-3 py-1.5 font-mono text-[10px] uppercase tracking-widest ${client === key ? "border-[#F4D44D] !bg-[#F4D44D] !text-[#0B0D10]" : "border-[#262C35] !bg-transparent !text-[#E6E9EE] hover:border-[#F4D44D]"}`}>{text}</button>
+            <button key={key} type="button" onClick={() => setClient(key)} className={`border px-3 py-1.5 text-[12px] ${client === key ? "border-[#F4D44D] !bg-[#F4D44D] !text-[#0B0D10]" : "border-[#262C35] !bg-transparent !text-[#E6E9EE] hover:border-[#F4D44D]"}`}>{text}</button>
           ))}
         </div>
         {client === "claude"
@@ -85,42 +86,31 @@ export function UncoilMcpCli({ projectId }: { projectId: string }) {
       </div>
     ) },
     { n: "4", title: "Send a step with plain HTTP", body: (
-      <Snippet title="One step with curl" note="Use any language. Replace the key with a project key from the API Keys tab." code={`curl -X POST ${origin}/api/ingest \\
+      <Snippet title="One step with curl" note="Use any language. Replace the key with a project key from API keys." code={`curl -X POST ${origin}/api/ingest \\
   -H "Authorization: Bearer $UNCOIL_API_KEY" \\
   -H "Content-Type: application/json" \\
   -d '{"spanId":"step-1","runId":"run-1","spanType":"llm_call","modelId":"claude-sonnet-5-6","createdAt":"${new Date().toISOString().slice(0, 19)}Z","latencyMs":420,"inputTokens":812,"outputTokens":96}'`} />
     ) },
   ];
 
+  const paused = project?.apiKeyStatus && project.apiKeyStatus !== "active" ? project.apiKeyStatus : null;
   return (
-    <div className="grid gap-5">
-      <section className={`${card} p-6`}>
-        <p className={eyebrow}>Project settings / Developer access</p>
-        <h3 className="mt-2 font-pixel text-3xl tracking-[-0.05em] text-[#E6E9EE]">Connect from your tools.</h3>
-        <div className="mt-5 grid gap-px bg-[#262C35] sm:grid-cols-3">
-          {[
-            ["Project", projectId],
-            ["Key", project ? (project.apiKeyPrefix ? `${project.apiKeyPrefix}…${project.apiKeyLast4}` : "No key yet") : "…"],
-            ["Last call", project ? (used ? ago(used) : "Nothing received yet") : "…"],
-          ].map(([name, value]) => (
-            <div key={name} className="bg-[#0B0D10] p-4">
-              <p className={eyebrow}>{name}</p>
-              <p className={`mt-2 truncate font-mono text-[12px] ${name === "Last call" && used ? "text-[#F4D44D]" : "text-[#E6E9EE]"}`}>{value}</p>
-            </div>
-          ))}
-        </div>
-        {project && project.apiKeyStatus && project.apiKeyStatus !== "active" ? <p className="mt-3 font-mono text-[11px] text-[#ff9d9d]">This project&apos;s key is {project.apiKeyStatus}. {project.apiKeyStatus === "paused" ? "Turn it back on in the API Keys tab." : "Make a new one in the API Keys tab."}</p> : null}
-      </section>
-
+    <SettingsBlock title="Connect your tools">
       {steps.map((step) => (
-        <section key={step.n} className={`${card} grid gap-5 p-6 md:grid-cols-[48px_1fr]`}>
-          <span className="font-pixel text-4xl leading-none text-[#F4D44D]">{step.n}</span>
-          <div>
-            <h4 className="mb-4 text-[15px] font-semibold text-[#E6E9EE]">{step.title}</h4>
-            {step.body}
-          </div>
-        </section>
+        <details key={step.n} className="group">
+          <summary className="flex min-h-[46px] cursor-pointer list-none items-center justify-between gap-4 px-4 text-[13px] text-[#E6E9EE] outline-none focus-visible:outline focus-visible:outline-1 focus-visible:outline-[#F4D44D] [&::-webkit-details-marker]:hidden">
+            {step.title}
+            <ChevronDown aria-hidden className="size-4 text-[#8B93A1] group-open:rotate-180" />
+          </summary>
+          <div className="px-4 pb-4">{step.body}</div>
+        </details>
       ))}
-    </div>
+      <SettingsRow name="OpenTelemetry" text="Send the spans you already make to Uncoil.">
+        <Link href="/docs/opentelemetry" className={settingsButton}>Open the guide</Link>
+      </SettingsRow>
+      <SettingsRow name="Last call from your code" text={paused ? <span className="text-[#ff9d9d]">This project&apos;s key is {paused}. {paused === "paused" ? "Turn it back on under API keys." : "Make a new one under API keys."}</span> : undefined}>
+        <span className="font-mono text-[12.5px] text-[#C9CED6]">{project ? (used ? ago(used) : "Nothing received yet") : "…"}</span>
+      </SettingsRow>
+    </SettingsBlock>
   );
 }

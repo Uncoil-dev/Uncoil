@@ -1,6 +1,7 @@
 import { redirect } from "next/navigation";
+import { settingsHref } from "@/lib/settings-pages";
 
 export default async function ExportsPage({ params }: { params: Promise<{ projectId: string }> }) {
   const { projectId } = await params;
-  redirect(`/dashboard/${projectId}/settings?tab=${encodeURIComponent("Data")}`);
+  redirect(settingsHref(projectId, "data"));
 }

@@ -52,7 +52,7 @@ export function UncoilScoreConfigs({ projectId }: { projectId: string }) {
   return (
     <div className="uncoil-settings-panel grid gap-5">
       <section className={`${card} p-6`}>
-        <PanelHeading kicker="Project settings / Quality" title="Say what a good score is.">
+        <PanelHeading title="Say what a good score is.">
           Define each score once: its type, its allowed values and what counts as a pass. Every score saved with that name is then checked, and this page shows how the latest ones are doing.
         </PanelHeading>
         {known && !canChange ? <RoleNote need="change" className="mb-4" /> : null}
@@ -67,7 +67,7 @@ export function UncoilScoreConfigs({ projectId }: { projectId: string }) {
                   <div className="flex items-start justify-between gap-3">
                     <div className="min-w-0">
                       <p className="truncate font-mono text-[13px] text-[#E6E9EE]">{config.name}</p>
-                      <p className="mt-1 font-mono text-[10px] uppercase tracking-widest text-[#8B93A1]">
+                      <p className="mt-1 text-[12px] text-[#8B93A1]">
                         {config.dataType}{config.dataType === "numeric" && (config.min !== undefined || config.max !== undefined) ? ` · ${config.min ?? "…"} to ${config.max ?? "…"}` : ""}{config.dataType === "categorical" ? ` · ${config.categories?.join(" / ")}` : ""}
                       </p>
                     </div>

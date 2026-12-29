@@ -30,7 +30,7 @@ function callback({ cookie = "verifier-1", code = "code-1" }: { cookie?: string;
 function result(response: Response) {
   const location = new URL(response.headers.get("location")!);
   expect(location.origin + location.pathname).toBe("https://app.example.com/dashboard/proj_1/settings");
-  expect(location.searchParams.get("tab")).toBe("LLM Connections");
+  expect(location.searchParams.get("tab")).toBe("ai");
   expect(response.headers.get("set-cookie")).toMatch(/uncoil_openrouter_pkce=;.*Max-Age=0/i);
   return location.searchParams.get("openrouter");
 }

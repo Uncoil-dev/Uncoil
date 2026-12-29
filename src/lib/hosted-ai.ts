@@ -37,7 +37,7 @@ export const WHOLE_RUN_LINE = `This check reads the whole run: the question, you
 /** The same for a project with its own key. That text never goes to Uncoil's AI, also when the key can't be read. */
 export const ownAiLine = (company: string) => `AI here uses your own key: the text goes to ${company}, the company you picked.`;
 
-export const AI_OFF_MESSAGE = "Uncoil's AI is off for this project. An owner or admin can turn it on in Project settings, under LLM Connections, or add your own AI key there.";
+export const AI_OFF_MESSAGE = "Uncoil's AI is off for this project. An owner or admin can turn it on in Project settings, under AI and model keys, or add your own AI key there.";
 
 /** For a call that was planned before the project got its own connection. */
 export const AI_OWN_CONNECTION_MESSAGE = "This project now has its own AI connection, so nothing more was sent to Uncoil's AI. Try again to use your own.";

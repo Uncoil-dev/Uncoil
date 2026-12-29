@@ -38,36 +38,34 @@ vi.mock("./dashboard-topbar", () => ({ DashboardTopbar: () => null }));
 vi.mock("./domain-join", () => ({ DomainJoinSetting: () => null, DomainJoinOffer: () => null }));
 vi.mock("./saml-sso", () => ({ SamlSetting: () => null, SamlLink: () => null }));
 
-import { ProjectMembers, RoleStrip, TeamHeader, runTeamCall } from "./project-members";
-import MembersPage from "@/app/(frontend)/dashboard/members/page";
+import { ProjectMembers, RoleStrip, runTeamCall } from "./project-members";
 import { OrganizationSettings } from "./organization-settings";
 import { ProjectSwitcher } from "./project-switcher";
 import { workspaceSlug } from "@/lib/workspace-slug";
 
 const LIGHT = /bg-white|text-black|border-black|bg-black|divide-black|#f3f2ed|#f7f6f1|#eceae3|border-border/;
+/** A pixel face draws its own cream squares, which are no light page colours. */
+const withoutFaces = (html: string) => html.replace(/<rect [^>]*>/g, "");
 
 describe("team and organization pages", () => {
   it("members page uses the dark palette and no light classes", () => {
     const html = renderToStaticMarkup(createElement(ProjectMembers));
     expect(html).toContain("Bo");
     expect(html).toContain("#0E1115");
-    expect(html).not.toMatch(LIGHT);
+    expect(withoutFaces(html)).not.toMatch(LIGHT);
   });
 
   it.each(["owner", "admin", "member", "viewer"])("the Members page offers team changes to owners and admins only: %s", (role) => {
     const [me, teammate] = organization.members;
     organization.members = [{ ...me, role }, teammate];
-    const html = renderToStaticMarkup(createElement(MembersPage));
+    const html = renderToStaticMarkup(createElement(OrganizationSettings));
     organization.members = [me, teammate];
     const manages = role === "owner" || role === "admin";
-    expect([html.includes("Invite by email"), html.includes("Role for Bo"), html.includes("Remove Bo"), html.includes("2 of 10 seats used")]).toEqual([manages, manages, manages, manages]);
+    expect([html.includes("Invite by email"), html.includes("Role for Bo"), html.includes("Remove Bo"), html.includes("Empty seat · 2 of 10 seats used")]).toEqual([manages, manages, manages, manages]);
     expect(html.includes("Only owners and admins can change the team")).toBe(!manages);
   });
 
-  it("shows the counters and explains only the roles the team page offers", () => {
-    const header = renderToStaticMarkup(createElement(TeamHeader, { people: 3, pending: 2 }));
-    expect(header).toMatch(/People<\/p><p[^>]*>3</);
-    expect(header).toMatch(/Pending invites<\/p><p[^>]*>2</);
+  it("explains only the roles the Members page offers", () => {
     const roles = renderToStaticMarkup(createElement(RoleStrip));
     expect(roles).toContain("Developer");
     expect(roles).toContain("Annotator");
@@ -76,14 +74,14 @@ describe("team and organization pages", () => {
 
   it("organization settings uses the dark palette and no light classes", () => {
     const html = renderToStaticMarkup(createElement(OrganizationSettings));
-    expect(html).toContain("Support agent");
-    expect(html).not.toMatch(LIGHT);
+    expect(html).toContain("2 people, 0 invited, 8 seats free");
+    expect(withoutFaces(html)).not.toMatch(LIGHT);
   });
 
   it("project picker names the team workspace and lists workspaces for people in a team", () => {
     const html = renderToStaticMarkup(createElement(ProjectSwitcher));
     expect(html).toMatch(/>Workspace<\/span><span[^>]*>Acme<[^]*>Project<\/span><span[^>]*>Support agent</);
-    expect(html).toContain("Workspace settings");
+    expect(html).toContain(">Members<");
     expect(html).toContain(">Personal<");
   });
 

@@ -31,7 +31,7 @@ describe("moving a project into a workspace", () => {
     expect(moveButton(review({ people: [], more: false, nameTaken: true, paysForChecks: false }))).toContain('disabled=""');
     const paying = review({ people: [], more: false, nameTaken: false, paysForChecks: true });
     expect(moveButton(paying)).toContain('disabled=""');
-    expect(paying).toContain("extra monthly AI checks under Billing first");
+    expect(paying).toContain("extra monthly AI checks under Billing and usage first");
   });
 
   it("says when the project moves to the plan of the workspace's creator, and blocks it when that plan is full", () => {

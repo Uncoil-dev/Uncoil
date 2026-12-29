@@ -11,6 +11,7 @@ import { NO_PLAN_SIGN_IN, claudeCodeLink, connectPrompt, gradePrompt } from "@/l
 import { UNCOIL_REGIONS } from "@/lib/regions";
 import { HostedAiSettings } from "./hosted-ai-switch";
 import { Button, Notice, PanelHeading, card, cleanError, eyebrow, field, label } from "./settings-kit";
+import { SettingsLoading } from "./settings/settings-ui";
 import { RoleNote, useProjectAccess } from "@/components/dashboard/project-access";
 
 const OPENROUTER_RESULTS: Record<string, { text: string; bad?: boolean }> = {
@@ -51,7 +52,7 @@ export function UncoilLlmConnections({ projectId }: { projectId: string }) {
     return () => { alive = false; };
   }, [projectId]);
 
-  if (connections === undefined) return <div className={`${card} p-6 ${eyebrow}`}>Loading connections…</div>;
+  if (connections === undefined) return <SettingsLoading />;
   if (connections === null) return <div className={`${card} p-6 ${eyebrow}`}>You do not have access to this project.</div>;
   const preset = presetFor(provider)!;
 
@@ -89,14 +90,14 @@ export function UncoilLlmConnections({ projectId }: { projectId: string }) {
       <HostedAiSettings projectId={projectId} />
 
       <section className={`${card} p-6`}>
-        <PanelHeading kicker="Project settings / Providers" title="Bring your own model key.">
+        <PanelHeading title="Your own key">
           Sign in with OpenRouter, or paste a key from OpenAI, Anthropic, Google, xAI Grok, OpenCode or any OpenAI-compatible service. AI judges and experiments in this project then run on your key and your bill, not ours. The default connection is the one used.
         </PanelHeading>
         {known && !canAdmin ? <RoleNote need="admin" className="mb-4" /> : null}
 
         {ready === false ? (
           <div className="mb-5 border border-[#F4D44D]/40 p-4 text-[12px] leading-5 text-[#F4D44D]">
-            <p className="flex items-center gap-2 font-mono text-[10px] uppercase tracking-widest"><ShieldCheck className="size-3.5" />Key storage is not switched on for this server yet</p>
+            <p className="flex items-center gap-2 text-[12px]"><ShieldCheck className="size-3.5" />Key storage is not switched on for this server yet</p>
             <p className="mt-2 text-[#8B93A1]">The owner sets one server value, UNCOIL_CONNECTION_KEY (32 random bytes, base64). Until then keys can not be stored, and AI judges keep using the shared key.</p>
           </div>
         ) : null}
@@ -108,7 +109,7 @@ export function UncoilLlmConnections({ projectId }: { projectId: string }) {
                 <div className="min-w-0">
                   <p className="flex flex-wrap items-center gap-2 font-mono text-[13px] text-[#E6E9EE]">
                     <KeyRound className="size-3.5 text-[#8B93A1]" />{connection.label}
-                    {connection.isDefault ? <span className="border border-[#F4D44D] px-1.5 py-0.5 text-[9px] uppercase tracking-widest text-[#F4D44D]">Default</span> : null}
+                    {connection.isDefault ? <span className="border border-[#F4D44D] px-1.5 py-0.5 text-[12px] text-[#F4D44D]">Default</span> : null}
                   </p>
                   <p className="mt-2 truncate font-mono text-[10px] text-[#8B93A1]">{presetFor(connection.provider)?.label ?? connection.provider} · {connection.baseUrl} · key ending {connection.keyLast4}{connection.defaultModel ? ` · ${connection.defaultModel}` : ""}</p>
                   <p className={`mt-1 font-mono text-[10px] ${connection.lastTestOk === undefined ? "text-[#566070]" : connection.lastTestOk ? "text-[#F4D44D]" : "text-[#ff9d9d]"}`}>
@@ -127,13 +128,11 @@ export function UncoilLlmConnections({ projectId }: { projectId: string }) {
         <div className="mt-4"><Notice text={notice.text} bad={notice.bad} /></div>
       </section>
 
-      <OwnPlanGrading projectId={projectId} />
-
       {canAdmin ? <><section className={`${card} p-6`}>
         <p className={eyebrow}>Use your own AI account</p>
         <p className="mt-3 max-w-2xl text-[13px] leading-6 text-[#8B93A1]">Sign in on OpenRouter and approve. You get a key on your own OpenRouter account, with your own credit and spend limit, and it works with Claude, GPT, Gemini, Grok and hundreds of other models. You can delete it on OpenRouter at any time.</p>
         <div className="mt-4">
-          {ready === false ? <Button disabled><LogIn className="size-3.5" />Sign in with OpenRouter</Button> : <a href={`/api/projects/${encodeURIComponent(projectId)}/llm-connections/openrouter/start`} className="inline-flex items-center gap-2 border border-[#F4D44D] bg-[#F4D44D] px-3 py-2 font-mono text-[10px] uppercase tracking-widest text-[#0B0D10] transition-colors hover:bg-[#fff4b5]"><LogIn className="size-3.5" />Sign in with OpenRouter</a>}
+          {ready === false ? <Button disabled><LogIn className="size-3.5" />Sign in with OpenRouter</Button> : <a href={`/api/projects/${encodeURIComponent(projectId)}/llm-connections/openrouter/start`} className="inline-flex items-center gap-2 border border-[#F4D44D] bg-[#F4D44D] px-3 py-2 text-[12px] text-[#0B0D10] transition-colors hover:bg-[#fff4b5]"><LogIn className="size-3.5" />Sign in with OpenRouter</a>}
         </div>
       </section>
 
@@ -141,7 +140,7 @@ export function UncoilLlmConnections({ projectId }: { projectId: string }) {
         <p className={eyebrow}>Or paste a key</p>
         <div className="mt-4 flex flex-wrap gap-2">
           {PROVIDER_PRESETS.map((item) => (
-            <button key={item.id} type="button" onClick={() => setProvider(item.id)} className={`border px-3 py-2 font-mono text-[10px] uppercase tracking-widest transition-colors ${provider === item.id ? "border-[#F4D44D] !bg-[#F4D44D] !text-[#0B0D10]" : "border-[#262C35] !bg-transparent !text-[#E6E9EE] hover:border-[#F4D44D]"}`}>{item.label}</button>
+            <button key={item.id} type="button" onClick={() => setProvider(item.id)} className={`border px-3 py-2 text-[12px] transition-colors ${provider === item.id ?"border-[#F4D44D] !bg-[#F4D44D] !text-[#0B0D10]" : "border-[#262C35] !bg-transparent !text-[#E6E9EE] hover:border-[#F4D44D]"}`}>{item.label}</button>
           ))}
         </div>
         <div className="mt-4 grid gap-4 md:grid-cols-2">
@@ -153,6 +152,8 @@ export function UncoilLlmConnections({ projectId }: { projectId: string }) {
         <p className="mt-4 max-w-2xl text-[12px] leading-5 text-[#8B93A1]">The key is locked on our server before it is stored. It is never shown again, only its last four characters. Only project administrators can add or remove connections.</p>
         <div className="mt-4"><Button tone="primary" disabled={!form.apiKey.trim() || ready === false || busy === "add"} onClick={() => void add()}><Plus className="size-3.5" />{busy === "add" ? "Saving…" : "Save connection"}</Button></div>
       </section></> : null}
+
+      <OwnPlanGrading projectId={projectId} />
     </div>
   );
 }
@@ -180,10 +181,10 @@ function OwnPlanGrading({ projectId }: { projectId: string }) {
         <ol className="mt-4 grid gap-3 text-[13px] leading-6 text-[#E6E9EE]">
           {steps.map((step) => (
             <li key={step.id} className="grid min-w-0 gap-2 border border-[#262C35] bg-[#0B0D10] p-4">
-              <span className="font-mono text-[10px] uppercase tracking-widest text-[#8B93A1]">{step.title}</span>
+              <span className="text-[12px] text-[#8B93A1]">{step.title}</span>
               <p className="max-w-2xl">{step.text}</p>
               <div className="flex flex-wrap gap-2">
-                <a href={claudeCodeLink(step.prompt)} className="inline-flex items-center gap-2 border border-[#F4D44D] bg-[#F4D44D] px-3 py-2 font-mono text-[10px] uppercase tracking-widest text-[#0B0D10] transition-colors hover:bg-[#fff4b5]"><Terminal className="size-3.5" />Open in Claude Code</a>
+                <a href={claudeCodeLink(step.prompt)} className="inline-flex items-center gap-2 border border-[#F4D44D] bg-[#F4D44D] px-3 py-2 text-[12px] text-[#0B0D10] transition-colors hover:bg-[#fff4b5]"><Terminal className="size-3.5" />Open in Claude Code</a>
                 <Button onClick={() => void copy(step.prompt, step.id)}><Copy className="size-3.5" />{copied === step.id ? "Copied" : "Copy for Codex, OpenCode or others"}</Button>
               </div>
               <details>

@@ -1,15 +1,16 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { useQuery } from "convex/react";
 import { Check, BarChart3, Users, Shield, type LucideIcon } from "lucide-react";
 
 import { api } from "convex/_generated/api";
 import type { Id } from "convex/_generated/dataModel";
-import { Panel, StatTile, adminButton, adminButtonPrimary } from "@/components/dashboard/project-admin-shell";
-import { Skeleton } from "@/components/ui/skeleton";
-import { cn, formatCurrency } from "@/lib/utils";
+import { adminButtonPrimary } from "@/components/dashboard/project-admin-shell";
+import { SettingsBlock, SettingsLoading, SettingsRow, settingsButton, settingsPrimary } from "@/components/dashboard/settings/settings-ui";
+import { UsageMeter } from "@/components/dashboard/usage-meter";
+import { cn } from "@/lib/utils";
 import type { BillingInterval } from "@/lib/billing-links";
 import { SELF_HOSTED_TIER } from "@/lib/self-hosted";
 import { formatPrice, monthlyPrice, planById, plans, projectsLabel, type PlanId } from "@/lib/pricing-plans";
@@ -78,7 +79,8 @@ export function subscriptionLine(planName: string, account: { stripeSubscription
   return null;
 }
 
-export function BillingPlan({ projectId }: { projectId: string }) {
+/** The plan, what it costs and how much of it is used, then `children`, then on Free the plans to pick from. */
+export function BillingPlan({ projectId, title = "Your plan", children }: { projectId: string; title?: string; children?: ReactNode }) {
   const [annual, setAnnual] = useState(false);
   const [dialogPlan, setDialogPlan] = useState<PickablePlan | null>(null);
   // The plan and its Stripe customer belong to the signed-in person's account, not to this project.
@@ -92,31 +94,18 @@ export function BillingPlan({ projectId }: { projectId: string }) {
   const usage = useMonthlyUsage(projectId);
   const { canAdmin, canPay, known } = useProjectAccess(projectId);
 
-  const kept = useQuery(api.keptRuns.keptRunUsage, projectId ? { projectId: projectId as Id<"projects"> } : "skip");
-
-  if (summary === undefined) {
-    return (
-      <div className="space-y-6">
-        <Skeleton className="h-28 w-full rounded-none bg-[#111418]" />
-        <Skeleton className="h-80 w-full rounded-none bg-[#111418]" />
-      </div>
-    );
-  }
-
-  if (!summary) {
-    return (
-      <div className="border border-[#262C35] bg-[#0E1115] p-6 font-mono text-sm text-[#8B93A1]">
-        Project not found or access denied.
-      </div>
-    );
-  }
+  if (summary === undefined) return <><SettingsLoading />{children}</>;
+  if (!summary) return <SettingsBlock title={title}><SettingsRow name="Project not found or access denied." /></SettingsBlock>;
 
   const currentPlan = summary.project.planTier ?? "free";
   if (currentPlan === SELF_HOSTED_TIER) {
     return (
-      <Panel title="Self-hosted" hint="This copy of Uncoil runs on your own servers, so there is no plan to buy.">
-        <p className="text-sm leading-6 text-[#E6E9EE]">No limit on spans, projects or members. Alerts, the kill switch and Ask AI for any question are on. AI features use the model keys you set. Company sign-in (SAML) is not included.</p>
-      </Panel>
+      <>
+      <SettingsBlock title="Self-hosted" text="This copy of Uncoil runs on your own servers, so there is no plan to buy.">
+        <p className="p-4 text-[13px] leading-5 text-[#E6E9EE]">No limit on spans, projects or members. Alerts, the kill switch and Ask AI for any question are on. AI features use the model keys you set. Company sign-in (SAML) is not included.</p>
+      </SettingsBlock>
+      {children}
+      </>
     );
   }
   const planName = currentPlan === "enterprise" ? "Enterprise" : planById(currentPlan).name;
@@ -125,54 +114,68 @@ export function BillingPlan({ projectId }: { projectId: string }) {
   const paidByOwner = payer !== null && account !== undefined && payer !== account?.ownerId;
   const status = paidByOwner ? "Paid by the workspace owner" : subscriptionLine(planName, account);
 
-  return (
-    <div className="space-y-6">
-      <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
-        <StatTile
-          label="Current plan"
-          value={currentPlan.toUpperCase()}
-          detail={(status ? `${status}. ` : "") + (usage && currentPlan !== "enterprise" ? `${usage.spans.toLocaleString()} of ${planById(currentPlan).spans} spans this month, shared by ${usage.projects} project${usage.projects === 1 ? "" : "s"}` : "From project metadata")}
-        />
-        <StatTile label="Saved spend" value={formatCurrency(summary.totals.totalCostUsd)} detail={`${summary.totals.totalRuns.toLocaleString()} saved runs`} />
-        <StatTile label="Saved spans" value={summary.totals.totalSpans.toLocaleString()} detail={`${summary.totals.failedRuns.toLocaleString()} failed runs`} />
-        <StatTile
-          label="Kept runs"
-          value={kept ? `${kept.kept.toLocaleString()} / ${kept.limit.toLocaleString()}` : "-"}
-          detail={kept ? `Each kept ${kept.keepDays} days past your history` : "Open a run and press Keep run"}
-        />
-      </div>
+  const listed = currentPlan === "enterprise" ? null : planById(currentPlan);
+  const facts = listed ? [
+    ["History", listed.retention],
+    ["Projects", usage ? `${usage.projects} of ${listed.projects}` : listed.projects],
+    ["People", listed.members],
+  ] : [];
 
-      <Panel
-        title="Plans"
-        hint={paidByOwner
-          ? `This project is on the workspace owner's ${planName} plan and uses its spans, so you don't need a plan for it. Only that owner can change the plan.`
-          : "One plan covers every project you create, and they share its spans. Team also covers the projects teammates make in workspaces you created. Paid plans use Stripe Checkout; change plan, card and invoices in the billing portal."}
-        action={
-          <div className="flex items-center gap-2">
-            {canPay ? <button type="button" onClick={() => setDialogPlan(currentPlan === "free" ? "pro" : currentPlan === "pro" ? "team" : currentPlan)} className={adminButtonPrimary}>Change plan</button> : null}
-            {canAdmin && account?.hasCustomer ? <BillingPortalButton projectId={projectId} className={adminButton} /> : null}
-            <div className="flex border border-[#262C35] p-0.5" aria-label="Billing interval">
-              <button type="button" aria-pressed={!annual} onClick={() => setAnnual(false)} className={cn("px-3 py-1.5 font-mono text-[10px] uppercase text-[#8B93A1]", !annual && "bg-[#E6E9EE] text-[#0B0D10]")}>Monthly</button>
-              <button type="button" aria-pressed={annual} onClick={() => setAnnual(true)} className={cn("px-3 py-1.5 font-mono text-[10px] uppercase text-[#8B93A1]", annual && "bg-[#E6E9EE] text-[#0B0D10]")}>Annual −20%</button>
-            </div>
+  return (
+    <>
+      <SettingsBlock title={title}>
+        <div className="grid divide-[#1F242C] min-[701px]:grid-cols-[minmax(0,5fr)_minmax(0,7fr)] min-[701px]:divide-x max-[700px]:divide-y">
+          <div className="flex flex-col p-4">
+            <p className="text-[28px] font-semibold leading-none text-[#E6E9EE]">{planName}</p>
+            <p className="mt-2 text-[13px] text-[#8B93A1]">{status ?? (listed ? (listed.monthly ? `$${listed.monthly} a month` : "$0, no card needed") : "Custom terms")}</p>
+            {facts.length ? (
+              <dl className="mt-5 grid gap-2 text-[13px]">
+                {facts.map(([name, value]) => <div key={name} className="flex justify-between gap-3"><dt className="text-[#8B93A1]">{name}</dt><dd className="font-mono text-[12.5px] text-[#E6E9EE]">{value}</dd></div>)}
+              </dl>
+            ) : null}
+            <p className="mt-5 text-[13px] leading-5 text-[#8B93A1]">
+              {paidByOwner
+                ? `This project is on the workspace owner's ${planName} plan and uses its spans, so you don't need a plan for it. Only that owner can change the plan.`
+                : "One plan covers every project you create, and they share its spans."}
+            </p>
+            {known && !canPay && !paidByOwner ? <RoleNote need="pay" className="mt-4" /> : null}
+            {canPay || (canAdmin && account?.hasCustomer) ? (
+              <div className="mt-auto flex flex-wrap gap-2 pt-5">
+                {canPay ? <button type="button" onClick={() => setDialogPlan(currentPlan === "free" ? "pro" : currentPlan === "pro" ? "team" : currentPlan)} className={settingsPrimary}>Change plan</button> : null}
+                {canAdmin && account?.hasCustomer ? <BillingPortalButton projectId={projectId} label="Card and invoices" className={settingsButton} /> : null}
+              </div>
+            ) : null}
           </div>
-        }
-      >
-        {known && !canPay && !paidByOwner ? <RoleNote need="pay" className="mb-4" /> : null}
-        <div className="grid gap-4 md:grid-cols-2 2xl:grid-cols-4">
-          {buildPlanCards(annual ? "annual" : "monthly").map((plan) => (
-            <PlanCard
-              key={plan.id}
-              plan={plan}
-              current={plan.id === currentPlan}
-              interval={annual ? "annual" : "monthly"}
-              canPay={canPay}
-              hasSubscription={account?.hasSubscription ?? false}
-              onChoose={() => setDialogPlan(plan.id)}
-            />
-          ))}
+          <div className="p-4"><UsageMeter projectId={projectId} /></div>
         </div>
-      </Panel>
+      </SettingsBlock>
+      {children}
+      {currentPlan === "free" && canPay ? (
+        <SettingsBlock
+          title="Plans"
+          text="Team also covers the projects teammates make in workspaces you created."
+          action={
+            <div role="group" className="flex border border-[#262C35] p-0.5" aria-label="Billing interval">
+              <button type="button" aria-pressed={!annual} onClick={() => setAnnual(false)} className={cn("h-7 px-3 text-[12px] text-[#8B93A1]", !annual && "bg-[#E6E9EE] text-[#0B0D10]")}>Monthly</button>
+              <button type="button" aria-pressed={annual} onClick={() => setAnnual(true)} className={cn("h-7 px-3 text-[12px] text-[#8B93A1]", annual && "bg-[#E6E9EE] text-[#0B0D10]")}>Annual −20%</button>
+            </div>
+          }
+        >
+          <div className="grid gap-px bg-[#262C35] sm:grid-cols-2">
+            {buildPlanCards(annual ? "annual" : "monthly").map((plan) => (
+              <PlanCard
+                key={plan.id}
+                plan={plan}
+                current={plan.id === currentPlan}
+                interval={annual ? "annual" : "monthly"}
+                canPay={canPay}
+                hasSubscription={account?.hasSubscription ?? false}
+                onChoose={() => setDialogPlan(plan.id)}
+              />
+            ))}
+          </div>
+        </SettingsBlock>
+      ) : null}
       {dialogPlan ? (
         <ChangePlanDialog
           key={dialogPlan}
@@ -188,7 +191,7 @@ export function BillingPlan({ projectId }: { projectId: string }) {
           onPortal={() => void openBillingPortal(projectId)}
         />
       ) : null}
-    </div>
+    </>
   );
 }
 
@@ -208,49 +211,37 @@ function PlanCard({
   onChoose: () => void;
 }) {
   const Icon = plan.icon;
-  const footer = "mt-6 border border-[#262C35] px-3 py-2 text-center font-mono text-[10px] uppercase text-[#8B93A1]";
+  const footer = "mt-5 flex h-8 items-center justify-center border border-[#262C35] text-[12.5px] !text-[#8B93A1]";
 
   return (
-    <div className={cn("relative flex h-full flex-col border p-5", current ? "border-[#F4D44D] bg-[#111418]" : "border-[#262C35] bg-[#0B0D10]")}>
-      <div className="flex items-start justify-between gap-3">
-        <div className="flex items-center gap-3">
-          {Icon && (
-            <div className="flex size-8 items-center justify-center border border-[#262C35]">
-              <Icon className="size-4 text-[#E6E9EE]" />
-            </div>
-          )}
-          <div>
-            <h4 className="font-mono text-base uppercase text-[#E6E9EE]">{plan.name}</h4>
-            <p className="mt-0.5 text-[12px] text-[#8B93A1]">{plan.audience}</p>
-          </div>
-        </div>
-        {current ? (
-          <span className="bg-[#F4D44D] px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase text-[#0B0D10]">Current</span>
-        ) : plan.popular ? (
-          <span className="border border-[#262C35] px-1.5 py-0.5 font-mono text-[9px] uppercase text-[#8B93A1]">Popular</span>
-        ) : null}
+    <div className="flex h-full flex-col bg-[#0E1115] p-4">
+      <div className="flex items-center gap-2">
+        {Icon ? <Icon className="size-4 text-[#8B93A1]" aria-hidden /> : null}
+        <h3 className="text-[13px] font-semibold text-[#E6E9EE]">{plan.name}</h3>
+        {current ? <span className="bg-[#E6E9EE] px-1.5 text-[11px] text-[#0B0D10]">Current</span> : plan.popular ? <span className="border border-[#262C35] px-1.5 text-[11px] text-[#8B93A1]">Popular</span> : null}
       </div>
-      <div className="mt-5 flex items-baseline gap-1.5">
-        <span className="font-mono text-2xl text-[#E6E9EE]">{plan.price}</span>
-        {plan.note && <span className="font-mono text-[10px] text-[#8B93A1]">{plan.note}</span>}
-        {interval === "annual" && (plan.id === "pro" || plan.id === "team") ? <span className="font-mono text-[9px] text-[#6B7380]">billed annually</span> : null}
-      </div>
-      <ul className="mt-5 flex-1 space-y-2.5">
+      <p className="mt-0.5 text-[12px] text-[#8B93A1]">{plan.audience}</p>
+      <p className="mt-3 flex items-baseline gap-1.5">
+        <span className="font-mono text-[22px] leading-none text-[#E6E9EE]">{plan.price}</span>
+        {plan.note ? <span className="text-[12px] text-[#8B93A1]">{plan.note}</span> : null}
+        {interval === "annual" && (plan.id === "pro" || plan.id === "team") ? <span className="text-[12px] text-[#8B93A1]">billed annually</span> : null}
+      </p>
+      <ul className="mt-4 flex-1 space-y-1.5">
         {plan.features.map((feature) => (
-          <li key={feature} className="flex items-center gap-3 text-[12px] text-[#E6E9EE]">
-            <Check className="size-3 shrink-0 text-[#5BE3A0]" />
+          <li key={feature} className="flex items-start gap-2 text-[12px] leading-5 text-[#C9CED6]">
+            <Check className="mt-1 size-3 shrink-0 text-[#5BE3A0]" aria-hidden />
             <span>{feature}</span>
           </li>
         ))}
       </ul>
       {current ? (
-        <div className={footer}>Active plan</div>
+        <div className={footer}>Your plan now</div>
       ) : !canPay && plan.id !== "enterprise" ? null : hasSubscription && (plan.id === "pro" || plan.id === "team") ? (
-        <div className={footer}>Change in billing portal</div>
+        <div className={footer}>Change in card and invoices</div>
       ) : plan.id === "pro" || plan.id === "team" ? (
-        <button type="button" onClick={onChoose} className={`${adminButtonPrimary} mt-6`}>Choose {plan.name}</button>
+        <button type="button" onClick={onChoose} className={cn(plan.popular ? settingsPrimary : settingsButton, "mt-5")}>Choose {plan.name}</button>
       ) : (
-        <Link href={plan.id === "enterprise" ? "/contact" : "/dashboard"} className={`${footer} block transition-colors hover:border-[#F4D44D] hover:text-[#E6E9EE]`}>
+        <Link href={plan.id === "enterprise" ? "/contact" : "/dashboard"} className={cn(footer, "transition-colors hover:border-[#6B7380] hover:!text-[#E6E9EE]")}>
           {plan.id === "enterprise" ? "Contact us" : "Free plan"}
         </Link>
       )}

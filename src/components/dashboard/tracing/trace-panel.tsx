@@ -629,7 +629,7 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
           {copied ? "copied" : `${runId.slice(0, 16)}… copy`}
         </button>
         <span>{formatDuration(summary?.durationMs ?? totalMs)}</span>
-        {unknownCostSteps ? <Link href={`/dashboard/${encodeURIComponent(projectId)}/settings?tab=Model%20Definitions`} title={costNote(unknownCostSteps)} className="text-[#E8D88A] underline underline-offset-2 hover:text-white">{costText(cost, unknownCostSteps)}</Link> : <span>{formatCost(cost)}</span>}
+        {unknownCostSteps ? <Link href={`/dashboard/${encodeURIComponent(projectId)}/settings?tab=model-prices`} title={costNote(unknownCostSteps)} className="text-[#E8D88A] underline underline-offset-2 hover:text-white">{costText(cost, unknownCostSteps)}</Link> : <span>{formatCost(cost)}</span>}
         <span>{compactNumber(tokens)} tokens</span>
         {runSplit.cacheHitPct !== null && runSplit.cacheRead + runSplit.cacheWrite > 0 ? (
           <span title={`Fresh input ${runSplit.fresh.toLocaleString("en-US")} · cache read ${runSplit.cacheRead.toLocaleString("en-US")} · cache write ${runSplit.cacheWrite.toLocaleString("en-US")} · output ${runSplit.output.toLocaleString("en-US")}`}>{runSplit.cacheHitPct}% cached</span>

@@ -51,7 +51,7 @@ const TABS: readonly { icon: IconName; name: string; line: string; where: string
     where: "Project settings · Audit log",
     body: (
       <div className="p-4 md:p-6">
-        <AuditEmptyState onOpenTab={null} />
+        <AuditEmptyState />
       </div>
     ),
   },

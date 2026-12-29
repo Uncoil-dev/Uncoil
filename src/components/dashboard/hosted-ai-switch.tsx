@@ -45,7 +45,7 @@ const link = "text-[11px] underline";
 export function HostedAiNoticeView({ projectId, state, works = true, judges = false, onTurnOn }: { projectId: string; state: HostedAiState; works?: boolean; judges?: boolean; onTurnOn?: () => void }) {
   if (state.ownCompany) return <p className="text-[11px] leading-5 text-[#8B93A1]">{ownAiLine(state.ownCompany)}</p>;
   if (state.on && works) return null;
-  const settings = `/dashboard/${projectId}/settings/llm-connections`;
+  const settings = `/dashboard/${projectId}/settings?tab=ai`;
   return (
     <div role="group" aria-label={works ? "Uncoil's AI is off" : "Uncoil's AI is not available"} className="border border-[#F4D44D]/60 bg-[#1A1708] px-3 py-1.5 text-[11px] leading-5 text-[#E6E9EE]">
       {works ? (

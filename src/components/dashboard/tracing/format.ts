@@ -44,7 +44,7 @@ export function costCell(usd: number, unknownSteps: number | null | undefined): 
 export function costNote(unknownSteps: number | string | null | undefined) {
   const count = Number(unknownSteps) || 0;
   if (count <= 0) return undefined;
-  return `${count.toLocaleString("en-US")} ${count === 1 ? "step has" : "steps have"} no known cost, so ${count === 1 ? "it is" : "they are"} not in the total. Save a price for the model under Settings, Model Definitions, or check the cost function in your code. A new price applies to new runs.`;
+  return `${count.toLocaleString("en-US")} ${count === 1 ? "step has" : "steps have"} no known cost, so ${count === 1 ? "it is" : "they are"} not in the total. Save a price for the model under Settings, Model prices, or check the cost function in your code. A new price applies to new runs.`;
 }
 
 /** Errors, cost and median latency across the listed runs; null latency when there are none. The failed steps of runs that finished or are still going are counted apart from errors. */
@@ -326,9 +326,9 @@ export function unknownCostStep(step: { costUsd?: number | null; modelId?: strin
   return !repeatsChildCalls && unpriced(step.metadata);
 }
 
-export const NO_PRICE_NOTE = "Uncoil has no usable cost for this step. Save a price for the model under Settings, Model Definitions, or check the cost function in your code. A new price applies to new runs.";
+export const NO_PRICE_NOTE = "Uncoil has no usable cost for this step. Save a price for the model under Settings, Model prices, or check the cost function in your code. A new price applies to new runs.";
 
-export const LIST_PRICE_NOTE = "Worked out from public list prices. Save your own price under Settings, Model Definitions.";
+export const LIST_PRICE_NOTE = "Worked out from public list prices. Save your own price under Settings, Model prices.";
 
 /** Error codes the SDKs keep when content capture is off: an HTTP status or a Node-style code such as ECONNRESET. */
 const SAFE_ERROR_CODE = /^(?:[1-5]\d\d|[A-Z][A-Z0-9_]{1,40})$/;

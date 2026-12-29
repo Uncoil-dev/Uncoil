@@ -1,6 +1,7 @@
 "use client";
 
 import { useAiAnswers } from "@/hooks/use-hosted-ai";
+import Link from "next/link";
 import { useState } from "react";
 import { useMutation, useQuery } from "convex/react";
 import { api } from "../../../../convex/_generated/api";
@@ -101,6 +102,7 @@ export function BatchBar({ projectId, runIds, onClear }: { projectId: string; ru
             </ul>
           ) : null}
         </span>
+        <Link href={`/dashboard/${projectId}/batch-actions`} title="Close stuck runs, send to review or score every run that matches" className={`${button} inline-flex items-center`}>All matching runs</Link>
       </> : null}
       <button type="button" onClick={onClear} className={button}>Clear</button>
       {known && !canChange ? <RoleNote need="change" className="w-full" /> : null}

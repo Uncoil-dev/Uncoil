@@ -466,7 +466,7 @@ export function DashboardAssistant() {
           if (!keys) return { text: `${action.email} was removed. We could not check which API keys they made, so look on each project's API keys page.`, ok: true };
           if (!keys.length) return { text: `${action.email} was removed.`, ok: true };
           const names = keys.map((key) => `"${key.name}" in ${key.projectName}`).join(", ");
-          return { text: `${action.email} was removed. API keys they made still work: ${names}. Revoke them on each project's API keys page if nothing should use them.`, ok: true, href: `/dashboard/${keys[0].projectId}/settings?tab=API+Keys`, linkLabel: "Open API keys" };
+          return { text: `${action.email} was removed. API keys they made still work: ${names}. Revoke them on each project's API keys page if nothing should use them.`, ok: true, href: `/dashboard/${keys[0].projectId}/settings?tab=api-keys`, linkLabel: "Open API keys" };
         }
         case "delete_project": {
           const project = projectFor(action.project);

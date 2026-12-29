@@ -27,7 +27,7 @@ function providerFor(model: string) {
 }
 const PROVIDER_NAMES = { openai: "OpenAI", anthropic: "Anthropic" } as const;
 
-/** Which providers can run. A project's own model connection (LLM Connections) runs every model; otherwise the server's keys decide. */
+/** Which providers can run. A project's own model connection runs every model; otherwise the server's keys decide. */
 function configured(own: ProjectLlm | null) {
   if (own) return { openai: true, anthropic: true };
   return { openai: Boolean(hostedKey("OPENAI_API_KEY")), anthropic: Boolean(hostedKey("ANTHROPIC_API_KEY")) };

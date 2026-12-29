@@ -3,10 +3,12 @@
 import { readSidebarCollapsed, writeSidebarCollapsed } from "./sidebar-collapsed-storage";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { PanelLeftOpen } from "lucide-react";
-import { useParams, usePathname, useRouter } from "next/navigation";
+import { useParams, usePathname, useRouter, useSearchParams } from "next/navigation";
 
 import { COLLAPSED_WIDTH, DashboardSidebar, EXPANDED_WIDTH } from "./dashboard-sidebar";
-
+import { SettingsSidebar } from "./settings/settings-sidebar";
+import { isSettingsPath } from "@/lib/settings-pages";
+import { cn } from "@/lib/utils";
 
 type DashboardTheme = "legacy" | "uncoil-v2";
 
@@ -31,6 +33,12 @@ export function DashboardShell({
   const params = useParams();
   const pathname = usePathname();
   const projectId = params?.projectId as string | undefined;
+
+  const tab = useSearchParams().get("tab");
+  // Settings pages have their own menu in place of the dashboard's. The demo and preview keep their sample page.
+  const inSettings = !synthetic && !preview && !demo && isSettingsPath(pathname);
+  // On a phone the settings address without a page is the menu itself.
+  const settingsMenuPage = inSettings && Boolean(projectId) && !tab;
 
   const isDashboardRoute =
     synthetic || preview || pathname === "/dashboard" || pathname.startsWith("/dashboard/");
@@ -68,7 +76,8 @@ export function DashboardShell({
         router.push(`/dashboard/${projectId}`);
         return;
       }
-      if ((event.ctrlKey || event.metaKey) && event.key === "\\") {
+      // The settings menu does not fold.
+      if ((event.ctrlKey || event.metaKey) && event.key === "\\" && !inSettings) {
         event.preventDefault();
         setIsCollapsed((current) => {
           const next = !current;
@@ -79,12 +88,9 @@ export function DashboardShell({
     }
     window.addEventListener("keydown", handleShortcut);
     return () => window.removeEventListener("keydown", handleShortcut);
-  }, [projectId, router]);
+  }, [inSettings, projectId, router]);
 
-  const layoutSidebarWidth = isCollapsed ? COLLAPSED_WIDTH : EXPANDED_WIDTH;
-
-  // Account settings is a full page with its own settings sidebar, not part of a project's dashboard.
-  if (pathname === "/dashboard/account") return <div data-density="compact" className="contents">{children}</div>;
+  const layoutSidebarWidth = isCollapsed && !inSettings ? COLLAPSED_WIDTH : EXPANDED_WIDTH;
 
   return (
     <div
@@ -92,7 +98,7 @@ export function DashboardShell({
       data-density={compact ? "compact" : undefined}
       className={`flex min-h-svh w-full font-mono ${isDashboardRoute ? "uncoil-cloud-shell text-white/70" : "text-black/70 bg-[#eceae3]"} ${isUncoilOverview ? "uncoil-shell" : ""}`}
     >
-      <DashboardSidebar
+      {inSettings ? <SettingsSidebar fullPage={settingsMenuPage} /> : <DashboardSidebar
         isCollapsed={isCollapsed}
         onCollapsedChange={updateCollapsed}
         projectIdOverride={previewProjectId}
@@ -102,8 +108,8 @@ export function DashboardShell({
         isMobileOpen={isMobileOpen}
         onMobileClose={() => setIsMobileOpen(false)}
         onMobileToggle={() => setIsMobileOpen((current) => !current)}
-      />
-      {isMobileOpen ? (
+      />}
+      {isMobileOpen && !inSettings ? (
         <button
           type="button"
           aria-label="Close sidebar"
@@ -112,14 +118,14 @@ export function DashboardShell({
         />
       ) : null}
       <div
-        className={`flex min-h-svh min-w-0 flex-1 flex-col transition-[padding] duration-150 motion-reduce:transition-none max-[700px]:pl-0! ${isDashboardRoute ? "bg-[#101010]" : "bg-[#eceae3]"}`}
+        className={cn("flex min-h-svh min-w-0 flex-1 flex-col transition-[padding] duration-150 motion-reduce:transition-none max-[700px]:pl-0!", isDashboardRoute ? "bg-[#101010]" : "bg-[#eceae3]", settingsMenuPage && "max-[700px]:invisible")}
         // Phones drop the sidebar's room in CSS, so the first paint is already right and the page never slides sideways.
         style={{ paddingLeft: layoutSidebarWidth }}
       >
         <main
           className={`h-svh pb-0 overflow-y-auto scrollbar-hide ${isDashboardRoute ? "bg-[#101010] p-0" : "bg-[#eceae3] p-4 lg:p-6"}`}
         >
-          {isDashboardRoute && !synthetic ? (
+          {isDashboardRoute && !synthetic && !inSettings ? (
             <div className="uncoil-collapse-anchor relative h-11 min-[701px]:hidden">
               <button
                 type="button"

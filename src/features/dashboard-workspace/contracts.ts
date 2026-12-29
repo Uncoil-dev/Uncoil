@@ -16,8 +16,7 @@ export type WorkspaceSurface =
   | "evaluators"
   | "annotation-queues"
   | "datasets"
-  | "experiments"
-  | "settings";
+  | "experiments";
 
 export type WorkspaceRecord = {
   id: string;
@@ -58,7 +57,7 @@ export type DashboardWorkspaceData = {
   };
   environments: string[];
   models: string[];
-  collections: Record<Exclude<WorkspaceSurface, "home" | "settings">, WorkspaceCollection>;
+  collections: Record<Exclude<WorkspaceSurface, "home">, WorkspaceCollection>;
 };
 
 export type DashboardWorkspace = DashboardWorkspaceData & {

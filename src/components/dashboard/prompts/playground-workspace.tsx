@@ -29,7 +29,7 @@ export function NoKeyPanel({ projectId }: { projectId: string }) {
     <div className="m-auto w-full max-w-md border border-[#262C35] bg-[#0E1115] p-6" data-testid="playground-add-key">
       <h2 className="font-pixel text-2xl leading-none tracking-[-0.05em] text-[#E6E9EE]">Connect a model to run this</h2>
       <p className="mt-3 text-[13px] leading-6 text-[#8B93A1]">Runs are off until a model key is connected, so you only ever see real answers. You can still write the prompt and fill in values.</p>
-      <a href={`/dashboard/${encodeURIComponent(projectId)}/settings/llm-connections`} className="mt-5 inline-block bg-[#F4D44D] px-3 py-2 font-mono text-[11px] uppercase tracking-[0.14em] text-[#090909] shadow-[3px_3px_0_#eceae3]">Add a model key</a>
+      <a href={`/dashboard/${encodeURIComponent(projectId)}/settings?tab=ai`} className="mt-5 inline-block bg-[#F4D44D] px-3 py-2 font-mono text-[11px] uppercase tracking-[0.14em] text-[#090909] shadow-[3px_3px_0_#eceae3]">Add a model key</a>
       <p className="mt-4 font-mono text-[10px] uppercase tracking-[0.16em] text-[#6B7380]">Self-hosted: or set OPENAI_API_KEY / ANTHROPIC_API_KEY on the server</p>
     </div>
   );

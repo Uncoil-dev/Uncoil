@@ -191,7 +191,7 @@ export function YourData() {
           </div>
 
           <div className="mt-8 grid gap-3 md:grid-cols-6">
-            <Card icon="download" title="Download everything" text="Settings, then Data. One JSON file with every trace, step, score, alert, comment, prompt and dataset." className="md:col-span-4">
+            <Card icon="download" title="Download everything" text="Settings, then Data and privacy. One JSON file with every trace, step, score, alert, comment, prompt and dataset." className="md:col-span-4">
               {({ play }) => <ExportFile play={play} />}
             </Card>
             <Card icon="erase" title="Delete a project" text="Type the name and DELETE. Trace storage is cleared first; if that fails, the project is not deleted. Then its records go and the key stops working. Payment records stay. A count of that day's AI use goes at midnight UTC." className="md:col-span-2">

@@ -1,5 +1,6 @@
 "use client";
 
+import { settingsPageFor } from "@/lib/settings-pages";
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
 import { ArrowRight } from "lucide-react";
@@ -37,7 +38,7 @@ export function UpgradeBanner({ projectId }: { projectId: string }) {
   const pathname = usePathname();
   const tab = useSearchParams().get("tab");
   if (!usage) return null;
-  const onBilling = pathname.endsWith("/billing") || (pathname.endsWith("/settings") && (tab === "Billing" || tab === "Usage"));
+  const onBilling = pathname.endsWith("/billing") || (pathname.endsWith("/settings") && settingsPageFor(tab) === "billing");
   return (
     <>
       {usage.heldHistory ? <HeldHistoryLine held={usage.heldHistory} billingHref={onBilling ? null : `/dashboard/${projectId}/billing`} /> : null}

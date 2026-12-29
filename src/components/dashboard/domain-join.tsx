@@ -40,7 +40,7 @@ export function DomainJoinSetting({ organizationId }: { organizationId: string }
       </p>
       {domain ? <Button tone={on ? "plain" : "primary"} disabled={busy} onClick={() => void toggle()} aria-pressed={on}>{on ? "Turn off" : `Let @${domain} join`}</Button> : null}
     </div>
-    {on ? <p className="mt-3 font-mono text-[10px] uppercase tracking-[0.14em] text-[#F4D44D]">On for @{domain}</p> : null}
+    {on ? <p className="mt-3 text-[12px] text-[#F4D44D]">On for @{domain}</p> : null}
     {problem ? <div className="mt-3"><Notice text={problem} bad /></div> : null}
   </section>;
 }
@@ -71,7 +71,7 @@ export function DomainJoinOffer() {
     <div className="flex items-start gap-3"><Users className="mt-0.5 size-4 shrink-0 text-[#F4D44D]" /><div className="min-w-0 flex-1">
       <p className="font-mono text-[12px] text-[#E6E9EE]">Your team is already on Uncoil</p>
       <ul className="mt-3 grid gap-2">{joinable.map((org) => <li key={org.organizationId} className="flex flex-wrap items-center justify-between gap-3 border border-[#262C35] bg-[#0B0D10] px-3 py-2">
-        <span className="font-mono text-[11px] uppercase tracking-widest text-[#E6E9EE]">{org.name}</span>
+        <span className="text-[12px] text-[#E6E9EE]">{org.name}</span>
         {org.full ? <span className="text-[12px] text-[#8B93A1]">No free seats. Ask an admin to make room.</span>
           : <Button tone="primary" disabled={busy !== null} onClick={() => void joinWorkspace(org.organizationId)}>{busy === org.organizationId ? "Joining…" : "Join"}</Button>}
       </li>)}</ul>

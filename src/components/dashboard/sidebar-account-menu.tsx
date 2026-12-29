@@ -11,6 +11,7 @@ import { UsageBar } from "@/components/dashboard/usage-bar";
 import { hasNoSpanCap, usageLevel } from "@/lib/plan-limits";
 import { planById, type PlanId } from "@/lib/pricing-plans";
 import { getAvailableRegions, getUncoilRegion } from "@/lib/regions";
+import { settingsHref } from "@/lib/settings-pages";
 import { cn } from "@/lib/utils";
 import { useMonthlyUsage } from "@/hooks/use-monthly-usage";
 import {
@@ -47,7 +48,7 @@ export function SidebarAccountMenu({
   const user = session?.user;
   const name = synthetic ? "Demo viewer" : user?.name || "Account";
   const email = synthetic ? "Sign in to use your own data" : user?.email || "";
-  const billingHref = projectId ? `/dashboard/${projectId}/billing` : "/dashboard/billing";
+  const billingHref = settingsHref(projectId ?? currentProject?._id, "billing");
 
   return (
     <DropdownMenu modal={false}>
@@ -61,7 +62,7 @@ export function SidebarAccountMenu({
             isCollapsed ? "mx-auto size-10 justify-center" : "mx-2 h-12 w-[calc(100%-1rem)] gap-3 px-3 text-left",
           )}
         >
-          <UserAvatar image={synthetic ? null : user?.image} name={name} size={28} className="size-7 text-[12px]" />
+          <UserAvatar id={synthetic ? null : user?.id} image={synthetic ? null : user?.image} name={name} size={28} />
           {isCollapsed ? null : (
             <>
               <span className="flex min-w-0 flex-col">
@@ -81,7 +82,7 @@ export function SidebarAccountMenu({
         <DropdownMenuSeparator />
         {usage && !hasNoSpanCap(usageTier) ? (
           <DropdownMenuItem asChild>
-            <Link href="/dashboard/account?tab=usage" className="flex-col !items-stretch gap-1.5">
+            <Link href={billingHref} className="flex-col !items-stretch gap-1.5">
               <span className="flex items-center justify-between text-[11px]">
                 <span className="flex items-center gap-2"><Gauge className="size-4" /> Usage this month</span>
                 <span className={usageLevel(usage.spans, usageTier) === "ok" ? "opacity-60" : "!text-[#f4d44d]"}>
@@ -93,6 +94,18 @@ export function SidebarAccountMenu({
             </Link>
           </DropdownMenuItem>
         ) : null}
+        <DropdownMenuItem asChild>
+          <Link href={settingsHref(projectId ?? currentProject?._id, "account")}>
+            <UserPen className="size-4" />
+            <span>Account</span>
+          </Link>
+        </DropdownMenuItem>
+        <DropdownMenuItem asChild>
+          <Link href={billingHref}>
+            <CreditCard className="size-4" />
+            <span>Billing and usage</span>
+          </Link>
+        </DropdownMenuItem>
         {isFree ? (
           <DropdownMenuItem asChild>
             <Link href={billingHref} className="!text-[#f4d44d]">
@@ -101,18 +114,6 @@ export function SidebarAccountMenu({
             </Link>
           </DropdownMenuItem>
         ) : null}
-        <DropdownMenuItem asChild>
-          <Link href="/dashboard/account">
-            <UserPen className="size-4" />
-            <span>Account</span>
-          </Link>
-        </DropdownMenuItem>
-        <DropdownMenuItem asChild>
-          <Link href={billingHref}>
-            <CreditCard className="size-4" />
-            <span>Billing</span>
-          </Link>
-        </DropdownMenuItem>
         {adminAccess?.allowed ? (
           <DropdownMenuItem asChild>
             <Link href="/admin" prefetch>

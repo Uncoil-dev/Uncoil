@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { ALERT_METRICS, chatContinues, failureReply, metricLabel, partialReply, partialThinking, buildAssistantPrompt, describeAction, findByName, parseAssistantReply, sanitizeContext, sanitizeTurns, TOOL_RISK, tracingHref, validateAction } from "./assistant.ts";
+import { OFF_TOPIC_REPLY } from "./ai-scope.ts";
 
 test("reads a plain JSON reply with an action", () => {
   const out = parseAssistantReply('```json\n{"reply":"Making it.","action":{"tool":"create_project","args":{"name":"  Support bot "}}}\n```');
@@ -18,6 +19,12 @@ test("drops an unknown tool and explains", () => {
   const out = parseAssistantReply('{"reply":"ok","action":{"tool":"drop_database","args":{}}}');
   assert.equal(out.action, null);
   assert.ok(out.actionError);
+});
+
+test("an empty reply reads as turned down and never shows the model's JSON", () => {
+  const raw = '{"thinking": "Out of scope.", "reply": "", "action": null}';
+  for (const actions of [true, false]) assert.deepEqual(parseAssistantReply(raw, actions), { reply: OFF_TOPIC_REPLY, action: null });
+  assert.equal(parseAssistantReply('{"reply":"","action":{"tool":"create_project","args":{"name":"Bot"}}}').action?.tool, "create_project");
 });
 
 test("validates alerts and clamps emails", () => {

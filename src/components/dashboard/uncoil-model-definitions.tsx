@@ -66,7 +66,7 @@ export function UncoilModelDefinitions({ projectId }: { projectId: string }) {
   }
 
   return (
-    <div className="uncoil-settings-panel grid gap-5">
+    <div className="uncoil-settings-panel grid grid-cols-1 gap-5">
       <section className={`${card} p-6`}>
         <PanelHeading title="Your prices">
           When a step arrives with token counts but no cost, Uncoil prices it from this list. A cost your code already reports is never changed. A name matches every model that starts with it, and the longest match wins.
@@ -106,7 +106,7 @@ export function UncoilModelDefinitions({ projectId }: { projectId: string }) {
         </div>
       </section>
 
-      <div className="grid gap-5 lg:grid-cols-[1.4fr_1fr]">
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
         <section className={`${card} p-6`}>
           <p className={eyebrow}>Seen in your last {data.scannedRuns} runs</p>
           {data.seen.length === 0 ? <p className="mt-4 text-[13px] leading-6 text-[#8B93A1]">No runs with a model name yet. Once traces arrive, every model they use is listed here with a button to price it.</p> : (

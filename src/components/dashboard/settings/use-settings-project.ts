@@ -9,6 +9,12 @@ import { readLocalStorage } from "@/lib/safe-storage";
 
 const never = () => () => undefined;
 
+/** Only a project from the account's own list counts: the browser may remember one from another account. */
+export function pickProject<T extends { _id: string }>(projects: T[] | undefined, inAddress: string | null, last: string | null) {
+  const wanted = inAddress ?? last;
+  return projects?.find((item) => item._id === wanted) ?? (inAddress ? null : projects?.[0]) ?? null;
+}
+
 /**
  * The project the settings are about: the one in the address, else the one that was open last, else the first.
  * `projects` is undefined until sign-in is ready, because the list is empty before that.
@@ -19,7 +25,6 @@ export function useSettingsProject() {
   const projects = useQuery(api.projects.getProjectsByUserOrOrg, isAuthenticated ? {} : "skip");
   const last = useSyncExternalStore(never, () => readLocalStorage("uncoil.lastProjectId"), () => null);
   const inAddress = typeof params?.projectId === "string" ? params.projectId : null;
-  const wanted = inAddress ?? last;
-  const project = projects?.find((item) => item._id === wanted) ?? (inAddress ? null : projects?.[0]) ?? null;
+  const project = pickProject(projects, inAddress, last);
   return { projects, project, projectId: inAddress ?? project?._id ?? null };
 }

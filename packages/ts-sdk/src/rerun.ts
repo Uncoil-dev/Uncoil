@@ -31,9 +31,10 @@ export interface RerunSetOptions extends AgentOptions {
 }
 
 export interface RecordedStep { runId?: string; parentSpanId?: string | null; spanType: string; input?: unknown; toolName?: string | null; modelId?: string | null; errorType?: string | null; errorMessage?: string | null; createdAt?: string; latencyMs?: number }
-export interface RerunVerdict { status: "passed" | "still_failing" | "other_failure" | "not_reached" | "other_input" | "nothing_recorded" | "failed" | "other_answer" | "not_run"; message: string }
+export interface RerunVerdict { status: "passed" | "still_failing" | "other_failure" | "not_reached" | "other_input" | "no_evidence" | "nothing_recorded" | "failed" | "other_answer" | "not_run"; message: string }
 export interface RerunSetResult { set: string; passed: number; rows: (RerunVerdict & { input: string; runId: string | null })[] }
-interface FailedRun { run: { status: string; name?: string }; failure: { stepName: string } | null }
+interface FailedRun { run: { status: string; name?: string }; failure: { stepId?: string; stepName: string } | null }
+interface StoredStep { spanId?: string; parentSpanId: string | null; type?: string; input?: string }
 interface SetRow { input: string; expectedOutput: string | null; runId: string | null }
 
 const HIDDEN = /\[redacted\]|\[REDACTED[A-Z0-9_ -]*\]|… \[truncated \d+ chars\]|\[[^\[\]\n]{0,60}\bnot sent\]|\[Circular\]/i;
@@ -60,7 +61,22 @@ function newestRequest(spans: { input?: string }[]): string | undefined {
   }
 }
 
-const inputOf = (step: RecordedStep) => (typeof step.input === "string" ? step.input : JSON.stringify(step.input ?? ""));
+const inputOf = (step: RecordedStep) => (typeof step.input === "string" ? step.input : JSON.stringify(step.input) ?? "");
+const readable = (input: string) => Boolean(input.trim()) && !HIDDEN.test(input);
+
+/** Spacing and the order of keys don't count. Long numbers are compared as text only: parsing rounds them, so two ids could look the same. */
+function sameInput(a: string, b: string) {
+  if (a === b) return true;
+  if (/\d{16}/.test(`${a} ${b}`)) return false;
+  try { return isDeepStrictEqual(JSON.parse(a), JSON.parse(b)); } catch { return false; }
+}
+
+/** What the call that failed was given, "" when that is not known. Undefined when it need not match: the agent itself gets the request again, and a fix may change what a model is sent. */
+function failedInput(spans: StoredStep[], stepId?: string): string | undefined {
+  const step = spans.find((span) => span.spanId && span.spanId === stepId);
+  return step && (!step.parentSpanId || /^(llm|llm_call|model|generation)$/i.test(step.type ?? "")) ? undefined : step?.input ?? "";
+}
+
 const after = (later: RecordedStep, step: RecordedStep) => !failed(later) && nameOf(later) === nameOf(step) && startOf(later) >= startOf(step) + (step.latencyMs ?? 0);
 
 /** Failed steps that no retry made up for. A retry is a later call of the same step with the same input. */
@@ -68,8 +84,11 @@ function unrecovered(steps: RecordedStep[]) {
   return steps.filter((step) => failed(step) && !steps.some((later) => after(later, step) && inputOf(later) === inputOf(step)));
 }
 
-/** Compares the steps of the new run with the step that failed before. Without such a step, any error that no retry made up for counts. */
-export function judgeRerun(before: string | undefined, steps: RecordedStep[], thrown?: unknown): RerunVerdict {
+/**
+ * Compares the steps of the new run with the step that failed before. Without such a step, any error that no retry made up for counts.
+ * With `wanted`, the input of the call that failed, only a call with that input is proof: the same tool can act on something else.
+ */
+export function judgeRerun(before: string | undefined, steps: RecordedStep[], thrown?: unknown, wanted?: string): RerunVerdict {
   const crash = thrown === undefined ? "" : thrown instanceof Error ? `${thrown.name}: ${thrown.message}` : String(thrown);
   if (!steps.length) return { status: "nothing_recorded", message: `Not checked: the agent ran, but recorded no steps${crash ? ` and stopped with ${crash}` : ""}.` };
   const open = unrecovered(steps);
@@ -81,15 +100,19 @@ export function judgeRerun(before: string | undefined, steps: RecordedStep[], th
   if (again && !crash && steps.some((later) => after(later, again))) return { status: "other_input", message: `Not proven: ${before} failed, and only a later call with another input went through.\n${errorOf(again)}` };
   if (again) return { status: "still_failing", message: `Still failing: ${before} failed again.\n${errorOf(again)}` };
   const reached = steps.some((step) => nameOf(step) === before);
+  const given = steps.filter((step) => nameOf(step) === before && !failed(step)).map(inputOf).filter(readable);
+  const proven = reached && (wanted === undefined || (readable(wanted) && given.some((input) => sameInput(input, wanted))));
   if (crash) {
     const other = open.find((step) => step.parentSpanId) ?? open[0];
     const where = other ? `${nameOf(other)} failed. ${errorOf(other)}` : crash;
-    return { status: "other_failure", message: `${reached ? `${before} works now, but the run failed at another step` : "The run failed at another step"}: ${where}` };
+    return { status: "other_failure", message: `${proven ? `${before} works now, but the run failed at another step` : "The run failed at another step"}: ${where}` };
   }
   if (!reached) return { status: "not_reached", message: `Not proven: the run ended without an error, but it never got to ${before}.` };
+  if (!proven && !(readable(wanted!) && given.length)) return { status: "no_evidence", message: `Not proven: ${before} went through, but its input was not recorded in full in ${readable(wanted!) ? "this run" : "the failed run"}, so it may have acted on something else.` };
+  if (!proven) return { status: "other_input", message: `Not proven: ${before} went through, but with another input than the call that failed. Check that your fix meant to change it.\nFailed call: ${short(wanted!, 300)}\nThis run: ${short(given[given.length - 1], 300)}` };
   const rest = open.filter((step) => step.parentSpanId).map(nameOf);
   const note = rest.length ? `\nThe agent went on after an error in ${[...new Set(rest)].join(", ")}.` : "";
-  return { status: "passed", message: `Passed: ${before} went through this time.${note}` };
+  return { status: "passed", message: `Passed: ${before} went through this time${wanted === undefined ? "" : " with the same input"}.${note}` };
 }
 
 /** The file and the function in it. The colon that parts them is the last one, so C:\\agent.ts stays a path. */
@@ -189,9 +212,10 @@ export async function runRerun(options: RerunOptions): Promise<RerunVerdict | nu
   if (!failure) throw new Error("Uncoil could not say which step failed in this run, so a rerun would prove nothing. Try again in a moment.");
   refuseWhenDisabled(env);
   const found = findAgent(options.target, options.cwd ?? process.cwd());
+  const { spans } = (await load<{ spans: StoredStep[] }>(`${path}/spans?limit=500`, missing))!;
+  const wanted = failedInput(spans, failure.stepId);
   let input = options.input;
   if (input === undefined) {
-    const { spans } = (await load<{ spans: { parentSpanId: string | null; input?: string }[] }>(`${path}/spans?limit=500`, missing))!;
     input = spans.find((span) => !span.parentSpanId && span.input?.trim())?.input;
     if (!input) {
       const guess = newestRequest(spans);
@@ -203,10 +227,11 @@ export async function runRerun(options: RerunOptions): Promise<RerunVerdict | nu
   }
   const args = argumentsFrom(input);
   out(showCall(found.shown, args));
+  if (wanted !== undefined && !readable(wanted)) out(`The input of the ${failure.stepName} call that failed was not recorded in full, so this can show that it still fails, but not that it is fixed.`);
   if (options.confirm && !(await options.confirm("This runs your agent for real, with its real tools. Go on? [y/N] "))) return null;
 
   const { steps, thrown } = await callAgent(await prepareAgent(found, apiKey, host), run.name || found.shown, args, options.runId);
-  return judgeRerun(failure.stepName, steps, thrown);
+  return judgeRerun(failure.stepName, steps, thrown, wanted);
 }
 
 const plain = (text: string) => text.trim().toLowerCase().replace(/\s+/g, " ");
@@ -247,16 +272,20 @@ export async function runRerunSet(options: RerunSetOptions): Promise<RerunSetRes
       try {
         const old = row.runId ? await load<FailedRun>(`runs/${encodeURIComponent(row.runId)}`, null) : null;
         if (old?.run.status === "failed" && !old.failure) throw new Error("Uncoil could not say which step failed in the run this came from. Try again in a moment.");
+        const stored = old?.failure ? await load<{ spans: StoredStep[] }>(`runs/${encodeURIComponent(row.runId!)}/spans?limit=500`, null) : null;
         const { steps, thrown, answer } = await callAgent(loaded!, old?.run.name || found.shown, args, old ? row.runId! : undefined);
         // Work an earlier row left running can still record steps while this one runs.
         const root = steps.filter((step) => !step.parentSpanId && step.spanType === "run_end").pop()?.runId ?? steps.filter((step) => !step.parentSpanId).pop()?.runId;
         const own = steps.filter((step) => step.runId === root || !earlier.has(step.runId));
         earlier.add(root);
-        verdict = judgeRerun(old?.failure?.stepName, own, thrown);
+        verdict = judgeRerun(old?.failure?.stepName, own, thrown, old?.failure ? failedInput(stored?.spans ?? [], old.failure.stepId) : undefined);
         if (verdict.status === "passed" && row.expectedOutput !== null && !sameAnswer(answer, row.expectedOutput)) {
           verdict = { status: "other_answer", message: answer === undefined ? "Not proven: no error, but the agent returned no answer to compare with the expected one." : `Another answer: no error, but not the expected answer.\nExpected: ${short(row.expectedOutput, 300)}\nGot: ${short(typeof answer === "string" ? answer : String(JSON.stringify(answer)), 300)}` };
         }
-        if (verdict.status === "passed" && row.runId && !old) verdict.message += " The run it came from is no longer stored, so the step that failed there could not be looked for.";
+        if (verdict.status === "passed" && row.runId && !old) {
+          const gone = "the run it came from is no longer stored, so the step that failed there could not be looked for.";
+          verdict = row.expectedOutput !== null ? { status: "passed", message: `Passed: the answer is the expected one, but ${gone}` } : { status: "no_evidence", message: `Not proven: no error, but ${gone} Give this row an expected answer to check instead.` };
+        }
       } catch (error) { verdict = { status: "not_run", message: `Not run: ${(error as Error).message}` }; }
     }
     if (verdict.status === "passed") result.passed++;

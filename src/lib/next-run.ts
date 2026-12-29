@@ -5,7 +5,7 @@ import type { FixPromptSpan } from "./fix-prompt";
 import { requestOf, userTurns } from "./fix-prompt-steps";
 import { isMaskedText } from "./masked-text.ts";
 import { actionableFailures } from "./step-fix.ts";
-import { errorSignature, stepName } from "./trace-diff.ts";
+import { errorSignature, isFailed, stepName, stepType } from "./trace-diff.ts";
 
 /** A finished run that started after the failed one, with its steps. `failed` is what the run list says about it. */
 export type LaterRun = { runId: string; at: number; environment: string; failed: boolean; steps: FixPromptSpan[] };
@@ -13,8 +13,9 @@ export type LaterRun = { runId: string; at: number; environment: string; failed:
 /** What one later run did at the step that failed. */
 export type RunCheck = {
   runId: string; at: number; environment: string;
-  /** "called less": it ran the step, but fewer times than it took to fail, so the call that failed may be missing. */
-  outcome: "passed" | "same error" | "other error" | "called less" | "not reached";
+  /** "called less": it ran the step, but fewer times than it took to fail, so the call that failed may be missing.
+   *  "other input": no call that went through had the input of the one that failed. "input unknown": one of the two can't be read. */
+  outcome: "passed" | "same error" | "other error" | "called less" | "other input" | "input unknown" | "not reached";
   asked: "same" | "other" | "unknown";
   /** What a new error says. */
   error?: string;
@@ -41,6 +42,25 @@ function comparableRequest(ordered: FixPromptSpan[]): string {
 
 const sameError = (a: FixPromptSpan, b: FixPromptSpan) => JSON.stringify(errorSignature(a)) === JSON.stringify(errorSignature(b));
 
+const readable = (input: string) => Boolean(input.trim()) && !isMaskedText(input);
+
+/** Spacing and the order of keys don't count. Long numbers are compared as text only: parsing rounds them, so two ids could look the same. */
+function sameInput(a: string, b: string): boolean {
+  const sorted = (_: string, value: unknown) => value && typeof value === "object" && !Array.isArray(value) ? Object.fromEntries(Object.entries(value).sort(([x], [y]) => (x < y ? -1 : 1))) : value;
+  if (a === b) return true;
+  if (/\d{16}/.test(`${a} ${b}`)) return false;
+  try { return JSON.stringify(JSON.parse(a), sorted) === JSON.stringify(JSON.parse(b), sorted); } catch { return false; }
+}
+
+/** Whether a call that went through had the input of the one that failed. The same tool can act on something else, such as another order. */
+function throughWith(calls: FixPromptSpan[], failing: FixPromptSpan): "passed" | "other input" | "input unknown" {
+  // The agent itself is compared by what it was asked, and a fix may change what a model is sent.
+  if (!failing.parentSpanId || stepType(failing) === "llm") return "passed";
+  const given = calls.map((step) => step.input).filter(readable);
+  if (!readable(failing.input) || !given.length) return "input unknown";
+  return given.some((input) => sameInput(input, failing.input)) ? "passed" : "other input";
+}
+
 /** Compares a later run with the step that failed. A failure that a retry got past counts as gone through. */
 export function checkRun(failedRun: FixPromptSpan[], failedStepId: string, later: LaterRun): RunCheck | null {
   const before = inOrder(failedRun);
@@ -62,7 +82,7 @@ export function checkRun(failedRun: FixPromptSpan[], failedStepId: string, later
   const untilFailure = before.slice(0, before.indexOf(failing) + 1).filter(sameStep);
   if (inputs(reached) < inputs(untilFailure) && !reached.some((step) => step.input && step.input === failing.input)) return { ...result, outcome: "called less" };
   const ending = later.failed ? endingFailure(steps)?.step : undefined;
-  return { ...result, outcome: "passed", brokeAt: ending && stepName(ending) };
+  return { ...result, outcome: throughWith(reached.filter((step) => !isFailed(step)), failing), brokeAt: ending && stepName(ending) };
 }
 
 /** "2 minutes ago", in whole words because it stands inside a sentence. */
@@ -124,6 +144,12 @@ export function describeNextRun(checks: RunCheck[], failed: {
   const record = !failed.all ? "" : stillFailed ? `It still failed in ${stillFailed} of the ${runs.length} runs since.` : alsoPassed ? `So did the other ${others.length === 1 ? "run" : `${others.length} runs`} since.` : "";
   if (shown.asked === "other") {
     return { ...base, tone: "unsure", title: [step, ` went through in ${which}, but it was asked something else`], line: say(`To be sure, ask it the same${failed.request ? `: “${failed.request}”` : ""}.`, record, places), since: [step, ` went through in ${which}, ${when}, but it was asked something else.`] };
+  }
+  if (shown.outcome === "other input") {
+    return { ...base, tone: "unsure", title: [step, ` went through in ${which}, but with other input`], line: say("It may have acted on something else than the call that failed here, so check that run.", record, places), since: [step, ` went through in ${which}, ${when}, but with other input.`] };
+  }
+  if (shown.outcome === "input unknown") {
+    return { ...base, tone: "unknown", title: [step, ` went through in ${which}`], line: say("We can't see whether it got the same input as the call that failed here, so check that run.", record, places), since };
   }
   // Failures before the good run fit a change made in between; one after it does not.
   const failedAfter = runs.some((check) => check.outcome === "same error" && check.at > shown.at);

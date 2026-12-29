@@ -66,3 +66,30 @@ test("annotators and viewers cannot edit or delete dataset rows", async () => {
   await t.withIdentity({ subject: "dev", orgId: "org", orgRole: "member" }).mutation(api.datasets.updateItem, { projectId, itemId: item._id, input: "x" });
   expect((await t.run((ctx) => ctx.db.get(item._id)))?.input).toBe("x");
 });
+
+test("a set cannot be renamed to the name of another one", async () => {
+  const { owner, projectId } = await setup();
+  await owner.mutation(api.evaluation.createDataset, { projectId, name: "a" });
+  const datasetId = await owner.mutation(api.evaluation.createDataset, { projectId, name: "b" });
+  await expect(owner.mutation(api.evaluation.updateDataset, { projectId, datasetId, name: " a " })).rejects.toThrow("already exists");
+  await owner.mutation(api.evaluation.updateDataset, { projectId, datasetId, name: "b" });
+});
+
+test("an API key reads the open sets of its own project page by page, never a restricted one", async () => {
+  const { t, owner, projectId } = await setup();
+  const open = await owner.mutation(api.evaluation.createDataset, { projectId, name: "refunds" });
+  await owner.mutation(api.evaluation.createDataset, { projectId, name: "secret", access: "restricted" });
+  await owner.mutation(api.evaluation.promoteTraceToDataset, { projectId, datasetId: open, traceId: "run_1", input: "row 0" });
+  for (let i = 1; i < 60; i++) await owner.mutation(api.evaluation.addDatasetItem, { projectId, datasetId: open, input: `row ${i}`, expectedOutput: "ok" });
+  const read = (apiKeyHash: string, name: string, cursor: string | null = null) => t.query(api.datasets.readWithKey, { apiKeyHash, name, cursor });
+  const first = await read("hash", "refunds");
+  expect(first?.rows[0]).toEqual({ id: expect.any(String), input: "row 0", expectedOutput: undefined, traceId: "run_1" });
+  const second = await read("hash", "refunds", first!.nextCursor);
+  expect([...first!.rows, ...second!.rows].map((row) => row.input)).toEqual(Array.from({ length: 60 }, (_, i) => `row ${i}`));
+  expect(second!.nextCursor).toBeNull();
+  expect(await read("hash", "secret")).toBeNull();
+  await t.run((ctx) => ctx.db.insert("projects", { name: "Other", clerkOrgId: "org2", clerkUserId: "x", apiKeyHash: "other", apiKeyStatus: "active" }));
+  expect(await read("other", "refunds")).toBeNull();
+  await t.run((ctx) => ctx.db.patch(projectId, { apiKeyStatus: "paused" }));
+  expect(await read("hash", "refunds")).toBeNull();
+});

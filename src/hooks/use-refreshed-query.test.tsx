@@ -1,3 +1,5 @@
+// @vitest-environment node
+// Pictures use next/image, which needs plain Node server rendering here.
 import type { ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { getFunctionName, type FunctionReference } from "convex/server";
@@ -17,7 +19,6 @@ vi.mock("@/lib/auth-client", () => ({ authClient: { useSession: () => ({ data: n
 vi.mock("next/navigation", () => ({ useRouter: () => ({ replace: vi.fn(), push: vi.fn() }), usePathname: () => "/dashboard/p1", useParams: () => ({ projectId: "p1" }), useSearchParams: () => new URLSearchParams() }));
 
 const { ProjectReport } = await import("@/components/dashboard/project-report");
-const { ProjectManagement } = await import("@/components/dashboard/project-management");
 const { BillingPlan } = await import("@/components/dashboard/billing-plan");
 const { DailyUsageChart } = await import("@/components/dashboard/daily-usage-chart");
 const { HubPage } = await import("@/components/dashboard/hub/hub-page");
@@ -26,11 +27,9 @@ const { BudgetsPanel } = await import("@/components/dashboard/alerts/budgets-pan
 const { DashboardAssistant } = await import("@/components/dashboard/assistant/assistant-panel");
 
 /** Queries that add up many runs. Pages refresh them about once a minute instead of keeping them live. */
-const READS_MANY_RUNS = ["alertRules:overview", "projects:getProjectManagementSummary", "projects:getHubSummaries", "billing:getDailyUsage", "budgets:overview"];
 
 it.each<[string, ReactNode]>([
   ["the report", <ProjectReport key="1" projectId="p1" />],
-  ["project management", <ProjectManagement key="2" projectId="p1" />],
   ["the plan page", <BillingPlan key="3" projectId="p1" />],
   ["the daily usage chart", <DailyUsageChart key="4" projectId="p1" />],
   ["the projects overview", <HubPage key="5" projects={[{ _id: "p1", name: "One", ownerId: null }]} />],

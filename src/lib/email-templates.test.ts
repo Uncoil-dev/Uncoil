@@ -144,7 +144,7 @@ test("failed payment email names the plan and the day it ends, and links to one 
 
 test("new-key email names the key and who approved it, links the keys page and escapes", () => {
   const email = renderKeyAddedEmail({ projectName: "<b>Bot</b>", projectId: "p 1", keyName: "<i>Laptop</i>", last4: "ab12", addedBy: "sam@example.com", origin });
-  const keys = `${origin}/dashboard/p%201/settings?tab=API+Keys`;
+  const keys = `${origin}/dashboard/p%201/settings?tab=api-keys`;
   assert.ok(email.html.includes(keys) && email.text.includes(keys));
   assert.ok(!/<b>Bot|<i>/.test(email.html));
   for (const part of ["<i>Laptop</i>", "ending ab12", "sam@example.com approved it", "revoke the key"]) assert.ok(email.text.includes(part), part);
@@ -172,7 +172,7 @@ test("alert email leads with the run whose error is known, with its likely fix, 
 
 test("key paused email says why, links the API keys page and escapes the project name", () => {
   const email = renderKeyPausedEmail({ projectName: "<b>Bot</b>", projectId: "p 1", pausedKey: `the extra key "<i>laptop</i>" (ending 1234)`, origin });
-  const keys = `${origin}/dashboard/p%201/settings?tab=API+Keys`;
+  const keys = `${origin}/dashboard/p%201/settings?tab=api-keys`;
   assert.ok(email.html.includes(keys) && email.text.includes(keys));
   assert.ok(!email.html.includes("<b>Bot</b>"));
   assert.match(email.text, /300 calls a minute/);

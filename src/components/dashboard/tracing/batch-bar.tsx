@@ -1,5 +1,6 @@
 "use client";
 
+import { useAiAnswers } from "@/hooks/use-hosted-ai";
 import { useState } from "react";
 import { useMutation, useQuery } from "convex/react";
 import { api } from "../../../../convex/_generated/api";
@@ -13,6 +14,7 @@ const button = "h-7 rounded-md border border-[#262C35] px-2.5 text-xs text-[#E6E
 /** Shown while runs are ticked in the list: acts on all of them at once. */
 export function BatchBar({ projectId, runIds, onClear }: { projectId: string; runIds: string[]; onClear: () => void }) {
   const { canChange, known } = useProjectAccess(projectId);
+  const judgesAnswer = useAiAnswers(projectId, "judges");
   const sets = useQuery(api.evaluation.listDatasets, { projectId: projectId as Id<"projects"> });
   const addRun = useMutation(api.evaluation.promoteTraceToDataset);
   const createSet = useMutation(api.evaluation.createDataset);
@@ -73,7 +75,7 @@ export function BatchBar({ projectId, runIds, onClear }: { projectId: string; ru
     }
   }
 
-  const active = (evaluators ?? []).filter((evaluator) => evaluator.active !== false);
+  const active = (evaluators ?? []).filter((evaluator) => evaluator.active !== false && (judgesAnswer || evaluator.type === "code"));
 
   return (
     <div role="region" aria-label="Actions for selected runs" className="mt-3 flex flex-wrap items-center gap-2 border border-[#262C35] bg-[#111418] px-3 py-2 text-xs text-[#C9CED6]">

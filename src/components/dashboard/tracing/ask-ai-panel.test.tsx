@@ -5,6 +5,7 @@ import { AskAiPanel } from "./ask-ai-panel";
 import { StatusCell } from "./status-cell";
 import { CHECK_QUESTION, quickAnswer, type AskSpan } from "@/lib/ask-ai";
 
+vi.mock("convex/react", () => ({ useQuery: () => undefined, useMutation: () => async () => null }));
 vi.mock("./feedback", () => ({
   useFeedback: () => ({ failedChecks: { runA: "quality" }, passedChecks: { runC: ["policy"] }, value: () => undefined, rate: () => {}, failed: null, checksLoaded: true }),
   failedChecksFor: (feedback: { failedChecks: Record<string, string>; allFailedChecks?: Record<string, string[]> }, runId: string) => {

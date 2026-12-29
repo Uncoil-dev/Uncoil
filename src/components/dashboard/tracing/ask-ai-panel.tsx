@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { RoleNote, useProjectAccess } from "@/components/dashboard/project-access";
 import { pricingCheckoutHref } from "@/lib/billing-links";
-import { HostedAiNotice } from "../hosted-ai-switch";
+import { HostedAiDialog, HostedAiNotice, useHostedAiState } from "../hosted-ai-switch";
 import { failedChecksFor, useFeedback } from "./feedback";
 import { OLDER_CHECKS_NOT_READ, askPanelIntro } from "@/lib/run-verdict";
 import { CHECK_QUESTION, quickAnswer, demoAnswer, stepName, SUGGESTED_QUESTIONS, type AskSpan } from "@/lib/ask-ai";
@@ -38,22 +38,25 @@ export function AskAiPanel({ projectId, runId, spans, onSelectStep, initialQuest
   const [streaming, setStreaming] = useState("");
   const [lastQuestion, setLastQuestion] = useState("");
   const [copied, setCopied] = useState<number | null>(null);
+  const hostedAi = useHostedAiState(projectId === DEMO_PROJECT_ID ? null : projectId);
+  // The question that waits while the person is asked to turn Uncoil's AI on.
+  const [asking, setAsking] = useState("");
   const abort = useRef<AbortController | null>(null);
   const end = useRef<HTMLDivElement>(null);
   const byId = new Map(spans.map((span) => [span.spanId, span]));
 
-  useEffect(() => { abort.current?.abort(); setMessages([]); setStreaming(""); setBusy(false); }, [runId]);
+  useEffect(() => { abort.current?.abort(); setMessages([]); setStreaming(""); setBusy(false); setAsking(""); }, [runId]);
   useEffect(() => () => abort.current?.abort(), []);
   useEffect(() => { end.current?.scrollIntoView({ block: "end" }); }, [messages, busy, streaming]);
 
-  async function ask(question: string) {
+  async function ask(question: string, earlier = messages) {
     const text = question.trim();
     if (!text || busy) return;
-    const history = messages.filter((message) => message.role === "user" || message.role === "assistant").slice(-6).map((message) => ({ role: message.role, text: message.text }));
+    const history = earlier.filter((message) => message.role === "user" || message.role === "assistant").slice(-6).map((message) => ({ role: message.role, text: message.text }));
     setDraft("");
     setBusy(true);
     setLastQuestion(text);
-    setMessages((current) => [...current.filter((message) => message.role !== "error"), { role: "user", text }]);
+    setMessages([...earlier.filter((message) => message.role !== "error"), { role: "user", text }]);
     if (check && text === CHECK_QUESTION) {
       const result = quickAnswer(text, spans);
       if (result) {
@@ -79,7 +82,7 @@ export function AskAiPanel({ projectId, runId, spans, onSelectStep, initialQuest
       if (!response.ok || !type.includes("ndjson") || !response.body) {
         const body = await response.json().catch(() => ({})) as { answer?: string; stepIds?: string[]; source?: "ai" | "basic"; error?: string };
         if (response.status === 402) { setMessages((current) => [...current, { role: "upgrade", text: body.error ?? "Ask AI is part of Pro." }]); return; }
-        if (response.status === 403) { setMessages((current) => [...current, { role: "off", text: body.error ?? "Uncoil's AI is off for this project." }]); return; }
+        if (response.status === 403) { setMessages((current) => [...current, { role: "off", text: body.error ?? "Uncoil's AI is off for this project." }]); setAsking(text); return; }
         if (!response.ok || !body.answer) throw new Error(body.error ?? "Something went wrong. Please try again.");
         setMessages((current) => [...current, { role: "assistant", text: withNote(body.answer!), stepIds: body.stepIds ?? [], source: body.source ?? "basic" }]);
         return;
@@ -120,6 +123,12 @@ export function AskAiPanel({ projectId, runId, spans, onSelectStep, initialQuest
     }
   }
 
+  /** Asks the waiting question again once the AI is on, in place of the try that was refused. */
+  function askAgain() {
+    const refused = messages.findLastIndex((message) => message.role === "user");
+    setAsking("");
+    void ask(asking, messages.slice(0, Math.max(refused, 0)));
+  }
   function stop() { abort.current?.abort(); }
   function reset() { abort.current?.abort(); setMessages([]); setStreaming(""); setBusy(false); }
   async function copy(index: number, text: string) {
@@ -143,7 +152,7 @@ export function AskAiPanel({ projectId, runId, spans, onSelectStep, initialQuest
           <ol aria-live="polite" className="flex flex-col gap-3">
             {messages.map((message, index) => (
               <li key={index} className={message.role === "user" ? "self-end max-w-[85%] rounded-lg bg-[#232A34] px-3 py-2 text-sm" : message.role === "error" ? "rounded-lg border border-[#5A2A2A] bg-[#1E1314] p-3 text-sm text-[#FF8A8A]" : message.role === "upgrade" ? "rounded-lg border border-[#F4D44D] bg-[#2A2616] p-3 text-sm" : "rounded-lg border border-[#1F242C] bg-[#111418] p-3"}>
-                {message.role === "off" ? <div className="mb-2 empty:hidden"><HostedAiNotice projectId={projectId} /></div> : null}
+                {message.role === "off" ? <div className="mb-2 empty:hidden"><HostedAiNotice projectId={projectId} onTurnOn={() => setAsking(lastQuestion)} /></div> : null}
                 <p className="whitespace-pre-wrap text-sm leading-6">{message.text.replace(/\s*\[s\d+\]/g, "")}</p>
                 {message.role === "upgrade" ? <UpgradeToPro projectId={projectId} /> : null}
                 {message.role === "error" && lastQuestion ? <button type="button" disabled={busy} onClick={() => void ask(lastQuestion)} className="mt-2 rounded border border-[#5A2A2A] px-2 py-1 font-mono text-[11px] text-[#FF8A8A] hover:bg-[#2A1A1B] disabled:opacity-40">Try again</button> : null}
@@ -186,6 +195,7 @@ export function AskAiPanel({ projectId, runId, spans, onSelectStep, initialQuest
           : <button type="submit" disabled={!draft.trim()} className="h-9 rounded-md bg-[#F4D44D] px-3 text-sm font-medium text-[#0B0D10] disabled:opacity-40">Ask</button>}
         {messages.length > 0 && !busy ? <button type="button" onClick={reset} aria-label="Start a new chat" title="New chat" className="h-9 rounded-md border border-[#262C35] px-2.5 text-sm text-[#8B93A1] hover:border-[#4A5260]">New</button> : null}
       </form>
+      {asking && hostedAi && !hostedAi.on && !hostedAi.ownCompany ? <HostedAiDialog projectId={projectId} onCancel={() => { setDraft(asking); setAsking(""); }} onDone={askAgain} /> : null}
     </section>
   );
 }

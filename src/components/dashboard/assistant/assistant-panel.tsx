@@ -10,7 +10,8 @@ import type { Id } from "convex/_generated/dataModel";
 import { authClient } from "@/lib/auth-client";
 import { useAuthIdentity } from "@/components/auth/auth-identity-context";
 import { accountKey } from "@/lib/account-storage";
-import { HostedAiNotice } from "../hosted-ai-switch";
+import { useAiAnswers } from "@/hooks/use-hosted-ai";
+import { HostedAiDialog, HostedAiNotice, useHostedAiState } from "../hosted-ai-switch";
 import { deleteProjectCompletely } from "@/lib/delete-project";
 import { projectCreateError } from "@/lib/project-errors";
 import { ASK_EVENT, type AskDetail } from "@/lib/assistant-ask";
@@ -214,9 +215,13 @@ export function DashboardAssistant() {
   const run = chatRun ?? (messages.length || general ? null : openRun);
   // The project whose AI gets the next question.
   const aiProject = run?.projectId ?? currentId;
+  const answers = useAiAnswers(aiProject);
+  const hostedAi = useHostedAiState(aiProject);
+  // Open while the person is asked to turn Uncoil's AI on. Holds the question that waits for it, if there is one.
+  const [asking, setAsking] = useState<{ question?: { text: string; about: OpenRun | null; earlier: Message[] } } | null>(null);
   const elsewhere = messages.length > 0 && !chatContinues({ aboutRun: chatRun !== null, project: chatProject }, currentId);
   const waiting = useRef<AskDetail | null>(null);
-  const openState = useRef({ open, menu, history: historyOpen, full });
+  const openState = useRef({ open, menu, history: historyOpen, full, answers });
   const end = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const glow = useRef<HTMLDivElement>(null);
@@ -237,7 +242,7 @@ export function DashboardAssistant() {
     setLoaded(true);
   }, [account]);
   /* eslint-enable react-hooks/set-state-in-effect */
-  useEffect(() => { openState.current = { open, menu, history: historyOpen, full }; });
+  useEffect(() => { openState.current = { open, menu, history: historyOpen, full, answers }; });
   useEffect(() => { if (openFor) try { window.localStorage.setItem(STORAGE_KEY, open ? openFor : ""); } catch { /* storage can be blocked */ } }, [open, openFor]);
   useEffect(() => { try { window.localStorage.setItem(REASONING_KEY, showReasoning ? "1" : "0"); } catch { /* storage can be blocked */ } }, [showReasoning]);
   useEffect(() => { end.current?.scrollIntoView({ block: "end" }); }, [messages, busy, open, live]);
@@ -253,8 +258,8 @@ export function DashboardAssistant() {
   }, [messages, chatId, chatRun, chatProject, loaded, account]);
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "j") { event.preventDefault(); setOpen((value) => !value); }
-      if (event.key === "Escape" && openState.current.open) {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "j" && openState.current.answers) { event.preventDefault(); setOpen((value) => !value); }
+      if (event.key === "Escape" && openState.current.open && !event.defaultPrevented) {
         const { menu: menuOpen, history, full: fullView } = openState.current;
         if (menuOpen || history) { setMenu(false); setHistoryOpen(false); } else if (fullView) setFull(false); else setOpen(false);
       }
@@ -337,9 +342,15 @@ export function DashboardAssistant() {
     }
   }
 
-  function send(text: string, about = run, earlier = messages) {
+  function send(text: string, about = run, earlier = messages, agreed = false) {
     const clean = text.trim();
     if (!clean || busy) return;
+    // Nothing is sent before the project agreed. The question stays in the box, and goes out once it did.
+    if (!agreed && hostedAi && !hostedAi.on && !hostedAi.ownCompany) {
+      setDraft(clean);
+      setAsking({ question: { text: clean, about, earlier } });
+      return;
+    }
     setDraft("");
     if (elsewhere && !about) { emptyChat(); earlier = []; }
     // A card nobody answered counts as denied once the person moves on.
@@ -539,6 +550,8 @@ export function DashboardAssistant() {
 
   const iconButton = "asst-motion flex size-9 items-center justify-center text-white/60 transition duration-150 hover:bg-white/10 hover:text-white active:scale-90";
 
+  // Nothing here works without an AI that answers. It comes back by itself once one does.
+  if (!answers) return null;
   return (
     <>
       <button type="button" onClick={() => setOpen(true)} aria-label="Open the assistant" title="Assistant (Ctrl+J)" tabIndex={open ? -1 : 0} data-assistant-fab="" className={`asst-motion fixed bottom-4 right-4 z-40 flex h-11 items-center gap-2.5 border border-[#f4d44d] bg-[#f4d44d] px-4 max-sm:h-10 max-sm:w-10 [body[data-trace-open]_&]:hidden max-sm:justify-center max-sm:gap-0 max-sm:px-0 font-mono text-[11px] font-bold uppercase tracking-widest text-[#090909] shadow-[4px_4px_0_#090909] outline-none transition duration-200 hover:-translate-y-0.5 hover:bg-[#fff4b5] hover:shadow-[6px_6px_0_#090909] active:translate-y-0 active:scale-95 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white ${open ? "pointer-events-none translate-y-3 scale-90 opacity-0" : ""}`}>
@@ -683,7 +696,8 @@ export function DashboardAssistant() {
                   <button type="button" onClick={() => setShowReasoning((value) => !value)} role="switch" aria-checked={showReasoning} className="flex w-full items-center justify-between px-3 py-2 text-left text-[12px] text-white/80 transition hover:bg-white/10">Show reasoning<span className={`h-4 w-7 p-0.5 transition-colors ${showReasoning ? "bg-[#f4d44d]" : "bg-white/20"}`}><span className={`block size-3 transition-transform duration-150 ${showReasoning ? "translate-x-3 bg-[#090909]" : "bg-white"}`} /></span></button>
                 </div>
               ) : null}
-              {open && aiProject ? <div className="mb-2 empty:hidden"><HostedAiNotice projectId={aiProject} /></div> : null}
+              {open && aiProject ? <div className="mb-2 empty:hidden"><HostedAiNotice projectId={aiProject} onTurnOn={() => setAsking({})} /></div> : null}
+              {asking && aiProject ? <HostedAiDialog projectId={aiProject} onCancel={() => setAsking(null)} onDone={() => { setAsking(null); if (asking.question) send(asking.question.text, asking.question.about, asking.question.earlier, true); }} /> : null}
               <div className="border border-white/15 bg-[#121212] transition-colors duration-200 focus-within:border-[#f4d44d]/70">
                 <label htmlFor="assistant-input" className="sr-only">Message the assistant</label>
                 <input ref={input} id="assistant-input" value={draft} onChange={(event) => setDraft(event.target.value)} maxLength={1000} placeholder={run ? "Ask about this run" : elsewhere ? "Ask here (starts a new chat)" : "Tell me what to do, or ask anything"} autoComplete="off" className="h-11 w-full bg-transparent px-3 text-[12px] text-white outline-none placeholder:text-white/35" />

@@ -1,5 +1,6 @@
 "use client";
 
+import { useAiAnswers } from "@/hooks/use-hosted-ai";
 import { useState } from "react";
 import { checkCodeRule, runCodeRule } from "@/lib/evaluator-rules";
 import type { VolumeEstimate } from "@/lib/evaluator-preview";
@@ -18,6 +19,7 @@ const money = (usd: number) => (usd === 0 ? "$0" : usd < 0.01 ? `$${usd.toFixed(
 export function TryOnRuns({ projectId, type, criteria, model, trigger, sampleRate, template }: { projectId: string; type: "code" | "llm_judge"; criteria: string; model?: string; trigger?: RuleTrigger; sampleRate: number; template?: string }) {
   const [state, setState] = useState<{ busy: boolean; error: string | null; reply: Reply | null }>({ busy: false, error: null, reply: null });
   const problem = type === "code" && criteria.trim() ? checkCodeRule(criteria) : null;
+  const canRun = useAiAnswers(projectId, "judges") || type === "code";
   async function run() {
     setState({ busy: true, error: null, reply: null });
     try {
@@ -31,7 +33,7 @@ export function TryOnRuns({ projectId, type, criteria, model, trigger, sampleRat
   return (
     <div className="grid gap-2 rounded border border-[#1F242C] p-3">
       <div className="flex items-center gap-2"><h3 className="text-[10px] uppercase tracking-wider text-[#6B7380]">Try on 5 real runs</h3>
-        <button type="button" onClick={() => void run()} disabled={state.busy || !criteria.trim() || Boolean(problem)} className="ml-auto h-7 rounded border border-[#262C35] px-2.5 text-xs text-[#C9CED6] hover:text-white disabled:opacity-40">{state.busy ? "Testing…" : "Test"}</button></div>
+        <button type="button" onClick={() => void run()} disabled={!canRun || state.busy || !criteria.trim() || Boolean(problem)} className="ml-auto h-7 rounded border border-[#262C35] px-2.5 text-xs text-[#C9CED6] hover:text-white disabled:opacity-40">{state.busy ? "Testing…" : "Test"}</button></div>
       {!reply && !state.error ? <p className="text-[11px] leading-4 text-[#6B7380]">Runs this rule on your newest matching runs and shows the weekly volume and cost. Nothing is saved.{type === "llm_judge" ? " Each run uses one AI check." : ""}</p> : null}
       {state.error ? <p role="alert" className="text-[11px] text-[#FF8A8A]">{state.error}</p> : null}
       {reply ? (

@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 
+// These checks still speak to OpenAI's address, so the tests let its key through.
+vi.mock("@/lib/hosted-ai", async (real) => { const all = await real<typeof import("@/lib/hosted-ai")>(); return { ...all, HOSTED_AI: { ...all.HOSTED_AI, host: "api.openai.com" } }; });
 const mutation = vi.fn();
 const access = vi.hoisted(() => ({ canChange: true }));
 vi.mock("@/lib/project-route-access", () => ({ denyProjectAccess: async () => null }));

@@ -23,7 +23,7 @@ const ask = async (question: string) => {
 };
 
 beforeEach(() => {
-  process.env.UNCOIL_ASK_AI_API_KEY = "sk-test-key-for-routing";
+  process.env.MISTRAL_API_KEY = "test-key-for-routing";
   Object.assign(state, { plan: "pro", own: { provider: "custom", model: "my-model", baseUrl: "https://own.example/v1", apiKey: "k" }, status: 200, sent: [] });
 });
 

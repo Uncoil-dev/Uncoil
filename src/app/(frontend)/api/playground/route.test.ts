@@ -6,6 +6,8 @@ import schema from "../../../../../convex/schema";
 import { FREE_DAILY_AI_USD, freeDayMessage, utcDay } from "@/lib/plan-limits";
 import { getAuthedConvexClient } from "@/lib/convex-server";
 
+// These checks still speak to OpenAI's address, so the tests let its key through.
+vi.mock("@/lib/hosted-ai", async (real) => { const all = await real<typeof import("@/lib/hosted-ai")>(); return { ...all, HOSTED_AI: { ...all.HOSTED_AI, host: "api.openai.com" } }; });
 vi.mock("@/lib/customer-fetch", () => ({ customerFetch: (...sent: Parameters<typeof fetch>) => fetch(...sent) }));
 vi.mock("@/lib/convex-server", () => ({ getAuthedConvexClient: vi.fn(async () => ({ query: async () => ({ _id: "p1", canChange: true }) })) }));
 const ownConnection = vi.hoisted(() => ({ value: null as null | { apiKey: string; baseUrl: string; model: string | null; provider: string } }));

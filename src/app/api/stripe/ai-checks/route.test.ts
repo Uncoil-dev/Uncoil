@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+// These checks still speak to OpenAI's address, so the tests let its key through.
+vi.mock("@/lib/hosted-ai", async (real) => { const all = await real<typeof import("@/lib/hosted-ai")>(); return { ...all, HOSTED_AI: { ...all.HOSTED_AI, host: "api.openai.com" } }; });
 const sessionsCreate = vi.fn();
 const customersCreate = vi.fn();
 const subscriptionsRetrieve = vi.fn();
@@ -20,7 +22,7 @@ let signedIn = true;
 const sales = vi.hoisted(() => ({ on: true }));
 vi.mock("@/lib/ai-check-packs", async (original) => Object.defineProperty({ ...await original<object>() }, "AI_CHECKS_ON_SALE", { get: () => sales.on, enumerable: true }));
 
-import { forgetAiChecksSale } from "@/lib/ai-checks-sale";
+import { hostedJudgesWork } from "@/lib/hosted-ai-ready";
 import { GET, POST } from "./route";
 
 const aiAnswers = () => vi.fn(async () => Response.json({ choices: [{ message: { content: "ok" } }] }));
@@ -35,7 +37,7 @@ describe("POST /api/stripe/ai-checks", () => {
     vi.stubEnv("STRIPE_SECRET_KEY", ["sk", "test", "placeholder"].join("_"));
     vi.stubEnv("OPENAI_API_KEY", "test-key");
     vi.stubGlobal("fetch", aiAnswers());
-    forgetAiChecksSale();
+    hostedJudgesWork.forget();
     sessionsCreate.mockResolvedValue({ url: "https://checkout.stripe.test/s" });
     customersCreate.mockResolvedValue({ id: "cus_new" });
   });

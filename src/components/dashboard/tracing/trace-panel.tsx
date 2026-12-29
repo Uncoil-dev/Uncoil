@@ -22,6 +22,7 @@ import { modelWhatIf } from "@/lib/trace-model-what-if";
 import { playgroundReplayHref, replayFromStep, stashReplay } from "./replay";
 import { AskAiPanel } from "./ask-ai-panel";
 import { askAssistant } from "@/lib/assistant-ask";
+import { useAiAnswers } from "@/hooks/use-hosted-ai";
 import { setOpenRun, type OpenRun } from "@/lib/open-run";
 import { centeredScrollTop, stepRowPx, useStepWindow, WINDOW_FROM } from "./step-window";
 import { rememberedSpans, rememberSpans, spansUrl, takeSpans } from "./span-prefetch";
@@ -309,14 +310,15 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
   // Signed-in projects ask the Assistant, which keeps one chat history for the project and reads the open run.
   // The public demo has no account for the Assistant to answer as, so it keeps the built-in run panel.
   const isDemo = projectId === DEMO_PROJECT_ID;
+  const aiAnswers = useAiAnswers(projectId);
   const [side, setSide] = useState<"step" | "ask">(askQuestion && isDemo ? "ask" : "step");
   const asked = useRef<string | null>(null);
   const assistantRun = useRef<OpenRun>({ projectId, id: runId, name: summary?.traceName || "Run", failed: Boolean(summary && runEndedFailed(summary)) });
   useEffect(() => {
-    if (!askQuestion || isDemo || asked.current === askQuestion) return;
+    if (!askQuestion || isDemo || !aiAnswers || asked.current === askQuestion) return;
     asked.current = askQuestion;
     askAssistant(askQuestion, assistantRun.current);
-  }, [askQuestion, isDemo]);
+  }, [askQuestion, isDemo, aiAnswers]);
 
   useEffect(() => {
     let live = true;
@@ -589,7 +591,7 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
         {/* Ratings and share links live in the database, which the public demo project is not part of. */}
         {isDemo ? null : <RunRecoveredBadge projectId={projectId} runId={runId} />}
         {isDemo || !spans?.length || failures.size ? null : <RunThumbs projectId={projectId} runId={runId} />}
-        <button type="button" onClick={() => (isDemo ? setSide("ask") : askAssistant(undefined, assistantRun.current))} className={`${toolButton} max-sm:order-6`}>Ask AI</button>
+        {isDemo || aiAnswers ? <button type="button" onClick={() => (isDemo ? setSide("ask") : askAssistant(undefined, assistantRun.current))} className={`${toolButton} max-sm:order-6`}>Ask AI</button> : null}
         {isDemo ? null : <span className="max-sm:order-6"><ShareTraceButton projectId={projectId} runId={runId} variant="dark" open={shareOpen} onOpen={setShareOpen} teamUrl={() => traceLinkUrl(window.location.href, runId, selectedId)} /></span>}
         <div ref={actionsBox} className="relative max-sm:order-4">
           <button ref={actionsToggle} type="button" aria-expanded={actionsOpen} aria-controls="run-actions" onClick={() => setActionsOpen((value) => !value)} className={`${toolButton} flex items-center gap-1`}>
@@ -757,7 +759,7 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
               <div className="min-h-0 flex-1 overflow-hidden"><AskAiPanel projectId={projectId} runId={runId} spans={spans} initialQuestion={askQuestion} onSelectStep={(id) => { setCollapsed(new Set()); setStepFilter("all"); setStepSearch(""); setSelectedId(id); setReveal({ id }); }} /></div>
             ) : (
               <div className="min-h-0 flex-1 overflow-auto p-4 max-sm:pb-20">{investigation("mb-4")}{selected ? <StepDetail span={selected} projectId={projectId} drift={drift.get(selected.spanId)} previousInput={previousLlmInput} recovered={recovered.has(selected.spanId)} laterSuccess={retryEvidence.laterSuccess.has(selected.spanId)} inStrip={runBroke && selected.spanId === problemId} questionStep={questionStepId(selected, shownSpans)} onOpenStep={jumpToStep}
-                likelyCause={!isDemo && isFailed(selected) && selected.spanId === problemId ? <LikelyCause key={selected.spanId} projectId={projectId} runId={runId} stepId={selected.spanId} onOpenStep={jumpToStep} /> : undefined} /> : null}</div>
+                likelyCause={aiAnswers && !isDemo && isFailed(selected) && selected.spanId === problemId ? <LikelyCause key={selected.spanId} projectId={projectId} runId={runId} stepId={selected.spanId} onOpenStep={jumpToStep} /> : undefined} /> : null}</div>
             )}
           </div>
         </div>

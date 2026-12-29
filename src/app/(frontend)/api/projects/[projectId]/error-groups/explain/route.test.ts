@@ -19,7 +19,7 @@ vi.mock("@/lib/tinybird", () => ({ getSpansForRun: async () => [{ spanId: "a", s
 vi.mock("@/lib/project-llm", () => ({ getProjectLlm: async () => null, chatUrl: () => "" }));
 vi.mock("@/lib/llm-chain", async (load) => ({ ...(await load<typeof import("@/lib/llm-chain")>()), completeWithFallback: async () => ({ text: state.reply }) }));
 
-process.env.UNCOIL_ASK_AI_API_KEY = "sk-test-key-for-routing";
+process.env.MISTRAL_API_KEY = "test-key-for-routing";
 const { POST } = await import("./route");
 
 const group = { signature: "sig", runId: "run-1", tool: "issue_refund", errorType: "ECONNRESET", message: "read ECONNRESET" };

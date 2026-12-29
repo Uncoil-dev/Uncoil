@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { AI_SCOPE, OFF_TOPIC_REPLY } from "@/lib/ai-scope";
 import type { AskSpan } from "@/lib/ask-ai";
 
 // The session, Convex, trace storage and the model's HTTP call are replaced. The prompt, the limits and the reply reading run as written.
@@ -53,7 +54,7 @@ async function post(runId: string | null, { text = "Why did this run fail?", str
 const deleteEverything = JSON.stringify({ reply: "Done.", action: { tool: "delete_project", args: { project: "Refunds" } } });
 
 beforeEach(() => {
-  process.env.UNCOIL_ASK_AI_API_KEY = "sk-test-key-for-routing";
+  process.env.MISTRAL_API_KEY = "test-key-for-routing";
   Object.assign(state, { budget: Infinity, canOpen: true, checksLeft: 1, checksUsed: 0, reads: 0, readFails: false, ownBroken: false, aiOn: true, names: ["p1"], own: null, spans: failedRun, reply: '{"reply":"No order was found."}', sent: [] });
 });
 
@@ -98,7 +99,7 @@ describe("a chat about a run", () => {
   });
 
   it("uses no AI check when no model is switched on", async () => {
-    delete process.env.UNCOIL_ASK_AI_API_KEY;
+    delete process.env.MISTRAL_API_KEY;
     expect((await post("run-1")).body.reply).toMatch(/isn't answering/);
     expect(state.checksUsed).toBe(0);
   });
@@ -163,6 +164,20 @@ describe("a chat about a run", () => {
   });
 });
 
+describe("a question about something else", () => {
+  it("gets one fixed line and no action, in both chats, streamed or not, on either key", async () => {
+    state.checksLeft = 9;
+    state.reply = '{"offTopic": true, "action": {"tool": "delete_project", "args": {"project": "Refunds"}}}';
+    const own = { provider: "custom", model: "my-model", baseUrl: "https://own.example/v1", apiKey: "k" };
+    for (const key of [null, own]) for (const run of ["run-1", null]) for (const stream of [false, true]) {
+      state.own = key;
+      expect((await post(run, { text: "make me a recipe", stream })).body).toEqual({ reply: OFF_TOPIC_REPLY, action: null });
+    }
+    expect(state.sent).toHaveLength(8);
+    for (const { system } of state.sent) expect(system).toContain(AI_SCOPE);
+  });
+});
+
 describe("a general chat", () => {
   it("still proposes actions, and gets no run steps", async () => {
     state.reply = JSON.stringify({ reply: "Making it.", action: { tool: "create_project", args: { name: "Support" } } });
@@ -212,8 +227,8 @@ describe("Uncoil's AI", () => {
     vi.stubEnv("ASK_AI_ALT_API_KEY", "alt-key");
     vi.stubEnv("ASK_AI_ALT_BASE_URL", "https://other-ai.example/v1");
     for (const run of ["run-1", null]) expect((await post(run)).body.reply).toBe("No order was found.");
-    expect(state.sent.map((call) => new URL(call.url).hostname)).toEqual(["api.openai.com", "api.openai.com"]);
-    vi.stubEnv("UNCOIL_ASK_AI_API_KEY", "");
+    expect(state.sent.map((call) => new URL(call.url).hostname)).toEqual(["api.eu.mistral.ai", "api.eu.mistral.ai"]);
+    vi.stubEnv("MISTRAL_API_KEY", "");
     vi.stubEnv("OPENAI_API_KEY", "");
     for (const run of ["run-1", null]) expect((await post(run)).body.reply).toMatch(/isn't answering/);
     vi.unstubAllEnvs();

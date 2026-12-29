@@ -19,7 +19,7 @@ vi.mock("@/lib/redis-cache", () => ({
   setJsonCache: async (key: string, value: unknown) => { state.cache.set(key, value); },
 }));
 
-process.env.UNCOIL_ASK_AI_API_KEY = "sk-test-key-for-routing";
+process.env.MISTRAL_API_KEY = "test-key-for-routing";
 const { POST } = await import("./route");
 
 const post = async (runId = "r1", body: object = { stepId: "refund" }) => {

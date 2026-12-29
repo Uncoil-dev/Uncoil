@@ -10,6 +10,8 @@ import type { AiCall } from "./ai-cost";
 import { AI_ACCOUNT_USD_PER_MONTH, BOUGHT_CHECK_MAX_USD, AI_BUDGET_USD_PER_MONTH, AI_SITE_CHAT_USD_PER_MONTH, FREE_AI_CHECKS_PER_DAY, FREE_DAILY_AI_USD, monthKey, utcDay } from "./plan-limits";
 
 // The web server's side and the Convex side run together as written. Only the network is replaced.
+// These checks still speak to OpenAI's address, so the tests let its key through.
+vi.mock("@/lib/hosted-ai", async (real) => { const all = await real<typeof import("@/lib/hosted-ai")>(); return { ...all, HOSTED_AI: { ...all.HOSTED_AI, host: "api.openai.com" } }; });
 const backend = vi.hoisted(() => ({ client: null as unknown }));
 vi.mock("./convex.ts", () => ({ getConvexClient: () => backend.client }));
 const { startAi } = await import("./free-ai");

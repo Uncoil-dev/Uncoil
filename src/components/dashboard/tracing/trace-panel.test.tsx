@@ -6,6 +6,9 @@ import { getFunctionName } from "convex/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 const useQuery = vi.hoisted(() => vi.fn<(...args: unknown[]) => unknown>(() => undefined));
 vi.mock("convex/react", async (orig) => ({ ...(await orig<object>()), useMutation: () => async () => {}, useQuery }));
+const own = { on: false, canChange: true, ownCompany: "Mistral" };
+/** A project with its own AI key, so the places that need an AI are shown. */
+const withOwnAi = () => useQuery.mockImplementation((...[fn]: unknown[]) => (getFunctionName(fn as never) === "aiChecks:hostedAi" ? own : undefined));
 import { clearPrefetchedSpans, rememberSpans } from "./span-prefetch";
 import { useFeedback } from "./feedback";
 import { FixBox } from "./fix-box";
@@ -70,6 +73,7 @@ describe("TracePanel navigation", () => {
   });
 
   it("labels the phone close button, keeps the full name in the title and folds the other actions into More", () => {
+    withOwnAi();
     const summary = { traceName: "support-agent: refund flow for a very long customer request", durationMs: 1, totalCostUsd: 0, inputTokens: 0, outputTokens: 0, endUserId: "", sessionId: "", tags: [], errorCount: 0, status: "completed" };
     const html = renderToStaticMarkup(createElement(TracePanel, { projectId: "p1", runId: "run_hdr", summary, view: "tree", onView: () => {}, onClose: () => {}, onFilter: () => {}, onStep: () => {} }));
     expect(html).toContain("Back to traces");
@@ -233,13 +237,20 @@ describe("TracePanel navigation", () => {
     expect(panel({})).not.toContain("Made-up demo data");
   });
 
+  it("offers Ask AI only when an AI can answer", () => {
+    expect(panel({})).not.toContain(">Ask AI</button>");
+    withOwnAi();
+    try { expect(panel({})).toContain(">Ask AI</button>"); } finally { useQuery.mockImplementation(() => undefined); }
+  });
+
   it("opens a demo trace without asking the database about share links", () => {
     // The demo project id is not a database id, so the share-link query rejects it and the page errors.
-    useQuery.mockImplementation(() => { throw new Error("ArgumentValidationError: Value does not match validator"); });
+    useQuery.mockImplementation((...[, args]: unknown[]) => { if (args !== "skip") throw new Error("ArgumentValidationError: Value does not match validator"); });
     try {
       const html = panel({ projectId: "demo" });
       expect(html).toContain("Download JSON");
       expect(html).not.toContain(">Share<");
+      expect(html).toContain(">Ask AI</button>");
     } finally {
       useQuery.mockImplementation(() => undefined);
     }

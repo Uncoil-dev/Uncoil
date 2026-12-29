@@ -36,7 +36,7 @@ function GoodRun({ projectId, run, details }: Props) {
           {facts.map(([label, value]) => (
             <div key={label} className="flex min-w-0 flex-col-reverse justify-end gap-2 border-r border-[#ECEAE3]/15 px-3.5 pb-4 pt-5 last:border-r-0 first:pl-4 @min-[940px]:px-5 @min-[940px]:first:pl-6">
               <dt className="font-mono text-[11px] font-medium uppercase leading-none tracking-[0.12em] text-[#ECEAE3]/55">{label}</dt>
-              <dd className={`font-pixel normal-case tracking-[-0.03em] text-[#ECEAE3] ${value.length > 9 ? "text-[17px] leading-7" : "whitespace-nowrap text-[21px] leading-7 @min-[940px]:text-[28px]"}`}>{value}</dd>
+              <dd className={`font-pixel normal-case tracking-[0.05em] text-[#ECEAE3] ${value.length > 8 ? "text-[17px] leading-7" : "whitespace-nowrap text-[18px] leading-7 @min-[940px]:text-[26px]"}`}>{value}</dd>
             </div>
           ))}
         </dl>

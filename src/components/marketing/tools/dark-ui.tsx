@@ -125,7 +125,7 @@ export function Metric({ label, value, note, strong = false }: { label: string; 
   return (
     <div className={`p-5 ${strong ? "bg-[#f4d44d] text-black" : "bg-[#090909] text-[#eceae3]"}`}>
       <p className={`font-mono text-[10px] uppercase tracking-[0.16em] ${strong ? "text-black/65" : "text-[#eceae3]/60"}`}>{label}</p>
-      <p className="mt-3 break-words font-pixel text-[clamp(1.7rem,3vw,2.6rem)] leading-none tracking-[-0.06em]">{value}</p>
+      <p className="mt-3 break-words font-pixel text-[clamp(1.7rem,3vw,2.6rem)] leading-none tracking-normal">{value}</p>
       {note ? <p className={`mt-3 text-xs leading-5 ${strong ? "text-black/70" : "text-[#eceae3]/60"}`}>{note}</p> : null}
     </div>
   );

@@ -140,7 +140,7 @@ export function UncoilModelDefinitions({ projectId }: { projectId: string }) {
             <label className="grid gap-1.5 text-[11px] text-[#8B93A1]">Input tokens<input className={field} inputMode="numeric" value={calc.input} onChange={(event) => setCalc({ ...calc, input: event.target.value })} /></label>
             <label className="grid gap-1.5 text-[11px] text-[#8B93A1]">Output tokens<input className={field} inputMode="numeric" value={calc.output} onChange={(event) => setCalc({ ...calc, output: event.target.value })} /></label>
           </div>
-          <p className="mt-5 font-pixel text-4xl tracking-[-0.05em] text-[#E6E9EE]">{calcCost === null ? "—" : usd(calcCost)}</p>
+          <p className="mt-5 font-pixel text-4xl tracking-normal text-[#E6E9EE]">{calcCost === null ? "—" : usd(calcCost)}</p>
           <p className="mt-1 font-mono text-[10px] text-[#8B93A1]">{calcCost === null ? "Add a price to see the cost of one call." : `per call · ${usd(calcCost * 1000)} per 1,000 calls`}</p>
         </section>
       </div>

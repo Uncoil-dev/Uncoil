@@ -28,8 +28,20 @@ describe("checkRun", () => {
     const second = run("Refund both", refund(), refund("order 8: no amount", { input: '{"id":8}' }));
     const at = (steps: FixPromptSpan[]) => checkRun(second, "s2", { runId: "r2", at: 0, environment: "", failed: false, steps })!.outcome;
     expect(at(run("Refund both", refund()))).toBe("called less");
-    expect(at(run("Refund both", refund(), refund("", { input: '{"id":8,"amount":4}' })))).toBe("passed");
+    expect(at(run("Refund both", refund(), refund("", { input: '{"id":8,"amount":4}' })))).toBe("other input");
     expect(at(run("Refund both", refund("", { input: '{"id":8}' })))).toBe("passed");
+  });
+
+  it("takes a call as gone through only when it had the input of the call that failed", () => {
+    const now = (over: Step) => check(run("Refund order 7", refund("", over))).outcome;
+    expect(now({ input: '{ "id": 7 }' })).toBe("passed");
+    expect(now({ input: '{"id":8}' })).toBe("other input");
+    const long = (id: string) => run("Refund", refund("", { input: `{"id":${id}}` }));
+    expect(checkRun(run("Refund", refund("no amount", { input: '{"id":1234567890123456788}' })), "s1", { runId: "r2", at: 0, environment: "", failed: false, steps: long("1234567890123456789") })!.outcome).toBe("other input");
+    for (const input of ["", '{"id":"[REDACTED]"}']) expect(now({ input }), input).toBe("input unknown");
+    // A fix may change what a model is sent, and a model call acts on nothing by itself.
+    const model = (input: string, errorMessage = ""): Step => ({ spanType: "llm_call", modelId: "m", input, errorType: errorMessage && "Error", errorMessage });
+    expect(checkRun(run("Hi", model("long", "too long")), "s1", { runId: "r2", at: 0, environment: "", failed: false, steps: run("Hi", model("short")) })!.outcome).toBe("passed");
   });
 
   it("names the step that broke the run further on", () => {
@@ -59,6 +71,8 @@ describe("describeNextRun", () => {
     expect(said([later(2, { outcome: "same error" })])).toBe("bad: `issue_refund` failed the same way again | In the next run, 2 minutes ago. If that run had the fix, tell your coding tool it still fails.");
     expect(said([later(2, { outcome: "other error", error: "card declined." })])).toBe("bad: `issue_refund` now fails with another error | “card declined”.");
     expect(said([later(2, { outcome: "not reached" })])).toBe("unsure: The next run didn't get to `issue_refund` | It may have ended before that, or taken another way.");
+    expect(said([later(2, { outcome: "other input" })])).toBe("unsure: `issue_refund` went through in the next run, but with other input | It may have acted on something else than the call that failed here, so check that run.");
+    expect(said([later(2, { outcome: "input unknown" })])).toBe("unknown: `issue_refund` went through in the next run | We can't see whether it got the same input as the call that failed here, so check that run.");
     expect(said([later(2, { brokeAt: "send_mail" })])).toMatch(/^unsure: `issue_refund` went through in the next run, but `send_mail` failed/);
   });
 

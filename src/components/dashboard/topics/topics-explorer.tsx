@@ -178,7 +178,7 @@ export function TopicsExplorer({ projectId }: { projectId: string }) {
           </div>
         ) : null}
 
-        {data ? (
+        {data?.total ? (
           <dl className="flex flex-wrap gap-x-8 gap-y-1 border-b border-[#1F242C] pb-3 font-mono text-xs">
             <div><dt className="text-[#6B7380]">Traces</dt><dd className="text-sm text-[#E6E9EE]">{compactNumber(data.total)}</dd></div>
             <div><dt className="text-[#6B7380]">Topics</dt><dd className="text-sm text-[#E6E9EE]">{topics.filter((topic) => topic.id !== "other").length}</dd></div>

@@ -68,6 +68,27 @@ def _newest_request(spans: List[Dict[str, Any]]) -> Optional[str]:
     return None
 
 
+def _readable(text: str) -> bool:
+    return bool(text.strip()) and not _HIDDEN.search(text)
+
+
+def _same_input(a: str, b: str) -> bool:
+    """Spacing and the order of keys don't count. Compared as text, because in Python True equals 1."""
+    try:
+        return a == b or json.dumps(json.loads(a), sort_keys=True) == json.dumps(json.loads(b), sort_keys=True)
+    except ValueError:
+        return False
+
+
+def _failed_input(spans: List[Dict[str, Any]], step_id: Optional[str]) -> Optional[str]:
+    """What the call that failed was given, "" when that is not known. None when it need not match: the agent itself gets the
+    request again, and a fix may change what a model is sent."""
+    step = next((span for span in spans if step_id and span.get("spanId") == step_id), None)
+    if step and (not step.get("parentSpanId") or str(step.get("type")).lower() in ("llm", "llm_call", "model", "generation")):
+        return None
+    return (step or {}).get("input") or ""
+
+
 def _went_through_after(later: Dict[str, Any], step: Dict[str, Any]) -> bool:
     return not _failed(later) and _name(later) == _name(step) and _start(later) >= _start(step) + (step.get("latencyMs") or 0) / 1000
 
@@ -77,8 +98,9 @@ def _unrecovered(steps: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     return [step for step in steps if _failed(step) and not any(_went_through_after(later, step) and later.get("input") == step.get("input") for later in steps)]
 
 
-def judge_rerun(before: Optional[str], steps: List[Dict[str, Any]], thrown: Optional[BaseException] = None) -> Dict[str, str]:
-    """Compares the steps of the new run with the step that failed before. Without such a step, any error that no retry made up for counts."""
+def judge_rerun(before: Optional[str], steps: List[Dict[str, Any]], thrown: Optional[BaseException] = None, wanted: Optional[str] = None) -> Dict[str, str]:
+    """Compares the steps of the new run with the step that failed before. Without such a step, any error that no retry made up for counts.
+    With `wanted`, the input of the call that failed, only a call with that input is proof: the same tool can act on something else."""
     crash = f"{type(thrown).__name__}: {thrown}" if thrown is not None else ""
     if not steps:
         stopped = f" and stopped with {crash}" if crash else ""
@@ -95,16 +117,25 @@ def judge_rerun(before: Optional[str], steps: List[Dict[str, Any]], thrown: Opti
     if again:
         return {"status": "still_failing", "message": f"Still failing: {before} failed again.\n{_error(again)}"}
     reached = any(_name(step) == before for step in steps)
+    texts = [step["input"] if isinstance(step.get("input"), str) else json.dumps(step.get("input"), default=str) for step in steps
+             if _name(step) == before and not _failed(step) and step.get("input") is not None]
+    given = [text for text in texts if _readable(text)]
+    known = wanted is None or _readable(wanted)
+    proven = reached and known and (wanted is None or any(_same_input(text, wanted) for text in given))
     if crash:
         other = next((step for step in still if step.get("parentSpanId")), still[0] if still else None)
         where = f"{_name(other)} failed. {_error(other)}" if other else crash
-        lead = f"{before} works now, but the run failed at another step" if reached else "The run failed at another step"
+        lead = f"{before} works now, but the run failed at another step" if proven else "The run failed at another step"
         return {"status": "other_failure", "message": f"{lead}: {where}"}
     if not reached:
         return {"status": "not_reached", "message": f"Not proven: the run ended without an error, but it never got to {before}."}
+    if not proven and not (known and given):
+        return {"status": "no_evidence", "message": f"Not proven: {before} went through, but its input was not recorded in full in {'this run' if known else 'the failed run'}, so it may have acted on something else."}
+    if not proven:
+        return {"status": "other_input", "message": f"Not proven: {before} went through, but with another input than the call that failed. Check that your fix meant to change it.\nFailed call: {_short(wanted or '', 300)}\nThis run: {_short(given[-1], 300)}"}
     rest = list(dict.fromkeys(_name(step) for step in still if step.get("parentSpanId")))
     note = f"\nThe agent went on after an error in {', '.join(rest)}." if rest else ""
-    return {"status": "passed", "message": f"Passed: {before} went through this time.{note}"}
+    return {"status": "passed", "message": f"Passed: {before} went through this time{'' if wanted is None else ' with the same input'}.{note}"}
 
 
 def _load_agent_env() -> None:
@@ -262,8 +293,9 @@ def run_rerun(run_id: str, target: str, confirm: Optional[Callable[[str], bool]]
         raise RuntimeError("Uncoil could not say which step failed in this run, so a rerun would prove nothing. Try again in a moment.")
     _refuse_when_disabled()
     where, name = _find_agent(target)
+    spans = (server.load(f"{path}/spans?limit=500", missing) or {}).get("spans") or []
+    wanted = _failed_input(spans, failure.get("stepId"))
     if input_text is None:
-        spans = (server.load(f"{path}/spans?limit=500", missing) or {}).get("spans") or []
         input_text = next((s["input"] for s in spans if not s.get("parentSpanId") and (s.get("input") or "").strip()), None)
         if not input_text:
             guess = _newest_request(spans)
@@ -278,10 +310,12 @@ def run_rerun(run_id: str, target: str, confirm: Optional[Callable[[str], bool]]
             raise RuntimeError("Part of this run's request was hidden or cut before it was saved, so it cannot be repeated as it was. Pass it with --input.")
     args, kwargs = arguments_from(input_text)
     print(_show_call(name, args, kwargs), file=sys.stderr, flush=True)
+    if wanted is not None and not _readable(wanted):
+        print(f"The input of the {failure['stepName']} call that failed was not recorded in full, so this can show that it still fails, but not that it is fixed.", file=sys.stderr, flush=True)
     if confirm and not confirm("This runs your agent for real, with its real tools. Go on? [y/N] "):
         return None
     steps, thrown, _ = _call_agent(_prepare(server, where, name), body["run"].get("name") or name, args, kwargs, run_id)
-    return judge_rerun(failure["stepName"], steps, thrown)
+    return judge_rerun(failure["stepName"], steps, thrown, wanted)
 
 
 def _same_answer(answer: Any, expected: str) -> bool:
@@ -342,9 +376,10 @@ def _run_row(server: _Host, agent: Callable[..., Any], name: str, row: Dict[str,
     run_id, expected = row.get("runId") or "", row.get("expectedOutput")
     try:
         old = server.load(f"runs/{quote(run_id, safe='')}", None) if run_id else None
+        failure = (old or {}).get("failure")
+        stored = server.load(f"runs/{quote(run_id, safe='')}/spans?limit=500", None) if failure else None
     except RuntimeError as error:
         return {"status": "not_run", "message": f"Not run: {error}"}
-    failure = (old or {}).get("failure")
     if old and old["run"]["status"] == "failed" and not failure:
         return {"status": "not_run", "message": "Not run: Uncoil could not say which step failed in the run this came from. Try again in a moment."}
     steps, thrown, answer = _call_agent(agent, (old or {}).get("run", {}).get("name") or name, *call, of=run_id if old else "", loop=loop)
@@ -353,9 +388,12 @@ def _run_row(server: _Host, agent: Callable[..., Any], name: str, row: Dict[str,
     root = next((step.get("runId") for step in reversed(roots) if step.get("spanType") == "run_end"), roots[-1].get("runId") if roots else None)
     own = [step for step in steps if step.get("runId") == root or step.get("runId") not in earlier]
     earlier.add(root)
-    verdict = judge_rerun(failure["stepName"] if failure else None, own, thrown)
+    verdict = judge_rerun(failure["stepName"] if failure else None, own, thrown, _failed_input((stored or {}).get("spans") or [], failure.get("stepId")) if failure else None)
     if verdict["status"] == "passed" and run_id and not old:
-        verdict["message"] += " The run it came from is no longer stored, so the step that failed there could not be looked for."
+        gone = "the run it came from is no longer stored, so the step that failed there could not be looked for."
+        if expected is None:
+            return {"status": "no_evidence", "message": f"Not proven: no error, but {gone} Give this row an expected answer to check instead."}
+        verdict["message"] = f"Passed: the answer is the expected one, but {gone}"
     if verdict["status"] != "passed" or expected is None or _same_answer(answer, expected):
         return verdict
     if answer is None:

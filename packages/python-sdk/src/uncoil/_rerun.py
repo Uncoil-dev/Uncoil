@@ -13,16 +13,16 @@ def running() -> bool:
 
 
 def note(span: Dict[str, Any]) -> None:
-    """Keeps the step while a rerun is going on, and marks the new run with the run it repeats."""
+    """Keeps the step while a rerun is going on, and marks the new run with the run it repeats, if any."""
     if _steps is None:
         return
-    if not span.get("parentSpanId"):
+    if _of and not span.get("parentSpanId"):
         span["metadata"] = {**(span.get("metadata") or {}), "rerunOf": _of}
     _steps.append(span)
 
 
 @contextmanager
-def collecting(run_id: str) -> Iterator[List[Dict[str, Any]]]:
+def collecting(run_id: str = "") -> Iterator[List[Dict[str, Any]]]:
     global _steps, _of
     _steps, _of = [], run_id
     try:

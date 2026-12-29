@@ -333,6 +333,7 @@ cap that applies to the call, so put the caps in the policy.
 | Flush on exit, with an opt-out | `flush_on_exit=False` | `flushOnExit: false` |
 | Automatic release tag | yes | yes |
 | `uncoil rerun <run_id> <file>:<function>` | yes | yes |
+| `uncoil rerun --set <name> <file>:<function>` | yes | yes |
 | `uncoil fix <run_id> "note"` | yes | yes |
 | `uncoil check` release gate | yes | yes |
 | `uncoil guard simulate` (replay recent runs against a cap) | yes | yes |
@@ -648,6 +649,8 @@ It reads `UNCOIL_API_KEY` (and `UNCOIL_REGION` / `UNCOIL_HOST` if set), tells yo
 
 `uncoil cost <run_id>` prints what a run cost: its ten costliest steps with their share of the total, and how much repeated identical calls wasted. It accepts `--key`, `--region`, `--host` and `--json`, exits 1 when the run is not in your project, and uses `GET /api/v1/runs/{id}/cost` with `Authorization: Bearer <api key>`.
 `uncoil rerun <run_id> agent.py:refund_agent` checks a fix: it calls your agent with the request of the failed run and says whether the step that failed gets through now. No test file or dataset is needed. Your agent's real tools are called, so it asks first; `--yes` skips the question. `package.module:function` works too. Name the function decorated with `@uncoil.trace_agent` when you can. When the run kept no request (`capture_all_text` is off by default), it offers the newest message in the first model call. Pass another with `--input`: plain text, or a JSON list of the function's arguments. A request changed by your own `redact` replacement text can't be recognised, so read the call it shows. With `python-dotenv` installed it loads `.env.local` and `.env` for your agent. It exits 1 unless the step got through, and the new run shows up in Uncoil. One good run can be luck when a model decides the steps, so repeat it before you call the bug fixed.
+
+`uncoil rerun --set "Refund checks" agent.py:refund_agent` runs your agent once for every row of a saved test set, one after the other, and asks once for the whole set. A row added from a failed run passes when the step that failed gets through. Any other row passes when no step fails, apart from an error that a retry made up for. The same goes for a row whose run is no longer stored, and the output says so. When a row has an expected answer, what your function returns has to match it too: letter case and spacing don't count, so leave the expected answer empty when a model words it freely. It exits 1 unless every row passed, so it can stop a CI job. A row with hidden or cut text is not run and counts as not passed. An API key can't read a restricted set.
 
 `uncoil fix <run_id> "what fixed it"` saves a short note (up to 500 characters) on a failed run. Uncoil groups failures by cause, so the next run that fails the same way shows the note as `known_fix` in `GET /api/v1/runs/{runId}`. It reads `UNCOIL_API_KEY` like `doctor` and accepts `--key`, `--region`, `--host` and `--json`.
 

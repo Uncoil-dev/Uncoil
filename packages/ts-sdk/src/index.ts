@@ -923,7 +923,7 @@ export class UncoilClient {
     const outer = outerRun(data.runId);
     const run = outer ? fillGaps(outer.fields, this.runFields()) : this.runFields();
     // `uncoil rerun` reads the steps of the agent it runs, all of them. A global, because the agent can load another copy of this package.
-    const rerun = (globalThis as { __uncoilRerun?: { of: string; steps: SpanData[] } }).__uncoilRerun;
+    const rerun = (globalThis as { __uncoilRerun?: { of?: string; steps: SpanData[] } }).__uncoilRerun;
     if (!rerun && (outer?.client ?? this).sampledOut(data.runId || currentRunId(), data)) { this.log(`dropped span "${data.toolName ?? data.spanType}": run not kept by sampling (sampleRate ${this.sampleRate})`); return; }
     const parentSpanId = data.parentSpanId || (sameRun && context?.spanId && context.spanId !== spanId ? context.spanId : undefined);
     // JSON turns NaN and Infinity into null, which ingest refuses together with the whole step. Send the step without a cost instead.
@@ -951,7 +951,7 @@ export class UncoilClient {
     const sent = { ...span, metadata: capMetadata(span.metadata ?? {}) };
     if (rerun) {
       rerun.steps.push(sent);
-      if (!sent.parentSpanId) sent.metadata = { ...sent.metadata, rerunOf: rerun.of };
+      if (!sent.parentSpanId && rerun.of) sent.metadata = { ...sent.metadata, rerunOf: rerun.of };
     }
     this.send(sent);
   }

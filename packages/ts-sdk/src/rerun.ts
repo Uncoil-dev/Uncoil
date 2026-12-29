@@ -1,15 +1,13 @@
-// `uncoil rerun`: calls your agent with the request of a failed run and says whether the step that failed gets through now.
+// `uncoil rerun`: calls your agent with the request of a failed run, or with every row of a saved test set, and says what gets through now.
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
+import { isDeepStrictEqual } from "node:util";
 import { flush, traceAgent, UNCOIL_REGION_HOSTS, type UncoilRegion } from "./index";
 
-export interface RerunOptions {
-  runId: string;
+interface AgentOptions {
   /** `./agent.ts:refundAgent`; without a name, the file's default export. */
   target: string;
-  /** Replaces the recorded input: JSON, or plain text. A JSON list is the function's arguments. */
-  input?: string;
   apiKey?: string;
   region?: UncoilRegion;
   host?: string;
@@ -21,8 +19,22 @@ export interface RerunOptions {
   env?: NodeJS.ProcessEnv;
 }
 
+export interface RerunOptions extends AgentOptions {
+  runId: string;
+  /** Replaces the recorded input: JSON, or plain text. A JSON list is the function's arguments. */
+  input?: string;
+}
+
+export interface RerunSetOptions extends AgentOptions {
+  /** The name of a saved test set. */
+  set: string;
+}
+
 export interface RecordedStep { runId?: string; parentSpanId?: string | null; spanType: string; input?: unknown; toolName?: string | null; modelId?: string | null; errorType?: string | null; errorMessage?: string | null; createdAt?: string; latencyMs?: number }
-export interface RerunVerdict { status: "passed" | "still_failing" | "other_failure" | "not_reached" | "other_input" | "nothing_recorded"; message: string }
+export interface RerunVerdict { status: "passed" | "still_failing" | "other_failure" | "not_reached" | "other_input" | "nothing_recorded" | "failed" | "other_answer" | "not_run"; message: string }
+export interface RerunSetResult { set: string; passed: number; rows: (RerunVerdict & { input: string; runId: string | null })[] }
+interface FailedRun { run: { status: string; name?: string }; failure: { stepName: string } | null }
+interface SetRow { input: string; expectedOutput: string | null; runId: string | null }
 
 const HIDDEN = /\[redacted\]|\[REDACTED[A-Z0-9_ -]*\]|… \[truncated \d+ chars\]|\[[^\[\]\n]{0,60}\bnot sent\]|\[Circular\]/i;
 const nameOf = (step: RecordedStep) => step.toolName || step.modelId || step.spanType;
@@ -56,11 +68,15 @@ function unrecovered(steps: RecordedStep[]) {
   return steps.filter((step) => failed(step) && !steps.some((later) => after(later, step) && inputOf(later) === inputOf(step)));
 }
 
-/** Compares the steps of the new run with the step that failed before. */
-export function judgeRerun(before: string, steps: RecordedStep[], thrown?: unknown): RerunVerdict {
+/** Compares the steps of the new run with the step that failed before. Without such a step, any error that no retry made up for counts. */
+export function judgeRerun(before: string | undefined, steps: RecordedStep[], thrown?: unknown): RerunVerdict {
   const crash = thrown === undefined ? "" : thrown instanceof Error ? `${thrown.name}: ${thrown.message}` : String(thrown);
   if (!steps.length) return { status: "nothing_recorded", message: `Not checked: the agent ran, but recorded no steps${crash ? ` and stopped with ${crash}` : ""}.` };
   const open = unrecovered(steps);
+  if (before === undefined) {
+    const bad = open.find((step) => step.parentSpanId) ?? open[0];
+    return bad || crash ? { status: "failed", message: `Failed: ${bad ? `${nameOf(bad)} failed. ${errorOf(bad)}` : crash}` } : { status: "passed", message: "Passed: ran without an error." };
+  }
   const again = open.find((step) => nameOf(step) === before);
   if (again && !crash && steps.some((later) => after(later, again))) return { status: "other_input", message: `Not proven: ${before} failed, and only a later call with another input went through.\n${errorOf(again)}` };
   if (again) return { status: "still_failing", message: `Still failing: ${before} failed again.\n${errorOf(again)}` };
@@ -100,39 +116,82 @@ async function loadAgent({ file, name, path }: ReturnType<typeof findAgent>) {
   return agent as (...args: unknown[]) => unknown;
 }
 
-/** Waits for the agent, and reads a streamed answer to its end, since a stream only runs while it is read. */
-async function finish(result: unknown) {
+/** Waits for the agent and gives its answer. A streamed one is read to its end, since a stream only runs while it is read, and gives none. */
+async function finish(result: unknown): Promise<unknown> {
   const value = await result;
   const consume = (value as { consumeStream?: unknown } | undefined)?.consumeStream;
-  if (value instanceof Response) await value.text();
-  else if (typeof consume === "function") await consume.call(value);
-  else if (value && typeof value === "object" && Symbol.asyncIterator in value) for await (const part of value as AsyncIterable<unknown>) void part;
+  if (value instanceof Response) return value.text();
+  if (typeof consume === "function") return void (await consume.call(value));
+  if (value && typeof value === "object" && Symbol.asyncIterator in value) { for await (const part of value as AsyncIterable<unknown>) void part; return undefined; }
+  return value;
 }
 
-export async function runRerun(options: RerunOptions): Promise<RerunVerdict | null> {
+/** The key, the host and a reader for its API. */
+function connect(options: AgentOptions) {
   const env = options.env ?? process.env;
   const apiKey = (options.apiKey || env.UNCOIL_API_KEY || "").trim();
   if (!apiKey) throw new Error("No API key was found. Set UNCOIL_API_KEY, run `npx @uncoil.dev/sdk login`, or pass --key.");
   const region: UncoilRegion = options.region ?? (/^uncoil_sk_live_us_/.test(apiKey) ? "us" : env.UNCOIL_REGION?.toLowerCase() === "us" ? "us" : "eu");
   const host = (options.host || env.UNCOIL_HOST || UNCOIL_REGION_HOSTS[region]).replace(/\/+$/, "");
-  const load = async (path: string) => {
+  /** Reads one path. `missing` is the error for a 404, or null to get null back. */
+  const load = async <T>(path: string, missing: string | null): Promise<T | null> => {
     let response: Response;
-    try { response = await (options.fetch ?? fetch)(`${host}/api/v1/runs/${encodeURIComponent(options.runId)}${path}`, { headers: { Authorization: `Bearer ${apiKey}` }, signal: AbortSignal.timeout(15_000) }); }
-    catch { throw new Error(`Could not reach ${host}. Check your connection, region and UNCOIL_HOST.`); }
+    for (let tries = 0; ; tries++) {
+      try { response = await (options.fetch ?? fetch)(`${host}/api/v1/${path}`, { headers: { Authorization: `Bearer ${apiKey}` }, signal: AbortSignal.timeout(15_000) }); }
+      catch { throw new Error(`Could not reach ${host}. Check your connection, region and UNCOIL_HOST.`); }
+      if (response.status !== 429 || tries === 2) break;
+      // A long set reads more than the host allows in a minute.
+      await new Promise((done) => setTimeout(done, Math.min(Number(response.headers.get("retry-after")) || 1, 60) * 1000));
+    }
     if (response.status === 401 || response.status === 403) throw new Error("The host rejected this API key. Check the key and region.");
-    if (response.status === 404) throw new Error(`Run ${options.runId} was not found in this project.`);
-    if (!response.ok) throw new Error(`Could not load the run (HTTP ${response.status}).`);
-    return response.json();
+    if (response.status === 404) { if (missing === null) return null; throw new Error(missing); }
+    if (!response.ok) throw new Error(`Could not load the ${path.startsWith("runs/") ? "run" : "test set"} (HTTP ${response.status}).`);
+    return response.json() as Promise<T>;
   };
-  const { run, failure } = (await load("")) as { run: { status: string; name?: string }; failure: { stepName: string } | null };
+  return { env, apiKey, host, load };
+}
+
+function refuseWhenDisabled(env: NodeJS.ProcessEnv) {
+  if (/^(1|true|yes|on)$/i.test(env.UNCOIL_DISABLED ?? "")) throw new Error("UNCOIL_DISABLED is on, so the agent would record no steps to check. Unset it for this command.");
+}
+
+const short = (text: string, max: number) => (text.length > max ? `${text.slice(0, max)}…` : text);
+const showCall = (name: string, args: unknown[], max = 300) => `${name}(${short(args.map((arg) => JSON.stringify(arg)).join(", "), max)})`;
+
+async function prepareAgent(found: ReturnType<typeof findAgent>, apiKey: string, host: string) {
+  // The agent's own client reads these when it is made, which can be while its file loads.
+  process.env.UNCOIL_API_KEY = apiKey;
+  process.env.UNCOIL_HOST = host;
+  return loadAgent(found);
+}
+
+/** Calls the agent once and gives back the steps it recorded. `of` is the run it repeats. */
+async function callAgent(loaded: (...args: unknown[]) => unknown, name: string, args: unknown[], of?: string) {
+  // Untraced, every step would become a run of its own.
+  const agent = Symbol.for("uncoil.tracedAgent") in loaded ? loaded : traceAgent(loaded as (...args: any[]) => Promise<any>, { name });
+  const steps: RecordedStep[] = [];
+  const shared = globalThis as { __uncoilRerun?: { of?: string; steps: RecordedStep[] } };
+  shared.__uncoilRerun = { of, steps };
+  let thrown: unknown, answer: unknown;
+  try { answer = await finish(agent(...args)); } catch (error) { thrown = error ?? new Error("The agent stopped without an error message."); }
+  await flush();
+  delete shared.__uncoilRerun;
+  return { steps, thrown, answer };
+}
+
+export async function runRerun(options: RerunOptions): Promise<RerunVerdict | null> {
+  const { env, apiKey, host, load } = connect(options);
+  const path = `runs/${encodeURIComponent(options.runId)}`;
+  const missing = `Run ${options.runId} was not found in this project.`;
+  const { run, failure } = (await load<FailedRun>(path, missing))!;
   if (run.status !== "failed") throw new Error(`Run ${options.runId} did not fail, so there is nothing to check.`);
   const out = options.out ?? console.error;
   if (!failure) throw new Error("Uncoil could not say which step failed in this run, so a rerun would prove nothing. Try again in a moment.");
-  if (/^(1|true|yes|on)$/i.test(env.UNCOIL_DISABLED ?? "")) throw new Error("UNCOIL_DISABLED is on, so the agent would record no steps to check. Unset it for this command.");
+  refuseWhenDisabled(env);
   const found = findAgent(options.target, options.cwd ?? process.cwd());
   let input = options.input;
   if (input === undefined) {
-    const { spans } = (await load("/spans?limit=500")) as { spans: { parentSpanId: string | null; input?: string }[] };
+    const { spans } = (await load<{ spans: { parentSpanId: string | null; input?: string }[] }>(`${path}/spans?limit=500`, missing))!;
     input = spans.find((span) => !span.parentSpanId && span.input?.trim())?.input;
     if (!input) {
       const guess = newestRequest(spans);
@@ -143,22 +202,66 @@ export async function runRerun(options: RerunOptions): Promise<RerunVerdict | nu
     if (HIDDEN.test(input)) throw new Error("Part of this run's request was hidden or cut before it was saved, so it cannot be repeated as it was. Pass it with --input.");
   }
   const args = argumentsFrom(input);
-  const shown = args.map((arg) => JSON.stringify(arg)).join(", ");
-  out(`${found.shown}(${shown.length > 300 ? `${shown.slice(0, 300)}…` : shown})`);
+  out(showCall(found.shown, args));
   if (options.confirm && !(await options.confirm("This runs your agent for real, with its real tools. Go on? [y/N] "))) return null;
 
-  // The agent's own client reads these when it is made, which can be while its file loads.
-  process.env.UNCOIL_API_KEY = apiKey;
-  process.env.UNCOIL_HOST = host;
-  const loaded = await loadAgent(found);
-  // Untraced, every step would become a run of its own.
-  const agent = Symbol.for("uncoil.tracedAgent") in loaded ? loaded : traceAgent(loaded as (...args: any[]) => Promise<any>, { name: run.name || found.shown });
-  const steps: RecordedStep[] = [];
-  const shared = globalThis as { __uncoilRerun?: { of: string; steps: RecordedStep[] } };
-  shared.__uncoilRerun = { of: options.runId, steps };
-  let thrown: unknown;
-  try { await finish(agent(...args)); } catch (error) { thrown = error ?? new Error("The agent stopped without an error message."); }
-  await flush();
-  delete shared.__uncoilRerun;
+  const { steps, thrown } = await callAgent(await prepareAgent(found, apiKey, host), run.name || found.shown, args, options.runId);
   return judgeRerun(failure.stepName, steps, thrown);
+}
+
+const plain = (text: string) => text.trim().toLowerCase().replace(/\s+/g, " ");
+
+/** The dashboard's rule for a matching answer: letter case and spacing don't count. An answer that is not text is compared as JSON. */
+function sameAnswer(answer: unknown, expected: string) {
+  if (typeof answer === "string") return plain(answer) === plain(expected);
+  try { return isDeepStrictEqual(JSON.parse(JSON.stringify(answer)), JSON.parse(expected)); } catch { return false; }
+}
+
+/** Runs the agent once per row of a saved test set, one after the other, and judges each. Null when `confirm` said no. */
+export async function runRerunSet(options: RerunSetOptions): Promise<RerunSetResult | null> {
+  const { env, apiKey, host, load } = connect(options);
+  const rows: SetRow[] = [];
+  for (let cursor: string | null = ""; cursor !== null;) {
+    const page: { items: SetRow[]; next_cursor: string | null } = (await load<{ items: SetRow[]; next_cursor: string | null }>(`datasets?name=${encodeURIComponent(options.set)}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`, `No test set called "${options.set}" that this key can read. A restricted set can't be read with a key.`))!;
+    rows.push(...page.items);
+    cursor = page.next_cursor;
+  }
+  if (!rows.length) throw new Error(`The test set "${options.set}" is empty.`);
+  refuseWhenDisabled(env);
+  const found = findAgent(options.target, options.cwd ?? process.cwd());
+  const out = options.out ?? console.error;
+  const calls = rows.map((row) => (HIDDEN.test(row.input) || HIDDEN.test(row.expectedOutput ?? "") ? null : argumentsFrom(row.input)));
+  const count = calls.filter(Boolean).length;
+  if (count && options.confirm) {
+    for (const args of calls) if (args) out(showCall(found.shown, args, 100));
+    if (!(await options.confirm(`This runs your agent ${count === 1 ? "once" : `${count} times`} for real, with its real tools. Go on? [y/N] `))) return null;
+  }
+  const loaded = count ? await prepareAgent(found, apiKey, host) : undefined;
+  const result: RerunSetResult = { set: options.set, passed: 0, rows: [] };
+  const earlier = new Set<string | undefined>();
+  for (const [index, row] of rows.entries()) {
+    const args = calls[index];
+    let verdict: RerunVerdict;
+    if (!args) verdict = { status: "not_run", message: "Not run: part of this request or its expected answer is hidden or cut." };
+    else {
+      try {
+        const old = row.runId ? await load<FailedRun>(`runs/${encodeURIComponent(row.runId)}`, null) : null;
+        if (old?.run.status === "failed" && !old.failure) throw new Error("Uncoil could not say which step failed in the run this came from. Try again in a moment.");
+        const { steps, thrown, answer } = await callAgent(loaded!, old?.run.name || found.shown, args, old ? row.runId! : undefined);
+        // Work an earlier row left running can still record steps while this one runs.
+        const root = steps.filter((step) => !step.parentSpanId && step.spanType === "run_end").pop()?.runId ?? steps.filter((step) => !step.parentSpanId).pop()?.runId;
+        const own = steps.filter((step) => step.runId === root || !earlier.has(step.runId));
+        earlier.add(root);
+        verdict = judgeRerun(old?.failure?.stepName, own, thrown);
+        if (verdict.status === "passed" && row.expectedOutput !== null && !sameAnswer(answer, row.expectedOutput)) {
+          verdict = { status: "other_answer", message: answer === undefined ? "Not proven: no error, but the agent returned no answer to compare with the expected one." : `Another answer: no error, but not the expected answer.\nExpected: ${short(row.expectedOutput, 300)}\nGot: ${short(typeof answer === "string" ? answer : String(JSON.stringify(answer)), 300)}` };
+        }
+        if (verdict.status === "passed" && row.runId && !old) verdict.message += " The run it came from is no longer stored, so the step that failed there could not be looked for.";
+      } catch (error) { verdict = { status: "not_run", message: `Not run: ${(error as Error).message}` }; }
+    }
+    if (verdict.status === "passed") result.passed++;
+    result.rows.push({ ...verdict, input: row.input, runId: row.runId });
+    out(`${index + 1}/${rows.length} ${args ? showCall(found.shown, args, 100) : short(row.input, 100)}\n${verdict.message.replace(/^/gm, "    ")}`);
+  }
+  return result;
 }

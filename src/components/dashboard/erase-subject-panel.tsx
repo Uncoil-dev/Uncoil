@@ -66,8 +66,8 @@ export function EraseSubjectPanel({ projectId }: { projectId: string }) {
   }
 
   return (
-    <div className="mt-5 border border-[#FF6B6B]/40 bg-[#FF6B6B]/5 p-5">
-      <h3 className="text-[13px] font-semibold text-[#FF8A8A]">Delete one person&apos;s data</h3>
+    <div className="border border-[#FF6B6B]/40 bg-[#0E1115] p-4">
+      <h2 className="text-[13px] font-semibold text-[#FF8A8A]">Delete one person&apos;s data</h2>
       <p className="mt-2 max-w-xl text-[12px] leading-5 text-[#8B93A1]">
         When someone asks you to erase their data, remove every run their end user id or session id appears in: steps, scores, comments,
         alerts, shared links, AI summaries and AI explanations. Kept runs go too. Copies you saved to datasets or experiments stay. The audit log records it without storing the id. It cannot be undone.

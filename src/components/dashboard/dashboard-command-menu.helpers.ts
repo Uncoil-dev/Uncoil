@@ -1,3 +1,5 @@
+import { SETTINGS_PAGES, settingsHref } from "@/lib/settings-pages";
+
 export type CommandItem = readonly [label: string, href: string];
 
 export type CommandKeyResult = { active: number; navigateTo?: string; close?: boolean };
@@ -31,7 +33,17 @@ export function buildCommandItems(query: string, projectId?: string, basePath?: 
     ["Quickstart", `${base}/quickstart`],
   ];
   const lookup = query.trim();
-  const matches = destinations.filter(([label]) => label.toLowerCase().includes(lookup.toLowerCase()));
+  const typed = lookup.toLowerCase();
+  // Settings pages show once something is typed, and answer to the names they had before too.
+  const settings = typed && projectId && !basePath
+    ? [
+        ...SETTINGS_PAGES.map((page) => ({ item: [`Settings: ${page.title}`, settingsHref(projectId, page.id)] as CommandItem, words: page.words })),
+        { item: ["Score types", `${base}/scores/types`] as CommandItem, words: "scores configs settings" },
+        { item: ["Batch actions", `${base}/batch-actions`] as CommandItem, words: "close stuck runs settings" },
+        { item: ["Cost budgets", `${base}/alerts?section=budgets`] as CommandItem, words: "spend alerts settings" },
+      ].filter(({ item, words }) => `${item[0]} ${words}`.toLowerCase().includes(typed)).map(({ item }) => item)
+    : [];
+  const matches = [...destinations.filter(([label]) => label.toLowerCase().includes(typed)), ...settings];
   // Text with spaces is a question, not a run or session id, so it only offers Ask AI.
   const isQuestion = /\s/.test(lookup);
   const lookups: CommandItem[] =

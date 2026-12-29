@@ -36,7 +36,7 @@ export function SharedLinksPanel({ projectId }: { projectId: string }) {
   const capped = links.length >= LIST_LIMIT;
   return (
     <div className="space-y-3">
-      <p className="font-mono text-[11px] uppercase text-[#E6E9EE]">Public share links ({links.length}{capped ? "+" : ""})</p>
+      <h2 className="text-[13px] font-semibold text-[#E6E9EE]">Public share links ({links.length}{capped ? "+" : ""})</h2>
       {links.length === 0 ? <p className="text-[12px] text-[#8B93A1]">No run is shared right now.</p> : (
         <ul className="divide-y divide-[#262C35] border border-[#262C35]">
           {links.map((link) => (

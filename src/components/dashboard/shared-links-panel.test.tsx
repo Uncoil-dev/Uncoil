@@ -1,3 +1,5 @@
+// @vitest-environment node
+// Pictures use next/image, which needs plain Node server rendering here.
 import { getFunctionName } from "convex/server";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -20,7 +22,7 @@ describe("public share links on the Privacy settings tab", () => {
   beforeEach(() => { answers.canManage = true; answers.links = [link(1)]; });
 
   it("lists the links with Unshare all for a member who cannot change the rest of the tab", () => {
-    expect(html()).toContain("Only project admins can change privacy settings.");
+    expect(html()).toContain("Only a workspace owner or admin");
     expect(html()).toContain("Public share links (1)");
     expect(html()).toContain("run-1");
     expect(html()).toContain("Unshare all");

@@ -37,7 +37,7 @@ function ProviderForm({ organizationId, connection }: { organizationId: string; 
   const submit = (enabled: boolean) => run(() => save({ organizationId, entryPoint, idpIssuer, certificate, enabled: enabled && (connection?.domainVerified ?? false) }));
 
   return <div className="grid content-start gap-3">
-    <p className="font-mono text-[11px] uppercase tracking-widest text-[#E6E9EE]">2. Paste what it gives back</p>
+    <p className="text-[12px] text-[#E6E9EE]">2. Paste what it gives back</p>
     <label className={label}>Sign-in URL<input className={field} value={entryPoint} onChange={(event) => setEntryPoint(event.target.value)} placeholder="https://acme.okta.com/app/…/sso/saml" /></label>
     <label className={label}>Issuer (entity ID)<input className={field} value={idpIssuer} onChange={(event) => setIdpIssuer(event.target.value)} placeholder="http://www.okta.com/exk…" /></label>
     <label className={label}>Signing certificate<textarea className={`${field} h-24 resize-y`} value={certificate} onChange={(event) => setCertificate(event.target.value)} placeholder={connection ? "Saved. Paste a new one to replace it." : "-----BEGIN CERTIFICATE-----"} /></label>
@@ -55,7 +55,7 @@ function DomainCheck({ organizationId, dns, verified }: { organizationId: string
   const check = useAction(api.samlSso.checkDomain);
   const [state, setState] = useState<"idle" | "busy" | "missing">("idle");
   return <div className="mt-5 grid gap-3 border-t border-[#262C35] pt-5">
-    <p className="font-mono text-[11px] uppercase tracking-widest text-[#E6E9EE]">3. Prove you own the domain {verified ? <span className="ml-2 text-[#F4D44D]">Done</span> : null}</p>
+    <p className="text-[12px] text-[#E6E9EE]">3. Prove you own the domain {verified ? <span className="ml-2 text-[#F4D44D]">Done</span> : null}</p>
     {verified ? null : <>
       <p className="text-[12px] leading-5 text-[#8B93A1]">Add this TXT record where your domain&apos;s DNS lives, then check it. Company sign-in can only be turned on after this.</p>
       <div className="grid gap-3 lg:grid-cols-2"><CopyRow name="TXT record name" value={dns.host} /><CopyRow name="TXT record value" value={dns.value} /></div>
@@ -88,7 +88,7 @@ export function SamlLink({ organizationId }: { organizationId: string }) {
 
   return <section className={`${card} flex flex-wrap items-center justify-between gap-4 p-5`} aria-label="Your company sign-in">
     <p className="text-[13px] text-[#8B93A1]">{mine.linked ? "Your account signs in with company sign-in." : "Your workspace uses company sign-in. Link your account once to use it."}</p>
-    {mine.linked ? <span className="font-mono text-[10px] uppercase tracking-[0.14em] text-[#F4D44D]">Linked</span> : <Button tone="primary" disabled={busy} onClick={() => void link()}>{busy ? "Opening…" : "Link company sign-in"}</Button>}
+    {mine.linked ? <span className="text-[12px] text-[#F4D44D]">Linked</span> : <Button tone="primary" disabled={busy} onClick={() => void link()}>{busy ? "Opening…" : "Link company sign-in"}</Button>}
   </section>;
 }
 
@@ -108,7 +108,7 @@ export function SamlSetting({ organizationId }: { organizationId: string }) {
     {current.domain && !current.planAllows && !connection?.enabled ? <p className="mt-3 border border-[#262C35] bg-[#0B0D10] px-3 py-2 font-mono text-[11px] text-[#E6E9EE]">{ownOrigin() ? "Not included on a self-hosted copy." : "Comes with the Team plan. You can fill it in now and turn it on after upgrading."}</p> : null}
     {current.domain ? <div className="mt-5 grid gap-5 lg:grid-cols-2">
       <div className="grid content-start gap-3">
-        <p className="font-mono text-[11px] uppercase tracking-widest text-[#E6E9EE]">1. Give your provider these</p>
+        <p className="text-[12px] text-[#E6E9EE]">1. Give your provider these</p>
         <CopyRow name="Single sign-on URL (ACS)" value={`${origin}/api/sso/saml/acs`} />
         <CopyRow name="Audience / entity ID" value={`${origin}/api/sso/saml/metadata`} />
         <p className="text-[12px] leading-5 text-[#8B93A1]">Send the email as an attribute named <code className="font-mono text-[#E6E9EE]">email</code>, or as the name ID.</p>
@@ -120,6 +120,6 @@ export function SamlSetting({ organizationId }: { organizationId: string }) {
       <ProviderForm key={connection?.updatedAt ?? "new"} organizationId={organizationId} connection={connection} />
     </div> : null}
     {connection && current.dns ? <DomainCheck organizationId={organizationId} dns={current.dns} verified={connection.domainVerified} /> : null}
-    {connection?.enabled ? <p className="mt-4 font-mono text-[10px] uppercase tracking-[0.14em] text-[#F4D44D]">On for @{connection.domain}</p> : null}
+    {connection?.enabled ? <p className="mt-4 text-[12px] text-[#F4D44D]">On for @{connection.domain}</p> : null}
   </section>;
 }

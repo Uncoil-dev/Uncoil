@@ -2,7 +2,7 @@
 
 import { PageTitle } from "@/components/dashboard/page-title";
 import Link from "next/link";
-import Image from "next/image";
+import { UserAvatar } from "@/components/dashboard/user-avatar";
 import { useState } from "react";
 
 import {
@@ -55,7 +55,6 @@ export function DashboardTopbar({ title, description }: DashboardTopbarProps) {
   const projectId = params?.projectId as string | undefined;
 
   const projectSettingsHref = projectId ? `/dashboard/${projectId}/settings` : "/dashboard/account";
-  const projectManageHref = projectId ? `/dashboard/${projectId}/manage` : "/dashboard";
   const projectDocsHref = projectId ? `/dashboard/${projectId}/docs` : "/docs";
   const dashboardHref = projectId ? `/dashboard/${projectId}` : "/dashboard";
 
@@ -85,7 +84,6 @@ export function DashboardTopbar({ title, description }: DashboardTopbarProps) {
   const [isMarkingAlertsRead, setIsMarkingAlertsRead] = useState(false);
   const unreadAlertCount = alerts?.filter((alert) => !alert.readAt).length ?? 0;
 
-  const initials = user?.name?.charAt(0) || user?.email?.charAt(0) || "U";
   const router = useRouter();
 
   function updateDashboardQuery(key: "range" | "days" | "environment", value: string) {
@@ -153,28 +151,13 @@ export function DashboardTopbar({ title, description }: DashboardTopbarProps) {
               title="Account menu"
               className="flex h-8 w-8 items-center justify-center border border-black/15 bg-white text-black/70 transition-colors hover:border-black hover:text-black outline-none overflow-hidden focus-visible:ring-2 focus-visible:ring-black focus-visible:ring-offset-2 focus-visible:ring-offset-[#f3f2ed]"
             >
-              {user?.image ? (
-                <Image
-                  src={user.image}
-                  alt={user.name || "User"}
-                  width={32}
-                  height={32}
-                  unoptimized
-                  className="size-full object-cover grayscale opacity-80 group-hover:opacity-100 transition-opacity"
-                />
-              ) : (
-                initials
-              )}
+              <UserAvatar id={user?.id} image={user?.image} name={user?.name || user?.email || "User"} size={32} />
             </button>
           </DropdownMenuTrigger>
           <DropdownMenuContent className="w-64" align="end" sideOffset={8}>
             <DropdownMenuLabel className="flex items-start gap-3 p-3">
               <div className="size-8 shrink-0 bg-[#f3f2ed] border border-black/15 flex items-center justify-center font-mono text-xs text-black uppercase overflow-hidden">
-                {user?.image ? (
-                  <Image src={user.image} alt={user.name || "User"} width={32} height={32} unoptimized className="size-full object-cover grayscale" />
-                ) : (
-                  initials
-                )}
+                <UserAvatar id={user?.id} image={user?.image} name={user?.name || user?.email || "User"} size={32} />
               </div>
               <div className="flex min-w-0 flex-col">
                 <span className="truncate text-[11px] font-mono text-black">{user?.name || "User"}</span>
@@ -186,19 +169,13 @@ export function DashboardTopbar({ title, description }: DashboardTopbarProps) {
               <DropdownMenuItem asChild>
                 <Link href="/dashboard/account">
                   <UserPen size={14} className="opacity-60" />
-                  <span>Manage Account</span>
+                  <span>Account</span>
                 </Link>
               </DropdownMenuItem>
               <DropdownMenuItem asChild>
                 <Link href={projectSettingsHref}>
                   <Settings size={14} className="opacity-60" />
-                  <span>Project Settings</span>
-                </Link>
-              </DropdownMenuItem>
-              <DropdownMenuItem asChild>
-                <Link href={projectManageHref}>
-                  <Settings size={14} className="opacity-60" />
-                  <span>Project Management</span>
+                  <span>Settings</span>
                 </Link>
               </DropdownMenuItem>
             </DropdownMenuGroup>

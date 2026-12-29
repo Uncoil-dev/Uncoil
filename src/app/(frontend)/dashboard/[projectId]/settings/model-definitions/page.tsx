@@ -1,6 +1,7 @@
 import { redirect } from "next/navigation";
+import { settingsHref } from "@/lib/settings-pages";
 
 export default async function ModelDefinitionsPage({ params }: { params: Promise<{ projectId: string }> }) {
   const { projectId } = await params;
-  redirect(`/dashboard/${projectId}/settings?tab=Model%20Definitions`);
+  redirect(settingsHref(projectId, "model-prices"));
 }

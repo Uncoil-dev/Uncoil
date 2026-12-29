@@ -1,3 +1,5 @@
+// @vitest-environment node
+// Pictures use next/image, which needs plain Node server rendering here.
 import type { ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
@@ -47,7 +49,6 @@ vi.mock("@/lib/auth-client", () => ({ authClient: { useSession: () => ({ data: {
 vi.mock("@/hooks/use-monthly-usage", () => ({ useMonthlyUsage: () => state.usage }));
 vi.mock("@/hooks/use-convex-auth-readiness", () => ({ useConvexAuthReadiness: () => ({ isAuthenticated: true }) }));
 
-import { ProjectUsage } from "./account/usage-tab";
 import { AddToTestSetButton } from "./add-to-test-set-button";
 import { AiChecksBilling } from "./ai-checks-billing";
 import { BudgetsPanel } from "./alerts/budgets-panel";
@@ -61,7 +62,7 @@ import { EvaluatorsWorkspace, PastRuns } from "./evaluators/evaluators-workspace
 import { ExperimentsWorkspace } from "./experiments/experiments-workspace";
 import { FoundingCard } from "./founding-card";
 import { useProjectAccess } from "./project-access";
-import { ProjectDataControls } from "./project-data-controls";
+import { DeleteProject, ProjectDataControls } from "./project-data-controls";
 import { PromptManagement } from "./prompt-management";
 import { PlaygroundWorkspace } from "./prompts/playground-workspace";
 import { PromptsWorkspace } from "./prompts/prompts-workspace";
@@ -104,7 +105,7 @@ describe("pages leave out what the person may not do", () => {
     ["Weekly summary", <WeeklySummaryPanel key="p" projectId="p" />, ["Save changes", "Turn off", "Send me a test now", "Remove saved Slack link"], viewer, developer, CHANGE],
     ["Automations", <AutomationsWorkspace key="p" projectId="p" />, ["Turn on", "Run rule Page me", "Edit Page me", "Delete Page me"], viewer, developer, CHANGE],
     ["New automation", <NewAutomationForm key="p" projectId="p" />, ["Turn on"], viewer, developer, CHANGE],
-    ["Spend guard", <SpendGuardSettings key="p" projectId="p" />, ["Stop every agent", "Turn on to stop", "Save cap", "Let it run"], viewer, developer, CHANGE],
+    ["Spend guard", <SpendGuardSettings key="p" projectId="p" />, ["Stop every agent", "Turn it on to stop", "Save cap", "Let it run"], viewer, developer, CHANGE],
     ["Model prices", <UncoilModelDefinitions key="p" projectId="p" />, ["Add price", "Save prices", "Remove gpt-x"], viewer, developer, CHANGE],
     ["Scores", <UncoilScoreConfigs key="p" projectId="p" />, ["Edit grounded", "Remove grounded", "Add score type"], viewer, developer, CHANGE],
     ["Batch actions", <UncoilBatchActions key="p" projectId="p" />, ["Review and run"], viewer, developer, CHANGE],
@@ -119,11 +120,12 @@ describe("pages leave out what the person may not do", () => {
     ["Evaluation datasets", <EvaluationEngineDashboard key="p" projectId="p" section="datasets" />, ["Create dataset", "Add item", "Import JSON items"], viewer, developer, CHANGE],
     ["Evaluation monitors", <EvaluationEngineDashboard key="p" projectId="p" section="monitors" />, ["Enable monitor", ">Disable<"], viewer, developer, CHANGE],
     ["Playground", <PlaygroundWorkspace key="p" projectId="p" />, [">Run<"], viewer, developer, CHANGE],
-    ["Selected runs", <BatchBar key="p" projectId="p" runIds={["r"]} onClear={() => {}} />, ["Add to test set", "Run a check"], viewer, developer, CHANGE],
+    ["Selected runs", <BatchBar key="p" projectId="p" runIds={["r"]} onClear={() => {}} />, ["Add to test set", "Run a check", "All matching runs"], viewer, developer, CHANGE],
     ["API keys", <ApiKeysManager key="p" projectId="p" />, ["New key"], developer, admin, ADMIN],
     ["Model connections", <UncoilLlmConnections key="p" projectId="p" />, ["Remove Main", "Make default", "Save connection"], developer, admin, ADMIN],
     ["Integrations", <UncoilIntegrations key="p" projectId="p" />, ["Save integrations", "Send test alert"], developer, admin, ADMIN],
-    ["Data", <ProjectDataControls key="p" projectId="p" projectName="Bot" />, ["Download all data", "Delete this project"], developer, admin, ADMIN],
+    ["Data", <ProjectDataControls key="p" projectId="p" />, ["Download all data"], developer, admin, ADMIN],
+    ["Delete project", <DeleteProject key="p" projectId="p" projectName="Bot" />, ["Delete this project…"], developer, admin, ADMIN],
     ["AI checks", <AiChecksBilling key="p" projectId="p" />, ["Email the project owner"], developer, admin, ADMIN],
     ["Billing", <BillingPlan key="p" projectId="p" />, ["Change plan<", "Choose Pro", "Choose Team"], admin, creator, PAY],
   ] as const)("%s", (_name, page, controls, refused, allowed, note) => {
@@ -147,15 +149,14 @@ describe("pages leave out what the person may not do", () => {
   });
 
   it("hides the billing portal from people who are not project admins", () => {
-    expect(show(<BillingPlan projectId="p" />, developer)).not.toContain("Manage billing");
-    expect(show(<BillingPlan projectId="p" />, admin)).toContain("Manage billing");
+    expect(show(<BillingPlan projectId="p" />, developer)).not.toContain("Card and invoices");
+    expect(show(<BillingPlan projectId="p" />, admin)).toContain("Card and invoices");
   });
 
   it.each([
     ["prompt", <UpgradePrompt key="p" feature="Alerts" projectId="p">Why</UpgradePrompt>],
     ["banner", <UpgradeBanner key="p" projectId="p" />],
     ["usage meter", <UsageMeter key="p" projectId="p" />],
-    ["account usage tab", <ProjectUsage key="p" projectId="p" name="Bot" tier="free" />],
     ["Ask AI answer", <UpgradeToPro key="p" projectId="p" />],
   ] as const)("tells people who can't pay who can, instead of the checkout link in the %s", (_name, page) => {
     state.usage = { spans: 50_000, planTier: "free", projects: 1, trialAvailable: true };

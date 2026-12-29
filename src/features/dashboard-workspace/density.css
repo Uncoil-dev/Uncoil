@@ -57,13 +57,5 @@
     .uncoil-page-hero { padding: 14px 20px 4px; }
     .captured-workspace { font-size: 0.75rem; }
     .captured-workspace-header, .captured-workspace-toolbar { min-height: 38px; padding: 0 12px; }
-    .captured-settings nav button { padding: 5px 10px; font-size: var(--size-12); }
-    .captured-settings section:not(.settings-embed *) { padding: 20px; }
-    .captured-settings input:not(.settings-embed *) { padding: 7px 10px; }
   }
-}
-
-@media (min-width: 901px) and (pointer: fine) {
-  html:has([data-density="compact"]) .captured-settings { grid-template-columns: 175px minmax(0, 1040px); gap: 26px; padding: 24px; }
-  html:has([data-density="compact"]) .captured-settings nav { gap: 14px; }
 }

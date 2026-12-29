@@ -2,6 +2,7 @@
 
 import { DaysPicker } from "@/components/dashboard/days-picker";
 import { PageTitle } from "@/components/dashboard/page-title";
+import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery } from "convex/react";
 import { api } from "../../../../convex/_generated/api";
@@ -135,6 +136,7 @@ export function ScoresWorkspace({ projectId, initialQuery }: { projectId: string
         <label className="sr-only" htmlFor="score-source">Source</label>
         <select id="score-source" className={control} value={query.source ?? ""} onChange={(event) => update({ source: event.target.value, name: "" })}><option value="">All sources</option>{Object.entries(SOURCE_TEXT).map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select>
         <span className="flex items-center gap-1.5 font-mono text-[11px] text-[#8B93A1]"><span className="size-1.5 animate-pulse rounded-full bg-[#5BE3A0]" />Live</span>
+        <Link href={`/dashboard/${projectId}/scores/types`} className={`${control} inline-flex items-center !text-[#E6E9EE]`}>Score types</Link>
         <button type="button" onClick={exportCsv} disabled={!inWindow.length} className={`${control} disabled:opacity-40`}>Export CSV</button>
         <button type="button" onClick={() => update({ add: "1", id: "" })} className="h-7 rounded bg-[#F4D44D] px-3 text-xs font-medium text-[#090909] hover:bg-[#f7de70]">Add score</button>
       </header>

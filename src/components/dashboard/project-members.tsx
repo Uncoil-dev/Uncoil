@@ -5,14 +5,13 @@ import Link from "next/link";
 import { memberLimitHint } from "@/lib/project-errors";
 import { UserAvatar } from "@/components/dashboard/user-avatar";
 import { useCallback, useEffect, useState } from "react";
-import { useQuery } from "convex/react";
-import { Copy, Shield, Trash2, UserPlus, X } from "lucide-react";
+import { Copy, Trash2, UserPlus, X } from "lucide-react";
 import { authClient } from "@/lib/auth-client";
 import { seatCounterLabel } from "@/lib/plan-limits";
-import { workspaceSlug } from "@/lib/workspace-slug";
-import { api } from "../../../convex/_generated/api";
 import { RemoveMemberDialog, type LeavingMember } from "./remove-member-dialog";
-import { Button, card, eyebrow, field } from "./settings-kit";
+import { Button, field } from "./settings-kit";
+import { SettingsBlock, SettingsRow } from "./settings/settings-ui";
+import { Seats } from "./settings/settings-visuals";
 import { Skeleton } from "@/components/ui/skeleton";
 
 type Role = "admin" | "member" | "annotator" | "viewer";
@@ -25,9 +24,8 @@ const ROLE_HELP: Record<string, string> = {
   annotator: "Open traces, add notes and labels, work the review queue. Can't change or share anything else.",
   viewer: "Open traces and read notes. Can't change or share anything.",
 };
-const selectClass = "h-9 border border-[#262C35] bg-[#0B0D10] px-2 font-mono text-[10px] uppercase text-[#E6E9EE] outline-none focus:border-[#F4D44D]";
+const selectClass = "h-8 border border-[#262C35] bg-[#0B0D10] px-2 text-[12.5px] text-[#E6E9EE] outline-none focus:border-[#F4D44D]";
 const danger = "!border-[#FF6B6B]/40 !text-[#FF6B6B] hover:!border-[#FF6B6B]";
-const dividedCard = `${card} divide-y divide-[#262C35]`;
 
 type AuthResult<T> = { data?: T | null; error?: { message?: string } | null };
 
@@ -42,13 +40,8 @@ export async function runTeamCall<T>(call: () => Promise<AuthResult<T>>, failure
   }
 }
 
-/** The Members page: the same roster and controls as workspace settings, with the plan's seat count. */
-export function WorkspaceMembers() {
-  const seats = useQuery(api.billing.getMySeatLimit, {});
-  return <ProjectMembers seatLimit={seats?.limit} />;
-}
-
-export function ProjectMembers({ decor = true, seatLimit }: { /** People the plan allows (null = no limit); the seat counter shows only when given. */ seatLimit?: number | null; /** Shows the page heading and counters. */ decor?: boolean }) {
+/** The open workspace's people, its seats and invitations, and what each role may do. */
+export function ProjectMembers({ seatLimit }: { /** People the plan allows (null = no limit); the seats show only once it is known. */ seatLimit?: number | null }) {
   const { data: session, isPending: sessionPending } = authClient.useSession();
   const { data: organization, isPending: organizationPending, refetch } = authClient.useActiveOrganization();
   const [inviteEmail, setInviteEmail] = useState("");
@@ -108,45 +101,38 @@ export function ProjectMembers({ decor = true, seatLimit }: { /** People the pla
   }
 
   if (sessionPending || organizationPending) return <div className="space-y-4">{[1, 2, 3].map((item) => <Skeleton key={item} className="h-12 w-full rounded-none bg-[#161B22]" />)}</div>;
-  if (!organization) return <PersonalMember name={session?.user.name || "You"} email={session?.user.email || ""} />;
+  if (!organization) return null;
 
   const people = organization.members?.length ?? 0;
   const limitHint = memberLimitHint(status);
   const inviteForm = <>
-    <input value={inviteEmail} onChange={(event) => setInviteEmail(event.target.value)} placeholder="teammate@example.com" type="email" aria-label="Teammate email" className={`${field} h-9 !w-52 !py-0 text-[10px]`} />
+    <input value={inviteEmail} onChange={(event) => setInviteEmail(event.target.value)} placeholder="teammate@example.com" type="email" aria-label="Teammate email" className={`${field} h-8 !w-52 !py-0`} />
     <select value={inviteRole} onChange={(event) => setInviteRole(event.target.value as Role)} aria-label="Role" className={selectClass}><option value="member">Developer</option><option value="annotator">Annotator</option><option value="viewer">Viewer</option><option value="admin">Admin</option></select>
-    <Button tone="primary" onClick={() => void invite()} disabled={inviting || !inviteEmail.trim()} className="h-9"><UserPlus className="size-4" />{inviting ? "Creating..." : "Invite by email"}</Button>
+    <Button tone="primary" onClick={() => void invite()} disabled={inviting || !inviteEmail.trim()}><UserPlus className="size-4" />{inviting ? "Creating..." : "Invite by email"}</Button>
   </>;
 
-  return <div className="space-y-6">
-    {decor ? <TeamHeader people={people} pending={canManage ? invitations.length : 0} /> : null}
-    <div className={dividedCard}>
+  return <>
+    {seatLimit === undefined ? null : <SettingsBlock title="Seats"><div className="p-4"><Seats people={(organization.members ?? []).map((member) => ({ id: member.userId, name: member.user.name, image: member.user.image }))} invited={canManage ? invitations.length : 0} limit={seatLimit} /></div></SettingsBlock>}
+    <SettingsBlock title="People" text={canManage ? <InviteScope workspace={organization.name} /> : undefined}>
       {organization.members?.map((membership) => {
         const isMe = membership.userId === session?.user.id;
         const editable = canManage && !isMe && membership.role !== "owner";
-        return <MemberRow key={membership.id} name={membership.user.name} email={membership.user.email} image={membership.user.image} isMe={isMe} role={membership.role}>
+        return <MemberRow key={membership.id} id={membership.userId} name={membership.user.name} email={membership.user.email} image={membership.user.image} isMe={isMe} role={membership.role}>
           {editable ? <>
             <select value={membership.role} onChange={(event) => void changeRole(membership.id, event.target.value as Role)} aria-label={`Role for ${membership.user.name}`} className={selectClass}><option value="admin">Admin</option><option value="member">Developer</option><option value="annotator">Annotator</option><option value="viewer">Viewer</option></select>
-            <button type="button" onClick={() => setRemoving({ memberId: membership.id, userId: membership.userId, name: membership.user.name })} aria-label={`Remove ${membership.user.name}`} title="Remove from team" className="flex size-9 items-center justify-center border border-[#262C35] text-[#8B93A1] hover:border-[#FF6B6B] hover:text-[#FF6B6B] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F4D44D]"><Trash2 className="size-4" /></button>
+            <button type="button" onClick={() => setRemoving({ memberId: membership.id, userId: membership.userId, name: membership.user.name })} aria-label={`Remove ${membership.user.name}`} title="Remove from team" className="flex size-8 items-center justify-center border border-[#262C35] text-[#8B93A1] hover:border-[#FF6B6B] hover:text-[#FF6B6B] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F4D44D]"><Trash2 className="size-4" /></button>
           </> : null}
         </MemberRow>;
       })}
       <EmptySeat text={canManage ? (seatLimit === undefined ? "Empty seat" : `Empty seat · ${seatCounterLabel(seatLimit, people + invitations.length)}`) : "Only owners and admins can change the team"}>{canManage ? inviteForm : null}</EmptySeat>
-    </div>
-    {canManage ? <InviteScope workspace={organization.name} /> : null}
-    {canManage && invitations.length > 0 ? <div className="space-y-2">
-      <h4 className={eyebrow}>Waiting to join</h4>
-      <div className={dividedCard}>
-        {invitations.map((invitation) => <div key={invitation.id} className="flex flex-wrap items-center justify-between gap-3 p-4">
-          <div><p className="font-mono text-[13px] text-[#E6E9EE]">{invitation.email}</p><p className="font-mono text-[11px] text-[#8B93A1]">{formatRole(invitation.role)} · expires {new Date(invitation.expiresAt).toLocaleDateString()}</p></div>
-          <div className="flex gap-2">
-            <Button onClick={() => void copy(inviteLink(invitation.id))} className="h-9"><Copy className="size-3" />Copy link</Button>
-            <Button tone="danger" onClick={() => void revoke(invitation.id)} className={`h-9 ${danger}`}><X className="size-3" />Cancel</Button>
-          </div>
-        </div>)}
-      </div>
-    </div> : null}
-    {status ? <p role="status" className="border border-[#262C35] bg-[#0E1115] p-3 font-mono text-[10px] text-[#8B93A1]">{status}{limitHint ? <> <Link href={limitHint.href} className="!text-[#E6E9EE] underline underline-offset-4">{limitHint.label}</Link></> : null}</p> : null}
+    </SettingsBlock>
+    {canManage && invitations.length > 0 ? <SettingsBlock title="Waiting to join">
+      {invitations.map((invitation) => <SettingsRow key={invitation.id} name={invitation.email} text={`${formatRole(invitation.role)}, expires ${new Date(invitation.expiresAt).toLocaleDateString()}`}>
+        <Button onClick={() => void copy(inviteLink(invitation.id))}><Copy className="size-3" />Copy link</Button>
+        <Button tone="danger" onClick={() => void revoke(invitation.id)} className={danger}><X className="size-3" />Cancel</Button>
+      </SettingsRow>)}
+    </SettingsBlock> : null}
+    {status ? <p role="status" className="border border-[#262C35] bg-[#0E1115] p-3 text-[13px] text-[#8B93A1]">{status}{limitHint ? <> <Link href={limitHint.href} className="!text-[#E6E9EE] underline underline-offset-4">{limitHint.label}</Link></> : null}</p> : null}
     {removing ? <RemoveMemberDialog
       member={removing}
       organization={organization}
@@ -155,54 +141,29 @@ export function ProjectMembers({ decor = true, seatLimit }: { /** People the pla
       onDone={(message) => { setRemoving(null); setStatus(message); void refetch(); }}
     /> : null}
     <RoleStrip />
-    <div className="flex items-start gap-4 border border-[#262C35] bg-[#0E1115] p-4"><Shield className="mt-0.5 size-5 shrink-0 text-[#8B93A1]" /><p className="font-mono text-[10px] leading-relaxed text-[#8B93A1]">Access is checked on the server for every request. Removing someone ends their access right away.</p></div>
-  </div>;
-}
-
-/** Pixel heading with the people and pending-invite counters. */
-export function TeamHeader({ people, pending }: { people: number; pending: number }) {
-  const counter = (label: string, value: number) => <div><p className="font-mono text-[10px] uppercase tracking-[0.16em] text-[#6B7380]">{label}</p><p className="mt-1 font-pixel text-2xl leading-none text-[#E6E9EE]">{value}</p></div>;
-  return <div className="flex flex-wrap items-end justify-between gap-4">
-    <div><h1 className="font-pixel text-4xl leading-none tracking-[-0.04em] text-[#E6E9EE]">Team</h1><p className="mt-2 text-[13px] text-[#8B93A1]">Who can see this workspace&apos;s projects, and what they can change.</p></div>
-    <div className="flex gap-8">{counter("People", people)}{counter("Pending invites", pending)}</div>
-  </div>;
+  </>;
 }
 
 /** The bottom roster row: a plus box, a short line, and the invite or create action. */
 export function EmptySeat({ text, children }: { text: string; children?: React.ReactNode }) {
-  return <div className="flex flex-wrap items-center justify-between gap-3 p-4">
-    <div className="flex items-center gap-3"><span aria-hidden className="flex size-10 shrink-0 items-center justify-center border border-[#262C35] font-mono text-[16px] text-[#8B93A1]">+</span><p className="font-mono text-[11px] text-[#8B93A1]">{text}</p></div>
+  return <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5">
+    <div className="flex items-center gap-3"><span aria-hidden className="flex size-8 shrink-0 items-center justify-center border border-[#262C35] font-mono text-[16px] text-[#8B93A1]">+</span><p className="text-[13px] text-[#8B93A1]">{text}</p></div>
     <div className="flex flex-wrap items-center gap-2">{children}</div>
   </div>;
 }
 
-/** What each role the team page offers can do. */
+/** What each role the page offers can do. */
 export function RoleStrip() {
-  return <div className="grid border-l border-t border-[#262C35] sm:grid-cols-2 lg:grid-cols-4">
-    {(["admin", "member", "annotator", "viewer"] as const).map((role) => <div key={role} className="border-b border-r border-[#262C35] bg-[#0E1115] p-4"><p className="font-mono text-[10px] uppercase tracking-[0.16em] text-[#E6E9EE]">{formatRole(role)}</p><p className="mt-2 text-[13px] leading-relaxed text-[#8B93A1]">{ROLE_HELP[role]}</p></div>)}
-  </div>;
-}
-
-function PersonalMember({ name, email }: { name: string; email: string }) {
-  const [organizationName, setOrganizationName] = useState("");
-  const [message, setMessage] = useState("");
-  async function createOrganization() {
-    const result = await runTeamCall(() => authClient.organization.create({ name: organizationName.trim(), slug: workspaceSlug(organizationName) }), "Could not create workspace.");
-    if (result.error) return setMessage(result.error);
-    if (result.data) {
-      const active = await runTeamCall(() => authClient.organization.setActive({ organizationId: result.data!.id }), "Workspace created, but it could not be opened.");
-      if (active.error) return setMessage(active.error);
-    }
-    setMessage("Workspace created.");
-  }
-  return <div className="space-y-6"><TeamHeader people={1} pending={0} /><div className={dividedCard}><MemberRow name={name} email={email} role="owner" isMe /><EmptySeat text="Personal project, only visible to you"><input value={organizationName} onChange={(event) => setOrganizationName(event.target.value)} placeholder="Workspace name" aria-label="Workspace name" className={`${field} h-9 !w-52 !py-0 text-[10px]`} /><Button tone="primary" onClick={() => void createOrganization()} disabled={!organizationName.trim()} className="h-9">Create workspace</Button></EmptySeat></div>{message ? <p className="font-mono text-[10px] text-[#8B93A1]">{message}</p> : null}<RoleStrip /></div>;
+  return <SettingsBlock title="What each role can do" text="Checked on the server for every request. Removing someone ends their access right away.">
+    {(["admin", "member", "annotator", "viewer"] as const).map((role) => <div key={role} className="grid gap-x-4 px-4 py-2.5 text-[13px] leading-5 sm:grid-cols-[120px_minmax(0,1fr)]"><span className="text-[#E6E9EE]">{formatRole(role)}</span><span className="text-[#8B93A1]">{ROLE_HELP[role]}</span></div>)}
+  </SettingsBlock>;
 }
 
 function formatRole(role: string) { return role === "owner" ? "Owner" : role === "admin" ? "Admin" : role === "member" ? "Developer" : role === "annotator" ? "Annotator" : role === "viewer" ? "Viewer" : role; }
 
-export function MemberRow({ name, email, image, role, isMe, children }: { name: string; email: string; image?: string | null; role: string; isMe?: boolean; children?: React.ReactNode }) {
-  return <div className="flex flex-wrap items-center justify-between gap-3 p-4">
-    <div className="flex min-w-0 items-center gap-3"><UserAvatar image={image} name={name} size={32} className="text-xs uppercase" /><div className="min-w-0"><p className="font-mono text-[13px] text-[#E6E9EE]">{name}{isMe ? <span className="ml-1 text-[10px] text-[#8B93A1]">(you)</span> : null}</p><p className="truncate font-mono text-[11px] text-[#8B93A1]">{email}</p></div></div>
-    <div className="flex items-center gap-2">{children ?? <span className="border border-[#F4D44D] px-1.5 py-0.5 font-mono text-[9px] uppercase tracking-[0.12em] text-[#F4D44D]">{formatRole(role)}</span>}</div>
+export function MemberRow({ id, name, email, image, role, isMe, children }: { id?: string; name: string; email: string; image?: string | null; role: string; isMe?: boolean; children?: React.ReactNode }) {
+  return <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5">
+    <div className="flex min-w-0 items-center gap-3"><UserAvatar id={id} image={image} name={name} size={32} /><div className="min-w-0"><p className="text-[13px] text-[#E6E9EE]">{name}{isMe ? <span className="ml-1 text-[12px] text-[#8B93A1]">(you)</span> : null}</p><p className="truncate text-[12px] text-[#8B93A1]">{email}</p></div></div>
+    <div className="flex items-center gap-2">{children ?? <span className="text-[13px] text-[#8B93A1]">{formatRole(role)}</span>}</div>
   </div>;
 }

@@ -7,11 +7,21 @@ import { describe, expect, it } from "vitest";
 import { shouldShowPicture, UserAvatar } from "./user-avatar";
 
 describe("UserAvatar", () => {
-  it("reserves its box and shows the initial when there is no picture", () => {
-    const html = renderToStaticMarkup(createElement(UserAvatar, { image: null, name: "ada", size: 28 }));
-    expect(html).toContain(">A<");
-    expect(html).toContain("width:28px");
-    expect(html).toContain("height:28px");
+  const face = (props: { id?: string; name: string }) => renderToStaticMarkup(createElement(UserAvatar, { image: null, size: 28, ...props }));
+
+  it("shows the account's face in its box when there is no picture, the same one after a new name", () => {
+    expect(face({ id: "u1", name: "ada" })).toMatch(/<svg width="28" height="28"[^]*<rect/);
+    expect(face({ id: "u1", name: "ada" })).toBe(face({ id: "u1", name: "Ada Lovelace" }));
+    expect(face({ id: "u1", name: "ada" })).not.toBe(face({ id: "u2", name: "ada" }));
+  });
+
+  it("keeps every square of the face inside its box at the sizes in use", () => {
+    for (const size of [28, 32, 100]) {
+      const html = renderToStaticMarkup(createElement(UserAvatar, { id: "u1", name: "ada", size }));
+      for (const [, x, y, side] of html.matchAll(/<rect x="(\d+)" y="(\d+)" width="(\d+)"/g)) {
+        expect(Math.max(Number(x), Number(y)) + Number(side)).toBeLessThanOrEqual(size);
+      }
+    }
   });
 
   it("gives the picture its dimensions so the page does not shift", () => {

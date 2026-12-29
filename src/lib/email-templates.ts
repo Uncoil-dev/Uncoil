@@ -183,7 +183,7 @@ export function renderFailureEmail(args: { projectName: string; projectId: strin
 /** Tells the project owner a terminal sign-in made one more key, so one they did not expect can be revoked. */
 export function renderKeyAddedEmail(args: { projectName: string; projectId: string; keyName: string; last4: string; addedBy?: string; origin: string; assets?: string }): RenderedEmail {
   const project = args.projectName.trim().slice(0, 80) || "your project";
-  const keys = `${args.origin}/dashboard/${encodeURIComponent(args.projectId)}/settings?tab=API+Keys`;
+  const keys = `${args.origin}/dashboard/${encodeURIComponent(args.projectId)}/settings?tab=api-keys`;
   const by = args.addedBy ? ` ${args.addedBy} approved it.` : "";
   const what = `, "${args.keyName}" (ending ${args.last4}), made by a terminal sign-in.${by} It can send and read this project's data. The keys you already use keep working.`;
   const next = "If you or a teammate just connected a computer, there is nothing to do. If not, revoke the key on the API keys page, then change the password of the account that approved it.";
@@ -264,7 +264,7 @@ export function renderAlertEmail(args: { projectName: string; projectId: string;
 /** Tells the project owner their Free key was paused for sending too much. Sent once per pause. */
 export function renderKeyPausedEmail(args: { projectName: string; projectId: string; pausedKey?: string; origin: string; assets?: string }): RenderedEmail {
   const project = args.projectName.trim().slice(0, 80) || "your project";
-  const keys = `${args.origin}/dashboard/${encodeURIComponent(args.projectId)}/settings?tab=API+Keys`;
+  const keys = `${args.origin}/dashboard/${encodeURIComponent(args.projectId)}/settings?tab=api-keys`;
   const key = args.pausedKey?.slice(0, 160) || "One key";
   const kept = "kept sending far more than the Free plan's 300 calls a minute.";
   const why = "New runs are not saved while the keys are paused. The runs you already have are safe. Agents that use the SDK keep running, but model calls sent through the Uncoil gateway are refused until the keys are back on.";

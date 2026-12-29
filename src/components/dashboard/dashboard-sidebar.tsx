@@ -15,7 +15,7 @@ import {
   Settings2,
   Terminal,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { ProjectSwitcher } from "@/components/dashboard/project-switcher";
 import { SidebarAccountMenu } from "@/components/dashboard/sidebar-account-menu";
@@ -26,7 +26,9 @@ import { cn } from "@/lib/utils";
 import { parseRange } from "@/lib/projects-overview";
 import { HelpMenu } from "@/components/dashboard/help-menu";
 import { DEMO_BASE_PATH } from "@/lib/demo/demo-config";
-import { lockedForVisitors, observeLeaves, scrollFades, sessionInvestigationHref, type SidebarLeaf } from "@/components/dashboard/sidebar-nav";
+import { lockedForVisitors, observeLeaves, sessionInvestigationHref, type SidebarLeaf } from "@/components/dashboard/sidebar-nav";
+import { SIDEBAR_WIDTH, fadeMask, rowActive, rowClass, rowIdle, useScrollFades } from "@/components/dashboard/sidebar-look";
+import { SETTINGS_BACK_KEY, isSettingsPath } from "@/lib/settings-pages";
 import { FinishSetupCard, PinButton, PinnedSection, usePins, useSavedViews } from "@/components/dashboard/sidebar-extras";
 
 type Icon = React.ComponentType<{ className?: string; strokeWidth?: number }>;
@@ -45,8 +47,7 @@ type NavRow = {
 type NavSection = { id: string; label: string; rows: NavRow[] };
 
 export const COLLAPSED_WIDTH = "var(--sidebar-closed, 64px)";
-// density.css sets narrower widths for the dashboard on computers.
-export const EXPANDED_WIDTH = "var(--sidebar-open, 232px)";
+export const EXPANDED_WIDTH = SIDEBAR_WIDTH;
 const MARKETING_ORIGIN = process.env.NEXT_PUBLIC_MARKETING_ORIGIN || "https://www.uncoil.dev";
 /** Sidebar parts a demo visitor can see but not use. */
 const LOCKED = "opacity-40 grayscale select-none";
@@ -139,6 +140,15 @@ export function DashboardSidebar({
   );
 
   const currentSearch = searchParams.toString();
+  // "Back to app" in the settings menu returns to the last page that had this menu.
+  useEffect(() => {
+    if (demo || isSynthetic || projectIdOverride || isSettingsPath(pathname)) return;
+    try {
+      window.sessionStorage.setItem(SETTINGS_BACK_KEY, currentSearch ? `${pathname}?${currentSearch}` : pathname);
+    } catch {
+      // Without storage, Back to app opens the project's home.
+    }
+  }, [currentSearch, demo, isSynthetic, pathname, projectIdOverride]);
 
   const sections = useMemo<NavSection[]>(() => {
     const help: NavSection = {
@@ -200,19 +210,7 @@ export function DashboardSidebar({
         id: "manage",
         label: "",
         rows: [
-          liveProject
-            ? {
-                id: "settings",
-                title: "Settings",
-                icon: Settings2,
-                children: [
-                  { title: "General", href: workspaceHref("settings") },
-                  { title: "Members", href: `${workspaceHref("settings")}?tab=Members` },
-                  { title: "API keys", href: `${workspaceHref("settings")}?tab=API+Keys` },
-                  { title: "Billing", href: `${workspaceHref("settings")}?tab=Billing` },
-                ],
-              }
-            : { id: "settings", title: "Settings", icon: Settings2, href: workspaceHref("settings") },
+          { id: "settings", title: "Settings", icon: Settings2, href: workspaceHref("settings") },
         ],
       },
       help,
@@ -278,31 +276,7 @@ export function DashboardSidebar({
     expandRow,
   };
 
-  const [fades, setFades] = useState({ top: false, bottom: false });
-  // The nav remounts when the panel opens or closes, so this is a callback ref that re-attaches.
-  const navRef = useCallback((nav: HTMLElement | null) => {
-    if (!nav) return;
-    const update = () => setFades((current) => {
-      const next = scrollFades(nav);
-      return next.top === current.top && next.bottom === current.bottom ? current : next;
-    });
-    update();
-    nav.addEventListener("scroll", update, { passive: true });
-    // Rows opening or closing change how much there is to scroll without a scroll event.
-    const resize = new ResizeObserver(update);
-    resize.observe(nav);
-    for (const child of Array.from(nav.children)) resize.observe(child);
-    const mutation = new MutationObserver(() => {
-      for (const child of Array.from(nav.children)) resize.observe(child);
-      update();
-    });
-    mutation.observe(nav, { childList: true });
-    return () => {
-      nav.removeEventListener("scroll", update);
-      resize.disconnect();
-      mutation.disconnect();
-    };
-  }, []);
+  const { fades, ref: navRef } = useScrollFades();
 
   return (
     <aside
@@ -410,17 +384,6 @@ export function DashboardSidebar({
   );
 }
 
-const rowClass =
-  "relative flex h-8 items-center gap-2.5 px-2.5 font-mono text-[12px] outline-none transition-colors focus-visible:outline focus-visible:outline-1 focus-visible:outline-white/55";
-// Menu items fade out under the account block below, and under the top bar once scrolled.
-function fadeMask({ top, bottom }: { top: boolean; bottom: boolean }): CSSProperties | undefined {
-  if (!top && !bottom) return undefined;
-  const mask = `linear-gradient(to bottom, ${top ? "transparent" : "#000"} 0, #000 ${top ? 24 : 0}px, #000 calc(100% - ${bottom ? 56 : 0}px), ${bottom ? "transparent" : "#000"} 100%)`;
-  return { maskImage: mask, WebkitMaskImage: mask };
-}
-
-const rowActive = "!bg-[#1c1c1c] font-semibold !text-white before:absolute before:inset-y-0 before:left-0 before:w-[3px] before:bg-[#f4d44d]";
-const rowIdle = "!text-[#b4b4b4] hover:!bg-[#181818] hover:!text-white";
 const leafClass =
   "relative flex h-8 items-center px-3 font-mono text-[12px] outline-none transition-colors focus-visible:outline focus-visible:outline-1 focus-visible:outline-white/55";
 const leafActive = "!bg-[#1c1c1c] font-semibold !text-white before:absolute before:inset-y-0 before:left-0 before:w-[3px] before:bg-[#f4d44d]";

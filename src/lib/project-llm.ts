@@ -16,11 +16,11 @@ export function connectionJobSecret() {
 
 export type ProjectLlm = { apiKey: string; baseUrl: string; model: string | null; provider: string };
 
-const ADD_AGAIN = "Nothing was sent to any AI. Remove the connection and add it again in Project settings, under LLM Connections.";
+const ADD_AGAIN = "Nothing was sent to any AI. Remove the connection and add it again in Project settings, under AI and model keys.";
 const UNREADABLE = `This project has its own AI connection, but we can't open its key. ${ADD_AGAIN}`;
 const NO_OPENING_KEY = "This project has its own AI connection, but our server can't open saved keys right now. Nothing was sent to any AI. The problem is on our side, so you don't have to change the connection.";
 const BAD_ADDRESS = `This project has its own AI connection, but we can't call its address. ${ADD_AGAIN}`;
-const NOT_CHECKED = "We couldn't check whether this project has its own AI connection, so nothing was sent to any AI. Try again in a moment. If it keeps happening, check LLM Connections in Project settings.";
+const NOT_CHECKED = "We couldn't check whether this project has its own AI connection, so nothing was sent to any AI. Try again in a moment. If it keeps happening, check AI and model keys in Project settings.";
 
 /** The lookup itself failed, so it is not known whether the project has a connection. Worth another try, unlike one that can't be used. */
 export class ConnectionNotCheckedError extends Error {}

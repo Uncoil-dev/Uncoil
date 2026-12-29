@@ -47,7 +47,7 @@ describe("the notice about Uncoil's AI", () => {
     for (const on of [false, true]) {
       const down = renderToStaticMarkup(createElement(HostedAiNoticeView, { projectId: "p1", works: false, state: { on, canChange: true, ownCompany: null } }));
       expect(down).toContain("available right now");
-      expect(down).toContain("/dashboard/p1/settings/llm-connections");
+      expect(down).toContain("/dashboard/p1/settings?tab=ai");
       expect(down).not.toContain("<button");
       expect(down).not.toContain(HOSTED_AI.name);
     }

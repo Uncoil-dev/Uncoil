@@ -32,8 +32,8 @@ const text = (id: unknown, value: string, isError = false) => rpc(id, { ...(isEr
 
 /** The key alone decides which project is graded, so the caller has to say which one it means. */
 const PROJECT_ID = { type: "string", description: "The id of the project the person asked you to grade, from the grading prompt they copied. If you were not given one, ask them. Never guess it." };
-const WRONG_PROJECT = "This connection belongs to another Uncoil project, so nothing was read or saved. Stop and tell the person. To connect the right project, they follow step 1 under Settings > LLM Connections in that project.";
-const NO_PROJECT = "projectId is missing. Ask the person for the grading prompt under Settings > LLM Connections in their project. It names the project to grade.";
+const WRONG_PROJECT = "This connection belongs to another Uncoil project, so nothing was read or saved. Stop and tell the person. To connect the right project, they follow step 1 under Settings > AI and model keys in that project.";
+const NO_PROJECT = "projectId is missing. Ask the person for the grading prompt under Settings > AI and model keys in their project. It names the project to grade.";
 
 const TOOLS = [
   {

@@ -97,7 +97,7 @@ export function ApiKeysManager({ projectId }: ApiKeysManagerProps) {
 
   if (!project) {
     return (
-      <div className="border border-dashed border-[#262C35] py-16 text-center font-mono text-sm uppercase tracking-widest text-[#8B93A1]">
+      <div className="border border-dashed border-[#262C35] py-16 text-center text-sm text-[#8B93A1]">
         Project not found
       </div>
     );
@@ -194,7 +194,7 @@ export function ApiKeysView({ canAdmin = true, masked, createdAt, lastUsedAt, sc
                 <dl className="grid grid-cols-2 gap-px border border-[#1F242C] bg-[#1F242C] sm:grid-cols-4">
                   {status.map(([label, value]) => (
                     <div key={label} className="bg-[#0E1115] px-4 py-3">
-                      <dt className="font-mono text-[10px] uppercase tracking-[0.12em] text-[#8B93A1]">{label}</dt>
+                      <dt className="text-[12px] text-[#8B93A1]">{label}</dt>
                       <dd className="mt-1 font-mono text-[13px] text-[#E6E9EE]">{value}</dd>
                     </div>
                   ))}
@@ -217,7 +217,7 @@ export function ApiKeysView({ canAdmin = true, masked, createdAt, lastUsedAt, sc
           {SAFETY_STEPS.map(([title, text], i) => (
             <li key={title} className="bg-[#0E1115] p-4">
               <span className="font-mono text-[11px] text-[#F4D44D]">0{i + 1}</span>
-              <h3 className="mt-2 font-mono text-[11px] uppercase tracking-[0.12em] text-[#E6E9EE]">{title}</h3>
+              <h3 className="mt-2 text-[12px] text-[#E6E9EE]">{title}</h3>
               <p className="mt-2 text-[13px] leading-6 text-[#8B93A1]">{text}</p>
             </li>
           ))}
@@ -231,7 +231,7 @@ export function ApiKeysView({ canAdmin = true, masked, createdAt, lastUsedAt, sc
 function PausedKeyNotice({ pausedAt, resuming, canAdmin, onResume }: { pausedAt?: number | null; resuming: boolean; canAdmin: boolean; onResume?: () => void }) {
   return (
     <div role="status" className="mb-6 space-y-3 border border-[#FF6B6B]/50 bg-[#0B0D10] p-4">
-      <p className="flex items-center gap-2 font-mono text-[11px] uppercase text-[#E6E9EE]">
+      <p className="flex items-center gap-2 text-[12px] text-[#E6E9EE]">
         <AlertTriangle className="size-3.5 text-[#FF8A8A]" aria-hidden /> {pausedAt ? `This project's keys were paused ${formatRelativeTime(pausedAt)}` : "This project's keys are paused"}
       </p>
       <p className="max-w-2xl text-[13px] leading-6 text-[#8B93A1]">
@@ -246,7 +246,7 @@ function PausedKeyNotice({ pausedAt, resuming, canAdmin, onResume }: { pausedAt?
 export function NewKeyNotice({ newKey, copyStatus, onCopy }: { newKey: string; copyStatus: string | null; onCopy: () => void }) {
   return (
     <div className="space-y-3 border border-[#F4D44D]/50 bg-[#0B0D10] p-4">
-      <div className="flex items-center gap-2 font-mono text-[11px] uppercase text-[#E6E9EE]">
+      <div className="flex items-center gap-2 text-[12px] text-[#E6E9EE]">
         <AlertTriangle className="size-3.5 text-[#F4D44D]" aria-hidden />
         Copy your new key now
       </div>
@@ -272,21 +272,21 @@ export function NewKeyForm({ rotating, onCancel, onCreate }: { rotating: boolean
   return (
     <form className="mb-6 space-y-5 border border-[#262C35] bg-[#0B0D10] p-4" onSubmit={(e) => { e.preventDefault(); onCreate({ scope, expiresInDays: days }); }}>
       <fieldset>
-        <legend className="font-mono text-[10px] uppercase tracking-[0.16em] text-[#8B93A1]">What can it do</legend>
+        <legend className="text-[12px] text-[#8B93A1]">What can it do</legend>
         <div className="mt-2 grid gap-2 sm:grid-cols-3">
           {SCOPE_CHOICES.map((c) => (
             <button key={c.value} type="button" aria-pressed={scope === c.value} onClick={() => setScope(c.value)} className={chip(scope === c.value)}>
-              <span className="block font-mono text-[12px] uppercase tracking-[0.12em] text-[#E6E9EE]">{c.label}</span>
+              <span className="block text-[12px] text-[#E6E9EE]">{c.label}</span>
               <span className="mt-1 block text-[12px] leading-5 text-[#8B93A1]">{c.hint}</span>
             </button>
           ))}
         </div>
       </fieldset>
       <fieldset>
-        <legend className="font-mono text-[10px] uppercase tracking-[0.16em] text-[#8B93A1]">Expires</legend>
+        <legend className="text-[12px] text-[#8B93A1]">Expires</legend>
         <div className="mt-2 flex flex-wrap gap-2">
           {EXPIRY_CHOICES.map((c) => (
-            <button key={c.label} type="button" aria-pressed={days === c.value} onClick={() => setDays(c.value)} className={`${chip(days === c.value)} font-mono text-[11px] uppercase tracking-[0.12em] text-[#E6E9EE]`}>
+            <button key={c.label} type="button" aria-pressed={days === c.value} onClick={() => setDays(c.value)} className={`${chip(days === c.value)} text-[12px] text-[#E6E9EE]`}>
               {c.label}
             </button>
           ))}

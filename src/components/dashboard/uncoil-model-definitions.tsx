@@ -68,7 +68,7 @@ export function UncoilModelDefinitions({ projectId }: { projectId: string }) {
   return (
     <div className="uncoil-settings-panel grid gap-5">
       <section className={`${card} p-6`}>
-        <PanelHeading kicker="Project settings / Pricing" title="Price your own models.">
+        <PanelHeading title="Your prices">
           When a step arrives with token counts but no cost, Uncoil prices it from this list. A cost your code already reports is never changed. A name matches every model that starts with it, and the longest match wins.
         </PanelHeading>
         {known && !canChange ? <RoleNote need="change" className="mb-4" /> : null}
@@ -120,7 +120,7 @@ export function UncoilModelDefinitions({ projectId }: { projectId: string }) {
                       <p className="truncate font-mono text-[12px] text-[#E6E9EE]">{item.model}</p>
                       <p className="mt-1 font-mono text-[10px] text-[#8B93A1]">{item.runs} run{item.runs === 1 ? "" : "s"} · {usd(item.costUsd / item.runs)} average per run</p>
                     </div>
-                    {match ? <span className="border border-[#F4D44D]/50 px-2 py-1 font-mono text-[9px] uppercase tracking-widest text-[#F4D44D]">Priced · {usd(match.inputPerM)} in / {usd(match.outputPerM)} out</span>
+                    {match ? <span className="border border-[#F4D44D]/50 px-2 py-1 text-[12px] text-[#F4D44D]">Priced · {usd(match.inputPerM)} in / {usd(match.outputPerM)} out</span>
                       : !canChange ? null : <Button onClick={() => addRow(suggestion ? { ...suggestion, pattern: item.model } : { pattern: item.model, inputPerM: 0, outputPerM: 0 })}><Plus className="size-3.5" />{suggestion ? "Add list price" : "Add price"}</Button>}
                   </li>
                 );

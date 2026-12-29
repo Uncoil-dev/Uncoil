@@ -6,6 +6,9 @@ import { api } from "../../../convex/_generated/api";
 import type { Id } from "../../../convex/_generated/dataModel";
 import { DEFAULT_REDACTION_RULES, type RedactionRule } from "@/lib/redaction";
 import { effectiveRetentionDays, planRetentionDays } from "@/lib/retention";
+import { RoleNote } from "./project-access";
+import { SettingsBlock, SettingsLoading, SettingsRow, settingsPrimary } from "./settings/settings-ui";
+import { HistoryLine } from "./settings/settings-visuals";
 import { SharedLinksPanel } from "./shared-links-panel";
 import { validatePrivacySettings } from "@/features/dashboard-workspace/settings-tabs";
 
@@ -30,18 +33,18 @@ type PrivacyProject = {
  */
 export function ProjectPrivacyControls({ projectId }: { projectId: string }) {
   return (
-    <div className="grid gap-5">
+    <div className="grid grid-cols-[minmax(0,1fr)] gap-7">
       <AdminPrivacySettings projectId={projectId} />
       {/* Outside the admin-only form: members who are not admins can create and turn off links too. */}
-      <div className="uncoil-settings-panel border border-[#262C35] bg-[#0B0D10] p-4 empty:hidden"><SharedLinksPanel projectId={projectId} /></div>
+      <div className="border border-[#262C35] bg-[#0E1115] p-4 empty:hidden"><SharedLinksPanel projectId={projectId} /></div>
     </div>
   );
 }
 
 function AdminPrivacySettings({ projectId }: { projectId: string }) {
   const project = useQuery(api.projects.getProjectSettings, { projectId: projectId as Id<"projects"> });
-  if (project === undefined) return <p className="captured-settings-placeholder">Loading privacy settings…</p>;
-  if (project === null) return <p className="captured-settings-placeholder">Only project admins can change privacy settings.</p>;
+  if (project === undefined) return <SettingsLoading />;
+  if (project === null) return <RoleNote need="admin" />;
   return <PrivacyForm projectId={projectId} project={project} />;
 }
 
@@ -107,20 +110,17 @@ function PrivacyForm({ projectId, project }: { projectId: string; project: Priva
   }
 
   return (
-    <div className="grid gap-5">
-      <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
-        <div className="min-w-0 max-w-xl">
-          <h2 className="!m-0 font-pixel !text-4xl leading-none tracking-[-0.04em] text-[#E6E9EE]">Privacy</h2>
-          <p className="mt-3 text-[13px] leading-5 text-[#8B93A1]">
-            These patterns are hidden in inputs and outputs before we save them. In error texts, only API keys and passwords are. Flip a switch to choose what gets hidden.
-          </p>
-        </div>
-        <div className="flex items-center gap-3">
-          <span className="font-mono text-[10px] uppercase tracking-[0.16em] text-[#E6E9EE]">Hide secrets</span>
+    <div className="grid grid-cols-[minmax(0,1fr)] gap-7">
+      <SettingsBlock title="Hide secrets">
+        <SettingsRow
+          name="Hide these before saving"
+          text="They are hidden in inputs and outputs before we save them. In error texts, only API keys and passwords are."
+        >
           <PrivacySwitch on={redactionEnabled} label="Hide secrets" onChange={changeEnabled} />
-        </div>
-      </div>
-      <RedactionRuleTable enabled={redactionEnabled} rules={redactionRules} onChange={changeRules} />
+        </SettingsRow>
+        <RedactionRuleTable enabled={redactionEnabled} rules={redactionRules} onChange={changeRules} />
+      </SettingsBlock>
+      <SettingsBlock title="How long we keep it">
       <RetentionPanel
         planDays={planDays}
         held={project.historyPlanTier !== project.planTier}
@@ -132,16 +132,18 @@ function PrivacyForm({ projectId, project }: { projectId: string; project: Priva
         onExperimentDays={changeExperiments}
         onLock={(next) => void toggleLock(next)}
       />
-      <div className="captured-settings-actions">
-        <button type="button" disabled={saving} onClick={() => void save()}>{saving ? "Saving…" : "Save changes"}</button>
+      </SettingsBlock>
+      <div className="flex flex-wrap items-center gap-3">
+        <button type="button" disabled={saving} onClick={() => void save()} className={settingsPrimary}>{saving ? "Saving…" : "Save changes"}</button>
+        {notice ? <p role="status" className="text-[13px] text-[#8B93A1]">{notice}</p> : null}
+        {error ? <p role="alert" className="text-[13px] text-[#FF8A8A]">{error}</p> : null}
+        {!notice && !error ? <p className="text-[13px] text-[#8B93A1]">Nothing above changes until you save.</p> : null}
       </div>
-      {notice ? <p role="status">{notice}</p> : null}
-      {error ? <p role="alert">{error}</p> : null}
     </div>
   );
 }
 
-const label = "font-mono text-[10px] uppercase tracking-[0.16em] text-[#8B93A1]";
+const label = "text-[12px] text-[#8B93A1]";
 
 /** Two retention windows side by side and the admin lock. Inputs turn read-only when locked for this person. */
 export function RetentionPanel(props: {
@@ -159,7 +161,7 @@ export function RetentionPanel(props: {
   const { planDays, locked, canLock } = props;
   const readOnly = locked && !canLock;
   return (
-    <div className="uncoil-settings-panel grid gap-4 border border-[#262C35] bg-[#0B0D10] p-4 text-[12px] text-[#E6E9EE]">
+    <div className="grid gap-4 p-4 text-[12px] text-[#E6E9EE]">
       <p id="retention-help" className="text-[13px] text-[#8B93A1]">
         {props.held
           ? "Your plan dropped, so this project keeps its earlier plan's history for a while. A lower number here deletes older data the next night, and it cannot be brought back."
@@ -167,6 +169,7 @@ export function RetentionPanel(props: {
           ? "Your plan sets no limit. Anything older than these windows is deleted every day and cannot be brought back."
           : `Your plan keeps data for ${planDays} days at most. Anything older is deleted every day and cannot be brought back.`}
       </p>
+      <HistoryLine planDays={planDays} rows={[{ name: "Traces", days: Number(props.traceDays) || 0 }, { name: "Experiments", days: props.experimentDays.trim() ? Number(props.experimentDays) || 0 : null }]} />
       <div className="grid max-w-md gap-4 sm:grid-cols-2">
         <label className="grid gap-1.5">
           <span className={label}>Keep traces for (days)</span>
@@ -223,16 +226,16 @@ export function PrivacySwitch({ on, label, onChange, disabled }: { on: boolean; 
 
 export function RedactionRuleTable({ enabled, rules, onChange }: { enabled: boolean; rules: string[]; onChange: (next: string[]) => void }) {
   return (
-    <div role="group" aria-label="Redaction rules" className="border border-[#262C35] bg-[#0B0D10]">
-      <div className="hidden grid-cols-[56px_minmax(0,1.2fr)_minmax(0,1.4fr)_24px_minmax(0,1.2fr)] gap-3 border-b border-[#262C35] px-4 py-2.5 font-mono text-[10px] uppercase tracking-[0.16em] text-[#6B7380] md:grid">
+    <div role="group" aria-label="Redaction rules">
+      <div className="hidden grid-cols-[56px_minmax(0,1.2fr)_minmax(0,1.4fr)_24px_minmax(0,1.2fr)] gap-3 border-b border-[#1F242C] px-4 py-2 text-[12px] text-[#8B93A1] md:grid">
         <span className="col-span-2">What</span><span>Your agent sends</span><span /><span>We store</span>
       </div>
       {RULE_ROWS.map(({ rule, name, example, stored }) => {
         const on = enabled && rules.includes(rule);
         return (
-          <div key={rule} data-rule={rule} className="grid grid-cols-[56px_minmax(0,1fr)] items-center gap-x-3 gap-y-2 border-b border-[#1F242C] px-4 py-3.5 last:border-b-0 md:grid-cols-[56px_minmax(0,1.2fr)_minmax(0,1.4fr)_24px_minmax(0,1.2fr)]">
+          <div key={rule} data-rule={rule} className="grid grid-cols-[56px_minmax(0,1fr)] items-center gap-x-3 gap-y-2 border-b border-[#1F242C] px-4 py-2.5 last:border-b-0 md:grid-cols-[56px_minmax(0,1.2fr)_minmax(0,1.4fr)_24px_minmax(0,1.2fr)]">
             <PrivacySwitch on={on} disabled={!enabled} label={`Hide ${name.toLowerCase()}`} onChange={() => onChange(toggleRule(rules, rule))} />
-            <span className="text-[14px] text-[#E6E9EE]">{name}</span>
+            <span className="text-[13px] text-[#E6E9EE]">{name}</span>
             <span className="col-start-2 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 font-mono text-[12px] md:col-start-auto md:contents">
               <span className={`min-w-0 break-words ${on ? "text-[#6B7380] line-through" : "text-[#E6E9EE]"}`}>{example}</span>
               <span aria-hidden className="text-[#6B7380]">→</span>

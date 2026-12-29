@@ -8,6 +8,7 @@ import { workspaceSlug } from "@/lib/workspace-slug";
 import { api } from "../../../convex/_generated/api";
 import type { Id } from "../../../convex/_generated/dataModel";
 import { MemberRow, runTeamCall } from "./project-members";
+import { SettingsBlock } from "./settings/settings-ui";
 import { Button, Notice, card, cleanError, eyebrow, field } from "./settings-kit";
 
 const body = "max-w-2xl text-[13px] leading-6 text-[#8B93A1]";
@@ -19,21 +20,21 @@ export function ProjectWorkspacePanel({ projectId, projectName, workspaceId }: {
   const { data: active } = authClient.useActiveOrganization();
   const [pickedId, setPickedId] = useState<string | null>(null);
 
-  if (workspaceId) return <div className="settings-embed mt-5">
-    <p className={body}>Everyone in {active?.id === workspaceId ? <strong className="text-[#E6E9EE]">{active.name}</strong> : "this project's workspace"} can open this project. Invite people and manage roles in <Link className="text-[#E6E9EE] underline underline-offset-4 hover:text-[#F4D44D]" href="/dashboard/organization-settings">workspace settings</Link>.</p>
-  </div>;
-  if (!targets) return <p className={`mt-5 ${body}`}>{targets === undefined ? "Loading…" : "Only this project's owner can open it."}</p>;
+  if (workspaceId) return <SettingsBlock title="Who can open this project"><div className="p-4">
+    <p className={body}>Everyone in {active?.id === workspaceId ? <strong className="text-[#E6E9EE]">{active.name}</strong> : "this project's workspace"} can open this project. Invite people and manage roles in <Link className="text-[#E6E9EE] underline underline-offset-4 hover:text-[#F4D44D]" href="/dashboard/organization-settings">Members of that workspace</Link>.</p>
+  </div></SettingsBlock>;
+  if (!targets) return <p className={body}>{targets === undefined ? "Loading…" : "Only this project's owner can open it."}</p>;
 
   // With one workspace there is nothing to pick, so its review opens right away, also after creating the first one.
   const picked = targets.length === 1 ? targets[0] : targets.find((target) => target.organizationId === pickedId);
 
-  return <div className="settings-embed mt-5 space-y-5">
+  return <SettingsBlock title="Who can open this project"><div className="space-y-5 p-4">
     <p className={body}>This is a personal project, so only you can open it. To share it, move it into a workspace where you are an owner or admin.</p>
     {targets.length > 1 ? <div role="group" aria-label="Workspace to move to" className="flex flex-wrap gap-2">
       {targets.map((target) => <button key={target.organizationId} type="button" aria-pressed={pickedId === target.organizationId} onClick={() => setPickedId(target.organizationId)} className={`border px-4 py-3 text-left font-mono text-[12px] text-[#E6E9EE] transition-colors hover:border-[#F4D44D] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F4D44D] ${pickedId === target.organizationId ? "border-[#F4D44D]" : "border-[#262C35]"}`}>{target.name}</button>)}
     </div> : targets.length === 0 ? <NewWorkspace /> : null}
     {picked ? <MoveReview key={picked.organizationId} projectId={id} projectName={projectName} target={picked} /> : null}
-  </div>;
+  </div></SettingsBlock>;
 }
 
 function NewWorkspace() {
@@ -92,7 +93,7 @@ export function MoveReview({ projectId, projectName, target }: { projectId: Id<"
     <p className={`mt-5 ${eyebrow}`}>Who gets access</p>
     {people.length ? <>
       <p className={`mt-2 ${body}`}>{people.length === 1 ? "This person" : `These ${count} people`} will see everything in the project, including runs and notes already saved:</p>
-      <div className="mt-3 max-h-72 divide-y divide-[#262C35] overflow-y-auto border border-[#262C35]">{people.map((person) => <MemberRow key={person.userId} name={person.name || person.email} email={person.email} role={person.role} />)}</div>
+      <div className="mt-3 max-h-72 divide-y divide-[#262C35] overflow-y-auto border border-[#262C35]">{people.map((person) => <MemberRow key={person.userId} id={person.userId} name={person.name || person.email} email={person.email} role={person.role} />)}</div>
     </> : <p className={`mt-2 ${body}`}>Nobody else is in {target.name} yet.</p>}
     <p className={`mt-3 ${body}`}>Anyone who joins {target.name} later gets access too.</p>
     <p className={`mt-5 ${eyebrow}`}>What to know</p>

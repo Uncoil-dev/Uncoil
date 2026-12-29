@@ -4,7 +4,7 @@ import { Download } from "lucide-react";
 
 import { api } from "convex/_generated/api";
 import type { Id } from "convex/_generated/dataModel";
-import { Panel } from "@/components/dashboard/project-admin-shell";
+import { SettingsBlock, settingsButton } from "@/components/dashboard/settings/settings-ui";
 import { downloadFile } from "@/components/dashboard/tracing/format";
 import { useConvexAuthReadiness } from "@/hooks/use-convex-auth-readiness";
 import { useRefreshedQuery } from "@/hooks/use-refreshed-query";
@@ -32,24 +32,28 @@ export function DailyUsageChartView({ days, truncated }: { days: DayUsage[]; tru
   const last = days[days.length - 1];
 
   return (
-    <Panel
+    <SettingsBlock
       title="Spans per day"
-      hint="Spans saved each day this month (UTC), across every project on your plan. The same numbers download as a spreadsheet."
+      text="This month (UTC), across every project on your plan."
       action={
         <button
           type="button"
           onClick={() => downloadFile(`uncoil-usage-${last?.day.slice(0, 7) ?? "month"}.csv`, usageCsv(days), "text/csv;charset=utf-8")}
-          className="inline-flex h-8 items-center gap-2 border border-[#262C35] px-3 font-mono text-[11px] uppercase tracking-[0.12em] text-[#E6E9EE] hover:border-[#F4D44D]"
+          className={settingsButton}
         >
           <Download className="size-3.5" /> Download CSV
         </button>
       }
     >
+      <div className="p-4">
       {total === 0 ? (
-        <p className="font-mono text-[11px] uppercase text-[#8B93A1]">No spans saved yet this month.</p>
+        <>
+          <div aria-hidden className="flex h-24 items-end gap-px border-b border-[#262C35] sm:gap-0.5">{days.map((d) => <span key={d.day} className="h-[3px] min-w-0 flex-1 bg-[#1A1F27]" />)}</div>
+          <p className="mt-2 text-[12px] text-[#8B93A1]">No spans saved yet this month. Each day gets a bar once your agent sends something.</p>
+        </>
       ) : (
         <>
-          <div className="flex h-40 items-end gap-px sm:gap-0.5" role="img" aria-label={`${total.toLocaleString()} spans over ${days.length} days`}>
+          <div className="flex h-32 items-end gap-px sm:gap-0.5" role="img" aria-label={`${total.toLocaleString()} spans over ${days.length} days`}>
             {days.map((d) => (
               <div
                 key={d.day}
@@ -60,14 +64,15 @@ export function DailyUsageChartView({ days, truncated }: { days: DayUsage[]; tru
               </div>
             ))}
           </div>
-          <div className="mt-2 flex justify-between font-mono text-[10px] uppercase tracking-widest text-[#8B93A1]">
+          <div className="mt-2 flex justify-between font-mono text-[11px] text-[#8B93A1]">
             <span>{first ? dayLabel(first.day) : ""}</span>
             <span>Peak {max.toLocaleString()} / day</span>
             <span>{last ? dayLabel(last.day) : ""}</span>
           </div>
-          {truncated ? <p className="mt-3 font-mono text-[11px] text-[#8B93A1]">Very large months are counted approximately.</p> : null}
+          {truncated ? <p className="mt-3 text-[12px] text-[#8B93A1]">Very large months are counted approximately.</p> : null}
         </>
       )}
-    </Panel>
+    </div>
+    </SettingsBlock>
   );
 }

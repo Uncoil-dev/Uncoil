@@ -1,10 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { SettingsTabContext } from "@/components/dashboard/settings-tab-context";
-import { resolveSettingsTab, SETTINGS_TAB_GROUPS } from "@/features/dashboard-workspace/settings-tabs";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import {
   Bot,
   ChevronDown,
@@ -17,8 +15,6 @@ import {
   X,
 } from "lucide-react";
 
-import { ProjectGeneralPanel, type ProjectFact } from "@/components/dashboard/project-general-panel";
-import { PageTitle } from "@/components/dashboard/page-title";
 import type {
   DashboardWorkspace,
   WorkspaceRecord,
@@ -40,7 +36,6 @@ const SURFACE_LABELS: Record<WorkspaceSurface, string> = {
   "annotation-queues": "Annotation Queues",
   datasets: "Datasets",
   experiments: "Experiments",
-  settings: "Settings",
 };
 
 const SURFACE_ALIASES: Record<string, WorkspaceSurface> = {
@@ -80,12 +75,6 @@ export function CapturedWorkspace({
   onDatasetCreate,
   onAlertCreate,
   onDashboardCreate,
-  onProjectSettingsSave,
-  dataPanel,
-  generalFacts,
-  canRename,
-  projectCreatedAt,
-  tabPanels,
   onAnnotationClaim,
   onSessionAnnotate,
   onSessionAddToDataset,
@@ -100,12 +89,6 @@ export function CapturedWorkspace({
   onDatasetCreate?: (input: { name: string; description: string }) => Promise<void>;
   onAlertCreate?: (input: { name: string; metric: string; threshold: string }) => Promise<void>;
   onDashboardCreate?: (input: { name: string }) => Promise<void>;
-  onProjectSettingsSave?: (input: { name: string }) => Promise<void>;
-  dataPanel?: ReactNode;
-  generalFacts?: ProjectFact[];
-  canRename?: boolean;
-  projectCreatedAt?: string;
-  tabPanels?: Record<string, ReactNode>;
   onAnnotationClaim?: () => Promise<string | null>;
   onSessionAnnotate?: (input: { sessionId: string }) => Promise<void>;
   onSessionAddToDataset?: (input: { sessionId: string; datasetId: string }) => Promise<void>;
@@ -152,9 +135,6 @@ export function CapturedWorkspace({
         ["Create Sessions", `${basePath}/sessions`],
         ["Create Users", `${basePath}/users`],
         ["Create Experiments", `${basePath}/experiments`],
-        ["Open LLM Connections", `${basePath}/settings/llm-connections`],
-        ["Open LLM Connections", `${basePath}/settings/llm-connections`],
-        ["Save project settings", `${basePath}/settings`],
       ];
       const route = liveRoutes.find(([label]) => action === label)?.[1];
       if (route) {
@@ -165,12 +145,9 @@ export function CapturedWorkspace({
     setReadOnlyAction(action);
   }
 
-  const plain = surface === "settings";
-
   return (
     <div className="captured-workspace" data-workspace-mode={workspace.mode} data-hydrated={hydrated ? "true" : "false"}>
-      {/* Settings is a plain page: no time range, environment, filters or "Create new", which do nothing there. */}
-      {plain ? null : <header className="captured-workspace-header">
+      <header className="captured-workspace-header">
         <div className="captured-workspace-breadcrumbs">
           <button
             type="button"
@@ -203,9 +180,9 @@ export function CapturedWorkspace({
             <Bot /> Assistant <kbd>Ctrl I</kbd>
           </button>
         </div>
-      </header>}
+      </header>
 
-      {plain ? <header className="flex items-center border-b border-[#1F242C] px-4 py-2"><PageTitle>{SURFACE_LABELS[surface]}</PageTitle></header> : <div className="captured-workspace-toolbar">
+      <div className="captured-workspace-toolbar">
         <h1>{SURFACE_LABELS[surface]}</h1>
         {surface === "playground" ? <div className="captured-playground-header-actions"><button type="button">⌕ Find</button><span>1 window</span><button type="button">▷ Run all <kbd>Ctrl ↵</kbd></button><button type="button">☷ Reset playground</button></div> : surface !== "tracing" && surface !== "sessions" && surface !== "users" ? <><label className="captured-control">
           <span>Env</span>
@@ -229,7 +206,7 @@ export function CapturedWorkspace({
             Create new
           </button>
         )}
-      </div>}
+      </div>
 
       {surface === "tracing" ? (
         <div className="captured-tracing-query">
@@ -255,8 +232,6 @@ export function CapturedWorkspace({
         <TracingSurface workspace={workspace} basePath={basePath} query={query} environment={environment} onReadOnly={handleAction} />
       ) : surface === "sessions" && recordId ? (
         <SessionDetailSurface workspace={workspace} sessionId={recordId} basePath={basePath} onReadOnly={handleAction} onAnnotate={onSessionAnnotate} onAddToDataset={onSessionAddToDataset} />
-      ) : surface === "settings" ? (
-        <SettingsSurface canRename={canRename} workspace={workspace} onReadOnly={handleAction} onSave={onProjectSettingsSave} dataPanel={dataPanel} tabPanels={tabPanels} generalFacts={generalFacts} createdAt={projectCreatedAt} />
       ) : surface === "playground" ? (
         <PromptPlaygroundSurface workspace={workspace} onReadOnly={handleAction} />
       ) : surface === "dashboards" ? (
@@ -592,7 +567,7 @@ function LineChart({ label }: { label: string }) {
   return <div className="captured-line-chart"><span className="captured-chart-label">{label}</span><svg viewBox="0 0 760 230" preserveAspectRatio="none" aria-label="Total cost over time"><polyline points="0,210 45,205 90,170 135,218 180,176 225,165 270,172 315,115 360,148 405,120 450,154 495,96 540,132 585,118 630,36 675,104 720,78 760,18" /></svg></div>;
 }
 
-function CollectionSurface({ workspace, surface, basePath, query, environment, recordId, onReadOnly }: { workspace: DashboardWorkspace; surface: Exclude<WorkspaceSurface, "home" | "settings" | "playground">; basePath: string; query: string; environment: string; recordId?: string; onReadOnly: (action: string) => void }) {
+function CollectionSurface({ workspace, surface, basePath, query, environment, recordId, onReadOnly }: { workspace: DashboardWorkspace; surface: Exclude<WorkspaceSurface, "home" | "playground">; basePath: string; query: string; environment: string; recordId?: string; onReadOnly: (action: string) => void }) {
   const [pageSize, setPageSize] = useState("50");
   const collection = workspace.collections[surface];
   const filtered = collection.records.filter((record) => (environment === "all" || record.environment === environment) && (!query || `${record.id} ${record.name} ${record.status}`.toLowerCase().includes(query.toLowerCase())));
@@ -644,32 +619,6 @@ function PromptPlaygroundSurface({ workspace, onReadOnly }: { workspace: Dashboa
       <div className="captured-playground-submit"><button type="button" onClick={() => setOutput("This preview screen cannot run prompts. Open the Playground in a project and add a model key to get real answers.")}>Submit</button><button type="button" aria-label="Playground settings">⚙</button></div>
     </div>
   </main>;
-}
-
-function SettingsSurface({ workspace, onReadOnly, onSave, dataPanel, tabPanels, generalFacts, createdAt, canRename }: { canRename?: boolean; generalFacts?: ProjectFact[]; createdAt?: string; workspace: DashboardWorkspace; onReadOnly: (action: string) => void; onSave?: (input: { name: string }) => Promise<void>; dataPanel?: ReactNode; tabPanels?: Record<string, ReactNode> }) {
-  const pathname = usePathname();
-  const searchParams = useSearchParams();
-  const groups = SETTINGS_TAB_GROUPS;
-  const tabs = groups.flatMap((group) => group.items);
-  const requestedTab = searchParams.get("tab");
-  const normalizedTab = resolveSettingsTab(requestedTab, tabs);
-  const [tab, setTab] = useState(normalizedTab);
-  // A link to another ?tab= on this same page (sidebar, redirects) changes the URL without remounting.
-  const [urlTab, setUrlTab] = useState(normalizedTab);
-  if (urlTab !== normalizedTab) { setUrlTab(normalizedTab); setTab(normalizedTab); }
-  const [name, setName] = useState(workspace.project.name);
-  const [saving, setSaving] = useState(false);
-  const [notice, setNotice] = useState<string | null>(null);
-  function selectTab(nextTab: string) {
-    setTab(nextTab);
-    const next = new URLSearchParams(searchParams.toString());
-    if (nextTab === "General") next.delete("tab");
-    else next.set("tab", nextTab);
-    const query = next.toString();
-    window.history.replaceState(null, "", query ? `${pathname}?${query}` : pathname);
-  }
-  async function save() { if (!onSave) { onReadOnly("Save project settings"); return; } setSaving(true); setNotice(null); try { await onSave({ name }); setNotice("Settings saved"); } catch (error) { setNotice(error instanceof Error ? error.message : "Unable to save settings"); } finally { setSaving(false); } }
-  return <SettingsTabContext.Provider value={selectTab}><main className="captured-settings"><nav aria-label="Project settings">{groups.map((group) => <div key={group.label} className="captured-settings-group"><p>{group.label}</p>{group.items.map((item) => <button key={item} type="button" aria-current={tab === item ? "page" : undefined} className={tab === item ? "active" : ""} onClick={() => selectTab(item)}>{item}</button>)}</div>)}</nav><section className="relative">{tab === "General" || ((tab === "Privacy" || tab === "Audit log") && tabPanels?.[tab]) ? null : <><span>{groups.find((group) => group.items.includes(tab))?.label} / {tab}</span><h2>{tab}</h2></>}{tab === "General" ? <ProjectGeneralPanel canRename={canRename} projectId={workspace.project.id} name={name} onName={setName} onSave={() => void save()} saving={saving} notice={notice} facts={generalFacts ?? []} createdAt={createdAt} onOpenTab={selectTab} />: tab === "Data" && dataPanel ? dataPanel : tabPanels?.[tab] ? tabPanels[tab] : <><p className="captured-settings-placeholder">{tab} controls are available in the live project workspace.</p><button type="button" onClick={() => onReadOnly(`Open ${tab}`)}>Open {tab}</button></>}</section></main></SettingsTabContext.Provider>;
 }
 
 function SessionsSurface({ workspace, basePath, recordId, onReadOnly }: { workspace: DashboardWorkspace; basePath: string; recordId?: string; onReadOnly?: (action: string) => void }) {

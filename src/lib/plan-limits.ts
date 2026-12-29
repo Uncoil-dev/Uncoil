@@ -281,7 +281,7 @@ export const AI_BUDGET_MESSAGE = "Uncoil's AI is paused until the 1st: we have r
 export const AI_ACCOUNT_BUDGET_MESSAGE = "This account has used its share of Uncoil's AI for this month, so it is paused until the 1st. The share counts all projects of the same owner, and no AI check was used. Add your own AI key in Project settings to carry on now.";
 
 /** Shown when the provider behind Uncoil's own AI has given its whole amount for the day. */
-export const AI_USED_UP_TODAY_MESSAGE = "Uncoil's AI has run out for today, for every project. Your own checks and limits are untouched. It is back after midnight UTC. To keep going now, connect your own model key in Project settings, under LLM Connections.";
+export const AI_USED_UP_TODAY_MESSAGE = "Uncoil's AI has run out for today, for every project. Your own checks and limits are untouched. It is back after midnight UTC. To keep going now, connect your own model key in Project settings, under AI and model keys.";
 
 /** Shown for a model whose price is unknown, so its cost cannot be limited. */
 export const UNPRICED_MODEL_MESSAGE = "This model has no known price, so it can't run on Uncoil's AI. Pick another model, or add your own AI key in Project settings.";

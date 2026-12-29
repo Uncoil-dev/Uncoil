@@ -7,10 +7,10 @@ const render = (unknownSteps: number) =>
   renderToStaticMarkup(createElement(UnpricedNote, { projectId: "p_1", unknownSteps }));
 
 describe("UnpricedNote", () => {
-  it("links to Model Definitions when steps have no known cost", () => {
+  it("links to Model prices when steps have no known cost", () => {
     const html = render(3);
     expect(html).toContain('role="note"');
-    expect(html).toContain('href="/dashboard/p_1/settings?tab=Model%20Definitions"');
+    expect(html).toContain('href="/dashboard/p_1/settings?tab=model-prices"');
     expect(html).toContain("Add a price");
   });
 

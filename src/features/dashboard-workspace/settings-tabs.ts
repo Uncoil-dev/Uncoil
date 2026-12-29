@@ -1,31 +1,5 @@
 import { planRetentionDays } from "@/lib/retention";
 
-/** Maps a `?tab=` value to a settings tab name, ignoring case; unknown or missing values open General. */
-export function resolveSettingsTab(requested: string | null, tabs: readonly string[]): string {
-  const wanted = requested?.trim().toLowerCase();
-  return (wanted && tabs.find((tab) => tab.toLowerCase() === wanted)) || "General";
-}
-
-/** Address of one settings tab; the old stand-alone pages (billing, API keys) redirect here and keep their query, such as Stripe's checkout=success. */
-export function settingsTabHref(projectId: string, tab: string, query: Record<string, string | string[] | undefined>): string {
-  const params = new URLSearchParams();
-  for (const [key, value] of Object.entries(query)) {
-    if (key === "tab" || value === undefined) continue;
-    for (const one of Array.isArray(value) ? value : [value]) params.append(key, one);
-  }
-  params.set("tab", tab);
-  return `/dashboard/${projectId}/settings?${params.toString()}`;
-}
-
-export const SETTINGS_TAB_GROUPS: { label: string; items: string[] }[] = [
-  { label: "Project", items: ["General", "Members", "Privacy", "Data"] },
-  { label: "Plan", items: ["Billing", "Usage", "Spend alerts"] },
-  { label: "Access", items: ["API Keys", "LLM Connections", "Model Definitions", "MCP & CLI"] },
-  { label: "Quality", items: ["Scores", "Batch Actions"] },
-  { label: "Connect", items: ["Integrations", "Notifications", "Audit log"] },
-  { label: "Safety", items: ["Spend guard"] },
-];
-
 /**
  * Checks the redaction and retention form; neither window may exceed what the plan keeps.
  * An empty experiments field means keep experiments (sent as null).

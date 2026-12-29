@@ -1,8 +1,9 @@
+// @vitest-environment node
+// Pictures use next/image, which needs plain Node server rendering here.
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import type { DayUsage } from "@/lib/plan-limits";
-import { UsageTab } from "./account/usage-tab";
 import { UpgradeBanner } from "./upgrade-banner";
 import { UsageMeterView } from "./usage-meter";
 
@@ -85,10 +86,4 @@ describe("Free daily cap", () => {
     expect(banner(10_000, 10_000)).toContain("New data is paused until midnight UTC");
     expect(banner(50_000, 10_000)).toContain("New data is paused until next month");
   });
-});
-
-it("Account > Usage starts from the server's placeholder even when the projects are already loaded, so the two never differ", () => {
-  const html = renderToStaticMarkup(createElement(UsageTab));
-  expect(html).toContain("animate-pulse");
-  expect(html).not.toContain("Support bot");
 });

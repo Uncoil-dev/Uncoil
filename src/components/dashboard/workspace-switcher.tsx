@@ -1,6 +1,6 @@
 "use client";
 
-import { Plus, Settings2 } from "lucide-react";
+import { Plus, Users } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { cn } from "@/lib/utils";
@@ -96,10 +96,12 @@ export function WorkspaceField() {
           );
         })}
         <DropdownMenuSeparator className="mx-0 my-1.5 bg-white/15" />
-        <DropdownMenuItem onClick={() => router.push(active ? "/dashboard/organization-settings" : "/dashboard/account")} className={item}>
-          <Settings2 className="!size-[15px]" aria-hidden />
-          <span>{active ? "Workspace settings" : "Account settings"}</span>
-        </DropdownMenuItem>
+        {active ? (
+          <DropdownMenuItem onClick={() => router.push("/dashboard/organization-settings")} className={item}>
+            <Users className="!size-[15px]" aria-hidden />
+            <span>Members</span>
+          </DropdownMenuItem>
+        ) : null}
         {creating ? (
           <div className="p-2"><NewWorkspaceForm autoFocus onDone={() => change(false)} /></div>
         ) : (

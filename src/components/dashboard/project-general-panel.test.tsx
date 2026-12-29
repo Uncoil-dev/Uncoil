@@ -1,27 +1,30 @@
-import { createElement } from "react";
+// @vitest-environment node
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
-import { ProjectGeneralPanel, projectFacts } from "./project-general-panel";
+vi.mock("convex/react", () => ({ useMutation: () => async () => null }));
+const access = vi.hoisted(() => ({ canAdmin: true }));
+vi.mock("./project-access", () => ({ useProjectAccess: () => ({ ...access, known: true }), RoleNote: () => "Only a workspace owner or admin" }));
 
-describe("project general panel", () => {
-  it("builds facts only from the project record and caps retention at the plan", () => {
-    const facts = projectFacts({ planTier: "free", retentionDays: 365, redactionEnabled: true, redactionRules: ["email", "phone"] });
-    expect(facts).toEqual([
-      { label: "Keeps data", value: "30 days", tab: "Privacy" },
-      { label: "Hides secrets", value: "On · 2 rules", tab: "Privacy" },
-    ]);
-    expect(projectFacts({ redactionEnabled: false })[1].value).toBe("Off");
-    expect(projectFacts({ apiKeyLast4: "ab12", apiKeyStatus: "active" })[2]).toMatchObject({ value: "active · …ab12", tab: "API Keys" });
+import { ProjectGeneral } from "./project-general-panel";
+
+const show = (canAdmin: boolean, workspace: string | null) => {
+  access.canAdmin = canAdmin;
+  return renderToStaticMarkup(<ProjectGeneral projectId="mh7f" project={{ name: "retry-test", createdAt: "2026-11-02T10:00:00Z" }} workspace={workspace} />);
+};
+
+describe("project general", () => {
+  it("shows the name, the id to copy, the age and who can open it", () => {
+    const html = show(true, null);
+    for (const text of ['value="retry-test"', 'title="mh7f"', ">Copy<", "Nov 2, 2026", "Only you.", "Share it", ">Save<"]) expect(html).toContain(text);
+    expect(html).toContain('href="/dashboard/mh7f/settings?tab=members"');
+    expect(show(true, "Acme")).toContain("Everyone in Acme.");
   });
 
-  it("shows the name, the id to copy and one link per fact", () => {
-    const html = renderToStaticMarkup(createElement(ProjectGeneralPanel, { projectId: "mh7f", name: "retry-test", onName: () => {}, onSave: () => {}, saving: false, notice: null, facts: projectFacts({ planTier: "pro", retentionDays: 7 }), onOpenTab: () => {} }));
-    expect(html).toContain("retry-test");
-    expect(html).toContain("7 days");
-    expect(html).toContain("Open Privacy →");
-    expect(html).toContain("Save name");
-    expect(html).toContain('value="mh7f"');
-    expect(html).toContain(">Copy<");
+  it("lets only an admin rename the project", () => {
+    const html = show(false, null);
+    expect(html).not.toContain(">Save<");
+    expect(html).toContain("readOnly");
+    expect(html).toContain("Only a workspace owner or admin");
   });
 });

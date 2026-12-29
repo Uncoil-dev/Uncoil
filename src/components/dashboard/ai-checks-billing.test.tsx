@@ -1,3 +1,5 @@
+// @vitest-environment node
+// Pictures use next/image, which needs plain Node server rendering here.
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";

@@ -8,7 +8,7 @@ import { argumentsFrom, judgeRerun, runRerun, runRerunSet, type RecordedStep } f
 import { span, toolCall, traceAgent } from "../src/index";
 
 const KEY = "uncoil_sk_live_test_rerun";
-const FAILED_RUN = { run: { status: "failed", name: "refund" }, failure: { stepName: "issue_refund" } };
+const FAILED_RUN = { run: { status: "failed", name: "refund" }, failure: { stepId: "s1", stepName: "issue_refund" } };
 const step = (toolName: string, at: number, error?: string, parentSpanId: string | undefined = "root"): RecordedStep => ({ toolName, spanType: "tool", parentSpanId, createdAt: new Date(at).toISOString(), latencyMs: 10, ...(error ? { errorType: "Error", errorMessage: error } : {}) });
 
 describe("judgeRerun", () => {
@@ -33,6 +33,19 @@ describe("judgeRerun", () => {
     expect(judgeRerun("issue_refund", [refund("ord_1", 0, "busy"), refund("ord_1", 50)]).status).toBe("passed");
   });
 
+  it("takes a call as proof only when it had the input of the call that failed", () => {
+    const refund = (input?: unknown): RecordedStep[] => [{ ...step("issue_refund", 0), input }];
+    expect(judgeRerun("issue_refund", refund('{"order":"ord_1","usd":49}'), undefined, '{ "usd": 49, "order": "ord_1" }').status).toBe("passed");
+    expect(judgeRerun("issue_refund", refund('["ord_2"]'), undefined, '["ord_1"]')).toMatchObject({ status: "other_input", message: expect.stringContaining('["ord_1"]\nThis run: ["ord_2"]') });
+    // Both read as 1234567890123456800 once parsed.
+    expect(judgeRerun("issue_refund", refund("[1234567890123456789]"), undefined, "[1234567890123456788]").status).toBe("other_input");
+    expect(judgeRerun("issue_refund", refund('["ord_2"]'), new Error("boom"), '["ord_1"]').message).not.toContain("works now");
+    // Two orders that were both hidden read the same.
+    for (const [before, now] of [["", '["ord_1"]'], ['["ord_1"]', undefined], ["", undefined], ['["[REDACTED_EMAIL]"]', '["[REDACTED_EMAIL]"]']]) {
+      expect(judgeRerun("issue_refund", refund(now), undefined, before).status).toBe("no_evidence");
+    }
+  });
+
   it("names the other step when the run now fails somewhere else", () => {
     const verdict = judgeRerun("issue_refund", [step("issue_refund", 0), step("send_email", 20, "no address")], new Error("no address"));
     expect(verdict.status).toBe("other_failure");
@@ -46,18 +59,20 @@ it("reads a recorded call back as its arguments", () => {
 });
 
 describe("runRerun", () => {
-  let server: Server, host: string, sent: Record<string, any>[], rootInput: string, rows: Record<string, unknown>[], busy: number;
+  let server: Server, host: string, sent: Record<string, any>[], rootInput: string, stepInput: string, stepType: string, rows: Record<string, unknown>[], busy: number;
   beforeEach(async () => {
     sent = [];
     rows = [];
     busy = 0;
     rootInput = '["refund ord_1"]';
+    stepInput = '["ord_1"]';
+    stepType = "tool";
     server = createServer((request, response) => {
       let body = "";
       request.on("data", (part) => { body += part; });
       request.on("end", () => {
         if (request.method === "POST") sent.push(...[JSON.parse(body)].flat());
-        const spans = [{ parentSpanId: null, input: rootInput }, { parentSpanId: "root", input: '[{"role":"user","content":"refund ord_0"},{"role":"assistant","content":"Done"},{"role":"user","content":"refund ord_1"}]' }];
+        const spans = [{ parentSpanId: null, input: rootInput }, { parentSpanId: "root", input: '[{"role":"user","content":"refund ord_0"},{"role":"assistant","content":"Done"},{"role":"user","content":"refund ord_1"}]' }, { spanId: "s1", parentSpanId: "root", type: stepType, input: stepInput }];
         response.setHeader("content-type", "application/json");
         const url = new URL(request.url!, "http://localhost");
         if (url.pathname === "/api/v1/runs/run_old" && busy-- > 0) { response.writeHead(429, { "retry-after": "0.01" }); return response.end("{}"); }
@@ -84,7 +99,7 @@ describe("runRerun", () => {
 
   it("calls the agent with the recorded request and marks the new run with the old one", async () => {
     const asked: string[] = [];
-    const agent = traceAgent(async (question: string) => { asked.push(question); await span("issue_refund", async () => "done", { type: "tool" }); }, { name: "refund" });
+    const agent = traceAgent(async (question: string) => { asked.push(question); await span("issue_refund", async () => "done", { type: "tool", input: ["ord_1"] }); }, { name: "refund" });
     const verdict = await runRerun({ ...agentFile(agent) });
     expect(verdict?.status).toBe("passed");
     expect(asked).toEqual(["refund ord_1"]);
@@ -93,7 +108,7 @@ describe("runRerun", () => {
   });
 
   it("traces a function that is not traced yet as one run under the failed run's name", async () => {
-    const verdict = await runRerun(agentFile(() => span("issue_refund", async () => "done", { type: "tool" })));
+    const verdict = await runRerun(agentFile(() => span("issue_refund", async () => "done", { type: "tool", input: ["ord_1"] })));
     expect(verdict?.status).toBe("passed");
     const root = sent.find((item) => !item.parentSpanId);
     expect(root).toMatchObject({ traceName: "refund", metadata: { rerunOf: "run_old" } });
@@ -102,8 +117,18 @@ describe("runRerun", () => {
 
   it("checks an agent that samples its runs away and gets its key from the command only", async () => {
     vi.stubEnv("UNCOIL_API_KEY", "");
-    const options = agentFile(() => traceAgent(async () => { await span("issue_refund", async () => "done", { type: "tool" }); }, { sampleRate: 0 })());
+    const options = agentFile(() => traceAgent(async () => { await span("issue_refund", async () => "done", { type: "tool", input: ["ord_1"] }); }, { sampleRate: 0 })());
     expect((await runRerun({ ...options, apiKey: KEY }))?.status).toBe("passed");
+  });
+
+  it("does not pass when the agent refunds another order than the one that failed", async () => {
+    const other = agentFile(() => span("issue_refund", async () => "done", { type: "tool", input: ["ord_2"] }));
+    expect((await runRerun(other))?.status).toBe("other_input");
+    rows = [row('["ord_1"]', null, "run_old")];
+    expect((await runRerunSet({ set: "Refund checks", target: other.target, cwd: other.cwd, out: () => {} }))?.rows[0].status).toBe("other_input");
+    // What a model is sent may change with the fix, and a model call acts on nothing by itself.
+    stepType = "llm_call";
+    expect((await runRerun(other))?.status).toBe("passed");
   });
 
   it("does not run the agent without a yes", async () => {
@@ -128,7 +153,7 @@ describe("runRerun", () => {
   });
 
   const row = (input: string, expectedOutput: string | null = null, runId: string | null = null) => ({ input, expectedOutput, runId });
-  const refund = (amount: number | null) => span("issue_refund", async () => { if (!amount) throw new Error("no amount"); }, { type: "tool" });
+  const refund = (amount: number | null) => span("issue_refund", async () => { if (!amount) throw new Error("no amount"); }, { type: "tool", input: ["ord_1"] });
 
   it("runs every row of a saved set and judges each by what is known about it", async () => {
     rows = [row('["ord_1"]', null, "run_old"), row("skips", null, "run_old"), row("hides an error"), row("asks", "Which  order?"), row("asks", "Done"), row("crashes", null, "run_gone"), row("mail [REDACTED_EMAIL]")];
@@ -152,13 +177,13 @@ describe("runRerun", () => {
   });
 
   it("never calls a row passed when it can't know what to check", async () => {
-    rows = [row("a", null, "run_unread"), row("b", "Sent to [REDACTED_EMAIL]"), row("c", null, "run_gone")];
+    rows = [row("a", null, "run_unread"), row("b", "Sent to [REDACTED_EMAIL]"), row("c", null, "run_gone"), row("d", "done", "run_gone")];
     const agent = vi.fn(async () => "done");
     const { target, cwd, out } = agentFile(agent);
     const result = await runRerunSet({ set: "Refund checks", target, cwd, out });
-    expect(result?.rows.map((item) => item.status)).toEqual(["not_run", "not_run", "passed"]);
+    expect(result?.rows.map((item) => item.status)).toEqual(["not_run", "not_run", "no_evidence", "passed"]);
     expect(result?.rows[2].message).toContain("no longer stored");
-    expect(agent).toHaveBeenCalledTimes(1);
+    expect(agent).toHaveBeenCalledTimes(2);
   });
 
   it("counts a failed step that every row records under the same run id of its own", async () => {

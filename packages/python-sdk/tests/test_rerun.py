@@ -51,6 +51,20 @@ def test_a_call_with_another_input_is_no_proof_that_the_failed_one_works():
     assert judge_rerun("issue_refund", [first, {**second, "input": '["ord_1"]'}])["status"] == "passed"
 
 
+def test_takes_a_call_as_proof_only_when_it_had_the_input_of_the_call_that_failed():
+    def refund(given=None):
+        return [{**step("issue_refund", 0), "input": given}]
+    assert judge_rerun("issue_refund", refund('{"order":"ord_1","usd":49}'), None, '{"usd": 49, "order": "ord_1"}')["status"] == "passed"
+    other = judge_rerun("issue_refund", refund('["ord_2"]'), None, '["ord_1"]')
+    assert other["status"] == "other_input" and '["ord_1"]\nThis run: ["ord_2"]' in other["message"]
+    assert "works now" not in judge_rerun("issue_refund", refund('["ord_2"]'), ValueError("boom"), '["ord_1"]')["message"]
+    # In Python True equals 1.
+    assert judge_rerun("issue_refund", refund("[true]"), None, "[1]")["status"] == "other_input"
+    # Two orders that were both hidden read the same.
+    for before, now in (("", '["ord_1"]'), ('["ord_1"]', None), ("", None), ('["[REDACTED_EMAIL]"]', '["[REDACTED_EMAIL]"]')):
+        assert judge_rerun("issue_refund", refund(now), None, before)["status"] == "no_evidence"
+
+
 def test_names_the_other_step_when_the_run_fails_somewhere_else():
     verdict = judge_rerun("issue_refund", [step("issue_refund", 0), step("send_email", 5, "no address")], ValueError("no address"))
     assert verdict["status"] == "other_failure" and "issue_refund works now" in verdict["message"] and "send_email failed" in verdict["message"]
@@ -64,7 +78,7 @@ def test_reads_a_recorded_call_back_as_its_arguments():
 
 @pytest.fixture
 def uncoil_server(monkeypatch, tmp_path):
-    state = {"input": '{"args": ["ord_1"], "kwargs": {"currency": "EUR"}}', "sent": [], "rows": [], "busy": 0}
+    state = {"input": '{"args": ["ord_1"], "kwargs": {"currency": "EUR"}}', "step_input": "[49]", "step_type": "tool", "sent": [], "rows": [], "busy": 0}
 
     class Handler(BaseHTTPRequestHandler):
         def _reply(self, body, status=200):
@@ -87,7 +101,7 @@ def uncoil_server(monkeypatch, tmp_path):
             if url.path == "/api/v1/datasets":
                 start = int(query.get("cursor", 0))
                 return self._reply({"items": state["rows"][start:start + 2], "next_cursor": str(start + 2) if start + 2 < len(state["rows"]) else None})
-            self._reply({"spans": [{"parentSpanId": None, "input": state["input"]}, {"parentSpanId": "root", "input": '[{"role": "user", "content": "refund ord_0"}, {"role": "assistant", "content": "Done"}, {"role": "user", "content": "refund ord_1"}]'}]} if "/spans" in self.path else {"run": {"status": "failed", "name": "refund"}, "failure": {"stepName": "issue_refund"}})
+            self._reply({"spans": [{"parentSpanId": None, "input": state["input"]}, {"parentSpanId": "root", "input": '[{"role": "user", "content": "refund ord_0"}, {"role": "assistant", "content": "Done"}, {"role": "user", "content": "refund ord_1"}]'}, {"spanId": "s1", "parentSpanId": "root", "type": state["step_type"], "input": state["step_input"]}]} if "/spans" in self.path else {"run": {"status": "failed", "name": "refund"}, "failure": {"stepId": "s1", "stepName": "issue_refund"}})
 
         def do_POST(self):
             body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
@@ -125,6 +139,16 @@ def test_runs_the_agent_with_the_recorded_request(uncoil_server, tmp_path, capsy
     assert __import__(name).calls == [("ord_1", "EUR")]
     root = next(s for s in uncoil_server["sent"] if not s.get("parentSpanId"))
     assert root["traceName"] == "refund" and root["metadata"]["rerunOf"] == "run_old"
+
+
+def test_does_not_pass_when_the_agent_refunds_something_else_than_what_failed(uncoil_server, tmp_path):
+    target = write_agent(tmp_path, "rerun_other_target", "issue_refund(50)")
+    assert main(["rerun", "run_old", target, "--yes"]) == 1
+    uncoil_server["rows"] = [row('["ord_1"]', None, "run_old")]
+    assert run_rerun_set("Refund checks", target, None)[0]["status"] == "other_input"
+    # What a model is sent may change with the fix, and a model call acts on nothing by itself.
+    uncoil_server["step_type"] = "llm_call"
+    assert main(["rerun", "run_old", target, "--yes"]) == 0
 
 
 def test_does_not_run_the_agent_without_a_yes_or_with_a_hidden_request(uncoil_server, tmp_path, capsys, monkeypatch):
@@ -192,11 +216,11 @@ def test_runs_every_row_of_a_saved_set_and_judges_each_by_what_is_known_about_it
 
 def test_never_calls_a_row_passed_when_it_cannot_know_what_to_check(uncoil_server, tmp_path):
     (tmp_path / "rerun_set_unknown.py").write_text("calls = []\ndef refund(request):\n    calls.append(request)\n    return False\n")
-    uncoil_server["rows"] = [row("a", None, "run_unread"), row("b", "Sent to [REDACTED_EMAIL]"), row("c", None, "run_gone"), row("d", "0")]
+    uncoil_server["rows"] = [row("a", None, "run_unread"), row("b", "Sent to [REDACTED_EMAIL]"), row("c", None, "run_gone"), row("d", "0"), row("e", "false", "run_gone")]
     results = run_rerun_set("Refund checks", "rerun_set_unknown.py:refund", None)
-    assert [r["status"] for r in results] == ["not_run", "not_run", "passed", "other_answer"]
+    assert [r["status"] for r in results] == ["not_run", "not_run", "no_evidence", "other_answer", "passed"]
     assert "no longer stored" in results[2]["message"]
-    assert __import__("rerun_set_unknown").calls == ["c", "d"]
+    assert __import__("rerun_set_unknown").calls == ["c", "d", "e"]
 
 
 def test_counts_a_failed_step_that_every_row_records_under_the_same_run_id(uncoil_server, tmp_path):

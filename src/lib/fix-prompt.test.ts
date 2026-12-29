@@ -4,7 +4,10 @@ import { editorRunUrl } from "@/components/dashboard/tracing/format";
 import { hideSecrets } from "./hide-secrets";
 import { redactPayload } from "./redaction";
 import { UNTRUSTED_TRACE_NOTICE } from "./prompt-sanitize";
-import { buildFixPrompt, claudeAppLink, fixPromptText, fixPromptForRun, FIX_PROMPT_MAX_CHARS, type FixPromptSpan } from "./fix-prompt";
+import { buildFixPrompt, fixPromptText, fixPromptForRun, FIX_PROMPT_MAX_CHARS, type FixPromptSpan } from "./fix-prompt";
+import { findTool, toolLink } from "./open-in-tool";
+
+const claudeAppLink = (text: string) => toolLink(findTool("claude")!, text).href;
 
 const FAKE_KEY = ["sk", "live", "abcdef123456"].join("_");
 

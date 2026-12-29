@@ -1,13 +1,9 @@
 "use client";
 
-import { Copy, Sparkles } from "lucide-react";
 import Link from "next/link";
-import { useMemo, useState, type ReactNode } from "react";
-import { FixWithClaude } from "@/components/dashboard/tracing/fix-with-claude";
+import type { ReactNode } from "react";
 import { TypeIcon } from "@/components/dashboard/tracing/trace-views";
 import { useCachedJson } from "@/hooks/use-cached-json";
-import { copyText } from "@/lib/clipboard";
-import { fixPromptText } from "@/lib/fix-prompt";
 import { RANGE_DAYS, RANGE_NAME, type OpenFailure, type ProjectsOverview, type StepBox } from "@/lib/projects-overview";
 import type { FailedRunDetails } from "@/lib/projects-overview-data";
 import { homeTracingHref } from "@/lib/tracing-href";
@@ -17,7 +13,7 @@ import { count, day, runTime, startedAt } from "./overview-format";
 export type HubAlert = { projectId: string; projectName: string; runId?: string; message: string };
 const panel = "border border-[#262C35] bg-[#111418]";
 const plainButton = "inline-flex h-[34px] items-center justify-center gap-2 whitespace-nowrap border border-[#38404C] px-3.5 text-[13px] font-medium text-[#E6E9EE] hover:border-[#9BA3AF] focus-visible:border-[#F4D44D] focus-visible:outline-none max-sm:h-11 max-sm:flex-1 max-sm:text-[14.5px]";
-const yellowButton = "inline-flex h-[34px] items-center justify-center gap-2 whitespace-nowrap bg-[#F4D44D] px-3.5 text-[13px] font-semibold text-[#090909] shadow-[4px_4px_0_#ECEAE3] hover:bg-[#ffe066] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E6E9EE] max-sm:h-11 max-sm:flex-[1.35] max-sm:text-[14.5px]";
+const yellowButton = "inline-flex h-[34px] items-center justify-center gap-2 whitespace-nowrap bg-[#F4D44D] px-3.5 text-[13px] font-semibold text-[#090909] shadow-[4px_4px_0_#ECEAE3] hover:bg-[#ffe066] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E6E9EE] max-sm:h-11 max-sm:text-[14.5px]";
 const inText = "underline decoration-[#6B7380] underline-offset-[3px] hover:decoration-[#E6E9EE] focus-visible:outline focus-visible:outline-1";
 
 const mono = "font-mono tracking-[-0.03em]";
@@ -54,11 +50,6 @@ function Broken({ failure, others, overview, names }: { failure: OpenFailure; ot
   const { projectId, runId, spanId } = failure.sample;
   const { data: details, loading } = useCachedJson<FailedRunDetails>(`/api/projects/${projectId}/failed-run?${new URLSearchParams({ run: runId, step: spanId })}`, { maxAgeMs: 600_000 });
   const runHref = attentionHref(projectId, runId);
-  const fixText = useMemo(() => {
-    if (!details?.prompt || typeof window === "undefined") return null;
-    return fixPromptText(details.prompt, { runId, url: `${window.location.origin}${runHref}` });
-  }, [details, runId, runHref]);
-  const [copied, setCopied] = useState(false);
   const what = failure.timedOut ? "is timing out" : "is failing";
   const since = sinceOf(failure);
   const where = failure.projects.slice(0, failure.projects.length > 3 ? 2 : 3).map((item) => ({ ...item, name: names.get(item.projectId) ?? "" }));
@@ -85,15 +76,11 @@ function Broken({ failure, others, overview, names }: { failure: OpenFailure; ot
             {overview.quietDay && newest ? ` The last run came in on ${day(newest)}.` : ""}
           </p>
         </div>
-        <Actions className="flex flex-wrap content-start gap-3.5 pr-1 pt-0.5 max-sm:hidden" runHref={runHref}>
-          {fixText ? <FixWithClaude text={fixText} className={yellowButton}><Sparkles className="size-[15px]" aria-hidden />Fix with Claude</FixWithClaude> : null}
-        </Actions>
+        <Link href={runHref} className={`${yellowButton} mr-1 mt-0.5 max-sm:hidden`}>Open the run</Link>
       </div>
       {details?.boxes.length ? <Steps boxes={details.boxes} reason={details.reason} /> : loading ? <div className="mt-3.5 h-10 animate-pulse bg-[#1C222B] motion-reduce:animate-none" aria-hidden /> : null}
-      {/* The Claude app opens only on a computer, so a phone copies the same words instead. */}
-      <Actions className="mb-1 mr-1 mt-4 flex flex-wrap gap-3 sm:hidden" runHref={runHref}>
-        {fixText ? <button type="button" className={yellowButton} onClick={() => void copyText(fixText).then((ok) => { if (ok) { setCopied(true); setTimeout(() => setCopied(false), 1500); } })}><Copy className="size-[15px]" aria-hidden /><span aria-live="polite">{copied ? "Copied" : "Copy the text"}</span></button> : null}
-      </Actions>
+      {/* On a phone the button comes after the steps. */}
+      <Link href={runHref} className={`${yellowButton} mb-1 mt-4 max-sm:w-[calc(100%-4px)] sm:hidden`}>Open the run</Link>
       {others.length ? (
         <p className="mt-3.5 flex flex-wrap items-center gap-x-6 gap-y-1.5 text-[13.5px] leading-[18px] text-[#C9CED6]">
           <strong className="font-semibold text-white">Also failing</strong>
@@ -115,10 +102,6 @@ function Broken({ failure, others, overview, names }: { failure: OpenFailure; ot
       ) : null}
     </section>
   );
-}
-
-function Actions({ className, runHref, children }: { className: string; runHref: string; children: ReactNode }) {
-  return <div className={className}><Link href={runHref} className={plainButton}>Open the run</Link>{children}</div>;
 }
 
 const BOX = {

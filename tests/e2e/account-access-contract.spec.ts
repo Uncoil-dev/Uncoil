@@ -37,12 +37,43 @@ test.describe("account access contract", () => {
     await expect(page.getByText("This invitation link is incomplete.")).toBeVisible();
   });
 
+  test("the check-email page says when it can't reach us, and goes on by itself once the email is confirmed", async ({ page }) => {
+    let answer: "waiting" | "offline" | "confirmed" = "waiting";
+    await page.route("**/api/auth/get-session*", (route) => answer === "offline"
+      ? route.abort("internetdisconnected")
+      : route.fulfill({ json: { session: { id: "s1", userId: "u1" }, user: { id: "u1", email: "new@example.com", emailVerified: answer === "confirmed" } } }));
+    await page.goto("/sign-up/check-email", { waitUntil: "domcontentloaded" });
+    await expect(page.getByText("new@example.com")).toBeVisible({ timeout: 30_000 });
+    const confirmed = page.getByRole("button", { name: "I have confirmed it" });
+    await confirmed.click();
+    await expect(page.getByText(/^Not confirmed yet/)).toBeVisible();
+
+    answer = "offline";
+    await confirmed.click();
+    await expect(page.getByText(/^We could not reach Uncoil/)).toBeVisible();
+    await expect(page.getByText(/^Not confirmed yet/)).toHaveCount(0);
+
+    // Confirmed on a phone: nobody touches this page again.
+    answer = "confirmed";
+    await page.waitForURL(/\/auth\/callback\?redirect_url=%2Fonboarding$/, { timeout: 15_000, waitUntil: "commit" });
+  });
+
   test("project routes do not render invalid Convex IDs before authentication", async ({ page }) => {
     const pageErrors: Error[] = [];
     page.on("pageerror", (error) => pageErrors.push(error));
     await page.goto("/dashboard/demo-project/settings", { waitUntil: "domcontentloaded" });
     await expect(page).toHaveURL(/\/sign-in\?redirect_url=%2Fdashboard%2Fdemo-project%2Fsettings$/, { timeout: 30_000 });
     expect(pageErrors, "an unauthenticated project route must not surface a Convex ID error").toEqual([]);
+  });
+
+  test("sign-up and sign-in fit a small laptop window without scrolling", async ({ page }) => {
+    // What a 14 inch laptop leaves for the page once the browser and taskbar take their share.
+    await page.setViewportSize({ width: 1280, height: 631 });
+    for (const route of ["/sign-up", "/sign-in"]) {
+      await page.goto(route, { waitUntil: "domcontentloaded" });
+      await expect(page.getByRole("complementary").getByRole("heading", { level: 2 }).first()).toBeInViewport({ ratio: 1 });
+      expect(await page.evaluate(() => document.documentElement.scrollHeight)).toBeLessThanOrEqual(631);
+    }
   });
 
   test("cloud entry remains usable on mobile and by keyboard", async ({ page }) => {

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { validatePayload } from "./ingest-payload.ts";
+import { validatePayload, withoutFinishedNotes } from "./ingest-payload.ts";
 
 test("the HTTP snippet on the site posts a span that ingest accepts", () => {
   const source = readFileSync(new URL("../components/marketing/company/code-tabs.tsx", import.meta.url), "utf8");
@@ -118,4 +118,10 @@ test("the deploymentId the SDKs send is kept in metadata", () => {
     ok: false,
     error: "deploymentId must be a string of at most 128 characters",
   });
+});
+
+test("the note about an open step goes once that step has arrived, and stays while it has not", () => {
+  const note = { spanId: "a:unfinished", spanType: "unfinished" };
+  assert.deepEqual(withoutFinishedNotes([note, { spanId: "b", spanType: "tool" }]).map((span) => span.spanId), ["a:unfinished", "b"]);
+  assert.deepEqual(withoutFinishedNotes([note, { spanId: "a", spanType: "tool" }]).map((span) => span.spanId), ["a"]);
 });

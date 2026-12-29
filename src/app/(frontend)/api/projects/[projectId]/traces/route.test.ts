@@ -53,6 +53,13 @@ describe("GET /api/projects/[projectId]/traces facets", () => {
     expect(mocks.traceStats).not.toHaveBeenCalled();
   });
 
+  it("rows=only returns just the runs", async () => {
+    mocks.listTraces.mockResolvedValue({ rows: [{ runId: "r1" }], total: 1, page: 0, pageSize: 10 });
+    expect(await (await call("rows=only&traceName=refund")).json()).toEqual({ rows: [{ runId: "r1" }] });
+    expect(mocks.traceHistogram).not.toHaveBeenCalled();
+    expect(mocks.traceStats).not.toHaveBeenCalled();
+  });
+
   it("a plain request returns facets null and computes the rest", async () => {
     for (const query of ["", "facets=0"]) {
       const body = await (await call(query)).json();

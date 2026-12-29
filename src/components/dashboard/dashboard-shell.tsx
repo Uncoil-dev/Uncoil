@@ -34,7 +34,6 @@ export function DashboardShell({
 
   const isDashboardRoute =
     synthetic || preview || pathname === "/dashboard" || pathname.startsWith("/dashboard/");
-  // Setup uses this shell too and keeps its own, larger sizes.
   const compact = demo || pathname === "/dashboard" || pathname.startsWith("/dashboard/");
   const isUncoilOverview = synthetic || preview || Boolean(projectId);
 

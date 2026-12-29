@@ -8,6 +8,8 @@ import { ArrowUp, Bell, Check, ChevronDown, ChevronRight, CircleAlert, Coins, Co
 import { api } from "convex/_generated/api";
 import type { Id } from "convex/_generated/dataModel";
 import { authClient } from "@/lib/auth-client";
+import { useAuthIdentity } from "@/components/auth/auth-identity-context";
+import { accountKey } from "@/lib/account-storage";
 import { useAiAnswers } from "@/hooks/use-hosted-ai";
 import { HostedAiDialog, HostedAiNotice, useHostedAiState } from "../hosted-ai-switch";
 import { deleteProjectCompletely } from "@/lib/delete-project";
@@ -32,6 +34,7 @@ const SUGGESTIONS = [
 ];
 const RUN_ICONS = { why: CircleAlert, before: ListTree, fix: Wrench, done: Check, summary: ListTree, check: Check, slow: Timer, cost: Coins };
 const greeting = () => { const hour = new Date().getHours(); return hour < 5 ? "Good evening" : hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening"; };
+/** Holds the id of the account that left the panel open, so another account in this browser starts with it closed. */
 const STORAGE_KEY = "uncoil.assistant.open";
 const REASONING_KEY = "uncoil.assistant.reasoning";
 const CHATS_KEY = "uncoil.assistant.chats";
@@ -39,14 +42,14 @@ const MAX_CHATS = 30;
 
 type Chat = { id: string; title: string; updatedAt: number; messages: Message[]; run?: OpenRun; project?: string | null };
 
-/** Chats are kept in this browser only. Keys and invite links are never saved, and a card nobody answered is saved as "not allowed". */
-function loadChats(): Chat[] {
+/** Chats are kept in this browser only, per account. Keys and invite links are never saved, and a card nobody answered is saved as "not allowed". */
+export function loadChats(account: string): Chat[] {
   try {
-    const parsed = JSON.parse(window.localStorage.getItem(CHATS_KEY) ?? "[]") as Chat[];
+    const parsed = JSON.parse(window.localStorage.getItem(accountKey(CHATS_KEY, account)) ?? "[]") as Chat[];
     return Array.isArray(parsed) ? parsed.filter((chat) => chat && typeof chat.id === "string" && Array.isArray(chat.messages)).slice(0, MAX_CHATS).map((chat) => ({ ...chat, run: readSavedRun(chat.run) ?? undefined })) : [];
   } catch { return []; }
 }
-function saveChats(chats: Chat[]) {
+export function saveChats(account: string, chats: Chat[]) {
   const safe = chats.slice(0, MAX_CHATS).map((chat) => ({
     ...chat,
     messages: chat.messages.map((message): Message => {
@@ -55,7 +58,7 @@ function saveChats(chats: Chat[]) {
       return message;
     }),
   }));
-  try { window.localStorage.setItem(CHATS_KEY, JSON.stringify(safe)); } catch { /* storage can be blocked or full */ }
+  try { window.localStorage.setItem(accountKey(CHATS_KEY, account), JSON.stringify(safe)); } catch { /* storage can be blocked or full */ }
 }
 /** Reads the streamed answer line by line, showing the words as they come, and returns the final parsed reply. */
 async function readReply(stream: ReadableStream<Uint8Array>, show: (text: string, thinking: string) => void): Promise<{ reply?: string; action?: AssistantAction | null; thinking?: string }> {
@@ -173,12 +176,16 @@ export function DashboardAssistant() {
   const router = useRouter();
   const convex = useConvex();
   const { data: session } = authClient.useSession();
+  // The whole panel starts over when the account changes (see AuthIdentityProvider), so this never changes while it is open.
+  const account = useAuthIdentity()?.split(":")[0];
   const { data: organization, refetch: refetchOrganization } = authClient.useActiveOrganization();
   const currentId = (params?.projectId as string | undefined) ?? null;
   const projectsQuery = useQuery(api.projects.getProjectsByUserOrOrg, {});
   const views = useQuery(api.savedViews.list, currentId ? { projectId: currentId as Id<"projects"> } : "skip");
 
   const [open, setOpen] = useState(false);
+  // Set once this account's saved state has been read, so the closed start never overwrites it.
+  const [openFor, setOpenFor] = useState<string | null>(null);
   const [full, setFull] = useState(false);
   const [messages, setMessages] = useState<Message[]>([]);
   const [chats, setChats] = useState<Chat[]>([]);
@@ -225,25 +232,30 @@ export function DashboardAssistant() {
 
   /* eslint-disable react-hooks/set-state-in-effect */
   useEffect(() => {
-    try { if (window.localStorage.getItem(STORAGE_KEY) === "1") setOpen(true); if (window.localStorage.getItem(REASONING_KEY) === "1") setShowReasoning(true); } catch { /* storage can be blocked */ }
-    setChats(loadChats());
-    setLoaded(true);
+    try { if (window.localStorage.getItem(REASONING_KEY) === "1") setShowReasoning(true); } catch { /* storage can be blocked */ }
   }, []);
+  useEffect(() => {
+    if (!account) return;
+    try { if (window.localStorage.getItem(STORAGE_KEY) === account) setOpen(true); } catch { /* storage can be blocked */ }
+    setOpenFor(account);
+    setChats(loadChats(account));
+    setLoaded(true);
+  }, [account]);
   /* eslint-enable react-hooks/set-state-in-effect */
   useEffect(() => { openState.current = { open, menu, history: historyOpen, full, answers }; });
-  useEffect(() => { try { window.localStorage.setItem(STORAGE_KEY, open ? "1" : "0"); } catch { /* storage can be blocked */ } }, [open]);
+  useEffect(() => { if (openFor) try { window.localStorage.setItem(STORAGE_KEY, open ? openFor : ""); } catch { /* storage can be blocked */ } }, [open, openFor]);
   useEffect(() => { try { window.localStorage.setItem(REASONING_KEY, showReasoning ? "1" : "0"); } catch { /* storage can be blocked */ } }, [showReasoning]);
   useEffect(() => { end.current?.scrollIntoView({ block: "end" }); }, [messages, busy, open, live]);
   // Keep this conversation in the saved list as it grows.
   useEffect(() => {
-    if (!loaded || !messages.length) return;
+    if (!account || !loaded || !messages.length) return;
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setChats((existing) => {
       const next = [{ id: chatId, title: chatTitle(messages, chatRun), updatedAt: Date.now(), messages, run: chatRun ?? undefined, project: chatProject }, ...existing.filter((chat) => chat.id !== chatId)].slice(0, MAX_CHATS);
-      saveChats(next);
+      saveChats(account, next);
       return next;
     });
-  }, [messages, chatId, chatRun, chatProject, loaded]);
+  }, [messages, chatId, chatRun, chatProject, loaded, account]);
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "j" && openState.current.answers) { event.preventDefault(); setOpen((value) => !value); }
@@ -532,7 +544,7 @@ export function DashboardAssistant() {
     setMessages(chat.messages); setChatId(chat.id); setChatRun(chat.run ?? null); setChatProject(chat.project); setRated({}); setHistoryOpen(false);
   }
   function removeChat(id: string) {
-    setChats((existing) => { const next = existing.filter((chat) => chat.id !== id); saveChats(next); return next; });
+    setChats((existing) => { const next = existing.filter((chat) => chat.id !== id); if (account) saveChats(account, next); return next; });
     if (id === chatId) { setMessages([]); setChatId(newId()); setChatRun(null); }
   }
 
@@ -542,8 +554,8 @@ export function DashboardAssistant() {
   if (!answers) return null;
   return (
     <>
-      <button type="button" onClick={() => setOpen(true)} aria-label="Open the assistant" title="Assistant (Ctrl+J)" tabIndex={open ? -1 : 0} data-assistant-fab="" className={`asst-motion fixed bottom-4 right-4 z-40 flex h-11 items-center gap-2.5 border border-[#f4d44d] bg-[#f4d44d] px-4 max-sm:h-10 max-sm:w-10 max-sm:[body[data-trace-open]_&]:hidden max-sm:justify-center max-sm:gap-0 max-sm:px-0 font-mono text-[11px] font-bold uppercase tracking-widest text-[#090909] shadow-[4px_4px_0_#090909] outline-none transition duration-200 hover:-translate-y-0.5 hover:bg-[#fff4b5] hover:shadow-[6px_6px_0_#090909] active:translate-y-0 active:scale-95 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white ${open ? "pointer-events-none translate-y-3 scale-90 opacity-0" : ""}`}>
-        <span className="[&_span]:!bg-[#090909]"><AssistantMark cell={3} /></span><span className="max-sm:sr-only">Assistant</span>
+      <button type="button" onClick={() => setOpen(true)} aria-label="Open the assistant" title="Assistant (Ctrl+J)" tabIndex={open ? -1 : 0} data-assistant-fab="" className={`asst-motion fixed bottom-4 right-4 z-40 flex h-11 items-center gap-2.5 border border-[#f4d44d] bg-[#f4d44d] px-4 max-sm:h-10 max-sm:w-10 [body[data-trace-open]_&]:hidden max-sm:justify-center max-sm:gap-0 max-sm:px-0 font-mono text-[11px] font-bold uppercase tracking-widest text-[#090909] shadow-[4px_4px_0_#090909] outline-none transition duration-200 hover:-translate-y-0.5 hover:bg-[#fff4b5] hover:shadow-[6px_6px_0_#090909] active:translate-y-0 active:scale-95 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white ${open ? "pointer-events-none translate-y-3 scale-90 opacity-0" : ""}`}>
+        <span className="[&_.asst-twinkle]:!bg-[#090909]"><AssistantMark cell={3} /></span><span className="max-sm:sr-only">Assistant</span>
       </button>
       <aside aria-label="Assistant" aria-hidden={!open} inert={!open} style={{ width: full ? "100vw" : "min(420px, 100vw)" }} className={`asst-motion fixed inset-y-0 right-0 z-50 flex border-l border-white/10 bg-[#0b0b0b] font-mono text-[#eceae3] shadow-[-16px_0_48px_rgba(0,0,0,0.55)] transition-[width,transform,opacity] duration-300 ease-[cubic-bezier(0.2,0.7,0.2,1)] ${open ? "translate-x-0 opacity-100" : "pointer-events-none invisible translate-x-8 opacity-0"}`}>
         {full ? (

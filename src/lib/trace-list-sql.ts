@@ -60,6 +60,12 @@ const END_MS = `(toUnixTimestamp(createdAt) * 1000 + latencyMs)`;
  * inside a run (it has a parent and OpenTelemetry's 16-digit hex id) does not end it.
  */
 export const CLOSES_RUN = `(spanType = 'run_end' OR (spanType = 'error' AND NOT (parentSpanId != '' AND match(spanId, '^[0-9a-fA-F]{16}$'))))`;
+/** The SDK's note that a step started and has not finished. It is no step of its own, so it is not counted as one. */
+const IS_NOTE = `(spanType = 'unfinished' AND endsWith(spanId, ':unfinished'))`;
+export const STEP_COUNT = `countIf(NOT ${IS_NOTE})`;
+/** `where` without the notes of steps that finished after all, for pages that list or count steps. */
+export const withoutFinishedNotesSql = (where: string) => `${where} AND NOT (${IS_NOTE} AND (runId, spanId) IN (
+  SELECT runId, concat(spanId, ':unfinished') FROM spans WHERE ${where} AND runId IN (SELECT runId FROM spans WHERE ${where} AND ${IS_NOTE})))`;
 /** Nothing ended in the five minutes before `now`. An end far in the future is a wrong clock and does not keep a run open. */
 const quietSql = (now: string) => `(countIf(${END_MS} BETWEEN (${now} - 300) * 1000 AND (${now} + 300) * 1000) = 0)`;
 /** Longest run whose end is still found when it started before the time range of a query. */
@@ -93,10 +99,12 @@ export function runState({ closedEarlier, nowMs }: { closedEarlier?: string; now
   const earlier = (...ends: string[]) => ends.map((end) => `(runId, '${end}') IN ${closedEarlier}`).join(" OR ");
   const over = closedEarlier ? `(${earlier("run_end", "error", "root")})` : "0";
   const open = `countIf(${CLOSES_RUN}) = 0 AND countIf(parentSpanId = '') = 0 AND NOT ${over}`;
-  const wentOn = `countIf(spanType IN ('run_end', 'error')) = 0${closedEarlier ? ` AND NOT (${earlier("error")})` : ""} AND maxIf(${END_MS}, NOT ${IS_ERROR} AND NOT timedOut) >= maxIf(${END_MS}, ${IS_ERROR} OR timedOut) + 1000`;
+  const wentOn = `countIf(spanType IN ('run_end', 'error')) = 0${closedEarlier ? ` AND NOT (${earlier("error")})` : ""} AND maxIf(${END_MS}, NOT ${IS_ERROR} AND NOT timedOut AND NOT ${IS_NOTE}) >= maxIf(${END_MS}, ${IS_ERROR} OR timedOut) + 1000`;
   return {
     running: `(${open} AND NOT ${quietSql(now)} AND NOT startsWith(runId, 'doctor_') AND NOT startsWith(runId, 'onboarding-'))`,
     gotPast: `(${ENDED_WITH_RUN_END}${closedEarlier ? ` OR (countIf(${CLOSES_RUN}) = 0 AND ${earlier("run_end")})` : ""} OR (${wentOn}))`,
+    /** Went quiet with a step still open: the SDK said so, and it always sends how a run ends. Killed, or stuck for good. */
+    unfinished: `(${open} AND ${quietSql(now)} AND countIf(${IS_NOTE}) > 0)`,
     /** Ended by a step before the range. */
     over,
   };
@@ -106,8 +114,8 @@ export function runState({ closedEarlier, nowMs }: { closedEarlier?: string; now
  * recovered, never two of them. Without a closing step nothing proves that a quiet run is over: it may be slow or waiting for a person.
  */
 export function runOutcomeSql(closedEarlier?: string) {
-  const { running, gotPast } = runState({ closedEarlier });
-  return `${ERROR_COUNT_EXPR} AS errorCount, ${running} AS running, (${ERROR_COUNT_EXPR} > 0 AND NOT ${running} AND ${gotPast}) AS recovered`;
+  const { running, gotPast, unfinished } = runState({ closedEarlier });
+  return `${ERROR_COUNT_EXPR} AS errorCount, ${running} AS running, ${unfinished} AS unfinished, (${ERROR_COUNT_EXPR} > 0 AND NOT ${running} AND ${gotPast}) AS recovered`;
 }
 /** Over lean rows: a run that ended failed. Running and recovered runs keep their error count but are not failures. */
 export const FAILED_RUN = `(errorCount > 0 AND NOT recovered AND NOT running)`;
@@ -171,7 +179,7 @@ export const leanAggregate = (closedEarlier?: string) => `
   min(createdAt) AS startedAt,
   max(createdAt) AS lastSeenAt,
   ${DURATION_EXPR} AS durationMs,
-  count() AS spanCount,
+  ${STEP_COUNT} AS spanCount,
   ${runOutcomeSql(closedEarlier)},
   sum(costUsd) AS totalCostUsd,
   sum(inputTokens) AS inputTokens,

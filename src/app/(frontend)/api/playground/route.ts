@@ -1,3 +1,4 @@
+import { customerFetch } from "@/lib/customer-fetch";
 import { NextRequest } from "next/server";
 import { api } from "convex/_generated/api";
 import { getAuthedConvexClient } from "@/lib/convex-server";
@@ -79,7 +80,7 @@ async function runAnthropic(model: string, text: string, temperature: number, si
 
 /** Runs on the project's own connection. Every preset speaks the OpenAI chat format. The provider's error text is not shown: it can echo parts of the key. */
 async function runOwn(own: ProjectLlm, model: string, text: string, temperature: number, signal: AbortSignal): Promise<RunOutcome> {
-  const response = await fetch(chatUrl(own.baseUrl), { method: "POST", signal, redirect: "error", headers: { "content-type": "application/json", authorization: "Bearer " + own.apiKey }, body: JSON.stringify(buildOpenAiBody(model, [{ role: "user", content: text }], { temperature: isClaudeModel(model) ? undefined : temperature, maxOutputTokens: ANSWER_MAX_OUTPUT_TOKENS })) });
+  const response = await customerFetch(chatUrl(own.baseUrl), { method: "POST", signal, redirect: "error", headers: { "content-type": "application/json", authorization: "Bearer " + own.apiKey }, body: JSON.stringify(buildOpenAiBody(model, [{ role: "user", content: text }], { temperature: isClaudeModel(model) ? undefined : temperature, maxOutputTokens: ANSWER_MAX_OUTPUT_TOKENS })) });
   const data = await readJson<{ choices?: Array<{ message?: { content?: string } }>; usage?: { prompt_tokens?: number; completion_tokens?: number } }>(response);
   const usage = openAiUsage(data);
   if (!response.ok) return { value: { output: "", error: ownKeyErrorMessage(response.status) }, usage, status: response.status, failure: `http_${response.status}` };

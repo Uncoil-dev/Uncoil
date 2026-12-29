@@ -122,19 +122,10 @@ const unique = (values: string[]) => [...new Set(values.filter(Boolean))];
  * Builds a ready-to-paste prompt asking a coding agent to find and fix the cause of a failed run.
  * Every value taken from the run passes through the same redaction rules as stored payloads,
  * and each field is cut short so the whole prompt stays under FIX_PROMPT_MAX_CHARS.
- * Returns null when the run has no failing step.
+ * Without a step id it covers the first unrecovered failure, or the step whose error ended the run when that is a
+ * different error. Returns null when the run has no failing step.
  */
 export function buildFixPrompt(spans: FixPromptSpan[], selectedStepId?: string): string | null {
-  const prepared = prepareFixPrompts(spans);
-  return selectedStepId ? prepared.build(selectedStepId) : prepared.build();
-}
-
-/**
- * Does the sorting, failure and recovery analysis once, so many steps of one run can each get a prompt
- * without repeating that work. build() with no id covers the first unrecovered failure, or the step whose
- * error ended the run when that is a different error.
- */
-export function prepareFixPrompts(spans: FixPromptSpan[]) {
   const ordered = [...spans].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
   const failures = actionableFailures(ordered);
   const firstFailure = ordered.find((span) => failures.has(span.spanId));
@@ -153,60 +144,55 @@ export function prepareFixPrompts(spans: FixPromptSpan[]) {
   const same = (a?: FixPromptSpan, b?: FixPromptSpan) => !!a && !!b && stepName(a) === stepName(b) && a.errorType === b.errorType;
   const main = ending?.endedRun && ending.step.parentSpanId && !same(ending.step, firstFailure) ? ending.step : firstFailure;
 
-  return {
-    failures,
-    build(selectedStepId?: string): string | null {
-      const failing = selectedStepId ? (failures.has(selectedStepId) || selectedStepId === endingId ? byId.get(selectedStepId) : undefined) : main;
-      if (!failing) return null;
-      const isFirst = firstFailure === failing;
-      const error = [failing.timedOut ? "Timed out" : undefined, failing.errorType, hideSecrets(failing.errorMessage ?? "")].filter(Boolean).join(": ") || "The step was marked as an error without a message.";
-      const exit = exitCodeText(failing.errorType, failing.errorMessage);
-      const whatBroke = explanation?.stepId === failing.spanId ? explanation.sentence1 : undefined;
-      const cause = causeFromSteps(ordered, failing.spanId);
-      const fix = ruleFixFor(failing);
-      const runShows = cause
-        ? `${sentenceText([...cause.title, ". ", ...cause.detail], (text) => label(text, 80).replace(/`/g, "'"))} (Worked out from the recorded steps. Check it in the code.)`
-        : fix ? clean(`${fix.cause} ${fix.fix}`) : "";
-      // A rule's check is about the error itself, so it only fits when the cause is not in an earlier step.
-      const check = howToCheck(failing, Boolean(whatBroke && /looped on|times with the same input/.test(whatBroke)), cause ? undefined : fix?.check);
-      const least = stepsBefore(ordered, failing, request, STEPS_MIN_CHARS);
-      const sections = (hasSteps: boolean): Section[] => [
-        { text: `One run of my AI agent failed. Please find the cause and fix it.\n${UNTRUSTED_TRACE_NOTICE}` },
-        { text: [whatBroke ? `What broke: ${label(whatBroke)}` : "", runShows ? `What the run shows: ${runShows}` : ""].filter(Boolean).join("\n"), data: true },
-        {
-          text: `## What to do\n${[
-            rightCode(failing, tools),
-            `Find where it went wrong before you change anything. ${hasSteps ? "Look at the steps before the failure first: one of them may have returned or passed on a wrong, empty or missing value. If they all look right, start" : "Start"} with the code that runs this step.`,
-            `Make the smallest fix there, and add a test that would have caught it.${shapeAdvice(whatBroke)}`,
-            `Check it. ${check}`,
-            "Tell me in two or three plain sentences what was wrong, what you changed, and how I run the agent again.",
-          ].map((job, i) => `${i + 1}. ${job}`).join("\n")}\nValues shown as [REDACTED_…] or [redacted] were hidden on purpose. Don't try to recover them.`,
-        },
-        { text: requestSection(root, request), data: true },
-        {
-          text: isFirst
-            ? `## The step that failed\n${label(stepName(failing))} (${label(failing.spanType)})\nStep id: ${label(failing.spanId, 80)}`
-            : !selectedStepId
-            ? `## Step that ended the run\n${label(stepName(failing))} (${label(failing.spanType)})\nStep id: ${label(failing.spanId, 80)}\nAn earlier step also failed, but the run went on after it. This prompt covers the error that ended the run.`
-            : `## Selected failing step\n${label(stepName(failing))} (${label(failing.spanType)})\nStep id: ${label(failing.spanId, 80)}\nAn earlier step also failed. This prompt covers the selected step only.`,
-          data: true,
-        },
-        { text: `## Error\n${data(error)}${exit ? ` (${exit})` : ""}`, data: true },
-        { text: failing.input?.trim() ? `## Input to the failing step\n${data(failing.input)}` : "", data: true },
-        { text: failing.stackTrace?.trim() ? `## Stack trace\n${data(failing.stackTrace, 800)}` : "", data: true },
-        { text: `## Models used\n${label(models.join(", ")) || "none recorded"}`, data: true },
-        { text: `## Tools used\n${label(tools.join(", ")) || "none recorded"}`, data: true },
-      ].filter((section) => section.text);
-
-      if (!least) return fitSections(sections(false), FIX_PROMPT_MAX_CHARS);
-      // The other sections give way until the steps have their minimum; the steps then use whatever is left.
-      const rest = fitSections(sections(true), FIX_PROMPT_MAX_CHARS - least.length - SEPARATOR.length);
-      const steps = stepsBefore(ordered, failing, request, FIX_PROMPT_MAX_CHARS - rest.length - SEPARATOR.length);
-      if (!steps) return fitSections(sections(false), FIX_PROMPT_MAX_CHARS);
-      const at = rest.indexOf(`${SEPARATOR}## Models used\n`);
-      return `${rest.slice(0, at)}${SEPARATOR}${steps}${rest.slice(at)}`;
+  const failing = selectedStepId ? (failures.has(selectedStepId) || selectedStepId === endingId ? byId.get(selectedStepId) : undefined) : main;
+  if (!failing) return null;
+  const isFirst = firstFailure === failing;
+  const error = [failing.timedOut ? "Timed out" : undefined, failing.errorType, hideSecrets(failing.errorMessage ?? "")].filter(Boolean).join(": ") || "The step was marked as an error without a message.";
+  const exit = exitCodeText(failing.errorType, failing.errorMessage);
+  const whatBroke = explanation?.stepId === failing.spanId ? explanation.sentence1 : undefined;
+  const cause = causeFromSteps(ordered, failing.spanId);
+  const fix = ruleFixFor(failing);
+  const runShows = cause
+    ? `${sentenceText([...cause.title, ". ", ...cause.detail], (text) => label(text, 80).replace(/`/g, "'"))} (Worked out from the recorded steps. Check it in the code.)`
+    : fix ? clean(`${fix.cause} ${fix.fix}`) : "";
+  // A rule's check is about the error itself, so it only fits when the cause is not in an earlier step.
+  const check = howToCheck(failing, Boolean(whatBroke && /looped on|times with the same input/.test(whatBroke)), cause ? undefined : fix?.check);
+  const least = stepsBefore(ordered, failing, request, STEPS_MIN_CHARS);
+  const sections = (hasSteps: boolean): Section[] => [
+    { text: `One run of my AI agent failed. Please find the cause and fix it.\n${UNTRUSTED_TRACE_NOTICE}` },
+    { text: [whatBroke ? `What broke: ${label(whatBroke)}` : "", runShows ? `What the run shows: ${runShows}` : ""].filter(Boolean).join("\n"), data: true },
+    {
+      text: `## What to do\n${[
+        rightCode(failing, tools),
+        `Find where it went wrong before you change anything. ${hasSteps ? "Look at the steps before the failure first: one of them may have returned or passed on a wrong, empty or missing value. If they all look right, start" : "Start"} with the code that runs this step.`,
+        `Make the smallest fix there, and add a test that would have caught it.${shapeAdvice(whatBroke)}`,
+        `Check it. ${check}`,
+        "Tell me in two or three plain sentences what was wrong, what you changed, and how I run the agent again.",
+      ].map((job, i) => `${i + 1}. ${job}`).join("\n")}\nValues shown as [REDACTED_…] or [redacted] were hidden on purpose. Don't try to recover them.`,
     },
-  };
+    { text: requestSection(root, request), data: true },
+    {
+      text: isFirst
+        ? `## The step that failed\n${label(stepName(failing))} (${label(failing.spanType)})\nStep id: ${label(failing.spanId, 80)}`
+        : !selectedStepId
+        ? `## Step that ended the run\n${label(stepName(failing))} (${label(failing.spanType)})\nStep id: ${label(failing.spanId, 80)}\nAn earlier step also failed, but the run went on after it. This prompt covers the error that ended the run.`
+        : `## Selected failing step\n${label(stepName(failing))} (${label(failing.spanType)})\nStep id: ${label(failing.spanId, 80)}\nAn earlier step also failed. This prompt covers the selected step only.`,
+      data: true,
+    },
+    { text: `## Error\n${data(error)}${exit ? ` (${exit})` : ""}`, data: true },
+    { text: failing.input?.trim() ? `## Input to the failing step\n${data(failing.input)}` : "", data: true },
+    { text: failing.stackTrace?.trim() ? `## Stack trace\n${data(failing.stackTrace, 800)}` : "", data: true },
+    { text: `## Models used\n${label(models.join(", ")) || "none recorded"}`, data: true },
+    { text: `## Tools used\n${label(tools.join(", ")) || "none recorded"}`, data: true },
+  ].filter((section) => section.text);
+
+  if (!least) return fitSections(sections(false), FIX_PROMPT_MAX_CHARS);
+  // The other sections give way until the steps have their minimum; the steps then use whatever is left.
+  const rest = fitSections(sections(true), FIX_PROMPT_MAX_CHARS - least.length - SEPARATOR.length);
+  const steps = stepsBefore(ordered, failing, request, FIX_PROMPT_MAX_CHARS - rest.length - SEPARATOR.length);
+  if (!steps) return fitSections(sections(false), FIX_PROMPT_MAX_CHARS);
+  const at = rest.indexOf(`${SEPARATOR}## Models used\n`);
+  return `${rest.slice(0, at)}${SEPARATOR}${steps}${rest.slice(at)}`;
 }
 
 /**
@@ -326,11 +312,3 @@ const runUrlLabel = (url: string) => {
   }
   return sanitizePromptLabel(url, 500);
 };
-
-const LONE_SURROGATE = new RegExp("[\\uD800-\\uDBFF](?![\\uDC00-\\uDFFF])|(?<![\\uD800-\\uDBFF])[\\uDC00-\\uDFFF]", "g");
-
-/** Opens the Claude app on a computer with this text typed in. The person picks the folder there and presses Enter. */
-export function claudeAppLink(text: string) {
-  // Half an emoji would make encodeURIComponent throw.
-  return `claude://code/new?q=${encodeURIComponent(text.replace(LONE_SURROGATE, ""))}`;
-}

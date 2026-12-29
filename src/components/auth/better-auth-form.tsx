@@ -3,11 +3,13 @@
 import { siteHref } from "@/lib/app-links";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { type FormEvent, useEffect, useState } from "react";
+import { type FormEvent, useEffect, useRef, useState } from "react";
 import { ArrowRight, Eye, EyeOff, KeyRound } from "lucide-react";
 import { authClient, preloadBotCheck } from "@/lib/auth-client";
 import { friendlyAuthError } from "@/lib/auth-errors";
+import { MIN_PASSWORD_LENGTH } from "@/lib/password-rule";
 import { captureAnalytics } from "@/lib/analytics";
+import { startSignUpCheck } from "@/lib/sign-up-check";
 import { checkEmailPath } from "@/components/auth/confirm-email";
 import { parseEntryIntent, safeRelativePath, withAuthContext } from "@/lib/navigation-context";
 
@@ -34,6 +36,11 @@ export function signedInDestination(user: { emailVerified?: boolean | null }, ap
   return mode === "sign-up" && user.emailVerified === false ? checkEmailPath(appPath) : appPath;
 }
 
+/** Where a new account starts. The empty dashboard has nothing to show it, so it goes to setup; a page someone asked for by name is kept. */
+export function newAccountPath(path: string) {
+  return path.split(/[?#]/)[0] === "/dashboard" ? "/onboarding" : path;
+}
+
 /** `titled={false}` leaves the heading to the page around the form. */
 export function BetterAuthForm({ mode, titled = true }: { mode: "sign-in" | "sign-up"; titled?: boolean }) {
   const searchParams = useSearchParams();
@@ -43,9 +50,11 @@ export function BetterAuthForm({ mode, titled = true }: { mode: "sign-in" | "sig
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState(() => SSO_PROBLEMS[searchParams.get("sso") ?? ""] ?? "");
   const [pending, setPending] = useState(false);
+  const minLength = mode === "sign-up" ? MIN_PASSWORD_LENGTH : 8;
   const [ssoOpen, setSsoOpen] = useState(false);
   const requestedPath = searchParams.get("redirect") || searchParams.get("redirect_url");
-  const callbackPath = safeRelativePath(requestedPath, mode === "sign-up" ? "/onboarding" : "/dashboard");
+  const askedPath = safeRelativePath(requestedPath, "/dashboard");
+  const callbackPath = mode === "sign-up" ? newAccountPath(askedPath) : askedPath;
   // The page the person asked for, with the choice they made on the way here.
   const destination = withAuthContext(callbackPath, parseEntryIntent(searchParams.get("intent")));
 
@@ -53,6 +62,20 @@ export function BetterAuthForm({ mode, titled = true }: { mode: "sign-in" | "sig
   const { data: session } = authClient.useSession();
   const signedInPath = session?.user ? signedInDestination(session.user, destination, mode) : null;
   useEffect(() => preloadBotCheck(), []);
+  // Cloudflare's check for email sign-ups. The box stays empty unless Cloudflare wants a click.
+  const checkBox = useRef<HTMLDivElement>(null);
+  const check = useRef<ReturnType<typeof startSignUpCheck> | null>(null);
+  const [checkShown, setCheckShown] = useState(false);
+  useEffect(() => {
+    const siteKey = process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY;
+    if (mode !== "sign-up" || !siteKey || !checkBox.current) return;
+    const started = startSignUpCheck(siteKey, checkBox.current, () => setCheckShown(true));
+    check.current = started;
+    return () => {
+      check.current = null;
+      started.stop();
+    };
+  }, [mode]);
   useEffect(() => {
     if (signedInPath) window.location.replace(signedInPath);
   }, [signedInPath]);
@@ -71,7 +94,13 @@ export function BetterAuthForm({ mode, titled = true }: { mode: "sign-in" | "sig
     try {
       if (mode === "sign-up") {
         // The link in the confirmation email goes through the same handoff.
-        const result = await authClient.signUp.email({ name: name.trim(), email: email.trim(), password, callbackURL: handoff.href });
+        const botCheck = check.current;
+        const token = await botCheck?.token();
+        const result = await authClient.signUp.email({
+          name: name.trim(), email: email.trim(), password, callbackURL: handoff.href,
+          ...(token ? { fetchOptions: { headers: { "x-captcha-response": token } } } : {}),
+          // A token works once, so another try needs a new one.
+        }).finally(() => botCheck?.reset());
         if (result.error) return setError(friendlyAuthError(result.error));
         captureAnalytics("sign_up", { method: "email" });
         if (!result.data?.user.emailVerified) return window.location.assign(new URL(checkEmailPath(destination), window.location.origin));
@@ -101,11 +130,12 @@ export function BetterAuthForm({ mode, titled = true }: { mode: "sign-in" | "sig
     // Give the Better Auth/Convex clients a chance to observe the OAuth
     // session before protected destinations such as billing are rendered.
     const authCallbackPath = `/auth/callback?redirect_url=${encodeURIComponent(callbackPath)}`;
+    const newAccountCallbackPath = `/auth/callback?redirect_url=${encodeURIComponent(newAccountPath(callbackPath))}`;
     const result = await authClient.signIn.social({
       provider,
       callbackURL: absolute(authCallbackPath),
       errorCallbackURL: absolute("/auth/error"),
-      newUserCallbackURL: absolute(authCallbackPath),
+      newUserCallbackURL: absolute(newAccountCallbackPath),
     });
     if (result.error) {
       setPending(false);
@@ -124,7 +154,7 @@ export function BetterAuthForm({ mode, titled = true }: { mode: "sign-in" | "sig
         </>
       ) : null}
 
-      <div className={`${titled ? "mt-7" : ""} grid gap-2 sm:grid-cols-3`}>
+      <div className={`${titled ? "mt-7" : ""} grid gap-2 sm:grid-cols-[auto_auto_auto]`}>
         <SocialButton label="GitHub" disabled={pending} onClick={() => void continueWith("github")} icon={<GitHubMark />} />
         <SocialButton label="Google" disabled={pending} onClick={() => void continueWith("google")} icon={<GoogleMark />} />
         <SocialButton label="SSO / SAML" disabled={pending} onClick={() => email.trim() ? startSso() : setSsoOpen(true)} icon={<KeyRound className="size-4" />} />
@@ -134,41 +164,43 @@ export function BetterAuthForm({ mode, titled = true }: { mode: "sign-in" | "sig
         <button className="active-press h-12 shrink-0 border-2 border-[#090909] bg-[#090909] px-4 font-mono text-[10px] uppercase tracking-[0.12em] text-[#eceae3]">Continue</button>
       </form> : null}
 
-      <div className="my-6 flex items-center gap-3 font-mono text-[10px] uppercase tracking-[0.16em] text-black/60"><span className="h-0.5 flex-1 bg-[#090909]/20" />or with email<span className="h-0.5 flex-1 bg-[#090909]/20" /></div>
+      <div className="my-6 flex items-center gap-3 font-mono laptop:my-3 text-[10px] uppercase tracking-[0.16em] text-black/60"><span className="h-0.5 flex-1 bg-[#090909]/20" />or with email<span className="h-0.5 flex-1 bg-[#090909]/20" /></div>
 
-      <form onSubmit={submit} className="space-y-4">
+      <form onSubmit={submit} className="space-y-4 laptop:space-y-2.5">
         {mode === "sign-up" ? <Field label="Full name" value={name} onChange={setName} autoComplete="name" /> : null}
         <Field label="Email address" value={email} onChange={setEmail} type="email" autoComplete="email" />
-        <div>
+        <div className="relative">
           <div className="flex items-center justify-between">
             <label htmlFor="auth-password" className="font-mono text-[10px] uppercase tracking-[0.16em]">Password</label>
             {mode === "sign-in" ? <Link href="/forgot-password" className="font-mono text-[10px] uppercase tracking-[0.1em] text-black/65 underline underline-offset-4 hover:text-black">Forgot password?</Link> : null}
           </div>
-          <div className="relative mt-2">
-            <input id="auth-password" required minLength={8} maxLength={128} value={password} onChange={(event) => setPassword(event.target.value)} type={showPassword ? "text" : "password"} autoComplete={mode === "sign-up" ? "new-password" : "current-password"} className="h-12 w-full border-2 border-[#090909] bg-white px-3 pr-12 text-sm text-black outline-none" />
+          <div className="relative mt-2 laptop:mt-1">
+            <input id="auth-password" required minLength={minLength} maxLength={128} value={password} onChange={(event) => setPassword(event.target.value)} type={showPassword ? "text" : "password"} autoComplete={mode === "sign-up" ? "new-password" : "current-password"} className="h-12 w-full border-2 border-[#090909] bg-white px-3 pr-12 text-sm text-black outline-none laptop:h-10" />
             <button type="button" onClick={() => setShowPassword((value) => !value)} className="active-press absolute inset-y-0 right-0 flex w-12 items-center justify-center text-black/55 hover:text-black" aria-label={showPassword ? "Hide password" : "Show password"}>{showPassword ? <EyeOff className="size-4" /> : <Eye className="size-4" />}</button>
           </div>
-          {mode === "sign-up" ? <p className="mt-2 font-mono text-[10px] uppercase tracking-[0.1em] text-black/65">8–128 characters</p> : null}
+          {mode === "sign-up" ? <p className="mt-2 font-mono text-[10px] uppercase tracking-[0.1em] text-black/65 laptop:absolute laptop:right-0 laptop:top-0 laptop:mt-0">{MIN_PASSWORD_LENGTH} characters or more</p> : null}
         </div>
 
         {error ? <p role="alert" aria-live="polite" className="flex gap-2.5 border-2 border-[#090909] bg-white p-3 text-xs leading-5 text-black"><span className="mt-1 size-2 shrink-0 bg-[#090909]" aria-hidden="true" />{error}</p> : null}
 
-        <button className="flex h-12 w-full items-center justify-between border-2 border-[#090909] bg-[#f4d44d] px-4 font-mono text-[11px] font-medium uppercase tracking-[0.14em] text-black shadow-[5px_5px_0_0_#090909] transition-[transform,box-shadow] duration-200 ease-[cubic-bezier(0.23,1,0.32,1)] enabled:hover:-translate-x-0.5 enabled:hover:-translate-y-0.5 enabled:hover:shadow-[7px_7px_0_0_#090909] enabled:active:translate-x-0 enabled:active:translate-y-0 enabled:active:shadow-[3px_3px_0_0_#090909] disabled:cursor-not-allowed disabled:opacity-60 disabled:shadow-none" disabled={pending || !email.trim() || password.length < 8 || (mode === "sign-up" && !name.trim())}>
+        {mode === "sign-up" ? <div ref={checkBox} className={checkShown ? "" : "h-0 overflow-hidden"} style={checkShown ? undefined : { margin: 0 }} /> : null}
+
+        <button className="flex h-12 w-full items-center laptop:h-11 justify-between border-2 border-[#090909] bg-[#f4d44d] px-4 font-mono text-[11px] font-medium uppercase tracking-[0.14em] text-black shadow-[5px_5px_0_0_#090909] transition-[transform,box-shadow] duration-200 ease-[cubic-bezier(0.23,1,0.32,1)] enabled:hover:-translate-x-0.5 enabled:hover:-translate-y-0.5 enabled:hover:shadow-[7px_7px_0_0_#090909] enabled:active:translate-x-0 enabled:active:translate-y-0 enabled:active:shadow-[3px_3px_0_0_#090909] disabled:cursor-not-allowed disabled:opacity-60 disabled:shadow-none" disabled={pending || !email.trim() || password.length < minLength || (mode === "sign-up" && !name.trim())}>
           <span>{pending ? "Connecting…" : mode === "sign-up" ? "Create account" : "Sign in"}</span><ArrowRight className="size-4" />
         </button>
       </form>
 
-      <p className="mt-6 text-center text-sm text-black/65">
+      <p className="mt-6 text-center text-sm laptop:mt-4 text-black/65">
         {mode === "sign-up" ? "Already have an account? " : "New to Uncoil? "}
         <Link className="font-medium text-black underline underline-offset-4" href={`${mode === "sign-up" ? "/sign-in" : "/sign-up"}?redirect_url=${encodeURIComponent(callbackPath)}`}>{mode === "sign-up" ? "Sign in" : "Create one"}</Link>
       </p>
-      {mode === "sign-up" ? <p className="mt-4 text-center text-[10px] leading-5 text-black/55">By continuing, you agree to our <Link href={siteHref("/terms")} className="underline underline-offset-2">Terms</Link> and <Link href={siteHref("/privacy")} className="underline underline-offset-2">Privacy Policy</Link>.</p> : null}
+      {mode === "sign-up" ? <p className="mt-4 text-center text-[10px] leading-5 text-black/55 laptop:mt-1">By continuing, you agree to our <Link href={siteHref("/terms")} className="underline underline-offset-2">Terms</Link> and <Link href={siteHref("/privacy")} className="underline underline-offset-2">Privacy Policy</Link>.</p> : null}
     </div>
   );
 }
 
 function SocialButton({ label, icon, disabled, onClick }: { label: string; icon: React.ReactNode; disabled: boolean; onClick: () => void }) {
-  return <button type="button" aria-label={`Continue with ${label}`} disabled={disabled} onClick={onClick} className="active-press flex h-12 items-center justify-center gap-3 border-2 border-[#090909] bg-white font-mono text-[10px] uppercase tracking-[0.12em] transition-colors enabled:hover:bg-[#090909] enabled:hover:text-[#eceae3] disabled:opacity-50">{icon} {label}</button>;
+  return <button type="button" aria-label={`Continue with ${label}`} disabled={disabled} onClick={onClick} className="active-press flex h-12 items-center justify-center gap-3 whitespace-nowrap border-2 px-1 sm:gap-2 laptop:h-10 border-[#090909] bg-white font-mono text-[10px] uppercase tracking-[0.12em] lg:max-xl:tracking-[0.04em] transition-colors enabled:hover:bg-[#090909] enabled:hover:text-[#eceae3] disabled:opacity-50">{icon} {label}</button>;
 }
 
 function GoogleMark() {
@@ -181,5 +213,5 @@ function GitHubMark() {
 
 function Field({ label, value, onChange, type = "text", autoComplete }: { label: string; value: string; onChange: (value: string) => void; type?: string; autoComplete: string }) {
   const id = `auth-${label.toLowerCase().replaceAll(" ", "-")}`;
-  return <div><label htmlFor={id} className="font-mono text-[10px] uppercase tracking-[0.16em]">{label}</label><input id={id} required value={value} onChange={(event) => onChange(event.target.value)} type={type} autoComplete={autoComplete} className="mt-2 h-12 w-full border-2 border-[#090909] bg-white px-3 text-sm text-black outline-none" /></div>;
+  return <div><label htmlFor={id} className="font-mono text-[10px] uppercase tracking-[0.16em] laptop:block laptop:leading-4">{label}</label><input id={id} required value={value} onChange={(event) => onChange(event.target.value)} type={type} autoComplete={autoComplete} className="mt-2 h-12 w-full border-2 border-[#090909] bg-white px-3 text-sm text-black outline-none laptop:mt-1 laptop:h-10" /></div>;
 }

@@ -159,6 +159,9 @@ function ResolveButton({ onResolve }: { onResolve: () => void | Promise<void> })
   );
 }
 
+/** What the panel holds: written out while it is open, a tooltip while it is closed. */
+const PANEL_HINT = "similar errors grouped (ids, emails, links and values ignored) · click to filter";
+
 export function ErrorGroupsPanel({ data, open, loading, active, clock, showResolved = false, why, onToggle, onSelect, onSuggest, onResolve, onToggleShowResolved, onWhy, aiFixes, onExplain, onLoadMore, loadingMore = false }: {
   data: ErrorGroups | null | undefined; open: boolean; loading: boolean; active?: string; clock: number; showResolved?: boolean;
   onToggle: () => void; onSelect: (group: ErrorGroup) => void; onSuggest?: (group: ErrorGroup) => void;
@@ -176,13 +179,13 @@ export function ErrorGroupsPanel({ data, open, loading, active, clock, showResol
   const groups = (data?.groups ?? []).filter((group) => showResolved || !group.resolved);
   const top = onWhy ? topFailure(data?.groups ?? []) : undefined;
   return (
-    <section aria-label="Error groups" aria-busy={loading} className="mx-4 mt-3 rounded-lg border border-[#1F242C] bg-[#0E1115]">
+    <section aria-label="Error groups" aria-busy={loading} className="rounded-lg border border-[#1F242C] bg-[#0E1115]">
       <h2 className="m-0">
-        <button type="button" aria-expanded={open} onClick={onToggle} className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs max-sm:min-h-10 text-[#8B93A1] hover:text-white">
+        <button type="button" aria-expanded={open} title={open ? undefined : PANEL_HINT} onClick={onToggle} className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs max-sm:min-h-10 text-[#8B93A1] hover:text-white">
           <span aria-hidden="true">{open ? "▾" : "▸"}</span>
           <span className="font-medium text-[#E6E9EE]">Error groups</span>
           {data ? <span className="font-mono">{data.total > groups.length ? `top ${groups.length} of ${compactNumber(data.total)}` : compactNumber(data.total)}</span> : null}
-          <span className="ml-auto hidden sm:inline">similar errors grouped (ids, emails, links and values ignored) · click to filter</span>
+          {open ? <span className="ml-auto hidden sm:inline">{PANEL_HINT}</span> : null}
         </button>
       </h2>
       {top || (open && onResolve && onToggleShowResolved) ? (

@@ -179,7 +179,7 @@ export class UncoilMastraExporter {
     if (!usage) return {};
     // Never finished, so nothing is sent: it only works out the tokens and the cost.
     const model = span.attributes?.model ?? span.model ?? (parent && this.runs.get(parent)?.data.modelId) ?? "";
-    const call = observation("mastra", model, undefined, this.options, { runId: span.traceId, ownGuard: true });
+    const call = observation("mastra", model, undefined, this.options, { runId: span.traceId, ownGuard: true, unsent: true });
     call.usage(usageFields(usage), model);
     return { costUsd: call.data.costUsd, inputTokens: call.data.inputTokens, outputTokens: call.data.outputTokens };
   }

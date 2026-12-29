@@ -34,6 +34,7 @@ from . import _signals
 from ._collecting import Place, Var, in_collection
 import _thread
 from _thread import start_new_thread
+from ._unfinished import reset_after_fork as _forget_open_steps, step_closed, step_opened
 from ._streams import OpenStep, StreamStep, elapsed_ms, end_open_streams, is_stream_function, note_flush, restore, wrap_generator
 from ._diagnostic_tokens import redact_numeric_parts
 from concurrent.futures import Future, ThreadPoolExecutor, TimeoutError as FuturesTimeout
@@ -49,6 +50,7 @@ except ImportError:
 import requests as _requests_fallback
 
 from .images import extract_images, hide_image_data, without_images, without_image_data
+from ._rerun import note as note_for_rerun, running as rerun_running
 from .privacy import resolve_capture_all_text, resolve_capture_content, resolve_capture_images, resolve_enabled, mask_feedback_content, strip_feedback_content, strip_span_content, turns_content_off, with_error_code
 from .stack import MAX_STACK_TRACE_CHARS, stack_trace
 
@@ -570,6 +572,7 @@ _PARENT_HTTP: List[Any] = []
 def _reset_clients_after_fork() -> None:
     """In a forked child, drop spans the parent already owns so they are not sent twice, and let each client start its own sender."""
     _signals.reset_after_fork()
+    _forget_open_steps()
     global _LIVE_CLIENTS_LOCK
     _LIVE_CLIENTS_LOCK = threading.RLock()
     for live in _live_clients():
@@ -1280,12 +1283,13 @@ class UncoilClient:
         # Inside a nested agent the run was started by another client, whose sampling holds for the whole run.
         agent = _current_agent.get()
         sampler = agent.client if agent and agent.nested and span["runId"] == current_run_id() and isinstance(agent.client, UncoilClient) else self
-        if sampler._sampled_out(span):
+        if not rerun_running() and sampler._sampled_out(span):
             self._log(f"dropped span {span.get('toolName') or span.get('spanType')!r}: run not kept by sampling (sample_rate {self.sample_rate})")
             return
         self._log(f"sending span {span.get('toolName') or span.get('spanType')!r} to {self.ingest_url}")
         if self._notes_runs and isinstance(span.get("runId"), str):
             remember_run(span["runId"])
+        note_for_rerun(span)
         self._send_span(span)
 
     def guard_halt(self, run_id: str, agent: Optional[str] = None) -> Dict[str, Any]:
@@ -1875,6 +1879,8 @@ def span(name: str, type: str = "span", input: Any = None, metadata: Optional[Di
     trace_token = _current_trace.set(trace_name)
     outside = _outside_step()
     opened_in = outside[1] if outside else None
+    parent_id = None if root else current_span_id()
+    step_opened(current.id, step_client, parent_id, lambda: {"runId": step_run, "parentSpanId": parent_id, "traceName": trace_name, "toolName": current.name, "spanType": current.span_type})
     opened_token = _opened_in.set(opened_in)
     span_token = _current_span.set(current.id)
     outer_limit = _current_limit.get()
@@ -1888,6 +1894,7 @@ def span(name: str, type: str = "span", input: Any = None, metadata: Optional[Di
     error: Optional[BaseException] = None
 
     def finish(error: Optional[BaseException]) -> None:
+        step_closed(current.id)
         restore(_current_span, span_token, current.id)
         restore(_opened_in, opened_token, opened_in)
         if agent and is_agent:
@@ -2163,7 +2170,12 @@ def trace_agent(client: Optional[UncoilClient] = None, environment: Optional[str
                 # An agent with a separate run called from inside this one set its own id; the outermost call has the last word.
                 _last_run.keep(run_id)
         return cast(_F, sync_wrapper)
-    return decorator
+
+    def marked(func: _F) -> _F:
+        agent = decorator(func)
+        setattr(agent, "__uncoil_agent__", True)  # `uncoil rerun` traces a function without this mark itself
+        return agent
+    return marked
 
 
 def _overrides(session_id: Optional[str], end_user_id: Optional[str], environment: Optional[str], release: Optional[str], tags: Optional[List[str]], trace_name: Optional[str]) -> Dict[str, Any]:

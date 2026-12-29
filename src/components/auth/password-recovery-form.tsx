@@ -5,6 +5,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { type FormEvent, useEffect, useState } from "react";
 import { ArrowLeft, ArrowRight, Eye, EyeOff } from "lucide-react";
 import { authClient, preloadBotCheck } from "@/lib/auth-client";
+import { MIN_PASSWORD_LENGTH } from "@/lib/password-rule";
 import { safeRelativePath, parseEntryIntent } from "@/lib/navigation-context";
 import type { RecoveryStage } from "./recovery-steps";
 
@@ -93,30 +94,30 @@ export function PasswordRecoveryForm({ stage, sentTo, onSent }: Props) {
   }
 
   const request = stage === "request";
-  const longEnough = password.length >= 8;
+  const longEnough = password.length >= MIN_PASSWORD_LENGTH;
   const matches = longEnough && password === confirmPassword;
 
   return (
     <div>
-      <form onSubmit={submit} className="space-y-4">
+      <form onSubmit={submit} className="space-y-4 laptop:space-y-3">
         {request ? (
           <AuthInput id="recovery-email" label="Email address" type="email" value={email} onChange={setEmail} autoComplete="email" />
         ) : (
           <>
-            <AuthInput id="recovery-new-password" label="New password" type={show ? "text" : "password"} value={password} onChange={setPassword} autoComplete="new-password" minLength={8} toggle={{ shown: show, onToggle: () => setShow((v) => !v) }} />
-            <AuthInput id="recovery-confirm-password" label="Type it again" type={show ? "text" : "password"} value={confirmPassword} onChange={setConfirmPassword} autoComplete="new-password" minLength={8} />
+            <AuthInput id="recovery-new-password" label="New password" type={show ? "text" : "password"} value={password} onChange={setPassword} autoComplete="new-password" minLength={MIN_PASSWORD_LENGTH} toggle={{ shown: show, onToggle: () => setShow((v) => !v) }} />
+            <AuthInput id="recovery-confirm-password" label="Type it again" type={show ? "text" : "password"} value={confirmPassword} onChange={setConfirmPassword} autoComplete="new-password" minLength={MIN_PASSWORD_LENGTH} />
             <ul className="flex flex-wrap gap-x-5 gap-y-1 font-mono text-[11px] uppercase tracking-[0.1em]" aria-live="polite">
-              <Check ok={longEnough}>8+ characters</Check>
+              <Check ok={longEnough}>{MIN_PASSWORD_LENGTH}+ characters</Check>
               <Check ok={matches}>Both match</Check>
             </ul>
           </>
         )}
         {error ? <p role="alert" className="flex items-start gap-3 bg-[#090909] p-3 text-sm leading-5 text-[#eceae3]"><span className="mt-1.5 inline-block size-2 shrink-0 bg-[#f4d44d]" aria-hidden="true" />{error}</p> : null}
-        <button disabled={pending || (request ? !email.trim() : !longEnough || confirmPassword.length < 8)} className={`${PRIMARY} mt-2`}>
+        <button disabled={pending || (request ? !email.trim() : !longEnough || confirmPassword.length < MIN_PASSWORD_LENGTH)} className={`${PRIMARY} mt-2`}>
           <span>{pending ? "Working…" : request ? "Send reset link" : "Save new password"}</span><ArrowRight className="size-4" aria-hidden="true" />
         </button>
       </form>
-      <Link href={signInHref} className="active-press mt-6 inline-flex min-h-11 items-center gap-2 font-mono text-[11px] uppercase tracking-[0.12em] text-black/65 hover:text-black"><ArrowLeft className="size-3.5" aria-hidden="true" /> Back to sign in</Link>
+      <Link href={signInHref} className="active-press mt-6 inline-flex min-h-11 laptop:mt-2 items-center gap-2 font-mono text-[11px] uppercase tracking-[0.12em] text-black/65 hover:text-black"><ArrowLeft className="size-3.5" aria-hidden="true" /> Back to sign in</Link>
     </div>
   );
 }

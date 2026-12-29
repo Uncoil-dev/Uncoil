@@ -22,7 +22,7 @@ export const RECOVERY_COPY: Record<RecoveryStage, { title: string; line: string;
   },
   reset: {
     title: "Pick a new password",
-    line: "Use at least 8 characters. You will sign in with it next.",
+    line: "Use at least 10 characters. You will sign in with it next.",
     dark: { title: "New password. Same history.", body: "Other devices get signed out, and every run you sent is still there." },
   },
   expired: {
@@ -58,7 +58,7 @@ export function RecoveryPage({ mode }: { mode: "request" | "reset" }) {
       form={<PasswordRecoveryForm stage={stage} sentTo={sent} onSent={setSent} />}
       aside={
         <AuthNightPanel panel={panel}>
-          <div className="mt-9 max-w-[560px]">
+          <div className="mt-9 max-w-[560px] laptop:mt-6">
             <RecoverySteps stage={stage} />
           </div>
         </AuthNightPanel>

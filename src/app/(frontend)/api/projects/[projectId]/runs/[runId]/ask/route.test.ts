@@ -3,6 +3,7 @@ import { beforeEach, expect, it, vi } from "vitest";
 // The session, Convex, trace storage and the model's HTTP call are replaced. The route's own rules run as written.
 const state = vi.hoisted(() => ({ plan: "pro", own: null as object | null, status: 200, sent: [] as string[] }));
 
+vi.mock("@/lib/customer-fetch", () => ({ customerFetch: (...sent: Parameters<typeof fetch>) => fetch(...sent) }));
 vi.mock("@/lib/auth-server", () => ({ isAuthenticated: async () => true }));
 vi.mock("@/lib/redis-cache", () => ({ consumeRateLimit: async () => ({ allowed: true }) }));
 vi.mock("convex/_generated/api", () => ({ api: { agentRuns: { getByRunIdForViewer: "run" }, projects: { getProjectById: "project" }, evaluators: { startAi: "start" }, freeAiBudget: { settle: "settle" } } }));

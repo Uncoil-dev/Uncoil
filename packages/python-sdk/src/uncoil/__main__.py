@@ -2,7 +2,7 @@ import sys
 from typing import Callable, List, Optional, Tuple
 
 from ._cli import print_any_text
-from . import check, cost, doctor, fix, guard_simulate, import_cmd, init_cmd, login, open_command, report, runs, status, tail, test_trace, topics
+from . import check, cost, doctor, fix, guard_simulate, import_cmd, init_cmd, login, open_command, report, rerun, runs, status, tail, test_trace, topics
 from .version import __version__
 
 
@@ -24,6 +24,7 @@ COMMANDS: Tuple[Tuple[str, str, Callable[[List[str]], int]], ...] = (
     ("runs", "List recent runs, or only failed ones with --failed.", lambda a: runs.main(a)),
     ("topics", "List what your traces are about: topic names, counts and sample ids.", lambda a: topics.main(a)),
     ("cost", "Show what each step of one run cost: uncoil cost <run_id>.", lambda a: cost.main(a)),
+    ("rerun", "Run your agent again with a failed run's request: uncoil rerun <run_id> agent.py:function.", lambda a: rerun.main(a)),
     ("fix", 'Save a note on what fixed a failed run: uncoil fix <run_id> "note".', lambda a: fix.main(a)),
     ("report", "Print a Markdown postmortem of one run: uncoil report <run_id>.", lambda a: report.main(a)),
     ("check", "Pass or fail a release against limits on fail rate, p95 latency and cost.", lambda a: check.main(a)),

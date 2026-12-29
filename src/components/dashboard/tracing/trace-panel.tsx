@@ -11,7 +11,7 @@ import { buildSpanTree, type SpanTreeNode } from "@/lib/uncoil-ports/treeBuildin
 import { criticalSteps, slowestStep } from "@/lib/trace-critical-path";
 import { failedStepIds } from "@/lib/failed-steps";
 import { endingFailure } from "@/lib/ending-failure";
-import { runRecovered, runRunning, runEndedFailed, argKeyDrift, type ArgKeyDrift, chatMessages, compactNumber, costNote, costText, imageDataUrl, missingImageNote, parseImageAttachments, type ImageAttachment, contentNotRecorded, questionStepId, listPriced, LIST_PRICE_NOTE, unknownCostStep, NO_PRICE_NOTE, hiddenErrorReason, downloadFile, formatCost, formatDuration, formatTime, parsePayload, traceJson, traceLinkUrl, editorRunUrl, isMalformedJson, finishReason, costShareLabel, firstProblemSpan, type ProblemReason, agentPrefixedName, unchangedPrefix, toolSchemaEstimate, detectPersonalData, tokenSplit, runTokenSplit } from "./format";
+import { runRecovered, runRunning, runUnfinished, runEndedFailed, argKeyDrift, type ArgKeyDrift, chatMessages, compactNumber, costNote, costText, imageDataUrl, missingImageNote, parseImageAttachments, type ImageAttachment, contentNotRecorded, questionStepId, listPriced, LIST_PRICE_NOTE, unknownCostStep, NO_PRICE_NOTE, hiddenErrorReason, outputRepeatsError, downloadFile, formatCost, formatDuration, formatTime, parsePayload, traceJson, traceLinkUrl, editorRunUrl, isMalformedJson, finishReason, costShareLabel, firstProblemSpan, type ProblemReason, agentPrefixedName, unchangedPrefix, toolSchemaEstimate, detectPersonalData, tokenSplit, runTokenSplit } from "./format";
 
 
 import { STATUS_LABELS } from "./status-cell";
@@ -26,23 +26,27 @@ import { useAiAnswers } from "@/hooks/use-hosted-ai";
 import { setOpenRun, type OpenRun } from "@/lib/open-run";
 import { centeredScrollTop, stepRowPx, useStepWindow, WINDOW_FROM } from "./step-window";
 import { rememberedSpans, rememberSpans, spansUrl, takeSpans } from "./span-prefetch";
-import { buildFixPrompt, prepareFixPrompts, fixPromptText, type FixPromptSpan } from "@/lib/fix-prompt";
+import { buildFixPrompt, fixPromptText, type FixPromptSpan } from "@/lib/fix-prompt";
+import { requestOf, userTurns } from "@/lib/fix-prompt-steps";
+import { failureLine, safeToShow } from "@/lib/failure-line";
+import { ownCodeFile } from "@/lib/own-code-file";
+import { isWriteTool } from "@/lib/evidence-classifier";
+import { isMaskedText } from "@/lib/masked-text";
 import { pruneEmpty, isEmptyToolResult } from "../collapsible-payload.helpers";
 import { copyText } from "@/lib/clipboard";
-import { actionableFailures, failedOrTimedOut as isFailed, laterSuccessAfterUncertain, recoveredFailures, runEndedWell } from "@/lib/step-fix";
+import { failedOrTimedOut as isFailed, laterSuccessAfterUncertain, recoveredFailures, runEndedWell } from "@/lib/step-fix";
 import { FixBox } from "./fix-box";
-import { FixWithClaude, openInClaude } from "./fix-with-claude";
+import { FollowedFixStrip, type StripFailure } from "./fix-strip";
 import { LikelyCause } from "./likely-cause";
 import { RunInvestigationPanel, StaticRunInvestigation } from "./run-investigation";
-import { useFeedback } from "./feedback";
+import { FeedbackCell, useFeedback } from "./feedback";
 import { withAncestors } from "@/lib/trace-flow";
 import { spansToJsonl } from "@/lib/trace-jsonl";
 import { escapeSearch } from "./search-escape";
-import { ScoreRunButton } from "../scores/score-run-button";
 import { ShareTraceButton } from "../share-trace-button";
 import { RunRecoveredBadge } from "../run-recovered-badge";
 import { KeepRunButton } from "../keep-run-button";
-import { AddToTestSetButton, runInputForTestSet } from "../add-to-test-set-button";
+import { AddToTestSetButton, runInputForTestSet, suggestedRequest } from "../add-to-test-set-button";
 import { DEMO_PROJECT_ID } from "@/lib/demo/demo-config";
 import { toggleStarred, useStarred } from "./starred";
 import { ContextGrowth } from "./context-growth";
@@ -50,6 +54,7 @@ import { classifyRepeatedCalls } from "@/lib/evidence-classifier";
 import { isInternalCall } from "@/lib/internal-calls";
 import { spokenLines } from "@/lib/voice-calls/spoken";
 import { findSaidDoneDidNothing } from "@/lib/said-done";
+import type { SentencePart } from "@/lib/cause-from-steps";
 import { stepKind, TraceGraph, TraceTimeline, TypeIcon } from "./trace-views";
 
 type Span = {
@@ -59,7 +64,7 @@ type Span = {
   environment?: string; release?: string; promptVersionId?: string; endUserId?: string; sessionId?: string; tags?: string[];
   stackTrace?: string; timedOut?: boolean; attachments?: string;
 };
-type Summary = { traceName: string; durationMs: number; totalCostUsd: number; unknownCostSteps?: number; inputTokens: number; outputTokens: number; endUserId: string; sessionId: string; tags: string[]; errorCount: number; recovered?: number | boolean; running?: number | boolean; status?: string; ok?: boolean } | undefined;
+type Summary = { traceName: string; durationMs: number; totalCostUsd: number; unknownCostSteps?: number; inputTokens: number; outputTokens: number; endUserId: string; sessionId: string; tags: string[]; errorCount: number; recovered?: number | boolean; running?: number | boolean; unfinished?: number | boolean; status?: string; ok?: boolean } | undefined;
 
 const STEP_FILTERS = [
   { id: "all", label: "All" }, { id: "llm", label: "LLM" }, { id: "tool", label: "Tools" }, { id: "error", label: "Errors" },
@@ -81,34 +86,38 @@ export function visibleStepId(requested: string | null, visible: ReadonlyMap<str
   return requested && visible.has(requested) ? requested : failure ?? visible.keys().next().value ?? null;
 }
 
-/** The fix prompt follows the selected step when it is an unrecovered failure, and otherwise covers the first problem. */
-export function stepFixPrompt(spans: FixPromptSpan[], selectedId: string | null, problemId: string | null) {
-  for (const stepId of [selectedId, problemId]) {
-    const prompt = stepId ? buildFixPrompt(spans, stepId) : null;
-    if (prompt && stepId) return { stepId, prompt };
-  }
-  return null;
-}
+const MAX_REQUEST = 80;
+const REPOSITORY = /^[A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}$/;
 
-/**
- * Fix texts for the graph cards. Which steps get a button is known up front; the text of a step is only built
- * when its button is used, so a run with hundreds of failures costs nothing until a click.
- */
-export function graphFixResolver(spans: FixPromptSpan[], textFor: (stepId: string, prompt: string) => string) {
-  const stepIds = actionableFailures(spans);
-  let prepared: ReturnType<typeof prepareFixPrompts> | undefined;
-  const made = new Map<string, string | undefined>();
+/** What the strip above a run says about the step that broke it, and the text it hands to a coding agent. */
+export function stripFailure(spans: FixPromptSpan[], problem: { spanId: string; reason: ProblemReason; endedRun?: boolean }, run: {
+  /** Steps that failed besides this one. */
+  others: number;
+  tags?: string[]; after?: "went on" | "running"; textFor: (prompt: string) => string;
+  /** The name the page shows for a step, so the strip and the list use the same one. */
+  nameOf: (stepId: string) => string;
+}): StripFailure | null {
+  const ordered = [...spans].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  const step = ordered.find((span) => span.spanId === problem.spanId);
+  if (!step) return null;
+  const name = { step: step.spanId, name: run.nameOf(step.spanId) };
+  if (problem.reason !== "error") {
+    const empty = problem.reason === "empty-output";
+    return { title: [name, empty ? " came back empty" : " returned broken JSON"], line: ["It didn't report an error, so the agent may have gone on without noticing."], others: 0, calm: true };
+  }
+  const prompt = buildFixPrompt(spans, step.spanId);
+  // An agent can report the error at the end and still do other things first.
+  const last = !ordered.some((span) => span.parentSpanId && span.createdAt > step.createdAt);
+  const request = userTurns(ordered) > 1 ? "" : safeToShow(requestOf(ordered));
+  const repository = run.tags?.find((tag) => tag.startsWith("github:"))?.slice("github:".length) ?? "";
+  const said = failureLine(ordered, step, run.after ?? (problem.endedRun && last ? "ended" : "unknown"));
+  const asShown = (parts: SentencePart[]) => parts.map((part) => (typeof part === "object" && "step" in part ? { ...part, name: run.nameOf(part.step) } : part));
   return {
-    stepIds: stepIds as ReadonlySet<string>,
-    textFor(stepId: string) {
-      if (!stepIds.has(stepId)) return undefined;
-      if (!made.has(stepId)) {
-        prepared ??= prepareFixPrompts(spans);
-        const prompt = prepared.build(stepId);
-        made.set(stepId, prompt ? textFor(stepId, prompt) : undefined);
-      }
-      return made.get(stepId);
-    },
+    title: asShown(said.title), line: asShown(said.line), others: run.others, calm: Boolean(run.after), text: prompt ? run.textFor(prompt) : undefined,
+    file: ownCodeFile(step.stackTrace) || undefined, repository: REPOSITORY.test(repository) ? repository : undefined,
+    // A cut, masked or structured request is not something to type again, and one turn of a longer chat means nothing alone.
+    request: request && request.length <= MAX_REQUEST && !isMaskedText(request) && !/^[[{]|\[truncated/.test(request) ? request : undefined,
+    changes: step.toolName && isWriteTool(step.toolName) ? name.name : undefined,
   };
 }
 
@@ -151,17 +160,6 @@ function earliestFailedId(list: Span[], failures: Set<string>) {
   return list.filter((span) => failures.has(span.spanId)).sort((x, y) => toIso(x.createdAt).localeCompare(toIso(y.createdAt)))[0]?.spanId ?? null;
 }
 
-const PROBLEM_LABELS: Record<ProblemReason, string> = {
-  error: "Failed", "empty-output": "Empty result", "invalid-json": "Malformed result",
-};
-
-/** The banner's label for a failed step. It says the step ended the run only when the run's own outcome shows it. */
-export function failedLabel(problem: { spanId: string; endedRun?: boolean } | null, earliest: string | null, failed: number) {
-  if (!problem || (failed <= 1 && (problem.spanId === earliest || !problem.endedRun))) return "Failed";
-  if (problem.endedRun) return "Failed · ended the run";
-  return problem.spanId === earliest ? `Failed · first of ${failed}` : `Failed · 1 of ${failed}`;
-}
-
 function spanName(span: Span) {
   return agentPrefixedName(span.toolName || span.modelId || span.traceName || span.spanType || "span", span.spanType, span.metadata);
 }
@@ -181,6 +179,7 @@ export function traceStatusLabel(summary: Summary): string | null {
   if (runRunning(summary)) return summary.errorCount > 0 ? `${STATUS_LABELS.running} · ${STATUS_LABELS.failedSteps(summary.errorCount)}` : STATUS_LABELS.running;
   if (summary.errorCount > 0 && runRecovered(summary)) return STATUS_LABELS.failedSteps(summary.errorCount);
   if (summary.errorCount > 0 || summary.ok === false) return STATUS_LABELS.errors(Math.max(1, summary.errorCount));
+  if (runUnfinished(summary)) return STATUS_LABELS.unfinished;
   if (status) return status.toLowerCase() === "completed" ? STATUS_LABELS.completed : status.toLowerCase();
   return STATUS_LABELS.completed;
 }
@@ -263,9 +262,9 @@ function RunInvestigationWithChecks(props: React.ComponentProps<typeof RunInvest
   return <RunInvestigationPanel {...props} feedback={feedback} />;
 }
 
-export function TracePanel({ projectId, runId, summary, view, onView, onClose, onFilter, onStep, hasPrev = true, hasNext = true, initialStepId, askQuestion }: {
+export function TracePanel({ projectId, runId, summary, view, onView, onClose, onFilter, onStep, onOpenRun, hasPrev = true, hasNext = true, initialStepId, askQuestion }: {
   initialStepId?: string; askQuestion?: string; projectId: string; runId: string; summary: Summary; view: TraceView; onView: (view: TraceView) => void;
-  onClose: () => void; onFilter: (key: string, value: string) => void; onStep: (delta: number) => void; hasPrev?: boolean; hasNext?: boolean;
+  onClose: () => void; onFilter: (key: string, value: string) => void; onStep: (delta: number) => void; onOpenRun?: (runId: string) => void; hasPrev?: boolean; hasNext?: boolean;
 }) {
   // A trace opened in the last few minutes draws its steps at once; the read below replaces them with fresh ones.
   const [spans, setSpans] = useState<Span[] | null>(() => rememberedSpans<Span>(projectId, runId) ?? null);
@@ -275,17 +274,18 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
   const [copied, setCopied] = useState(false);
   const [jsonCopied, setJsonCopied] = useState(false);
   const [actionsOpen, setActionsOpen] = useState(false);
+  const [shareOpen, setShareOpen] = useState(false);
   const actionsBox = useRef<HTMLDivElement>(null);
   const actionsToggle = useRef<HTMLButtonElement>(null);
   const [attempt, setAttempt] = useState(0);
 
-  // Marks the page while a trace is open so the floating Assistant button can step aside on phones.
+  // Marks the page while a trace is open so the floating Assistant button can step aside: Ask AI in the top row opens the same chat.
   useEffect(() => {
     document.body.setAttribute("data-trace-open", "");
     return () => document.body.removeAttribute("data-trace-open");
   }, []);
 
-  // The phone Actions disclosure closes on Escape (focus returns to its button) and on a press outside it.
+  // The More menu closes on Escape (focus returns to its button), and when a press or the keyboard focus lands outside it.
   useEffect(() => {
     if (!actionsOpen) return;
     const onKey = (event: KeyboardEvent) => {
@@ -294,13 +294,14 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
       setActionsOpen(false);
       actionsToggle.current?.focus();
     };
-    const onPress = (event: PointerEvent) => {
+    const onLeave = (event: Event) => {
       if (event.target instanceof Node && actionsBox.current?.contains(event.target)) return;
       setActionsOpen(false);
     };
     document.addEventListener("keydown", onKey, true);
-    document.addEventListener("pointerdown", onPress);
-    return () => { document.removeEventListener("keydown", onKey, true); document.removeEventListener("pointerdown", onPress); };
+    document.addEventListener("pointerdown", onLeave);
+    document.addEventListener("focusin", onLeave);
+    return () => { document.removeEventListener("keydown", onKey, true); document.removeEventListener("pointerdown", onLeave); document.removeEventListener("focusin", onLeave); };
   }, [actionsOpen]);
   const [stepFilter, setStepFilter] = useState<StepFilter>("all");
   const [stepSearch, setStepSearch] = useState("");
@@ -466,28 +467,21 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
   const problemId = problem?.spanId ?? null;
   const firstError = problemId ? bySpanId.get(problemId) : undefined;
   const firstReason = problem?.reason ?? "error";
+  // A failed run keeps its numbers row short: the strip below it says what failed.
+  const runBroke = Boolean(firstError) && firstReason === "error";
   // Without recorded inputs no single step can be proven retried, but the run itself got past the failure or is still going.
   const finishedAnyway = useMemo(() => firstReason === "error" && (Boolean(summary && (runRunning(summary) || runRecovered(summary))) || runEndedWell((spans ?? []).map((span) => ({ ...span, createdAt: toIso(span.createdAt) })))), [spans, firstReason, summary]);
-  const tone = finishedAnyway ? "text-[#E6E9EE]" : "text-[#FFB4B4]";
-  const button = `${tone} ${finishedAnyway ? "border-[#262C35] hover:bg-[#1A1F27]" : "border-[#5A2A2A] hover:bg-[#2A1719]"}`;
-  // Opens a coding agent on the failure; the prompt is redacted and the person still presses Enter there.
-  const { fixText, fixStepId, promptSpans } = useMemo(() => {
-    const none = { fixText: "", fixStepId: null, promptSpans: [] as FixPromptSpan[] };
-    if (!firstError) return none;
-    const promptSpans = shownSpans.map((span) => ({
-      ...span, createdAt: toIso(span.createdAt), input: span.input ?? "", output: span.output ?? "", modelId: span.modelId ?? "",
-      toolName: span.toolName ?? "", errorType: span.errorType ?? "", errorMessage: span.errorMessage ?? "",
-    }));
-    const fix = stepFixPrompt(promptSpans, selectedId, problemId);
-    if (!fix || typeof window === "undefined") return none;
-    return { fixText: fixPromptText(fix.prompt, { runId, url: editorRunUrl(window.location.href, runId, fix.stepId) }), fixStepId: fix.stepId, promptSpans };
-  }, [shownSpans, firstError, runId, problemId, selectedId]);
-  const graphFix = useMemo(() => {
-    if (view !== "graph" || !promptSpans.length) return undefined;
-    const { stepIds, textFor } = graphFixResolver(promptSpans, (stepId, prompt) => fixPromptText(prompt, { runId, url: editorRunUrl(window.location.href, runId, stepId) }));
-    return { stepIds, open(stepId: string) { const text = textFor(stepId); if (text) void openInClaude(text); } };
-  }, [view, promptSpans, runId]);
-  const [fixCopied, setFixCopied] = useState(false);
+  const promptSpans = useMemo(() => shownSpans.map((span) => ({
+    ...span, createdAt: toIso(span.createdAt), input: span.input ?? "", output: span.output ?? "", modelId: span.modelId ?? "",
+    toolName: span.toolName ?? "", errorType: span.errorType ?? "", errorMessage: span.errorMessage ?? "",
+  })), [shownSpans]);
+  const failure = useMemo(() => {
+    if (!problem) return null;
+    return stripFailure(promptSpans, problem, {
+      others: failures.size - (failures.has(problem.spanId) ? 1 : 0), nameOf: (id) => spanName(bySpanId.get(id)!), tags: summary?.tags, after: !finishedAnyway ? undefined : summary && runRunning(summary) ? "running" : "went on",
+      textFor: (prompt) => (typeof window === "undefined" ? prompt : fixPromptText(prompt, { runId, url: editorRunUrl(window.location.href, runId, problem.spanId) })),
+    });
+  }, [promptSpans, problem, failures, finishedAnyway, summary, runId, bySpanId]);
   const retryEvidence = useMemo(() => {
     const dated = shownSpans.map((span) => ({ ...span, createdAt: toIso(span.createdAt) }));
     return { recovered: recoveredFailures(dated), laterSuccess: laterSuccessAfterUncertain(dated) };
@@ -527,7 +521,8 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
   }, [reveal, view, visibleRows]);
 
   const totalMs = Math.max(1, ...tree.roots.map((root) => root.subtreeWallClockDurationMs));
-  const name = summary?.traceName || spans?.find((span) => span.traceName)?.traceName || "Trace";
+  const runName = summary?.traceName || spans?.find((span) => span.traceName)?.traceName;
+  const name = runName || "Trace";
   // Tells the Assistant which run is open, so a chat started here is about this run.
   const failedStep = firstError && firstReason === "error" ? spanName(firstError) : undefined;
   const runFailed = Boolean(failedStep) || /^(failed|error|timed_out)$/.test(summary?.status ?? "");
@@ -550,7 +545,7 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
   }
 
   function jumpToError() {
-    if (problemId) jumpToStep(problemId);
+    if (openingFailure) jumpToStep(openingFailure);
   }
 
   function jumpToStep(target: string) {
@@ -583,37 +578,41 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
     ? <StaticRunInvestigation runId={runId} summary={summary} spans={spans} className={className} />
     : <RunInvestigationWithChecks projectId={projectId} runId={runId} summary={summary} spans={spans} className={className} />) : null;
   const starred = useStarred().includes(runId);
+  const suggestion = useMemo(() => suggestedRequest(spans), [spans]);
   const toolButton = "h-7 max-sm:h-10 rounded-md border border-[#262C35] px-2 text-xs text-[#C9CED6] hover:border-[#4A5260]";
-  // On phones these sit behind the Actions disclosure; from sm up they stay inline as before.
-  const secondaryButton = `${toolButton} ${actionsOpen ? "max-sm:order-5" : "max-sm:hidden"}`;
+  const menuItem = "block w-full px-2 py-1.5 text-left text-xs text-[#C9CED6] hover:bg-[#1F242C] hover:text-white disabled:opacity-40 max-sm:min-h-10";
   const statusLabel = traceStatusLabel(summary);
   return (
     <aside aria-label="Trace detail" className="fixed inset-0 z-40 flex min-w-0 flex-col border-l border-[#1F242C] bg-[#0E1115] font-[family-name:var(--font-geist-sans)] text-[13px] shadow-[-24px_0_48px_rgba(0,0,0,0.45)] lg:left-auto lg:w-[min(1180px,84vw)]">
       <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-[#1F242C] px-3 py-2 max-sm:gap-1 max-sm:px-2 max-sm:py-1.5">
-        <h2 title={name} className="min-w-0 flex-1 truncate text-sm font-semibold max-sm:order-4 max-sm:w-full max-sm:flex-none max-sm:whitespace-normal max-sm:break-words max-sm:line-clamp-3">{name}</h2>
-        <div ref={actionsBox} className="sm:contents max-sm:order-5 max-sm:flex max-sm:w-full max-sm:flex-wrap max-sm:items-center max-sm:gap-1">
-          {projectId === DEMO_PROJECT_ID ? null : <FindSimilarButton projectId={projectId} runId={runId} className={secondaryButton} onFilter={onFilter} />}
-          {/* In the bar that never scrolls, so someone who opens a shared demo link sees it on a phone too. */}
-          {isDemo ? <span className="rounded border border-[#F4D44D] px-1.5 py-0.5 font-mono text-[11px] text-[#F4D44D]">Made-up demo data</span> : null}
-          {isDemo || aiAnswers ? <button type="button" onClick={() => (isDemo ? setSide("ask") : askAssistant(undefined, assistantRun.current))} className="h-7 max-sm:h-10 rounded-md bg-[#F4D44D] px-2.5 text-xs font-medium text-[#0B0D10] hover:bg-[#F7DC6B]">Ask AI</button> : null}
-          {/* Scores and share links live in the database, which the public demo project is not part of. */}
-          {projectId === DEMO_PROJECT_ID ? null : (
-            <>
-              <RunRecoveredBadge projectId={projectId} runId={runId} />
-              <KeepRunButton projectId={projectId} runId={runId} className={toolButton} />
-              <ScoreRunButton projectId={projectId} traceId={runId} className={secondaryButton} />
-              <AddToTestSetButton key={runId} projectId={projectId} runId={runId} input={runInputForTestSet(spans)} className={secondaryButton} />
-              <ShareTraceButton projectId={projectId} runId={runId} variant="dark" teamUrl={() => traceLinkUrl(window.location.href, runId, selectedId)} />
-            </>
-          )}
-          <button ref={actionsToggle} type="button" aria-expanded={actionsOpen} onClick={() => setActionsOpen((value) => !value)}
-            className="hidden rounded-md border border-[#262C35] px-3 text-xs text-[#C9CED6] hover:border-[#4A5260] max-sm:order-4 max-sm:ml-auto max-sm:inline-flex max-sm:h-10 max-sm:items-center">Actions</button>
-          <button type="button" aria-pressed={starred} aria-label={starred ? "Unstar trace" : "Star trace"} title={starred ? "Starred in this browser. Click to remove." : "Star this trace to find it again in this browser"} onClick={() => toggleStarred(runId)}
-            className={`${secondaryButton} ${starred ? "border-[#F4D44D] text-[#F4D44D]" : ""}`}>{starred ? "★" : "☆"}</button>
-          <button type="button" onClick={downloadJson} disabled={!spans?.length} aria-label="Download trace as JSON" className={`${secondaryButton} disabled:opacity-40`}>JSON</button>
-          <button type="button" onClick={downloadJsonl} disabled={!spans?.length} aria-label="Download trace as JSON Lines" className={`${secondaryButton} disabled:opacity-40`}>JSONL</button>
-          <button type="button" onClick={() => void copyWithFlag(traceJson(runId, summary, spans ?? []), setJsonCopied)} disabled={!spans?.length} aria-label="Copy trace as JSON" className={`${secondaryButton} disabled:opacity-40`}>{jsonCopied ? "Copied" : "Copy JSON"}</button>
+        <h2 title={name} className="min-w-0 flex-1 truncate text-sm font-semibold max-sm:order-5 max-sm:w-full max-sm:flex-none max-sm:whitespace-normal max-sm:break-words max-sm:line-clamp-3">{name}</h2>
+        {/* In the bar that never scrolls, so someone who opens a shared demo link sees it on a phone too. */}
+        {isDemo ? <span className="rounded border border-[#F4D44D] px-1.5 py-0.5 font-mono text-[11px] text-[#F4D44D] max-sm:order-6">Made-up demo data</span> : null}
+        {/* Ratings and share links live in the database, which the public demo project is not part of. */}
+        {isDemo ? null : <RunRecoveredBadge projectId={projectId} runId={runId} />}
+        {isDemo || !spans?.length || failures.size ? null : <RunThumbs projectId={projectId} runId={runId} />}
+        {isDemo || aiAnswers ? <button type="button" onClick={() => (isDemo ? setSide("ask") : askAssistant(undefined, assistantRun.current))} className={`${toolButton} max-sm:order-6`}>Ask AI</button> : null}
+        {isDemo ? null : <span className="max-sm:order-6"><ShareTraceButton projectId={projectId} runId={runId} variant="dark" open={shareOpen} onOpen={setShareOpen} teamUrl={() => traceLinkUrl(window.location.href, runId, selectedId)} /></span>}
+        <div ref={actionsBox} className="relative max-sm:order-4">
+          <button ref={actionsToggle} type="button" aria-expanded={actionsOpen} aria-controls="run-actions" onClick={() => setActionsOpen((value) => !value)} className={`${toolButton} flex items-center gap-1`}>
+            More<svg aria-hidden="true" viewBox="0 0 16 16" className="size-3" fill="none" stroke="currentColor" strokeWidth="1.6"><path d="M4 6l4 4 4-4" /></svg>
+          </button>
+          {/* Stays mounted while closed, so "Copied" and "Added" are still there when it opens again. */}
+          <div id="run-actions" role="group" aria-label="More actions" className={`absolute right-0 top-full z-20 mt-1 w-52 flex-col border border-[#262C35] bg-[#14181E] p-1 shadow-[0_16px_40px_rgba(0,0,0,0.6)] ${actionsOpen ? "flex" : "hidden"}`}>
+            {isDemo ? null : (
+              <>
+                <FindSimilarButton projectId={projectId} runId={runId} className={menuItem} onFilter={onFilter} />
+                <KeepRunButton projectId={projectId} runId={runId} className={menuItem} />
+                <AddToTestSetButton key={runId} projectId={projectId} runId={runId} input={runInputForTestSet(spans)} suggestion={suggestion} className={menuItem} />
+              </>
+            )}
+            <button type="button" aria-pressed={starred} title={starred ? "Starred in this browser. Click to remove." : "Star this trace to find it again in this browser"} onClick={() => toggleStarred(runId)} className={menuItem}>{starred ? "★ Starred" : "☆ Star"}</button>
+            <button type="button" onClick={downloadJson} disabled={!spans?.length} className={menuItem}>Download JSON</button>
+            <button type="button" onClick={downloadJsonl} disabled={!spans?.length} className={menuItem}>Download JSONL</button>
+            <button type="button" onClick={() => void copyWithFlag(traceJson(runId, summary, spans ?? []), setJsonCopied)} disabled={!spans?.length} className={menuItem}>{jsonCopied ? "Copied" : "Copy JSON"}</button>
+          </div>
         </div>
+        <span aria-hidden="true" className="mx-1 h-4 w-px bg-[#262C35] max-sm:hidden" />
         <button type="button" aria-label="Previous trace" onClick={() => onStep(-1)} disabled={!hasPrev} className="h-7 w-7 max-sm:order-2 max-sm:h-10 max-sm:w-10 rounded-md border border-[#262C35] hover:border-[#4A5260] disabled:opacity-30">↑</button>
         <button type="button" aria-label="Next trace" onClick={() => onStep(1)} disabled={!hasNext} className="h-7 w-7 max-sm:order-3 max-sm:h-10 max-sm:w-10 rounded-md border border-[#262C35] hover:border-[#4A5260] disabled:opacity-30">↓</button>
         <button type="button" aria-label="Close trace" title="Back to traces" onClick={onClose} className="flex h-7 w-7 items-center justify-center rounded-md border border-[#262C35] hover:border-[#4A5260] max-sm:order-1 max-sm:mr-auto max-sm:h-10 max-sm:w-auto max-sm:min-w-10 max-sm:gap-1.5 max-sm:px-3">
@@ -637,7 +636,7 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
         ) : null}
         {spans ? <span>{spans.length} step{spans.length === 1 ? "" : "s"}</span> : null}
         {deadEnds ? <span title="Tool calls that succeeded but returned nothing">{deadEnds} empty tool result{deadEnds === 1 ? "" : "s"}</span> : null}
-        {counts.error ? <button type="button" onClick={jumpToError} className={`rounded px-1.5 py-0.5 ${finishedAnyway ? "bg-[#2A2616] text-[#F4D44D] hover:bg-[#3A341C]" : "bg-[#3A1C1F] text-[#FF8A8A] hover:bg-[#4A2226]"} max-sm:inline-flex max-sm:min-h-10 max-sm:items-center`}>{finishedAnyway ? STATUS_LABELS.failedSteps(counts.error) : `${counts.error} error${counts.error === 1 ? "" : "s"}`} · jump</button> : null}
+        {counts.error && !runBroke ? <button type="button" onClick={jumpToError} className={`rounded px-1.5 py-0.5 ${finishedAnyway ? "bg-[#2A2616] text-[#F4D44D] hover:bg-[#3A341C]" : "bg-[#3A1C1F] text-[#FF8A8A] hover:bg-[#4A2226]"} max-sm:inline-flex max-sm:min-h-10 max-sm:items-center`}>{finishedAnyway ? STATUS_LABELS.failedSteps(counts.error) : `${counts.error} error${counts.error === 1 ? "" : "s"}`} · jump</button> : null}
         {loop ? (
           <button type="button" onClick={() => jumpToStep(loop.spanIds[0])} title={`${loop.toolName} was called ${loop.count} times with the same input and result`} className="rounded bg-[#3A2D12] px-1.5 py-0.5 text-[#F5C451] hover:bg-[#4A3A18] max-sm:inline-flex max-sm:min-h-10 max-sm:items-center">
             Looped x{loop.count} · {loop.toolName}
@@ -653,7 +652,7 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
             Slowest: {spanName(bySpanId.get(slowest.spanId)!)} · {formatDuration(slowest.latencyMs)}
           </button>
         ) : null}
-        {whatIf.rows.length ? (
+        {whatIf.rows.length && !runBroke ? (
           <details className="relative">
             <summary className="cursor-pointer rounded bg-[#1A1F27] px-1.5 py-0.5 hover:bg-[#232A34] max-sm:inline-flex max-sm:min-h-10 max-sm:items-center max-sm:gap-1.5">What if: cheaper model<span data-testid="summary-marker" aria-hidden="true" className="hidden text-[10px] max-sm:inline">{String.fromCharCode(9662)}</span></summary>
             <div className="absolute left-0 top-full z-10 mt-1 w-72 max-w-[calc(100vw-2rem)] rounded-md border border-[#262C35] bg-[#0E1115] p-2 shadow-lg">
@@ -673,20 +672,10 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
         {(summary?.tags ?? []).map((tag) => <button key={tag} type="button" className="rounded bg-[#1A1F27] px-1.5 py-0.5 hover:bg-[#232A34] max-sm:inline-flex max-sm:min-h-10 max-sm:items-center" onClick={() => onFilter("tag", tag)}>{tag}</button>)}
       </div>
 
-      {firstError ? (
-        <div role="status" className={`flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b px-3 py-2 text-xs [overflow-wrap:anywhere] ${finishedAnyway ? "border-[#262C35] bg-[#12151A]" : "border-[#5A2A2A] bg-[#1E1314]"}`}>
-          <span className={`rounded px-1.5 py-0.5 font-mono text-[11px] uppercase tracking-wide ${finishedAnyway ? "bg-[#2A2616] text-[#F4D44D]" : "bg-[#3A1C1F] text-[#FF8A8A]"}`}>{finishedAnyway ? STATUS_LABELS.failedSteps(counts.error) : firstReason !== "error" ? `${PROBLEM_LABELS[firstReason]} · first problem` : failedLabel(problem, earliestFailure, counts.error)}</span>
-          <span className={`font-medium ${tone}`}>{spanName(firstError)}</span>
-          {firstError.errorType ? <span className={`font-mono ${finishedAnyway ? "text-[#AEB5C0]" : "text-[#FF8A8A]"}`}>{firstError.errorType}</span> : null}
-          {firstError.errorMessage ? <span className={`min-w-0 flex-1 truncate max-sm:basis-full max-sm:whitespace-normal max-sm:break-words ${finishedAnyway ? "text-[#AEB5C0]" : "text-[#E6C3C3]"}`} title={firstError.errorMessage}>{firstError.errorMessage}</span> : <span className="flex-1" />}
-          <button type="button" onClick={jumpToError} disabled={selectedId === problemId} className={`h-6 rounded-md border px-2 ${button} disabled:opacity-50 max-sm:h-10`}>{selectedId === problemId ? "Showing" : firstReason === "error" ? "Show failing step" : "Show first problem"}</button>
-          {/* A new failure starts without the note about the last one. */}
-          {fixText ? <FixWithClaude key={fixStepId} text={fixText} className={`h-6 rounded-md border px-2 ${button} max-sm:h-10`} noteClassName={`order-last basis-full ${tone}`} /> : null}
-          {fixText ? (
-            <button type="button" title="Copies the same text, for any coding agent. Secrets stay hidden." onClick={() => void copyWithFlag(fixText, setFixCopied)}
-              className={`h-6 rounded-md border px-2 ${button} max-sm:h-10 max-sm:min-h-10`}>{fixCopied ? "Copied" : "Copy the text"}</button>
-          ) : null}
-        </div>
+      {spans ? (
+        <FollowedFixStrip key={runId} failure={failure} onOpenStep={jumpToStep} onSend={isDemo ? undefined : () => setShareOpen(true)} askFeedback={!isDemo} onOpenRun={onOpenRun}
+          run={!isDemo && runName && failure?.text && problem ? { projectId, runId, traceName: runName, steps: promptSpans, step: { step: problem.spanId, name: spanName(bySpanId.get(problem.spanId)!) }, request: failure.request } : null}
+          waiting={isDemo ? "With your own agent, the result of the next run shows up here." : "The new run shows up at the top of the Tracing list."} />
       ) : null}
 
       {error ? (
@@ -708,7 +697,7 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
               <div role="tablist" aria-label="Trace view" className="flex rounded-md border border-[#262C35] p-0.5 text-xs">
                 {TRACE_VIEWS.map((item) => (
                   <button key={item.id} type="button" role="tab" aria-selected={view === item.id} aria-controls="trace-view" onClick={() => onView(item.id)}
-                    className={`rounded px-2 py-0.5 max-sm:min-h-10 max-sm:px-3 ${view === item.id ? "bg-[#F4D44D] font-medium text-[#0B0D10]" : "text-[#8B93A1] hover:text-white"}`}>{item.label}</button>
+                    className={`rounded px-2 py-0.5 max-sm:min-h-10 max-sm:px-3 ${view === item.id ? "bg-[#232A34] font-medium text-white" : "text-[#8B93A1] hover:text-white"}`}>{item.label}</button>
                 ))}
               </div>
               <label htmlFor="step-search" className="sr-only">Search steps</label>
@@ -743,7 +732,7 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
               {view === "timeline" ? (
                 <TraceTimeline rows={visibleRows} spans={bySpanId} totalMs={totalMs} selectedId={selectedId} isFailed={isFailed} onSelect={setSelectedId} critical={critical} />
               ) : view === "graph" ? (
-                <TraceGraph roots={tree.roots} spans={bySpanId} selectedId={selectedId} isFailed={isFailed} onSelect={setSelectedId} fix={graphFix} />
+                <TraceGraph roots={tree.roots} spans={bySpanId} selectedId={selectedId} isFailed={isFailed} onSelect={setSelectedId} />
               ) : (
                 <ol aria-label="Steps" className="py-1" style={{ paddingTop: 4 + stepWindow.before, paddingBottom: 4 + stepWindow.after }}>
                   {visibleRows.length === 0 ? <li className="px-4 py-3 text-sm text-[#8B93A1]">No steps match.</li> : null}
@@ -769,7 +758,7 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
             {side === "ask" ? (
               <div className="min-h-0 flex-1 overflow-hidden"><AskAiPanel projectId={projectId} runId={runId} spans={spans} initialQuestion={askQuestion} onSelectStep={(id) => { setCollapsed(new Set()); setStepFilter("all"); setStepSearch(""); setSelectedId(id); setReveal({ id }); }} /></div>
             ) : (
-              <div className="min-h-0 flex-1 overflow-auto p-4 max-sm:pb-20">{investigation("mb-4")}{selected ? <StepDetail span={selected} projectId={projectId} drift={drift.get(selected.spanId)} previousInput={previousLlmInput} recovered={recovered.has(selected.spanId)} laterSuccess={retryEvidence.laterSuccess.has(selected.spanId)} fixText={selected.spanId === fixStepId ? fixText : undefined} questionStep={questionStepId(selected, shownSpans)} onOpenStep={jumpToStep}
+              <div className="min-h-0 flex-1 overflow-auto p-4 max-sm:pb-20">{investigation("mb-4")}{selected ? <StepDetail span={selected} projectId={projectId} drift={drift.get(selected.spanId)} previousInput={previousLlmInput} recovered={recovered.has(selected.spanId)} laterSuccess={retryEvidence.laterSuccess.has(selected.spanId)} inStrip={runBroke && selected.spanId === problemId} questionStep={questionStepId(selected, shownSpans)} onOpenStep={jumpToStep}
                 likelyCause={aiAnswers && !isDemo && isFailed(selected) && selected.spanId === problemId ? <LikelyCause key={selected.spanId} projectId={projectId} runId={runId} stepId={selected.spanId} onOpenStep={jumpToStep} /> : undefined} /> : null}</div>
             )}
           </div>
@@ -784,7 +773,18 @@ function toIso(value: string) {
   return value.includes("T") ? value : `${value.replace(" ", "T")}Z`;
 }
 
-function StepDetail({ span, projectId, drift, previousInput, recovered = false, laterSuccess = false, fixText, questionStep, onOpenStep, likelyCause }: { span: Span; projectId: string; drift?: ArgKeyDrift; previousInput?: string; recovered?: boolean; laterSuccess?: boolean; fixText?: string; questionStep?: string | null; onOpenStep: (id: string) => void; likelyCause?: ReactNode }) {
+/** Good or bad answer for a run where no step failed: the same rating as in the list. */
+function RunThumbs({ projectId, runId }: { projectId: string; runId: string }) {
+  const feedback = useFeedback(projectId, useMemo(() => [runId], [runId]), true);
+  return (
+    <span className="flex items-center gap-2 max-sm:order-6">
+      {feedback.failed ? <span role="alert" className="text-xs text-[#FF8A8A]">{feedback.failed}</span> : null}
+      <FeedbackCell runId={runId} feedback={feedback} />
+    </span>
+  );
+}
+
+function StepDetail({ span, projectId, drift, previousInput, recovered = false, laterSuccess = false, inStrip = false, questionStep, onOpenStep, likelyCause }: { span: Span; projectId: string; drift?: ArgKeyDrift; previousInput?: string; recovered?: boolean; laterSuccess?: boolean; inStrip?: boolean; questionStep?: string | null; onOpenStep: (id: string) => void; likelyCause?: ReactNode }) {
   const [raw, setRaw] = useState(false);
   const [hideEmpty, setHideEmpty] = useState(false);
   const failed = isFailed(span);
@@ -825,10 +825,15 @@ function StepDetail({ span, projectId, drift, previousInput, recovered = false, 
         <div role="alert" data-reading className="min-w-0 rounded-lg border border-[#5A2A2A] bg-[#1E1314] p-3 text-sm [overflow-wrap:anywhere]">
           <p className="font-medium text-[#FF8A8A]">{hidden ? hidden.label : span.errorType || "Error"}{span.timedOut ? " · timed out" : ""}</p>
           {span.errorMessage ? <p className="mt-1 text-[#E6C3C3]">{span.errorMessage}</p> : hidden?.note ? <p className="mt-1 text-[#C9A0A0]">{hidden.note}</p> : null}
-          {span.stackTrace ? <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap font-mono text-[11px] text-[#C9A0A0]">{span.stackTrace}</pre> : null}
+          {span.stackTrace ? (
+            <details className="mt-2 text-[#C9A0A0]">
+              <summary className="w-fit cursor-pointer max-sm:min-h-10">Stack trace</summary>
+              <pre className="mt-1 max-h-48 overflow-auto whitespace-pre-wrap font-mono text-[11px]">{span.stackTrace}</pre>
+            </details>
+          ) : null}
         </div>
       ) : null}
-      {failed ? <FixBox step={span} recovered={recovered} laterSuccess={laterSuccess} fixText={fixText} askFeedback={projectId !== DEMO_PROJECT_ID} likelyCause={likelyCause} /> : null}
+      {failed ? <FixBox step={span} recovered={recovered} laterSuccess={laterSuccess} inStrip={inStrip} likelyCause={likelyCause} /> : null}
       {drift ? (
         <p role="status" className="rounded-lg border border-[#3A3420] bg-[#16140C] p-3 text-sm text-[#E8D9A0]">
           Arguments differ from earlier {span.toolName} calls
@@ -842,7 +847,7 @@ function StepDetail({ span, projectId, drift, previousInput, recovered = false, 
       {replay ? <a href={playgroundReplayHref(projectId)} onClick={() => stashReplay(replay)} className="w-fit rounded-md border border-[#262C35] px-2.5 py-1 text-xs text-[#C9CED6] hover:border-[#4A5260] max-sm:inline-flex max-sm:min-h-10 max-sm:items-center">Replay in Playground</a> : null}
       <Payload title="Input" projectId={projectId} raw={raw} hideEmpty={hideEmpty} value={span.input} attachments={span.attachments} notRecorded={withheld} previousValue={previousInput} malformed={span.spanType === "tool" && isMalformedJson(span.input)} />
       {questionStep ? <p className="-mt-2 text-sm text-[#8B93A1]">The question is in a model call. <button type="button" onClick={() => onOpenStep(questionStep)} className="text-[#E6E9EE] underline underline-offset-2 max-sm:min-h-10">Open that step</button></p> : null}
-      <Payload title="Output" reply={stepKind(span.spanType) === "llm"} projectId={projectId} raw={raw} hideEmpty={hideEmpty} value={span.output} notRecorded={withheld} />
+      {failed && outputRepeatsError(span) ? null : <Payload title="Output" reply={stepKind(span.spanType) === "llm"} projectId={projectId} raw={raw} hideEmpty={hideEmpty} value={span.output} notRecorded={withheld} />}
       <section>
         <h4 className="mb-2 text-xs font-medium uppercase tracking-wide text-[#8B93A1]">Attributes</h4>
         <dl className="grid grid-cols-[minmax(0,140px)_minmax(0,1fr)] gap-x-3 gap-y-1.5 text-sm">

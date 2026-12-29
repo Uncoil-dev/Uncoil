@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { createInterface } from "node:readline/promises";
 import { formatReport, runDoctor, type DoctorOptions } from "./doctor";
 import { runTail } from "./tail";
 import { formatCheck, runCheck } from "./check-command";
@@ -17,6 +18,7 @@ import { runOpen } from "./open";
 import { formatFix, formatVerify, runFix, runVerify } from "./fix";
 import { formatMcpInstall, MCP_CLIENTS, runMcpInstall, type McpClient } from "./mcp-install";
 import { runReport } from "./report";
+import { runRerun, runRerunSet } from "./rerun";
 import { runTestTrace } from "./test-trace";
 import { runSetCap } from "./guard-cap";
 import { parseHaltTarget, runHalt } from "./guard-halt";
@@ -38,6 +40,8 @@ export const HELP = `Usage: uncoil init [options]
        uncoil check --release <tag> [limits] [options]
        uncoil report <runId> [--include-io] [options]
        uncoil guard simulate [options]
+       uncoil rerun <runId> <file>:<function> [--input <json or text>] [--yes] [options]
+       uncoil rerun --set <name> <file>:<function> [--yes] [options]
        uncoil fix <runId> "note" [options]
        uncoil verify <runId> [--since <2h|date|release>] [options]
        uncoil verify --group <id> --since <2h|date|release> [options]
@@ -54,6 +58,7 @@ topics  List what your traces are about: topic names, counts and sample trace id
 cost    Show what each step of one run cost and how much repeated identical calls wasted.
 status  Show the project, key prefix and host in use, and whether the host accepts the key.
 test-trace  Send one small 3-step run (model call, tool call, final answer) and print its dashboard link.
+rerun   Run your agent again with the request of a failed run, and say whether the step that failed gets through now. --set runs every row of a saved test set instead. Your agent's real tools are called, so it asks first; --yes skips the question. Exit code 1 unless everything passed, 2 on bad usage.
 fix     Save a note on what fixed a failed run; later runs that fail the same way show it.
 verify  Did the fix work? Runs that failed the same way since the fix (or --since) against before it. Exit code 1 if it still fails, 2 on errors.
 open    Open your dashboard (or one run) in the browser. --print shows the address only.
@@ -122,11 +127,11 @@ export function sdkVersion(): string {
 }
 
 /** Picks the command from the first argument. Doctor runs when there is none or only options. */
-export function parseCommand(argv: string[]): { command: "init" | "login" | "doctor" | "topics" | "cost" | "status" | "test-trace" | "runs" | "tail" | "check" | "open" | "mcp" | "report" | "import" | "guard" | "users" | "fix" | "verify" | "kill" | "resume" | "version"; args: string[] } | { error: string } {
+export function parseCommand(argv: string[]): { command: "init" | "login" | "doctor" | "topics" | "cost" | "status" | "test-trace" | "runs" | "tail" | "check" | "open" | "mcp" | "report" | "import" | "guard" | "users" | "rerun" | "fix" | "verify" | "kill" | "resume" | "version"; args: string[] } | { error: string } {
   const first = argv[0];
   if (first === "--version" || first === "-v") return { command: "version", args: [] };
-  if (first === "init" || first === "login" || first === "doctor" || first === "topics" || first === "cost" || first === "status" || first === "test-trace" || first === "runs" || first === "tail" || first === "check" || first === "open" || first === "mcp" || first === "report" || first === "import" || first === "guard" || first === "users" || first === "fix" || first === "verify" || first === "kill" || first === "resume") return { command: first, args: argv.slice(1) };
-  if (first !== undefined && !first.startsWith("-")) return { error: `Unknown command "${first}". Use "init", "login", "doctor", "topics", "cost", "status", "test-trace", "runs", "tail", "check", "open", "mcp", "report", "import", "guard", "users", "fix", "verify", "kill" or "resume".` };
+  if (first === "init" || first === "login" || first === "doctor" || first === "topics" || first === "cost" || first === "status" || first === "test-trace" || first === "runs" || first === "tail" || first === "check" || first === "open" || first === "mcp" || first === "report" || first === "import" || first === "guard" || first === "users" || first === "rerun" || first === "fix" || first === "verify" || first === "kill" || first === "resume") return { command: first, args: argv.slice(1) };
+  if (first !== undefined && !first.startsWith("-")) return { error: `Unknown command "${first}". Use "init", "login", "doctor", "topics", "cost", "status", "test-trace", "runs", "tail", "check", "open", "mcp", "report", "import", "guard", "users", "rerun", "fix", "verify", "kill" or "resume".` };
   return { command: "doctor", args: argv };
 }
 
@@ -180,6 +185,18 @@ function jsonResult(result: { ok: boolean; message?: string }, code: string, mes
 
 class UsageError extends Error {}
 
+/** Gives the agent its own keys, as its framework would: .env.local, then .env. Values already set win. */
+function loadAgentEnv(cwd: string) {
+  for (const file of [".env.local", ".env"]) try { process.loadEnvFile?.(join(cwd, file)); } catch { /* no such file */ }
+}
+
+/** Asks in the terminal. Without one, as in CI or a coding agent, nobody can answer and it counts as no. */
+async function askYes(question: string): Promise<boolean> {
+  if (!process.stdin.isTTY) return false;
+  const prompt = createInterface({ input: process.stdin, output: process.stderr });
+  try { return /^y(es)?$/i.test((await prompt.question(question)).trim()); } finally { prompt.close(); }
+}
+
 export async function main(argv: string[]) {
   const parsed = parseCommand(argv);
   if ("error" in parsed) return fail(argv.includes("--json"), "usage", parsed.error, 2);
@@ -210,6 +227,10 @@ export async function main(argv: string[]) {
   let to: string | undefined;
   let csv = false;
   let group: string | undefined;
+  let target: string | undefined;
+  let input: string | undefined;
+  let set: string | undefined;
+  let yes = false;
   try {
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
@@ -260,6 +281,12 @@ export async function main(argv: string[]) {
     else if (arg === "--from" && command === "users") from = value();
     else if (arg === "--to" && command === "users") to = value();
     else if (arg === "--csv" && command === "users") csv = true;
+    else if (command === "rerun" && arg === "--yes") yes = true;
+    // Its value may start with dashes, unlike other values.
+    else if (command === "rerun" && arg === "--input") { input = args[++i]; if (input === undefined) throw new UsageError("Missing value for --input."); }
+    else if (command === "rerun" && arg === "--set") set = value();
+    else if (command === "rerun" && !arg.startsWith("-") && runId === undefined) runId = arg;
+    else if (command === "rerun" && !arg.startsWith("-") && target === undefined) target = arg;
     else if (command === "fix" && !arg.startsWith("-") && runId === undefined) runId = arg;
     else if (command === "fix" && !arg.startsWith("-") && note === undefined) note = arg;
     else if (command === "verify" && arg === "--since") since = value();
@@ -347,6 +374,29 @@ export async function main(argv: string[]) {
       console.log(json ? JSON.stringify(result, null, 2) : formatCheck(result));
       return result.pass ? 0 : 1;
     } catch (error) { console.error((error as Error).message); return 2; }
+  }
+  if (command === "rerun") {
+    // With --set the agent is the only name left, wherever the options stand.
+    if (set !== undefined ? !runId || target || input !== undefined : !runId || !target) return fail(json, "usage", "Usage: uncoil rerun <runId> <file>:<function> [--input <json or text>] [--yes]\n       uncoil rerun --set <name> <file>:<function> [--yes]", 2);
+    loadAgentEnv(process.cwd());
+    // An agent can end the program itself, or wait for something that never comes. Neither may look like a pass.
+    const ended = () => { process.exitCode = 1; console.error("Not checked: the program ended before the agent was done."); };
+    process.once("exit", ended);
+    const confirm = yes ? undefined : askYes;
+    try {
+      if (set !== undefined) {
+        const result = await runRerunSet({ ...options, set, target: runId!, confirm });
+        if (!result) return fail(json, "not_run", "Not run. Add --yes to run it without this question.");
+        const ok = result.passed === result.rows.length;
+        console.log(json ? JSON.stringify({ ok, ...result }) : `${result.passed} of ${result.rows.length} passed.`);
+        return ok ? 0 : 1;
+      }
+      const verdict = await runRerun({ ...options, runId: runId!, target: target!, input, confirm });
+      if (!verdict) return fail(json, "not_run", "Not run. Add --yes to run it without this question.");
+      console.log(json ? JSON.stringify({ ok: verdict.status === "passed", ...verdict }) : verdict.message);
+      return verdict.status === "passed" ? 0 : 1;
+    } catch (error) { return fail(json, "rerun_failed", (error as Error).message); }
+    finally { process.removeListener("exit", ended); }
   }
   if (command === "fix") {
     if (!runId || !note) return fail(json, "usage", `Usage: uncoil fix <runId> "what fixed it"\n\n${HELP}`, 2);

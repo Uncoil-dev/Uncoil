@@ -1,7 +1,7 @@
 "use client";
 
 import { BrandLoader } from "@/components/brand/brand-loader";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { useQuery } from "convex/react";
 import { useRouter } from "next/navigation";
 
@@ -26,6 +26,8 @@ export function DashboardHomeRouter({ showHub = false }: { showHub?: boolean }) 
   const router = useRouter();
   const auth = useConvexAuthReadiness();
   const isAuthenticated = auth.isAuthenticated;
+  // The new project shows up in the list before the start screen has moved on, and would send people past the connect step.
+  const [creating, setCreating] = useState(false);
   const projects = useQuery(
     api.projects.getProjectsByUserOrOrg,
     isAuthenticated ? {} : "skip",
@@ -41,7 +43,7 @@ export function DashboardHomeRouter({ showHub = false }: { showHub?: boolean }) 
       router.replace(`/sign-in?redirect_url=${encodeURIComponent("/dashboard")}`);
       return;
     }
-    if (!projects || showHub || projects.length > 1) return;
+    if (!projects || creating || showHub || projects.length > 1) return;
 
     const { projectId, forgetStored } = resolveHomeProject(
       projects.map((project) => project._id),
@@ -53,7 +55,7 @@ export function DashboardHomeRouter({ showHub = false }: { showHub?: boolean }) 
 
     writeLocalStorage(LAST_PROJECT_STORAGE_KEY, project._id);
     router.replace(homePathForProject(project, hasDismissedOnboarding(), access.canAdmin));
-  }, [auth.status, projects, router, showHub, waiting, access.known, access.canAdmin]);
+  }, [auth.status, projects, creating, router, showHub, waiting, access.known, access.canAdmin]);
 
   if (auth.status === "error") {
     return <ConvexAuthState mode="error" redirectPath="/dashboard" />;
@@ -72,7 +74,7 @@ export function DashboardHomeRouter({ showHub = false }: { showHub?: boolean }) 
     return <><LatePaymentNotice /><div className="px-6 pt-4 empty:hidden"><DomainJoinOffer /></div><HubPage projects={projects} /></>;
   }
 
-  if (projects?.length) {
+  if (projects?.length && !creating) {
     return (
       <div className="px-6 py-6 font-mono text-sm text-black/55">
         Opening project...
@@ -80,5 +82,5 @@ export function DashboardHomeRouter({ showHub = false }: { showHub?: boolean }) 
     );
   }
 
-  return <><LatePaymentNotice /><NoProjectStart /></>;
+  return <><LatePaymentNotice /><NoProjectStart onCreating={setCreating} /></>;
 }

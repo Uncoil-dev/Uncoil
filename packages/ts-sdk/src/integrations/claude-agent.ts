@@ -163,12 +163,13 @@ export class UncoilClaudeAgent {
     if (!turn) {
       const step = observation("claude-agent-sdk", model, "", this.options, {
         runId: this.runId, spanId: id, parentSpanId: this.rootId, type: "llm_call", name: model, context: this.context, ownGuard: true,
+        // A subagent's turns count toward the limits, but only the main agent's turns are recorded as steps.
+        unsent: Boolean(m.parent_tool_use_id),
         startedAt: Math.min(...calls.map((call: { turnBegan: number }) => call.turnBegan), Math.max(this.idleSince, this.open?.lastAt ?? 0)),
       });
       if (!m.parent_tool_use_id) step.data.metadata = { ...step.data.metadata, costInRunTotal: true };
       turn = { step, lastAt: 0, text: "", usage: {}, costUsd: 0, tokens: 0 };
       this.turns.set(id, turn);
-      // A subagent's turns count toward the limits, but only the main agent's turns are recorded as steps.
       if (!m.parent_tool_use_id) {
         this.closeTurn();
         this.open = turn;

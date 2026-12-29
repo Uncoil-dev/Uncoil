@@ -90,7 +90,7 @@ This repository is public. Keep plans, task lists, memory files, scratch work an
 - **Design language (owner rule):** Before any visual change (page, section, component, art, polish), read the owner's design guide in the private internal repository (`knowledge/design/DESIGN.md`) and follow its `uncoil-design` skill. It records which looks are approved and rejected, and it wins over generic design skills. If you cannot reach that repository, ask the owner before building anything visual. Never copy its contents into this repository.
 - **Design exploration workflow:** Never redesign or restyle marketing pages directly on `main`. Any new visual direction — palette change, new homepage layout, new component treatment — goes on its own branch with its own draft PR and Vercel preview link, so it can be reviewed live before anything touches production. Only merge a design PR when the user explicitly approves what they see in the preview. Multiple competing ideas can exist as separate open draft PRs at once; don't feel pressure to pick one before the user has seen previews of each.
 - **Dashboard pages:** Every live dashboard page follows `docs/dashboard-page-standard.md`; the Tracing page (`src/components/dashboard/tracing/`) is the reference implementation.
-- **Dashboard localStorage keys:** `uncoil.sidebar.collapsed`, `uncoil.lastProjectId`, `uncoil.identity`, `uncoil:dashboard-sidebar-groups`, `uncoil.onboarding.*`, `uncoil.tracing.columns`, `uncoil.tracing.live`, `uncoil.tracing.starred`, `uncoil.tracing.paths`, `uncoil.tracing.versions`, `uncoil.home.seen.<projectId>`
+- **Dashboard localStorage keys:** `uncoil.sidebar.collapsed`, `uncoil.lastProjectId`, `uncoil.identity`, `uncoil:dashboard-sidebar-groups`, `uncoil.onboarding.*`, `uncoil.tracing.columns`, `uncoil.tracing.live`, `uncoil.tracing.starred`, `uncoil.tracing.paths`, `uncoil.tracing.versions`, `uncoil.fixes`, `uncoil.fixWith`, `uncoil.home.seen.<projectId>`
 - **`legacy-peer-deps=true`** in `.npmrc`. Use `npx.cmd` on Windows for shadcn additions.
 - **React:** Server Components by default, Client Components at leaf nodes.
 
@@ -123,7 +123,7 @@ This repository is public. Keep plans, task lists, memory files, scratch work an
 
 ### Auth / Onboarding
 `/sign-in`, `/sign-up` — Auth pages in one frame (`AuthFrame`, `src/components/auth/auth-frame.tsx`): pixel headline and the shared Better Auth form in a ruled box on the paper ground, beside a full-height dark side that dissolves into the paper, with a real product screen (sign-in copy in `auth-panels.ts`, sign-up in `sign-up-shell.tsx`). Password reset, sign-in error, team invitation and terminal sign-in (`/cli/login`) use the same frame.
-`/onboarding`, `/onboarding/project`, `/onboarding/api-key`, `/onboarding/install`, `/onboarding/waiting`, `/onboarding/success`
+`/onboarding` picks the next step, `/onboarding/project` names the project, `/onboarding/install` connects the agent and shows its first run. `/onboarding/api-key`, `/onboarding/waiting` and `/onboarding/success` only redirect old links
 
 ## Public product pages
 `/integrations`, `/contact`, `/security`, `/rate-limits` and `/status` are implemented public surfaces. Keep their claims grounded in the actual integrations, support path, security posture, and regional health checks; do not reintroduce them as missing-page work.

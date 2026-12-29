@@ -95,16 +95,16 @@ function PlanFacts({ founding, choice }: { founding: boolean; choice: SignUpChoi
     <div data-testid="signup-plan-teaser">
       <dl className="grid grid-cols-2 border-2 border-[#eceae3]/25 sm:grid-cols-4">
         {facts.map(([value, label], i) => (
-          <div key={label} className={`px-4 py-3 ${i % 2 ? "border-l-2" : ""} ${i > 1 ? "border-t-2 sm:border-t-0" : ""} ${i === 2 ? "sm:border-l-2" : ""} border-[#eceae3]/25`}>
+          <div key={label} className={`px-4 py-3 laptop:py-2 ${i % 2 ? "border-l-2" : ""} ${i > 1 ? "border-t-2 sm:border-t-0" : ""} ${i === 2 ? "sm:border-l-2" : ""} border-[#eceae3]/25`}>
             <dt className="sr-only">{label}</dt>
             <dd>
-              <span className="block font-pixel text-[1.75rem] normal-case leading-none tracking-[-0.06em] text-[#eceae3]">{value}</span>
+              <span className="block whitespace-nowrap font-pixel text-[1.75rem] normal-case lg:max-xl:text-[1.3rem] leading-none tracking-[-0.06em] text-[#eceae3]">{value}</span>
               <span className="mt-1.5 block font-mono text-[10px] uppercase tracking-[0.16em] text-[#eceae3]/60">{label}</span>
             </dd>
           </div>
         ))}
       </dl>
-      <p className="mt-3 text-sm leading-6 text-[#eceae3]/70">
+      <p className="mt-3 text-sm leading-6 text-[#eceae3]/70 laptop:mt-2 laptop:leading-5">
         {paid
           ? `Cancel before the ${TRIAL_DAYS} days end and you pay nothing. The Free plan needs no card: ${free.spans} spans a month.`
           : `Need more later? Pro is ${formatPrice(plans[1].monthly)} a month for ${plans[1].spans} spans and alerts.`}
@@ -130,23 +130,23 @@ function FirstFiveMinutes() {
               onMouseEnter={() => setStep(i)}
               onFocus={() => setStep(i)}
               onClick={() => setStep(i)}
-              className={`flex h-full w-full gap-3 border-t-2 pt-3 text-left transition-[opacity,border-color] duration-300 ease-[cubic-bezier(0.23,1,0.32,1)] focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#eceae3] motion-reduce:transition-none sm:block sm:pr-4 ${step === i ? "border-[#f4d44d] opacity-100" : "border-[#eceae3]/20 opacity-55"}`}
+              className={`flex h-full w-full gap-3 border-t-2 pt-3 text-left transition-[opacity,border-color] duration-300 ease-[cubic-bezier(0.23,1,0.32,1)] focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#eceae3] motion-reduce:transition-none sm:flex-col sm:gap-0 sm:pr-4 ${step === i ? "border-[#f4d44d] opacity-100" : "border-[#eceae3]/20 opacity-55"}`}
             >
               <span className="flex items-center gap-3 sm:justify-between">
                 <Icon sprite={s.icon} />
                 <span className="hidden font-mono text-[10px] uppercase tracking-[0.16em] text-[#eceae3]/60 sm:block">{s.at}</span>
               </span>
-              <span className="block sm:mt-3">
-                <span className="block font-mono text-[11px] uppercase tracking-[0.14em] text-[#eceae3]">{s.title}</span>
-                <span className="mt-1 block text-sm leading-6 text-[#eceae3]/70">{s.note}</span>
+              <span className="block sm:mt-3 laptop:mt-1.5">
+                <span className="block font-mono text-[11px] uppercase tracking-[0.14em] text-[#eceae3] laptop:tracking-[0.06em]">{s.title}</span>
+                <span className="mt-1 block text-sm leading-6 text-[#eceae3]/70 laptop:leading-5">{s.note}</span>
               </span>
             </button>
           </li>
         ))}
       </ol>
-      <div className="relative -mx-6 mt-8 overflow-hidden px-6 pb-4 sm:-mx-10 sm:px-10 lg:mx-0 lg:-mr-16 lg:overflow-visible lg:px-0 lg:pb-0">
+      <div className="relative -mx-6 mt-8 overflow-hidden px-6 pb-4 sm:-mx-10 sm:px-10 lg:mx-0 lg:-mr-16 lg:overflow-visible lg:px-0 lg:pb-0 laptop:mr-14 laptop:mt-4 xl:laptop:mr-20">
         {/* Phones: the picture runs off the right edge at a readable size. */}
-        <div className="relative w-[190%] overflow-hidden border-2 border-[#eceae3] shadow-[10px_10px_0_0_#f4d44d] sm:w-[130%] lg:w-auto lg:shadow-[14px_14px_0_0_#f4d44d]" style={{ aspectRatio: `${SIGN_UP_CROP.w} / ${SIGN_UP_CROP.h}` }}>
+        <div className="relative w-[190%] overflow-hidden border-2 border-[#eceae3] shadow-[10px_10px_0_0_#f4d44d] sm:w-[130%] lg:w-auto lg:shadow-[14px_14px_0_0_#f4d44d] laptop:shadow-[10px_10px_0_0_#f4d44d]" style={{ aspectRatio: `${SIGN_UP_CROP.w} / ${SIGN_UP_CROP.h}` }}>
           <Image src={PICTURE.src} alt="A run in Uncoil: its steps, cost and the failed tool call with its error" width={PICTURE.w} height={PICTURE.h} unoptimized className="absolute left-0 top-0 max-w-none" style={{ width: "100%", height: pct(PICTURE.h, SIGN_UP_CROP.h) }} />
           <span
             aria-hidden="true"
@@ -182,11 +182,11 @@ export function SignUpShell({ children, founding = false, choice = null, title, 
         <>
           <h2 className="hidden max-w-[16ch] text-balance font-pixel normal-case text-[clamp(2.4rem,3.8vw,4rem)] leading-[0.9] tracking-[-0.07em] lg:block">{TITLE}</h2>
           <h2 className="font-pixel text-[2.25rem] normal-case leading-[0.9] tracking-[-0.07em] lg:hidden">{paid ? `What you get on ${paid.info.name}.` : "What you get, free."}</h2>
-          <p className="mt-4 hidden max-w-xl text-base leading-7 text-[#eceae3]/80 lg:block">{LINE}</p>
-          <div className="mt-6 lg:mt-7 lg:pr-14 xl:pr-20">
+          <p className="mt-4 hidden max-w-xl text-base leading-7 text-[#eceae3]/80 lg:block laptop:hidden">{LINE}</p>
+          <div className="mt-6 lg:mt-7 lg:pr-14 laptop:mt-4 xl:pr-20">
             <PlanFacts founding={founding} choice={choice} />
           </div>
-          <div className="mt-7">
+          <div className="mt-7 laptop:mt-4">
             <FirstFiveMinutes />
           </div>
         </>

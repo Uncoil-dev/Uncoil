@@ -19,7 +19,12 @@ Every pull request description has a Changelog section: one ticked category and 
 - The Projects page opens billing for someone who pays but has no project left, and the delete box says when deleting your last project leaves a paid plan running.
 
 ### Features
-- "Fix with Claude" on a failed run now opens the Claude app on your computer with the failure typed in, instead of a terminal. It copies the text too, so you can paste it into any other coding agent.
+- A failed run now has one place to fix it. The strip at the top says what broke and why in one sentence, has one button to hand it to your coding tool, and shows what to do next after you press it. If it isn't your code, "Send it" makes a link for someone else.
+- After you hand a failed run to a coding tool, its page waits for your agent's next run and says what it did at the step that failed: it went through, failed the same way, failed with another error, or never got there. It says when that run was asked something else. An older failed run says so too, in one line. "Did that help?" now shows once a later run went through.
+- The link you make from a failed run now opens on what broke and why, with the same button. The person you send it to needs no account. A link that hides inputs and outputs only names the step that failed.
+- The top row of a run is shorter: Ask AI, Share and More, which holds the downloads and other actions. A run where no step failed gets a thumbs up and down there, the same rating as in the Tracing list.
+- On the Projects page and on graph cards, the fix button is gone: open the run to fix it. Scores with a number or a label are still added under Evaluation, Scores.
+- The button on a failed run works with any coding tool. "Copy fix" copies what broke and what to do. The arrow beside it opens Claude, Codex, Grok Build, Antigravity or VS Code on your computer with that text typed in, and the button remembers which one you used.
 - The text for your coding agent now starts with what broke, what the run shows and five numbered jobs. It asks the agent to check first that it has the right code, and to keep its test runs out of Uncoil.
 - When the earlier steps show why a step failed, the text says so without using AI, for example that the refund got no amount although the order step returned it.
 - The text for a failed LangGraph run is shorter, shows each message once and explains exit codes in words.
@@ -185,8 +190,12 @@ Every pull request description has a Changelog section: one ticked category and 
 - The chart on the Failures page keeps days and hours with no failed runs, so the time line is true.
 
 ### SDK changes
-- An agent called by another traced agent is now a step of that agent's run in both SDKs, so the run shows the full cost and every step. This changes how existing code shows up: see Breaking changes. It comes with version 0.9.1.
-- Python SDK, from version 0.9.1: failed steps can carry the file, line and function that raised the error. It is off until you set `UNCOIL_CAPTURE_ALL_TEXT=true` (or `capture_all_text=True` on the client), because a file path can hold a user name.
+- When an agent hangs and is killed, its run now names the step it was stuck in. Both SDKs, from version 0.10.0, send a small note once a step has been open and quiet for 30 seconds: its name and when it started, never its input. The run then reads "not finished" instead of "completed". The note is not billed, and it goes away when the step ends.
+- An agent called by another traced agent is now a step of that agent's run in both SDKs, so the run shows the full cost and every step. This changes how existing code shows up: see Breaking changes. It comes with version 0.10.0.
+- TypeScript and Python SDKs, from version 0.10.0: `uncoil rerun <run_id> <file>:<function>` calls your agent again with the request of a failed run and says whether the step that failed gets through now. It runs your agent's real tools, so it asks first.
+- TypeScript and Python SDKs, from version 0.10.0: an OpenAI Agents SDK trace inside a traced function is part of that function's run. It used to be a second run, with the cost on that one.
+- TypeScript and Python SDKs, from version 0.10.0: `uncoil doctor` also looks for a run from your own agent. See Breaking changes.
+- Python SDK, from version 0.10.0: failed steps can carry the file, line and function that raised the error. It is off until you set `UNCOIL_CAPTURE_ALL_TEXT=true` (or `capture_all_text=True` on the client), because a file path can hold a user name.
 - TypeScript SDK: when `login` saves the key to `~/.uncoil/.env` for a coding agent, its last line now says to start a new agent session so the Uncoil plugin picks up the key, instead of telling you to call `init()`.
 - TypeScript SDK: `uncoil cost <runId>` prints what each step of a run cost, its share of the total, and how much repeated identical calls wasted. It accepts `--key`, `--region`, `--host` and `--json`.
 - TypeScript and Python SDKs 0.8.0: `test-trace` sends a sample run and prints its link, so you can check setup in one step.
@@ -208,12 +217,13 @@ Every pull request description has a Changelog section: one ticked category and 
 - Tracing and Sessions show the customer's newest message for more kinds of chats: LangChain messages, the arguments of a Python function, and chats that end on a tool result. An older message is no longer shown as the newest.
 
 ### Breaking changes
-- TypeScript and Python SDKs from version 0.9.1: an agent called by another traced agent is part of that agent's run, where it used to be a run of its own. What you will notice:
+- TypeScript and Python SDKs from version 0.10.0: an agent called by another traced agent is part of that agent's run, where it used to be a run of its own. What you will notice:
   - An inner agent that fails while the outer one carries on is a failed step in a completed run. It no longer counts as a failed run, so failed-run alerts stay quiet about it.
   - Run counts drop, and views by agent name show the outer agent's name.
   - The outer agent's `maxSteps` (Python: `max_steps`) and Spend Guard also count the inner agents' steps and spend while it runs, so a tight limit can be reached sooner.
   - A traced worker that never returns never completes its run, and a background job that is still going when the outer agent returns adds its steps to that finished run.
-- Before you upgrade, set `separateRun: true` (Python: `separate_run=True`) on the inner agents of traced batch scripts, queue workers and background jobs. Inner agents that name a session or user that is not the outer run's stay runs of their own without it.
+- In the same change that upgrades the SDK, set `separateRun: true` (Python: `separate_run=True`; 0.9.0 and older do not know this option) on the inner agents of traced batch scripts, queue workers and background jobs. Inner agents that name a session or user that is not the outer run's stay runs of their own without it.
+- TypeScript and Python SDKs from version 0.10.0: `uncoil doctor` exits with 1 until a run from your own agent has arrived in the last hour. It used to pass on its own test trace alone, so a script or CI job that only runs `doctor` can start to fail. Run your agent first, or name it with `--agent`.
 
 ### Migrations
 - None.

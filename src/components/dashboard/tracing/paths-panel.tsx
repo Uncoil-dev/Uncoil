@@ -59,6 +59,9 @@ export function pathsRequest(params: URLSearchParams) {
   return next.toString();
 }
 
+/** What the panel holds: written out while it is open, a tooltip while it is closed. */
+const PANEL_HINT = "the steps each run took, in order · click to filter";
+
 /** The most common step paths through the runs matching the filters. Clicking one filters the list to its runs. */
 export function PathsPanel({ projectId, params, open, defer = false, active, onToggle, onSelect }: {
   projectId: string; params: URLSearchParams; open: boolean; defer?: boolean; active?: string;
@@ -85,13 +88,13 @@ export function PathsPanel({ projectId, params, open, defer = false, active, onT
   const data = (kept && kept.ageMs < KEPT_PANEL_MAX_AGE_MS ? kept.value : undefined) ?? (state?.key === request ? state.data : undefined);
 
   return (
-    <section aria-label="Common paths" aria-busy={loading} className="mx-4 mt-3 rounded-lg border border-[#1F242C] bg-[#0E1115]">
+    <section aria-label="Common paths" aria-busy={loading} className="rounded-lg border border-[#1F242C] bg-[#0E1115]">
       <h2 className="m-0">
-        <button type="button" aria-expanded={open} onClick={onToggle} className="flex w-full items-center gap-2 px-3 py-2 max-sm:py-3 text-left text-xs text-[#8B93A1] hover:text-white">
+        <button type="button" aria-expanded={open} title={open ? undefined : PANEL_HINT} onClick={onToggle} className="flex w-full items-center gap-2 px-3 py-1.5 max-sm:py-3 text-left text-xs text-[#8B93A1] hover:text-white">
           <span aria-hidden="true">{open ? "▾" : "▸"}</span>
           <span className="font-medium text-[#E6E9EE]">Common paths</span>
           {data ? <span className="font-mono">{data.totalPaths > data.paths.length ? `top ${data.paths.length} of ${compactNumber(data.totalPaths)}` : compactNumber(data.totalPaths)}</span> : null}
-          <span className="ml-auto hidden sm:inline">the steps each run took, in order · click to filter</span>
+          {open ? <span className="ml-auto hidden sm:inline">{PANEL_HINT}</span> : null}
         </button>
       </h2>
       {!open ? null : !data && (loading || !state) ? (

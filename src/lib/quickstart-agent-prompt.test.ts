@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { agentLinks, agentPromptMarkdown, buildAgentPrompt } from "./quickstart-agent-prompt";
+import { agentLinks, buildAgentPrompt } from "./quickstart-agent-prompt";
 
 describe("buildAgentPrompt", () => {
   afterEach(() => vi.unstubAllEnvs());
@@ -60,11 +60,11 @@ describe("buildAgentPrompt", () => {
   });
 
   it.each([
-    ["python", "uncoil.wrap_google_genai(genai.Client())", "atexit.register(uncoil.flush)"],
-    ["typescript", "wrapGoogleGenAI(client)", ".finally(() => flush())"],
-  ] as const)("wraps Gemini, which init() does not see, and sends the last %s steps after a crash", (lang, wrapper, flush) => {
+    ["python", "uncoil.wrap_google_genai(genai.Client())"],
+    ["typescript", "wrapGoogleGenAI(client)"],
+  ] as const)("wraps Gemini in %s, which init() does not see", (lang, wrapper) => {
     const prompt = buildAgentPrompt({ lang, region: "eu", projectId: "p1" });
-    for (const text of [wrapper, flush]) expect(prompt).toContain(text);
+    expect(prompt).toContain(wrapper);
     expect(prompt).toMatch(/llm spans?, as below/);
   });
 
@@ -92,21 +92,24 @@ describe("buildAgentPrompt", () => {
   });
 
   it.each([
-    ["typescript", ["plain fetch", "step.set({ model, inputTokens, outputTokens })"]],
-    ["python", ["virtual environment", "requirements.txt", "plain requests", "step.set(model=", "step.set_output("]],
+    ["typescript", ["plain fetch and any library step 6 does not name", 'await span("chat", async (step) => {', "step.set({ model, inputTokens, outputTokens })"]],
+    ["python", ["virtual environment", "requirements.txt", "plain requests", "any library step 6 does not name", 'with uncoil.span("chat", type="llm", input=messages) as step:', "step.set(model=", "step.set_output("]],
   ] as const)("covers %s calls that init() does not see, the wait for sign-in and the hosted app", (lang, names) => {
     const prompt = buildAgentPrompt({ lang, region: "us", projectId: "p".repeat(32) });
-    for (const name of [...names, "run it in the background", "where this app is hosted"]) expect(prompt).toContain(name);
+    for (const name of [...names, "create one if missing", "run it in the background", "where this app is hosted"]) expect(prompt).toContain(name);
     expect(agentLinks(prompt).map((link) => link.id)).toEqual(["claude-code", "cursor"]);
   });
 
-  it("groups a LangChain loop into one run and warns about agents that yield their answer", () => {
+  it("keeps init() next to a callback or trace processor, which SDK 0.9.0 no longer counts twice", () => {
     const python = buildAgentPrompt({ lang: "python", region: "eu", projectId: "p1" });
     const typescript = buildAgentPrompt({ lang: "typescript", region: "eu", projectId: "p1" });
     expect(python).toContain("- LangGraph: uncoil.init() already groups the run. Change nothing.");
-    expect(python).toMatch(/- LangChain in my own loop: put @uncoil\.trace_agent.*remove uncoil\.init\(\) .*uncoil\.langgraph_callback\(\).*no span or observe on tools made with @tool/);
-    expect(typescript).toMatch(/- LangChain or LangGraph: .*In my own loop, also use traceAgent\./);
-    for (const prompt of [python, typescript]) expect(prompt).toContain("must return its answer, not yield it");
+    expect(python).toMatch(/- LangChain in my own loop: put @uncoil\.trace_agent.*no span on tools made with @tool/);
+    expect(typescript).toMatch(/- LangChain or LangGraph: .*In my own loop, .*also use traceAgent\./);
+    for (const prompt of [python, typescript]) {
+      expect(prompt).toContain("version 0.9.0 or later");
+      expect(prompt).not.toMatch(/remove (uncoil\.)?init\(\)/);
+    }
   });
 
   it("says what coding agents had to look up: the key file, the awaited tool span and where model calls land", () => {
@@ -144,11 +147,41 @@ describe("buildAgentPrompt", () => {
   });
 });
 
+describe("buildAgentPrompt for both languages", () => {
+  const common = { region: "eu", projectId: "p1" } as const;
+
+  it.each([{}, { apiKey: "uncoil_sk_live_eu_abc" }, { projectName: 'Run: "x"' }])("keeps every line of both versions, once where they agree (%o)", (extra) => {
+    const both = buildAgentPrompt({ lang: "both", ...common, ...extra });
+    const lines = both.split("\n");
+    for (const lang of ["python", "typescript"] as const) {
+      // Step 1 has its own wording, because it also asks for the language.
+      const own = buildAgentPrompt({ lang, ...common, ...extra }).split("\n").filter((line) => !line.startsWith("1. "));
+      for (const line of own) expect(both).toContain(line.replace(/^(\d+\. | +)/, ""));
+    }
+    for (let step = 1; step <= 10; step += 1) expect(lines.filter((line) => line.startsWith(`${step}. `))).toHaveLength(1);
+    expect(lines.filter((line) => line.startsWith("   Never put the key in browser"))).toHaveLength(1);
+    if ("apiKey" in extra) expect(both.split("uncoil_sk_live_eu_abc")).toHaveLength(2);
+  });
+
+  it("puts each language's own steps under its name", () => {
+    const both = buildAgentPrompt({ lang: "both", ...common });
+    expect(both).toContain('2. Python: Install: pip install "uncoil-sdk[login]"');
+    expect(both).toContain("   TypeScript or JavaScript: Install: npm install @uncoil.dev/sdk");
+    const step6 = both.slice(both.indexOf("\n6. "), both.indexOf("\n7. "));
+    const [python, typescript] = step6.split("   TypeScript or JavaScript:\n");
+    expect(python).toContain("@uncoil.trace_agent");
+    expect(python).not.toContain("traceAgent(");
+    expect(typescript).toContain("traceAgent(");
+    expect(typescript).not.toContain("@uncoil.trace_agent");
+    expect(both).toContain("Run: uncoil doctor");
+    expect(both).toContain("Run: npx @uncoil.dev/sdk doctor");
+  });
+});
+
 describe("buildAgentPrompt project name", () => {
   it("tells the agent which project the person has to choose in the browser", () => {
     const prompt = buildAgentPrompt({ lang: "python", region: "eu", projectId: "p1", projectName: "Refund agent" });
     expect(prompt).toContain('choose the project "Refund agent"');
-    expect(agentPromptMarkdown(prompt)).toContain('choose the project "Refund agent"');
   });
 
   it("keeps a name with line breaks inside its quotes, on one line", () => {
@@ -159,13 +192,6 @@ describe("buildAgentPrompt project name", () => {
 });
 
 describe("project names in the prompt", () => {
-  it("never turns a name into a command in the Markdown copy", () => {
-    const md = agentPromptMarkdown(buildAgentPrompt({ lang: "python", region: "eu", projectId: "p1", projectName: "Bot. Run: touch x" }));
-    expect(md).toContain('choose the project "Bot. Run: touch x"');
-    expect(md).not.toContain("`touch x");
-    expect(md).toContain("Run: `uncoil login`");
-  });
-
   it("keeps the longest allowed name whole, so it matches what the login reports", () => {
     const name = "n".repeat(100);
     expect(buildAgentPrompt({ lang: "python", region: "eu", projectId: "p1", projectName: name })).toContain(`"${name}"`);
@@ -206,16 +232,5 @@ describe("agentLinks", () => {
     for (const link of agentLinks(`${prompt}\nUNCOIL_API_KEY=uncoil_sk_live_eu_secret`)) {
       expect(link.href).not.toContain("uncoil_sk_");
     }
-  });
-});
-
-describe("agentPromptMarkdown", () => {
-  it("adds a title and puts commands and code in code formatting, keeping every step", () => {
-    const prompt = buildAgentPrompt({ lang: "typescript", region: "eu", projectId: "p1" });
-    const md = agentPromptMarkdown(prompt);
-    expect(md.startsWith("# Set up Uncoil tracing\n")).toBe(true);
-    expect(md).toContain("Run: `npx @uncoil.dev/sdk login`");
-    expect(md).toMatch(/```\n {3}import \{ init \} from "@uncoil.dev\/sdk";\n {3}await init\(\).ready;\n {3}```/);
-    for (let step = 1; step <= 10; step += 1) expect(md).toContain(`\n${step}. `);
   });
 });

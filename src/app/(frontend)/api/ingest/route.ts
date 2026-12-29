@@ -19,7 +19,7 @@ import { listPricesAt } from "@/lib/list-prices";
 import { persistSpan, type SpanEvent } from "@/lib/span-pipeline";
 import { followUpEventData } from "@/lib/span-follow-up";
 import { withRequestId } from "@/lib/request-id";
-import { validatePayload } from "@/lib/ingest-payload";
+import { isUnfinishedNote, noteOnly, validatePayload } from "@/lib/ingest-payload";
 import { anotherTryFollows, withoutFalseRunFailure } from "@/lib/orchestrate-tries";
 
 const MAX_BODY_BYTES = 1024 * 1024;
@@ -107,7 +107,10 @@ async function handlePost(request: NextRequest) {
   if (!validation.ok) {
     return Response.json({ error: validation.error }, { status: 422 });
   }
-  let payload = withoutFalseRunFailure(validation.payload);
+  const isNote = isUnfinishedNote(validation.payload);
+  // A note that a step is still open is not a step, so it does not use up the plan.
+  const billedSpans = isNote ? 0 : 1;
+  let payload = isNote ? noteOnly(validation.payload) : withoutFalseRunFailure(validation.payload);
   // Read before trimming and masking, which can change the policy text this depends on.
   const nextTryExpected = anotherTryFollows(payload);
 
@@ -152,7 +155,7 @@ async function handlePost(request: NextRequest) {
 
   const countedAt = new Date();
   const reserved = { day: false, month: false };
-  const overPlanLimit = await planLimitResponse(project, 1, countedAt, reserved);
+  const overPlanLimit = await planLimitResponse(project, billedSpans, countedAt, reserved);
   if (overPlanLimit) {
     // SDKs and coding agent plugins send nothing until Retry-After has passed. The reset can be weeks away, while an upgrade lifts
     // the limit at once, so they are asked to look again soon. `retryAfterSeconds` in the body still says when the limit resets.
@@ -193,7 +196,7 @@ async function handlePost(request: NextRequest) {
     () => apiKeyProjectCache.delete(apiKeyHash),
   );
   if (keyUse === "revoked") {
-    await refundPlanUsage(project, 1, countedAt, reserved);
+    await refundPlanUsage(project, billedSpans, countedAt, reserved);
     return Response.json({ error: INVALID_API_KEY_MESSAGE }, { status: 401 });
   }
 
@@ -246,7 +249,7 @@ async function handlePost(request: NextRequest) {
   try {
     claimed = await claimOnce(seenKey, PENDING_SPAN_TTL_SECONDS);
     if (!claimed) {
-      await refundPlanUsage(project, 1, countedAt, reserved);
+      await refundPlanUsage(project, billedSpans, countedAt, reserved);
       return Response.json({ ok: true, spanId: payload.spanId, duplicate: true }, { status: 202, headers: rateLimitHeaders(ingestLimit, quota) });
     }
   } catch {
@@ -328,7 +331,7 @@ async function handlePost(request: NextRequest) {
       }
       return Response.json({ ok: true, spanId: payload.spanId, storage: "development-fallback" }, { status: 202 });
     }
-    await refundPlanUsage(project, 1, countedAt, reserved);
+    await refundPlanUsage(project, billedSpans, countedAt, reserved);
     return Response.json(
       { error: "Span storage is temporarily unavailable. Retry this span.", code: "storage_unavailable" },
       { status: 503, headers: { "Retry-After": "5" } },
@@ -352,7 +355,7 @@ async function handlePost(request: NextRequest) {
   // gets its answer now instead of waiting on the queue's round trip.
   // The job only has work when the project has online evaluators or the span is an error (failed-run alert).
   // Each job is billed as several queue executions, so projects known to have no evaluators skip it.
-  const needsFollowUp = payload.spanType === "error" || (project.hasOnlineEvaluators !== false && !noEvaluatorsCache.get(String(projectDocId)));
+  const needsFollowUp = !isNote && (payload.spanType === "error" || (project.hasOnlineEvaluators !== false && !noEvaluatorsCache.get(String(projectDocId))));
   if (needsFollowUp) after(async () => {
     try {
       await inngest.send({ name: "uncoil/span.received", data: followUpEventData(spanEvent) });

@@ -10,7 +10,7 @@ import { layoutWithElk } from "./elk-layout";
 import type { CanvasEdge, CanvasNode } from "./trace-canvas";
 import { TraceCanvasNode } from "./trace-canvas-nodes";
 import { TraceRouteEdge } from "./trace-map-edge";
-import { cardHeight, MAP_CARD, mapLayout } from "@/lib/trace-map-layout";
+import { MAP_CARD, mapLayout } from "@/lib/trace-map-layout";
 import { flowGraph, flowNodeWidth, flowEdgePresentation, type FlowStep } from "@/lib/trace-flow";
 
 /** The span fields the views need; the panel's Span type satisfies it. */
@@ -302,22 +302,13 @@ function aggregatedTree(roots: SpanTreeNode[], spans: Map<string, ViewSpan>, isF
   return merge(roots, 0, "");
 }
 
-/** The step a graph card's Fix link is for: the selected step when it is in the card, otherwise the card's first fixable call. */
-export function cardFixStep(spanIds: readonly string[], selectedId: string | null, fixable?: ReadonlySet<string>) {
-  if (!fixable) return undefined;
-  if (selectedId && spanIds.includes(selectedId) && fixable.has(selectedId)) return selectedId;
-  return spanIds.find((id) => fixable.has(id));
-}
-
 /**
  * Steps as ELK layered cards in the shared pan/zoom canvas. The viewport and user transform survive polls;
  * the last position of every existing node is kept when live data adds or updates steps.
  */
-export function TraceGraph({ roots, spans, selectedId, isFailed, onSelect, fix }: {
+export function TraceGraph({ roots, spans, selectedId, isFailed, onSelect }: {
   roots: SpanTreeNode[]; spans: Map<string, ViewSpan>; selectedId: string | null;
   isFailed: (span: ViewSpan) => boolean; onSelect: (id: string) => void;
-  /** Fix link by step id, each opening a coding agent on that step's own failure; shown on failed cards. */
-  fix?: { stepIds: ReadonlySet<string>; open: (stepId: string) => void };
 }) {
   const [mode, setMode] = useState<"flow" | "aggregated" | "expanded">("flow");
   const [positionedNodes, setPositionedNodes] = useState<CanvasNode[]>([]);
@@ -359,7 +350,7 @@ export function TraceGraph({ roots, spans, selectedId, isFailed, onSelect, fix }
     return { routes: layout.routes, nodes: flattened.items.map((node) => {
       const marker = node.spanIds.length === 0;
       const at = layout.positions.get(node.key) ?? { x: 0, y: 0 };
-      const width = marker ? flowNodeWidth(node.type) : MAP_CARD.width, height = cardHeight(node);
+      const width = marker ? flowNodeWidth(node.type) : MAP_CARD.width, height = MAP_CARD.height;
       return {
         id: node.key, type: "traceCard", width, height,
         position: marker ? { x: at.x + (MAP_CARD.width - width) / 2, y: at.y } : at,
@@ -404,8 +395,8 @@ export function TraceGraph({ roots, spans, selectedId, isFailed, onSelect, fix }
   const nodes: CanvasNode[] = useMemo(() => (flowLayout?.nodes ?? positionedNodes).map((node) => ({
     ...node,
     selected: selectedId !== null && (node.data.spanIds as string[] | undefined)?.includes(selectedId),
-    data: { ...node.data, dim: lit ? !lit.has(node.id) : false, lit: lit?.has(node.id) ?? false, fixStep: Number(node.data.failed) ? cardFixStep(node.data.spanIds as string[], selectedId, fix?.stepIds) : undefined, onFix: fix?.open },
-  })), [flowLayout, positionedNodes, selectedId, lit, fix]);
+    data: { ...node.data, dim: lit ? !lit.has(node.id) : false, lit: lit?.has(node.id) ?? false },
+  })), [flowLayout, positionedNodes, selectedId, lit]);
 
   const nodeById = useMemo(() => new Map(flattened.items.map((node) => [node.key, node])), [flattened]);
   const focusNodeId = selectedId ? flattened.items.find((node) => node.spanIds.includes(selectedId))?.key : null;

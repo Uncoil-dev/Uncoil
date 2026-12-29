@@ -7,6 +7,7 @@ import uncoil
 from test_steps import Recorder
 
 sdk = pytest.importorskip("claude_agent_sdk")
+from uncoil import _unfinished  # noqa: E402
 from uncoil.claude_agent import UncoilClaudeAgent  # noqa: E402
 
 
@@ -378,6 +379,17 @@ def test_a_partial_turn_is_sent_at_its_end_and_a_subagent_turn_only_counts():
     call, = kinds(recorder, "llm_call")
     assert (call["spanId"], call["inputTokens"], call["outputTokens"]) == ("msg_1", 12, 50)
     assert (guard._steps, guard._tokens) == (2, 62 + 17)
+
+
+def test_a_subagent_turn_is_never_reported_as_unfinished():
+    tracer = UncoilClaudeAgent(client=Recorder())
+    subagent = turn("sub", message_id="msg_sub")
+    subagent.parent_tool_use_id = "tool_1"
+
+    async def watched():
+        async for _ in tracer.watch(stream(subagent)):
+            return "msg_sub" in _unfinished._open
+    assert run(watched()) is False
 
 
 def test_final_token_counts_from_partial_messages_count_once():

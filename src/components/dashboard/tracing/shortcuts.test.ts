@@ -21,6 +21,12 @@ describe("traceShortcut", () => {
     expect(press("j", { altKey: true })).toBeNull();
   });
 
+  it("ignores a key that an open menu already used, so Escape closes the menu and keeps the run open", () => {
+    const used = (key: string) => traceShortcut({ key, ctrlKey: false, metaKey: false, altKey: false, defaultPrevented: true, target: null });
+    expect(used("Escape")).toBeNull();
+    expect(used("ArrowDown")).toBeNull();
+  });
+
   it("ignores keys typed into form fields", () => {
     expect(press("j", {}, "INPUT")).toBeNull();
     expect(press("/", {}, "TEXTAREA")).toBeNull();

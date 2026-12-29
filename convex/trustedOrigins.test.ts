@@ -21,7 +21,7 @@ test("return addresses in sign-in requests: each of our own sites is accepted", 
   let caller = 0;
   const ask = async (path: string, body: object, origin = "https://eu.cloud.uncoil.dev") => (await t.fetch(`/api/auth${path}`, {
     method: "POST",
-    headers: { "content-type": "application/json", origin, cookie: "a=b", "x-forwarded-for": `203.0.113.${caller++ % 250}`, "x-better-auth-forwarded-host": "eu.cloud.uncoil.dev", "x-better-auth-forwarded-proto": "https" },
+    headers: { "content-type": "application/json", origin, cookie: "a=b", "cf-connecting-ip": `203.0.113.${caller++ % 250}`, "x-better-auth-forwarded-host": "eu.cloud.uncoil.dev", "x-better-auth-forwarded-proto": "https" },
     body: JSON.stringify(body),
   })).status;
   const email = "nobody@example.com";

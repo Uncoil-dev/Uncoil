@@ -1,6 +1,6 @@
 export type TraceShortcut = "search" | "close" | "next" | "previous" | "help";
 
-type ShortcutEvent = Pick<KeyboardEvent, "key" | "ctrlKey" | "metaKey" | "altKey" | "target">;
+type ShortcutEvent = Pick<KeyboardEvent, "key" | "ctrlKey" | "metaKey" | "altKey" | "target"> & Partial<Pick<KeyboardEvent, "defaultPrevented">>;
 
 const FORM_FIELDS = ["INPUT", "TEXTAREA", "SELECT"];
 
@@ -10,6 +10,8 @@ const FORM_FIELDS = ["INPUT", "TEXTAREA", "SELECT"];
  * browser or the command menu (Ctrl+K must not also move the selection).
  */
 export function traceShortcut(event: ShortcutEvent): TraceShortcut | null {
+  // An open menu marks the keys it handles, such as the Escape that closes it.
+  if (event.defaultPrevented) return null;
   const target = event.target as HTMLElement | null;
   if (target && FORM_FIELDS.includes(target.tagName)) return null;
   if (event.ctrlKey || event.metaKey || event.altKey) return null;

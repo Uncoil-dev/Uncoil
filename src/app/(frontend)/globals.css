@@ -158,6 +158,8 @@
 @media (max-width:700px) { .uncoil-module-heading { flex-direction:column; } .uncoil-users-row { grid-template-columns:1.5fr 1fr 1fr; } .uncoil-users-row span:last-child { display:none; } }
 
 @custom-variant dark (&:is(.dark *));
+/* Laptop windows: wide enough for two columns but short once the browser and taskbar take their share (a 14 inch laptop leaves about 1280x630). */
+@custom-variant laptop (@media (min-width: 64rem) and (max-height: 52.4375rem));
 
 @theme inline {
   --color-background: var(--background);
@@ -920,6 +922,8 @@ html,html *{scrollbar-width:thin;scrollbar-color:#3a3a3a transparent}
 }
 
 @keyframes cursor-blink { 50% { opacity: 0; } }
+
+@keyframes setup-bar-grow { from { transform: scaleX(0); } }
 
 /* Article reading column: one centered measure. Each part opens with a pixel strip that breaks
    up like the Dissolve logo, a hollow pixel number in the margin and a pixel headline. */

@@ -13,11 +13,13 @@ type Usage = NonNullable<FunctionReturnType<typeof api.billing.getMyUsage>>;
 
 /**
  * The account's plan on the Projects page: one plan and one monthly span pool shared by every project.
- * Right after checkout it opens with a line saying the plan is on.
+ * Right after checkout it opens with a line saying the plan is on. With `hideFree` it stays away for an account
+ * that never paid, so the start screen of a new account does not open with limits.
  */
-export function AccountPlanBar() {
+export function AccountPlanBar({ hideFree = false }: { hideFree?: boolean }) {
   const usage = useQuery(api.billing.getMyUsage, {});
   const justPaid = useSearchParams().get("checkout") === "success";
+  if (hideFree && usage?.planTier === "free" && !usage.hasCustomer && !usage.hasSubscription && !usage.workspaceTier && !justPaid) return null;
   return usage ? <AccountPlanBarView usage={usage} justPaid={justPaid} /> : null;
 }
 

@@ -5,6 +5,7 @@ import { freeDayMessage } from "@/lib/plan-limits";
 // These checks still speak to OpenAI's address, so the tests let its key through.
 vi.mock("@/lib/hosted-ai", async (real) => { const all = await real<typeof import("@/lib/hosted-ai")>(); return { ...all, HOSTED_AI: { ...all.HOSTED_AI, host: "api.openai.com" } }; });
 const getAuthedConvexClient = vi.fn();
+vi.mock("@/lib/customer-fetch", () => ({ customerFetch: (...sent: Parameters<typeof fetch>) => fetch(...sent) }));
 vi.mock("@/lib/convex-server", () => ({ getAuthedConvexClient: () => getAuthedConvexClient() }));
 
 const ownConnection = vi.hoisted(() => ({ value: null as null | Error | { apiKey: string; baseUrl: string; model: string | null; provider: string } }));

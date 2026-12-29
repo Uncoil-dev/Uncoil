@@ -7,6 +7,8 @@ import { api } from "../../../../convex/_generated/api";
 import type { Id } from "../../../../convex/_generated/dataModel";
 import { useRefreshedQuery } from "@/hooks/use-refreshed-query";
 import { authClient } from "@/lib/auth-client";
+import { useAuthIdentity } from "@/components/auth/auth-identity-context";
+import { accountKey } from "@/lib/account-storage";
 import { relativeTime } from "@/components/dashboard/tracing/format";
 import { AlertChart } from "./alert-chart";
 import { RoleNote, useProjectAccess } from "../project-access";
@@ -27,9 +29,11 @@ const VIEW_KEY = "uncoil.alerts.view";
 type SavedView = { name: string; status: Status; tag: string | null; query: string };
 const SAVED_KEY = "uncoil.alerts.savedViews";
 let savedCache: { raw: string | null; value: SavedView[] } = { raw: null, value: [] };
-function readSaved(): SavedView[] {
+/** The filters this account saved under a name. */
+export function readSaved(account: string | undefined): SavedView[] {
+  if (!account) return EMPTY_SAVED;
   try {
-    const raw = window.localStorage.getItem(SAVED_KEY);
+    const raw = window.localStorage.getItem(accountKey(SAVED_KEY, account));
     if (raw === savedCache.raw) return savedCache.value;
     const parsed = raw ? (JSON.parse(raw) as SavedView[]) : [];
     savedCache = { raw, value: Array.isArray(parsed) ? parsed.filter((v) => v && typeof v.name === "string") : [] };
@@ -77,18 +81,20 @@ export function AlertsWorkspace({ projectId, startCreating = false }: { projectI
   const remove = useMutation(api.alertRules.remove);
   const snooze = useMutation(api.alertRules.snooze);
   const { data: session } = authClient.useSession();
+  const account = useAuthIdentity()?.split(":")[0];
   const [status, setStatus] = useState<Status>("all");
   const stored = useSyncExternalStore(subscribeView, readView, () => "cards" as View);
   const [chosen, setChosen] = useState<View | null>(null);
   const view = chosen ?? stored;
   const [query, setQuery] = useState("");
   const [tag, setTag] = useState<string | null>(null);
-  const saved = useSyncExternalStore(subscribeView, readSaved, () => EMPTY_SAVED);
+  const saved = useSyncExternalStore(subscribeView, () => readSaved(account), () => EMPTY_SAVED);
   const [naming, setNaming] = useState(false);
   const [viewName, setViewName] = useState("");
 
   function writeSaved(next: SavedView[]) {
-    try { window.localStorage.setItem(SAVED_KEY, JSON.stringify(next)); } catch { /* storage unavailable */ }
+    if (!account) return;
+    try { window.localStorage.setItem(accountKey(SAVED_KEY, account), JSON.stringify(next)); } catch { /* storage unavailable */ }
     viewListeners.forEach((listener) => listener());
   }
   function saveView() {

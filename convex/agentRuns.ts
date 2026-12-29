@@ -150,8 +150,11 @@ async function upsertRunSummary(
     const opened = existing.recentSpanIds.length === existing.spanCount && existing.recentSpanIds[0] === args.spanId;
     return { id: existing._id, created: opened };
   }
+  // The SDK's note that a step is still open is no step of its own. It only opens the run when nothing else has.
+  const isNote = args.spanType === "unfinished" && Boolean(args.spanId?.endsWith(":unfinished"));
+  if (existing && isNote) return { id: existing._id, created: false };
   await touchProjectActivity(ctx, args.projectId);
-  const recentSpanIds = args.spanId
+  const recentSpanIds = args.spanId && !isNote
     ? [...(existing?.recentSpanIds ?? []), args.spanId].slice(-RECENT_SPAN_ID_LIMIT)
     : existing?.recentSpanIds;
 
@@ -160,7 +163,7 @@ async function upsertRunSummary(
       runId: args.runId,
       projectId: args.projectId,
       status,
-      spanCount: 1,
+      spanCount: isNote ? 0 : 1,
       totalCostUsd: args.costUsd,
       startedAt: args.createdAt,
       finishedAt,
@@ -182,7 +185,7 @@ async function upsertRunSummary(
       waitingForTry: nextTryExpected ? endsAt : undefined,
     });
     if (nextTryExpected) await checkNextTry(id);
-    await countSpan(ctx, args.projectId, { createdAt: args.createdAt, creationTime: Number.MAX_SAFE_INTEGER }, args.testTrace);
+    if (!isNote) await countSpan(ctx, args.projectId, { createdAt: args.createdAt, creationTime: Number.MAX_SAFE_INTEGER }, args.testTrace);
     const run = (await ctx.db.get(id))!;
     await countForAlerts(ctx, null, run, { at: Date.parse(endsAt), costUsd: args.costUsd, failedSteps: failedStepTotal(run), unknownCostSteps: args.costUnknown ? 1 : 0 });
     if (status === "failed") await ctx.db.patch(id, { failureCheck: await scheduleFailureCheck(ctx, id, undefined) });

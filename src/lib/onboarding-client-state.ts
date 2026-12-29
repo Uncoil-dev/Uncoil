@@ -40,6 +40,23 @@ export function clearOneTimeApiKey() {
   emit();
 }
 
+const SETUP_ACCOUNT_STORAGE_KEY = "uncoil.onboarding.account";
+const PROJECT_NAME_STORAGE_KEY = "uncoil.onboarding.projectName";
+
+/** Setup in this tab belongs to one account. Its key and project name are dropped when another account signs in here. */
+export function claimSetupFor(account: string) {
+  try {
+    const before = window.sessionStorage.getItem(SETUP_ACCOUNT_STORAGE_KEY);
+    if (before === account) return;
+    window.sessionStorage.setItem(SETUP_ACCOUNT_STORAGE_KEY, account);
+    if (!before) return;
+    window.sessionStorage.removeItem(PROJECT_NAME_STORAGE_KEY);
+    clearOneTimeApiKey();
+  } catch {
+    // Storage can be blocked, and then there is nothing to drop.
+  }
+}
+
 /**
  * False once the project's key no longer ends like the one-time key, which happens when a
  * terminal sign-in replaced it. Unknown endings (still loading) keep the key.
@@ -98,6 +115,22 @@ export function subscribeToOneTimeApiKey(listener: () => void) {
   return () => listeners.delete(listener);
 }
 
+const FIRST_TRACE_STORAGE_KEY = "uncoil.onboarding.firstTrace";
+
+/**
+ * True for the first setup page in this browser that sees the project's first run, so two open tabs do not count it
+ * twice. Where storage is blocked every page may count, and the saved setup step still stops a later visit.
+ */
+export function claimFirstTrace(projectId: string) {
+  try {
+    if (window.localStorage.getItem(FIRST_TRACE_STORAGE_KEY) === projectId) return false;
+    window.localStorage.setItem(FIRST_TRACE_STORAGE_KEY, projectId);
+  } catch {
+    // Storage can be blocked.
+  }
+  return true;
+}
+
 /**
  * Whole seconds between account creation and `now`, so activation can be
  * measured from sign-up rather than from opening the install step.
@@ -109,6 +142,3 @@ export function secondsSinceSignup(createdAt: Date | string | number | null | un
   if (!Number.isFinite(created) || created > now) return null;
   return Math.floor((now - created) / 1000);
 }
-
-/** Shown on the API key step: both SDKs load UNCOIL_ lines from these files when no key is set. */
-export const SDK_ENV_FILE_NOTE = "The Python and TypeScript SDKs read UNCOIL_ variables from .env.local or .env in your working folder when no key is set.";

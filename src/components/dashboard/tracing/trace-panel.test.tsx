@@ -13,13 +13,16 @@ import { clearPrefetchedSpans, rememberSpans } from "./span-prefetch";
 import { useFeedback } from "./feedback";
 import { FixBox } from "./fix-box";
 import { StatusCell } from "./status-cell";
-import { questionStepId } from "./format";
-import { copyWithFlag, graphFixResolver, keepSpans, sameSpans, stepFixPrompt, TracePanel, traceStatusLabel, visibleStepId } from "./trace-panel";
-import { cardFixStep } from "./trace-views";
+import { outputRepeatsError, questionStepId } from "./format";
+import { copyWithFlag, keepSpans, sameSpans, stripFailure, TracePanel, traceStatusLabel, visibleStepId } from "./trace-panel";
+import { sentenceText } from "@/lib/cause-from-steps";
 
 const panel = (extra: { projectId?: string; hasPrev?: boolean; hasNext?: boolean }) => renderToStaticMarkup(createElement(TracePanel, {
   projectId: "p1", runId: "run_1", summary: undefined, view: "tree", onView: () => {}, onClose: () => {}, onFilter: () => {}, onStep: () => {}, ...extra,
 }));
+
+/** The words of the strip that says what broke. */
+const strip = (html: string) => (html.match(/<section [^>]*aria-label="Fix this run"[^>]*>([\s\S]*?)<\/section>/)?.[1] ?? "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
 
 describe("traceStatusLabel", () => {
   const base = { traceName: "t", durationMs: 1, totalCostUsd: 0, inputTokens: 0, outputTokens: 0, endUserId: "", sessionId: "", tags: [], errorCount: 0 };
@@ -61,7 +64,7 @@ describe("TracePanel navigation", () => {
   it("gives every header button a 40px tap target on phones", () => {
     const header = panel({}).match(/<aside [^>]*>\s*<div class="[^"]*">([\s\S]*?)<\/div>\s*<div class="flex (?:shrink-0 flex-wrap|min-h-0 flex-1 flex-col)/)![1];
     const buttons = header.match(/<button [^>]*>/g)!.filter((button) => button.includes("h-7"));
-    expect(buttons.length).toBeGreaterThan(5);
+    expect(buttons.length).toBeGreaterThanOrEqual(5);
     for (const button of buttons) expect(button).toMatch(/max-sm:h-10/);
     for (const label of ["Previous trace", "Next trace"]) {
       expect(buttons.find((button) => button.includes(`aria-label="${label}"`))).toContain("max-sm:w-10");
@@ -69,18 +72,17 @@ describe("TracePanel navigation", () => {
     expect(buttons.find((button) => button.includes('aria-label="Close trace"'))).toContain("max-sm:min-w-10");
   });
 
-  it("labels the phone close button, keeps the full name in the title and folds secondary actions into an Actions disclosure", () => {
+  it("labels the phone close button, keeps the full name in the title and folds the other actions into More", () => {
     withOwnAi();
     const summary = { traceName: "support-agent: refund flow for a very long customer request", durationMs: 1, totalCostUsd: 0, inputTokens: 0, outputTokens: 0, endUserId: "", sessionId: "", tags: [], errorCount: 0, status: "completed" };
     const html = renderToStaticMarkup(createElement(TracePanel, { projectId: "p1", runId: "run_hdr", summary, view: "tree", onView: () => {}, onClose: () => {}, onFilter: () => {}, onStep: () => {} }));
     expect(html).toContain("Back to traces");
     expect(html).toMatch(/<h2 [^>]*title="support-agent: refund flow for a very long customer request"/);
     expect(html).toMatch(/<h2 [^>]*max-sm:line-clamp-3/);
-    expect(html).toMatch(/<button [^>]*aria-expanded="false"[^>]*>Actions<\/button>/);
-    for (const label of ["Download trace as JSON", "Download trace as JSON Lines", "Copy trace as JSON", "Star trace"]) {
-      expect(html.match(new RegExp(`<button [^>]*aria-label="${label}"[^>]*>`))![0]).toContain("max-sm:hidden");
-    }
-    expect(html.match(/<button [^>]*>Ask AI<\/button>/)![0]).not.toContain("max-sm:hidden");
+    expect(html).toMatch(/<button [^>]*aria-expanded="false"[^>]*>More</);
+    const menu = html.match(/<div id="run-actions"[^>]*class="[^"]* hidden">([\s\S]*?)<\/div>/)![1];
+    for (const label of ["Find similar runs", "☆ Star", "Download JSON", "Download JSONL", "Copy JSON"]) expect(menu).toContain(`>${label}</button>`);
+    expect(menu).not.toContain("Ask AI");
     expect(html).toContain("completed");
   });
 
@@ -133,11 +135,11 @@ describe("TracePanel navigation", () => {
     const label = (runId: string, closing: string) => {
       rememberSpans("p1", runId, steps(closing));
       const html = renderToStaticMarkup(createElement(TracePanel, { projectId: "p1", runId, summary: undefined, view: "tree", onView: () => {}, onClose: () => {}, onFilter: () => {}, onStep: () => {} }));
-      return html.match(/<div role="status"[^>]*><span [^>]*>([^<]*)</)?.[1];
+      return strip(html);
     };
     try {
-      expect(label("run_recovered", "run_end")).toBe("1 failed step");
-      expect(label("run_failed", "error")).toMatch(/^Failed/);
+      expect(label("run_recovered", "run_end")).toContain("failed, but the run went on after it");
+      expect(label("run_failed", "error")).not.toContain("the run went on");
     } finally {
       clearPrefetchedSpans();
     }
@@ -222,12 +224,7 @@ describe("TracePanel navigation", () => {
   });
 
   it("offers a star toggle that starts unpressed", () => {
-    expect(panel({})).toMatch(/aria-pressed="false" aria-label="Star trace"/);
-  });
-
-  it("names the JSON download button", () => {
-    expect(panel({})).toContain('aria-label="Download trace as JSON"');
-    expect(panel({})).toContain('aria-label="Copy trace as JSON"');
+    expect(panel({})).toMatch(/aria-pressed="false"[^>]*>☆ Star</);
   });
 
   it("offers Find similar runs on real projects but not the demo", () => {
@@ -238,10 +235,6 @@ describe("TracePanel navigation", () => {
   it("labels a demo trace as made up, since a link can open it without the rest of the demo in view", () => {
     expect(panel({ projectId: "demo" })).toContain("Made-up demo data");
     expect(panel({})).not.toContain("Made-up demo data");
-  });
-
-  it("names the JSON Lines download button", () => {
-    expect(panel({})).toContain('aria-label="Download trace as JSON Lines"');
   });
 
   it("offers Ask AI only when an AI can answer", () => {
@@ -255,7 +248,7 @@ describe("TracePanel navigation", () => {
     useQuery.mockImplementation((...[, args]: unknown[]) => { if (args !== "skip") throw new Error("ArgumentValidationError: Value does not match validator"); });
     try {
       const html = panel({ projectId: "demo" });
-      expect(html).toContain('aria-label="Download trace as JSON"');
+      expect(html).toContain("Download JSON");
       expect(html).not.toContain(">Share<");
       expect(html).toContain(">Ask AI</button>");
     } finally {
@@ -389,8 +382,7 @@ describe("TracePanel failure banner", () => {
     rememberSpans("p1", "run_end", spans);
     try {
       const html = renderToStaticMarkup(createElement(TracePanel, { projectId: "p1", runId: "run_end", summary: undefined, view: "tree", onView: () => {}, onClose: () => {}, onFilter: () => {}, onStep: () => {} }));
-      const banner = html.match(/<div role="status" class="[^"]*bg-\[#1E1314\][^"]*">([\s\S]*?)<button/)?.[1].replace(/<[^>]+>/g, "|") ?? "";
-      return { banner, detail: html.match(/<h3 [^>]*>([^<]*)<\/h3>/)?.[1] };
+      return { banner: strip(html), html, detail: html.match(/<h3 class="min-w-0[^>]*>([^<]*)<\/h3>/)?.[1] };
     } finally {
       clearPrefetchedSpans();
     }
@@ -398,78 +390,81 @@ describe("TracePanel failure banner", () => {
 
   it("names and opens the step that ended the run, not an earlier error the agent caught", () => {
     const { banner, detail } = open([{ ...root, errorType: "ApiError", errorMessage: "order_id is required" }, lookup, refund]);
-    expect(banner).toContain("Failed · ended the run");
-    expect(banner).toContain("issue_refund");
+    expect(banner).toMatch(/^issue_refund failed and the run ended there “order_id is required” ?\..* 1 more step failed\./);
     expect(banner).not.toContain("lookup_customer");
     expect(detail).toBe("issue_refund");
   });
 
   it("names the agent when its own code crashed after a caught error", () => {
     const { banner, detail } = open([{ ...root, errorType: "KeyError", errorMessage: "'total'" }, lookup]);
-    expect(banner).toContain("Failed · ended the run");
-    expect(banner).toContain("KeyError");
+    expect(banner).toMatch(/^refund-agent failed .* 1 more step failed\./);
     expect(detail).toBe("refund-agent");
   });
 
   it("does not claim a step ended a run whose agent finished or has not reported yet", () => {
-    for (const spans of [[root, lookup, refund], [{ ...lookup, parentSpanId: "" }, { ...refund, parentSpanId: "" }, { ...root, ...at(3) }]]) expect(open(spans).banner).not.toContain("ended the run");
-    expect(open([root, lookup, refund]).banner).toContain("Failed · first of 2");
-    expect(open([lookup, refund]).banner).toContain("Failed · 1 of 2");
-    expect(open([root, lookup]).banner).toMatch(/\|Failed\|/);
+    for (const spans of [[root, lookup, refund], [{ ...lookup, parentSpanId: "" }, { ...refund, parentSpanId: "" }, { ...root, ...at(3) }]]) expect(open(spans).banner).not.toContain("the run ended there");
+    expect(open([{ ...root, errorType: "Declined", errorMessage: "card_2 was declined" }, { ...lookup, errorType: "Declined", errorMessage: "card_2 was declined" }]).banner).toMatch(/^lookup_customer failed and the run ended there/);
+    // The agent did something else before it reported the error.
+    expect(open([{ ...root, errorType: "Declined", errorMessage: "card_2 was declined" }, { ...lookup, errorType: "Declined", errorMessage: "card_2 was declined" }, { ...refund, errorType: "", errorMessage: "" }]).banner).toMatch(/^lookup_customer failed “card_2/);
+  });
+
+  it("has one place to fix a failed run, and keeps the numbers row for numbers", () => {
+    const { html } = open([root, lookup, refund]);
+    expect(html.match(/aria-label="Other ways to fix it"/g)).toHaveLength(1);
+    expect(html).toContain("Not your code? Send it");
+    expect(html).not.toMatch(/· jump<|What if|Score this run|No known/);
+  });
+
+  it("offers a rating only when no step failed", () => {
+    expect(open([root]).html).toContain('aria-label="Good answer"');
+    expect(open([root, lookup]).html).not.toContain('aria-label="Good answer"');
   });
 });
 
-describe("stepFixPrompt", () => {
+describe("stripFailure", () => {
   const step = (spanId: string, at: number, over: Record<string, string> = {}) => ({
     spanId, spanType: "tool_call", input: "q", output: "", modelId: "", toolName: spanId, parentSpanId: "root",
     errorType: "", errorMessage: "", createdAt: `2026-01-01T00:00:0${at}.000Z`, ...over,
   });
-  const run = [
-    step("root", 0, { spanType: "agent", parentSpanId: "", toolName: "" }),
+  const run = (request = "Refund order 7", stackTrace = "") => [
+    step("root", 0, { spanType: "agent", parentSpanId: "", toolName: "", input: request }),
     step("search_docs", 1, { errorType: "HTTPError", errorMessage: "404 on docs" }),
-    step("send_email", 2, { errorType: "SMTPError", errorMessage: "mailbox full" }),
+    step("issue_refund", 2, { errorType: "Declined", errorMessage: "card declined", stackTrace }),
   ];
+  const about = (spans = run(), extra = {}, problem = {}) => stripFailure(spans, { spanId: "issue_refund", reason: "error", ...problem }, { others: 1, nameOf: (id) => id, textFor: (prompt) => prompt, ...extra })!;
 
-  it("hands the selected second failure to the editor instead of the first", () => {
-    const fix = stepFixPrompt(run, "send_email", "search_docs");
-    expect(fix?.stepId).toBe("send_email");
-    expect(fix?.prompt).toContain("SMTPError: mailbox full");
-    expect(fix?.prompt.split("## Error\n")[1].split("\n\n")[0]).toBe("SMTPError: mailbox full");
+  it("hands over the step it names, and counts the others", () => {
+    const failure = about();
+    expect(sentenceText(failure.title)).toContain("issue_refund");
+    expect(failure.text!.split("## Error\n")[1].split("\n\n")[0]).toBe("Declined: card declined");
+    expect(failure).toMatchObject({ others: 1, calm: false, request: "Refund order 7", changes: "issue_refund" });
   });
 
-  it("keeps the first problem when the selected step is recovered or did not fail", () => {
-    const retried = [...run, step("send_email_retry", 3, { toolName: "send_email" })];
-    expect(stepFixPrompt(retried, "send_email", "search_docs")?.stepId).toBe("search_docs");
-    expect(stepFixPrompt(run, "root", "search_docs")?.stepId).toBe("search_docs");
+  it("names the file, else the repository the run is tagged with", () => {
+    expect(about(run("x", "Error: no\n    at pay (/home/k/shop/pay.ts:3:1)")).file).toBe("pay.ts");
+    expect(about(run(), { tags: ["github:acme/shop"] })).toMatchObject({ file: undefined, repository: "acme/shop" });
+    expect(about(run(), { tags: ["github:acme/shop\"><script>"] }).repository).toBeUndefined();
   });
 
-  it("covers the agent's own crash after a caught error", () => {
-    const crashed = [{ ...run[0], errorType: "KeyError", errorMessage: "'total'" }, run[1]];
-    const fix = stepFixPrompt(crashed, "root", "root");
-    expect(fix?.stepId).toBe("root");
-    expect(fix?.prompt).toContain("KeyError: 'total'");
+  it("repeats the request only when it is short, plain and not hidden", () => {
+    for (const request of ["a".repeat(81), '{"order":7}', "Refund [REDACTED_EMAIL]"]) expect(about(run(request)).request, request).toBeUndefined();
+    const chat = (...said: string[]) => JSON.stringify({ messages: said.map((content) => ({ role: "user", content })) });
+    expect(about(run(chat("Refund order 7"))).request).toBe("Refund order 7");
+    expect(about(run(chat("Refund order 7", "yes"))).request).toBeUndefined();
   });
 
-  it("gives each failed graph card the prompt for its own step, built only when the button is used", () => {
-    const built: string[] = [];
-    const fix = graphFixResolver(run, (stepId, prompt) => { built.push(stepId); return `fix:${stepId}:${(prompt.split("## Error")[1] ?? "").split("##")[0].includes("mailbox full") ? "smtp" : (prompt.split("## Error")[1] ?? "").split("##")[0].includes("404 on docs") ? "http" : "?"}`; });
-    expect(built).toEqual([]);
-    expect(fix.textFor(cardFixStep(["send_email"], "search_docs", fix.stepIds)!)).toBe("fix:send_email:smtp");
-    expect(fix.textFor(cardFixStep(["search_docs"], "send_email", fix.stepIds)!)).toBe("fix:search_docs:http");
-    expect(cardFixStep(["root"], "send_email", fix.stepIds)).toBeUndefined();
-    fix.textFor("send_email");
-    expect(built).toEqual(["send_email", "search_docs"]);
+  it("has no text to hand over for a step that did not report an error", () => {
+    const quiet = about(run(), {}, { spanId: "root", reason: "empty-output" });
+    expect(sentenceText(quiet.title)).toMatch(/ came back empty$/);
+    expect(quiet.calm).toBe(true);
+    expect(quiet.text).toBeUndefined();
   });
+});
 
-  it("leaves a recovered failure's card without a Fix button and prefers the selected call in a merged card", () => {
-    const retried = [...run, step("send_email_retry", 3, { toolName: "send_email" })];
-    const fix = graphFixResolver(retried, (stepId) => `fix:${stepId}`);
-    expect([...fix.stepIds]).toEqual(["search_docs"]);
-    expect(fix.textFor("send_email")).toBeUndefined();
-    const both = new Set(["a", "b"]);
-    expect(cardFixStep(["a", "b"], "b", both)).toBe("b");
-    expect(cardFixStep(["a", "b"], "other", both)).toBe("a");
-  });
+it("leaves out the output of a failed step only when it is empty or repeats the error", () => {
+  const error = { errorType: "Error", errorMessage: "no stock" };
+  for (const output of ["", "null", "no stock", '"Error: no stock"', '{"error":"no stock","ok":false}']) expect(outputRepeatsError({ ...error, output }), output).toBe(true);
+  for (const output of ["2 left", '{"error":"no stock","left":2}', "[1]"]) expect(outputRepeatsError({ ...error, output }), output).toBe(false);
 });
 
 describe("span change detection", () => {

@@ -27,13 +27,9 @@ export function asksOnLoad(deploymentKind: string | undefined): boolean {
   return deploymentKind !== "cloud";
 }
 
-// Sign-in, sign-up and password pages put their form on the left, so the banner would cover the
-// submit button there. It takes the right side, over the product picture, instead.
-const FORM_PAGES = ["/sign-in", "/sign-up", "/forgot-password", "/reset-password"];
-
-export function bannerSide(pathname: string): "left" | "right" {
-  return FORM_PAGES.some((page) => pathname === page || pathname.startsWith(`${page}/`)) ? "right" : "left";
-}
+// Our pages put Start free and the sign-up form on the left, where the box covered them on a laptop
+// screen. On wide screens it takes the right side instead.
+export const CONSENT_POSITION = "inset-x-0 bottom-0 md:left-auto md:right-5 md:bottom-5";
 
 /**
  * On a phone the closed banner is a slim strip on the bottom edge, so the homepage's Start free
@@ -61,7 +57,7 @@ export function ConsentBanner() {
   if (!visible) return null;
   function save(analytics: boolean, marketing = false) { const next = writeConsent({ analytics, marketing }); setConsent(next); setVisible(false); setOpen(false); }
   return (
-    <div role="dialog" aria-modal="false" aria-labelledby="consent-title" className={`consent-in fixed inset-x-0 bottom-0 z-50 max-h-dvh overflow-auto border-t border-white/20 bg-[#090909]/95 p-4 pt-3 text-[#eceae3] backdrop-blur-md md:inset-x-auto md:bottom-5 md:max-h-[calc(100dvh-1.5rem)] md:w-[400px] md:border md:p-5 ${bannerSide(pathname) === "right" ? "md:right-5" : "md:left-5"}`}>
+    <div role="dialog" aria-modal="false" aria-labelledby="consent-title" className={`consent-in fixed ${CONSENT_POSITION} z-50 max-h-dvh overflow-auto border-t border-white/20 bg-[#090909]/95 p-4 pt-3 text-[#eceae3] backdrop-blur-md md:max-h-[calc(100dvh-1.5rem)] md:w-[400px] md:border md:p-5`}>
       <div className={`${open ? "" : "max-md:sr-only "}flex items-center gap-2`}>
         <span className="size-2 bg-[#f4d44d]" aria-hidden="true" />
         <p id="consent-title" className="font-mono text-[10px] uppercase tracking-[0.16em] text-white/70">{t.title}</p>

@@ -91,7 +91,7 @@ async function onlineJudgeProject(planTier: "free" | "pro", gradedToday: number)
   return { t, projectId };
 }
 
-async function gradeSteps(planTier: "free" | "pro", gradedToday: number, spanIds = ["new-span"], judge?: { apiKey: string; baseUrl: string; model: string | null; provider: string }, reply?: Response) {
+async function gradeSteps(planTier: "free" | "pro", gradedToday: number, spanIds = ["new-span"], judge?: { apiKey: string; baseUrl: string; model: string | null; provider: string }, reply?: Response, pointsAt = "93.184.216.34") {
   const env = { secret: process.env.EVALUATION_INTERNAL_SECRET, key: process.env.OPENAI_API_KEY };
   process.env.EVALUATION_INTERNAL_SECRET = "test-secret";
   process.env.OPENAI_API_KEY = "test-key";
@@ -99,6 +99,7 @@ async function gradeSteps(planTier: "free" | "pro", gradedToday: number, spanIds
   const judgeKeys: string[] = [];
   const judgeModels: string[] = [];
   vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+    if (url.startsWith("https://cloudflare-dns.com/")) return Response.json({ Answer: [{ type: 1, data: pointsAt }] });
     judgeCalls.push(url);
     judgeKeys.push(String(new Headers(init?.headers).get("authorization")));
     judgeModels.push(JSON.parse(String(init?.body)).model);
@@ -230,6 +231,12 @@ test.each([
     vi.unstubAllGlobals();
     process.env.EVALUATION_INTERNAL_SECRET = env.secret;
   }
+});
+
+test("an own connection whose name points inside a private network is not called", async () => {
+  const own = await gradeSteps("pro", 0, ["new-span"], { apiKey: "own-key", baseUrl: "https://models.example.com/v1", model: "small-judge", provider: "custom" }, undefined, "10.0.0.5");
+  expect(own.judgeCalls).not.toContain("https://models.example.com/v1/chat/completions");
+  expect(own.judgeKeys).not.toContain("Bearer own-key");
 });
 
 test("a rejected own key is stored as a fixed message, never the provider's text, which can echo the key", async () => {

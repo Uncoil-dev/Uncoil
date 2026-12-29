@@ -179,6 +179,14 @@ export function requestOf(ordered: PromptStep[]): string {
   return "";
 }
 
+const USER_TURN = /\\?["'](?:role|type)\\?["']\s*:\s*\\?["'](?:user|human)\\?["']|\bHumanMessage\(/g;
+
+/** How many times the user spoke in the input the request was read from. */
+export function userTurns(ordered: PromptStep[]): number {
+  const turns = [ordered.find((step) => !step.parentSpanId), ordered.find(isModel)].map((step) => (step?.input.slice(0, SCAN_CHARS).match(USER_TURN) ?? []).length);
+  return Math.max(...turns);
+}
+
 /** Separate values of three characters or more in a payload, so a step that first produced one can be found. */
 function valuesIn(payload: string): string[] {
   const found = new Set<string>();

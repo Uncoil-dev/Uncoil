@@ -31,6 +31,13 @@ describe("ProjectSwitcher", () => {
     expect(html).toContain("No projects yet. Use New project below to start.");
   });
 
+  it("stays closed on the start screen while there is no project, and stands open once there is one", () => {
+    expect(renderToStaticMarkup(createElement(ProjectSwitcher, { standing: true }))).not.toContain("New project");
+    data.projects = [{ _id: "a", name: "billing" }];
+    expect(renderToStaticMarkup(createElement(ProjectSwitcher, { standing: true }))).toContain("New project");
+    data.projects = [];
+  });
+
   it("keeps workspaces out of the way for someone with only a personal workspace", () => {
     const html = renderToStaticMarkup(createElement(ProjectSwitcher));
     expect(html).not.toContain("Workspace");

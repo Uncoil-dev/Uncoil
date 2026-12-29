@@ -8,6 +8,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ArrowRight, RefreshCw } from "lucide-react";
 import { captureAnalytics } from "@/lib/analytics";
+import { firstName } from "@/lib/first-name";
 import { MAX_PROJECT_NAME_LENGTH, projectCreateError, projectNameError, type ProjectCreateFailure } from "@/lib/project-errors";
 
 import { hasOneTimeApiKey, setOneTimeApiKey, subscribeToOneTimeApiKey } from "@/lib/onboarding-client-state";
@@ -141,6 +142,7 @@ export function ProjectStep() {
 
   const box = `${SETUP_BOX} mt-[22px] shrink-0`;
   const field = "w-full border-2 border-[#ECEAE3]/40 bg-[#090909] px-4 font-mono text-[#ECEAE3] outline-none transition-colors placeholder:text-[#ECEAE3]/55 focus:border-[#f4d44d]";
+  const hello = firstName(session?.user.name) ? `Hi ${firstName(session?.user.name)}. ` : "";
   let left: ReactNode;
   if (!isSessionPending && !session) {
     left = (
@@ -155,7 +157,7 @@ export function ProjectStep() {
   } else if (auth.status === "error") {
     left = (
       <>
-        <SetupHeading title="Name your project" line="One project per agent. You can rename it later." />
+        <SetupHeading title="Name your project" line={`${hello}One project per agent. You can rename it later.`} />
         <div className={box}>
           <p role="alert" className="px-6 py-6 text-[16px] leading-6">Your workspace did not load.</p>
           <ActionBar onClick={() => window.location.reload()} title="Reload" icon={<RefreshCw />} />
@@ -166,7 +168,7 @@ export function ProjectStep() {
   } else {
     left = (
       <>
-        <SetupHeading title="Name your project" line="One project per agent. You can rename it later." />
+        <SetupHeading title="Name your project" line={`${hello}One project per agent. You can rename it later.`} />
         {isAuthenticated ? <div className="mt-[22px] empty:hidden"><DomainJoinOffer /></div> : null}
         {madeBefore && !isCreating ? (
           <p className="mt-3 text-[14px] leading-5 text-[#ECEAE3]/70 [overflow-wrap:anywhere]">

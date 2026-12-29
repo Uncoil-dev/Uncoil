@@ -13,6 +13,12 @@ export function loginCommand(lang: QuickstartLang, region: UncoilRegionId): stri
   return `${lang === "python" ? "uncoil login" : "npx @uncoil.dev/sdk login"}${host ? ` --host ${host}` : region === "us" ? " --region us" : ""}`;
 }
 
+/** One whole model call in a span, so a coding agent does not have to guess where `step` comes from. */
+const LLM_SPAN = {
+  python: 'with uncoil.span("chat", type="llm", input=messages) as step: reply = call_model(messages); step.set_output(reply.text); step.set(model=..., input_tokens=..., output_tokens=...)',
+  typescript: 'await span("chat", async (step) => { const reply = await callModel(messages); step.set({ model, inputTokens, outputTokens }); return reply; }, { type: "llm", input: messages })',
+} as const;
+
 const CUSTOMER_LINE_START = "If the app serves many customers or chats";
 
 /**
@@ -29,11 +35,11 @@ export function buildAgentPrompt({ lang, ...options }: { lang: QuickstartLang | 
   const host = ownOrigin();
   const login = loginCommand(lang, region);
   const install = python
-    ? `pip install ${apiKey ? "uncoil-sdk" : '"uncoil-sdk[login]"'} (version 0.9.0 or later, in the project's own virtual environment, with its own tool, such as uv or poetry, if it has one). Add uncoil-sdk to requirements.txt or pyproject.toml.`
+    ? `pip install ${apiKey ? "uncoil-sdk" : '"uncoil-sdk[login]"'} (version 0.9.0 or later, in the project's virtual environment, with its own tool, such as uv, if it has one). Add uncoil-sdk to requirements.txt or pyproject.toml.`
     : "npm install @uncoil.dev/sdk (version 0.9.0 or later, with the project's own package manager)";
   const tracing = python
-    ? "Call uncoil.init() once at startup, before the first model call. Skip init() for Gemini:\n     import uncoil\n     uncoil.init()"
-    : 'Call init() once at startup, before the first model call. Skip init() for Gemini, the Vercel AI SDK, the Claude Agent SDK and plain fetch: it does not see those. In a CommonJS file write init(); without await:\n     import { init } from "@uncoil.dev/sdk";\n     await init().ready;\n   In a Next.js app put this in instrumentation.ts instead, in the folder that holds the app folder:\n     export async function register() { if (process.env.NEXT_RUNTIME === "nodejs") { const { init } = await import("@uncoil.dev/sdk"); await init().ready; } }\n   and add this to next.config, or init() does not see the calls. Keep names that are already in the list:\n     serverExternalPackages: ["@uncoil.dev/sdk", "openai", "@anthropic-ai/sdk"],';
+    ? "Call uncoil.init() once at startup, before the first model call. Skip init() for Gemini and any library step 6 does not name:\n     import uncoil\n     uncoil.init()"
+    : 'Call init() once at startup, before the first model call. Skip init() for Gemini, the Vercel AI SDK, the Claude Agent SDK, plain fetch and any library step 6 does not name. In a CommonJS file write init(); without await:\n     import { init } from "@uncoil.dev/sdk";\n     await init().ready;\n   In a Next.js app put this in instrumentation.ts instead, in the folder that holds the app folder:\n     export async function register() { if (process.env.NEXT_RUNTIME === "nodejs") { const { init } = await import("@uncoil.dev/sdk"); await init().ready; } }\n   and add this to next.config, or init() does not see the calls. Keep names that are already in the list:\n     serverExternalPackages: ["@uncoil.dev/sdk", "openai", "@anthropic-ai/sdk"],';
   const loadKey = " The SDK reads it by itself when the app starts from this folder.";
   const doctor = python ? "uncoil doctor" : "npx @uncoil.dev/sdk doctor";
   const doctorPass = 'It must name the project under "Traces will land in". Its test trace is not my agent, so a pass does not finish the setup.';
@@ -42,7 +48,7 @@ export function buildAgentPrompt({ lang, ...options }: { lang: QuickstartLang | 
   const routes = python
     ? [
         '- My own loop with openai or Anthropic: put @uncoil.trace_agent(name="my-agent") on the function that runs the agent, and run each tool inside: with uncoil.span("tool_name", type="tool", input=args) as step: and call step.set_output(result) in it. Model calls inside join that run.',
-        "- Gemini (google-genai): wrap the client once, client = uncoil.wrap_google_genai(genai.Client()), then do the same as for my own loop. Only client.models calls are recorded. For client.chats or the older google-generativeai, keep the client as it is and put each send_message or generate_content call in an llm span, as below. If the library runs the tools itself, the reply has only the last model call's tokens: tell me the cost shows too low.",
+        "- Gemini (google-genai): wrap the client once, client = uncoil.wrap_google_genai(genai.Client()), then do as for my own loop. Only client.models calls are recorded. For client.chats or the older google-generativeai, keep the client as it is and put each send_message or generate_content call in an llm span, as below. If the library runs the tools itself, the reply has only the last model call's tokens: tell me the cost shows too low.",
         "- LangGraph: uncoil.init() already groups the run. Change nothing.",
         '- LangChain in my own loop: put @uncoil.trace_agent(name="my-agent") on the function that runs the agent. Put no span on tools made with @tool: init() records them.',
         "- OpenAI Agents SDK: also call add_trace_processor(uncoil.openai_agents_processor()) once at startup.",
@@ -75,23 +81,23 @@ ${where}
 1. Look at the project first: which model SDK or agent framework does it use? Tell me in one line.
 2. Install: ${install}
 3. ${signIn}
-4. Make sure .env.local is in .gitignore. Never print or commit it.${loadKey}
-5. Add tracing. ${tracing}
+4. Add .env.local to .gitignore (create one if missing). Never print or commit the key.${loadKey}
+5. ${tracing}
    Never put the key in browser or client code.
 6. Make one agent run show up as one run with its tool calls. Name it after this agent. Use the line that fits:
    ${routes.join("\n   ")}
    - ${CLAUDE_AGENT_PROMPT[lang]}
-   - Another model library or plain ${python ? "requests" : "fetch"}: init() does not see those calls. Do the same as for my own loop, and run each model call in a span with type "llm" too. Set its model and tokens from the reply, or the cost is missing: ${python ? "step.set(model=..., input_tokens=..., output_tokens=...)" : "step.set({ model, inputTokens, outputTokens })"}
+   - Another model library or plain ${python ? "requests" : "fetch"}: as for my own loop, plus each model call in an llm span with the reply's model and tokens: ${LLM_SPAN[lang]}
    - ${CUSTOMER_LINE_START} and you traced the agent function yourself: remove that ${python ? "decorator" : "wrap"} and wrap the function at each call instead, with ids the app already has (never an email or a name): ${CUSTOMER_IDS_CALL[lang]}${python ? " (client = uncoil.UncoilClient(), made once at startup)" : ""}
    - Another agent framework: follow https://www.uncoil.dev/docs/provider-integrations
-7. Run the agent once for real, on a task that uses a tool. Ask me first if that could send a message, spend money or change live data.
+7. Run the agent once for real, on a task with a tool. Ask me first if it could send a message, spend money or change live data.
 8. Check the key and connection. Run: ${doctor}
-   ${doctorPass} Fix lines marked ✗ and run it again, but ignore a hint to install a model library this project does not use.
+   ${doctorPass} Fix lines marked ✗ and run it again. Ignore hints to install a model library this project does not use.
 9. Check that the agent's own run arrived. Run: ${runs}
-   Setup is done only when the run from step 7 is there as one run (check its start time) and its spanCount covers its model calls and tool calls, plus one for the agent itself. If it is missing or split into several small runs, go back to step 6.
-10. Tell me which files you changed, the run's name and this link to see it: ${traceUrl}
-   Tell me too that UNCOIL_API_KEY has to be set where this app is hosted.
-   If step 9 did not pass, or you could not run the agent, tell me plainly that setup is not finished and why.`;
+   Setup is done only when the run from step 7 is there as one run (check its start time) and its spanCount covers its model and tool calls, plus one for the agent. If it is missing or split into several runs, go back to step 6.
+10. Tell me which files you changed, the run's name and this link: ${traceUrl}
+   Say too that UNCOIL_API_KEY has to be set where this app is hosted.
+   If step 9 did not pass or the agent did not run, say plainly that setup is not finished and why.`;
 }
 
 /** Joins the two versions step by step: lines they share appear once, the others under their language. */
@@ -100,7 +106,7 @@ function mergeLanguages(python: string, typescript: string): string {
   const typescriptSteps = typescript.split(/\n(?=\d+\. )/).slice(1);
   const steps = pythonSteps.map((step, index) => {
     if (index === 0) {
-      return "1. Look at the project first: find the code that calls the model. Is it Python, or TypeScript or JavaScript? Which model SDK or agent framework does it use? Tell me in one line.\n   Where a step below names both languages, follow only the lines for that code's language, even if the project has code in the other one too.";
+      return "1. Look at the project first: find the code that calls the model. Is it Python, or TypeScript or JavaScript? With which model SDK or agent framework? Tell me in one line.\n   Where a step names both languages, follow only the lines for that code's language, even if the project has both.";
     }
     const a = step.split("\n");
     const b = typescriptSteps[index].split("\n");

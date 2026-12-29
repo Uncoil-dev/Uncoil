@@ -36,6 +36,11 @@ export function signedInDestination(user: { emailVerified?: boolean | null }, ap
   return mode === "sign-up" && user.emailVerified === false ? checkEmailPath(appPath) : appPath;
 }
 
+/** Where a new account starts. The empty dashboard has nothing to show it, so it goes to setup; a page someone asked for by name is kept. */
+export function newAccountPath(path: string) {
+  return path.split(/[?#]/)[0] === "/dashboard" ? "/onboarding" : path;
+}
+
 /** `titled={false}` leaves the heading to the page around the form. */
 export function BetterAuthForm({ mode, titled = true }: { mode: "sign-in" | "sign-up"; titled?: boolean }) {
   const searchParams = useSearchParams();
@@ -48,7 +53,8 @@ export function BetterAuthForm({ mode, titled = true }: { mode: "sign-in" | "sig
   const minLength = mode === "sign-up" ? MIN_PASSWORD_LENGTH : 8;
   const [ssoOpen, setSsoOpen] = useState(false);
   const requestedPath = searchParams.get("redirect") || searchParams.get("redirect_url");
-  const callbackPath = safeRelativePath(requestedPath, mode === "sign-up" ? "/onboarding" : "/dashboard");
+  const askedPath = safeRelativePath(requestedPath, "/dashboard");
+  const callbackPath = mode === "sign-up" ? newAccountPath(askedPath) : askedPath;
   // The page the person asked for, with the choice they made on the way here.
   const destination = withAuthContext(callbackPath, parseEntryIntent(searchParams.get("intent")));
 
@@ -124,11 +130,12 @@ export function BetterAuthForm({ mode, titled = true }: { mode: "sign-in" | "sig
     // Give the Better Auth/Convex clients a chance to observe the OAuth
     // session before protected destinations such as billing are rendered.
     const authCallbackPath = `/auth/callback?redirect_url=${encodeURIComponent(callbackPath)}`;
+    const newAccountCallbackPath = `/auth/callback?redirect_url=${encodeURIComponent(newAccountPath(callbackPath))}`;
     const result = await authClient.signIn.social({
       provider,
       callbackURL: absolute(authCallbackPath),
       errorCallbackURL: absolute("/auth/error"),
-      newUserCallbackURL: absolute(authCallbackPath),
+      newUserCallbackURL: absolute(newAccountCallbackPath),
     });
     if (result.error) {
       setPending(false);

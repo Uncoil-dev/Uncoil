@@ -33,6 +33,7 @@ const SUGGESTIONS = [
 ];
 const RUN_ICONS = { why: CircleAlert, before: ListTree, fix: Wrench, done: Check, summary: ListTree, check: Check, slow: Timer, cost: Coins };
 const greeting = () => { const hour = new Date().getHours(); return hour < 5 ? "Good evening" : hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening"; };
+/** Holds the id of the account that left the panel open, so another account in this browser starts with it closed. */
 const STORAGE_KEY = "uncoil.assistant.open";
 const REASONING_KEY = "uncoil.assistant.reasoning";
 const CHATS_KEY = "uncoil.assistant.chats";
@@ -182,6 +183,8 @@ export function DashboardAssistant() {
   const views = useQuery(api.savedViews.list, currentId ? { projectId: currentId as Id<"projects"> } : "skip");
 
   const [open, setOpen] = useState(false);
+  // Set once this account's saved state has been read, so the closed start never overwrites it.
+  const [openFor, setOpenFor] = useState<string | null>(null);
   const [full, setFull] = useState(false);
   const [messages, setMessages] = useState<Message[]>([]);
   const [chats, setChats] = useState<Chat[]>([]);
@@ -224,16 +227,18 @@ export function DashboardAssistant() {
 
   /* eslint-disable react-hooks/set-state-in-effect */
   useEffect(() => {
-    try { if (window.localStorage.getItem(STORAGE_KEY) === "1") setOpen(true); if (window.localStorage.getItem(REASONING_KEY) === "1") setShowReasoning(true); } catch { /* storage can be blocked */ }
+    try { if (window.localStorage.getItem(REASONING_KEY) === "1") setShowReasoning(true); } catch { /* storage can be blocked */ }
   }, []);
   useEffect(() => {
     if (!account) return;
+    try { if (window.localStorage.getItem(STORAGE_KEY) === account) setOpen(true); } catch { /* storage can be blocked */ }
+    setOpenFor(account);
     setChats(loadChats(account));
     setLoaded(true);
   }, [account]);
   /* eslint-enable react-hooks/set-state-in-effect */
   useEffect(() => { openState.current = { open, menu, history: historyOpen, full }; });
-  useEffect(() => { try { window.localStorage.setItem(STORAGE_KEY, open ? "1" : "0"); } catch { /* storage can be blocked */ } }, [open]);
+  useEffect(() => { if (openFor) try { window.localStorage.setItem(STORAGE_KEY, open ? openFor : ""); } catch { /* storage can be blocked */ } }, [open, openFor]);
   useEffect(() => { try { window.localStorage.setItem(REASONING_KEY, showReasoning ? "1" : "0"); } catch { /* storage can be blocked */ } }, [showReasoning]);
   useEffect(() => { end.current?.scrollIntoView({ block: "end" }); }, [messages, busy, open, live]);
   // Keep this conversation in the saved list as it grows.
@@ -537,7 +542,7 @@ export function DashboardAssistant() {
   return (
     <>
       <button type="button" onClick={() => setOpen(true)} aria-label="Open the assistant" title="Assistant (Ctrl+J)" tabIndex={open ? -1 : 0} data-assistant-fab="" className={`asst-motion fixed bottom-4 right-4 z-40 flex h-11 items-center gap-2.5 border border-[#f4d44d] bg-[#f4d44d] px-4 max-sm:h-10 max-sm:w-10 [body[data-trace-open]_&]:hidden max-sm:justify-center max-sm:gap-0 max-sm:px-0 font-mono text-[11px] font-bold uppercase tracking-widest text-[#090909] shadow-[4px_4px_0_#090909] outline-none transition duration-200 hover:-translate-y-0.5 hover:bg-[#fff4b5] hover:shadow-[6px_6px_0_#090909] active:translate-y-0 active:scale-95 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white ${open ? "pointer-events-none translate-y-3 scale-90 opacity-0" : ""}`}>
-        <span className="[&_span]:!bg-[#090909]"><AssistantMark cell={3} /></span><span className="max-sm:sr-only">Assistant</span>
+        <span className="[&_.asst-twinkle]:!bg-[#090909]"><AssistantMark cell={3} /></span><span className="max-sm:sr-only">Assistant</span>
       </button>
       <aside aria-label="Assistant" aria-hidden={!open} inert={!open} style={{ width: full ? "100vw" : "min(420px, 100vw)" }} className={`asst-motion fixed inset-y-0 right-0 z-50 flex border-l border-white/10 bg-[#0b0b0b] font-mono text-[#eceae3] shadow-[-16px_0_48px_rgba(0,0,0,0.55)] transition-[width,transform,opacity] duration-300 ease-[cubic-bezier(0.2,0.7,0.2,1)] ${open ? "translate-x-0 opacity-100" : "pointer-events-none invisible translate-x-8 opacity-0"}`}>
         {full ? (

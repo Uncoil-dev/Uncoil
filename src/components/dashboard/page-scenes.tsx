@@ -5,7 +5,7 @@ import { CREAM, INK, YELLOW, LEGS, ROBOT_TOP, type Px } from "@/components/marke
 import { useCalm } from "@/components/marketing/home/use-calm";
 import { useGridCanvas } from "@/components/marketing/home/use-grid";
 
-export type PageSceneKind = "start" | "team" | "org" | "sessions" | "keys";
+export type PageSceneKind = "team" | "org" | "sessions" | "keys";
 
 const LOOP = 6;
 const clamp = (p: number) => Math.min(1, Math.max(0, p));
@@ -16,7 +16,6 @@ const PERSON = [".CCC.", ".CCC.", ".CCC.", "CCCCC", "CCCCC", ".C.C."];
 const PERSON_STEP = [".CCC.", ".CCC.", ".CCC.", "CCCCC", "CCCCC", "..CC."];
 
 export const sceneLabels: Record<PageSceneKind, { left: string; right: string; aria: string }> = {
-  start: { left: "Your agent", right: "Your first project", aria: "The robot stands beside an empty project box with a lid." },
   team: { left: "Your team", right: "Invite", aria: "A row of people with a new teammate walking in." },
   org: { left: "Projects", right: "Members", aria: "A building holding project boxes, with its members beside it." },
   keys: { left: "Your agent", right: "This project", aria: "A robot hands a yellow key to a project box, which opens its lid." },
@@ -52,16 +51,7 @@ export function PageScene({ kind, className = "", height = 80 }: { kind: PageSce
       const t = seconds % LOOP;
       const mid = Math.round(H / 2);
       px.clear(0);
-      if (kind === "start") {
-        // The lid of the empty box lifts a pixel and settles; the robot waits beside it.
-        const bx = Math.round(W * 0.58);
-        const bw = Math.round(W * 0.34);
-        const base = H - 2;
-        px.sprite(ROBOT, Math.round(W * 0.14), base - 13, { C: CREAM, K: INK, Y: CREAM });
-        outline(px, bx, base - 9, bw, 9);
-        const lift = still ? 0 : Math.round(Math.sin(clamp(t / 3) * Math.PI) * 2);
-        px.rect(bx - 1, base - 12 - lift, bw + 2, 3, YELLOW);
-      } else if (kind === "team") {
+      if (kind === "team") {
         // Three teammates stand in a row; the newest one (yellow) walks in and joins them.
         const gap = 9;
         const x0 = Math.round(W * 0.06);

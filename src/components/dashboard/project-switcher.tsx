@@ -139,13 +139,15 @@ export function ProjectSwitcher({
   const params = useParams();
   const currentProjectId = params?.projectId as string | undefined;
   const [open, setOpen] = useState(false);
-  const [folded, setFolded] = useState(false);
+  const [folded, setFolded] = useState<boolean | null>(null);
   const [sampleHidden, setSampleHidden] = useSampleProjectHidden();
 
   const projectsResult = useQuery(api.projects.getProjectsByUserOrOrg, synthetic ? "skip" : undefined);
   const projects = useMemo(() => projectsResult ?? [], [projectsResult]);
   const inline = standing && !isCollapsed && !synthetic;
-  const shownInline = inline && !folded;
+  // Without a project there is nothing to list, so it stays closed until someone opens it.
+  const isFolded = folded ?? projects.length === 0;
+  const shownInline = inline && !isFolded;
   const { data: overview } = useProjectsOverview(projects.map((project) => project._id), range, !synthetic && (open || shownInline));
 
   const selectedProject = projects.find((project) => project._id === currentProjectId) ?? null;
@@ -172,7 +174,7 @@ export function ProjectSwitcher({
     return (
       <div>
         <WorkspaceField />
-        <SidebarField label="Project" value={label} aria-expanded={shownInline} data-state={shownInline ? "open" : "closed"} onClick={() => setFolded(!folded)} className="-mt-px" />
+        <SidebarField label="Project" value={label} aria-expanded={shownInline} data-state={shownInline ? "open" : "closed"} onClick={() => setFolded(!isFolded)} className="-mt-px" />
         {shownInline ? <nav aria-label="Projects" className="border border-t-0 border-white/40 bg-[#111] py-1.5 shadow-[5px_5px_0_#000]">{list(false)}</nav> : null}
       </div>
     );

@@ -70,7 +70,7 @@ export function DMetric({ label, value, note, focal = false }: { label: string; 
   return (
     <div className={`min-w-0 p-5 ${focal ? "bg-[#f4d44d] text-[#090909]" : "border-2 border-[#eceae3]/25 text-[#eceae3]"}`}>
       <p className={`font-mono text-[10px] uppercase tracking-[0.16em] ${focal ? "text-[#090909]/70" : "text-[#eceae3]/60"}`}>{label}</p>
-      <p className={`mt-3 break-words font-pixel leading-none tracking-[-0.06em] ${focal ? "text-[clamp(2.2rem,5vw,3.6rem)]" : "text-[clamp(1.6rem,3vw,2.3rem)]"}`}>{value}</p>
+      <p className={`mt-3 break-words font-pixel leading-none tracking-normal ${focal ? "text-[clamp(2.2rem,5vw,3.6rem)]" : "text-[clamp(1.6rem,3vw,2.3rem)]"}`}>{value}</p>
       {note ? <p className={`mt-3 text-xs leading-5 ${focal ? "text-[#090909]/75" : "text-[#eceae3]/60"}`}>{note}</p> : null}
     </div>
   );

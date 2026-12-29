@@ -349,7 +349,7 @@ export function ControlStage({ p, active }: StageProps) {
       <div className="mt-5 grid gap-3 sm:grid-cols-2">
         <div className="border border-black/30 p-3">
           <p className={`${mono} text-black/50`}>{active === 0 ? "Baseline" : enforce ? "Blocked" : "Would have blocked"}</p>
-          <p className="mt-2 font-pixel text-4xl tracking-[-0.05em]">{active === 0 ? "$0.42 max" : "2 runs"}</p>
+          <p className="mt-2 font-pixel text-4xl tracking-normal">{active === 0 ? "$0.42 max" : "2 runs"}</p>
         </div>
         <div className="border border-black/30 p-3">
           <p className={`${mono} text-black/50`}>Fallback chain</p>

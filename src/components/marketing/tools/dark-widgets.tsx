@@ -77,7 +77,7 @@ export function DStat({ label, value, note, focus = false }: { label: string; va
   return (
     <div className={`p-5 ${focus ? "bg-[#f4d44d] text-[#090909]" : "bg-[#090909] text-[#eceae3]"}`}>
       <p className={`font-mono text-[10px] uppercase tracking-[0.16em] ${focus ? "text-[#090909]/70" : "text-[#eceae3]/60"}`}>{label}</p>
-      <p className="mt-3 break-words font-pixel text-[clamp(1.5rem,3vw,2.4rem)] leading-none tracking-[-0.06em]">{value}</p>
+      <p className="mt-3 break-words font-pixel text-[clamp(1.5rem,3vw,2.4rem)] leading-none tracking-normal">{value}</p>
       {note ? <p className={`mt-3 text-xs leading-5 ${focus ? "text-[#090909]/75" : "text-[#eceae3]/60"}`}>{note}</p> : null}
     </div>
   );

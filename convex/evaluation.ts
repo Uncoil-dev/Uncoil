@@ -89,6 +89,7 @@ export const updateDataset = mutation({
     const dataset = await ctx.db.get(args.datasetId);
     if (!dataset || dataset.projectId !== args.projectId || !canAccessDataset(dataset, (await requireProject(ctx, args.projectId)).identity)) throw new Error("Dataset not found or access denied");
     const name = args.name?.trim();
+    if (name && name !== dataset.name && await ctx.db.query("datasets").withIndex("by_projectId_and_name", (q) => q.eq("projectId", args.projectId).eq("name", name)).first()) throw new Error("A dataset with this name already exists");
       await ctx.db.patch(args.datasetId, { name: name || dataset.name, description: args.description?.trim() || dataset.description, updatedAt: Date.now(), version: (dataset.version ?? 1) + 1 });
   },
 });

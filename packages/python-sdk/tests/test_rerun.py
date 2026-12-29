@@ -74,7 +74,7 @@ def uncoil_server(monkeypatch, tmp_path):
             self.wfile.write(data)
 
         def do_GET(self):
-            self._reply({"spans": [{"parentSpanId": None, "input": state["input"]}, {"parentSpanId": "root", "input": '[{"role": "user", "content": "refund ord_1"}]'}]} if "/spans" in self.path else {"run": {"status": "failed", "name": "refund"}, "failure": {"stepName": "issue_refund"}})
+            self._reply({"spans": [{"parentSpanId": None, "input": state["input"]}, {"parentSpanId": "root", "input": '[{"role": "user", "content": "refund ord_0"}, {"role": "assistant", "content": "Done"}, {"role": "user", "content": "refund ord_1"}]'}]} if "/spans" in self.path else {"run": {"status": "failed", "name": "refund"}, "failure": {"stepName": "issue_refund"}})
 
         def do_POST(self):
             body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
@@ -131,7 +131,7 @@ def test_traces_a_function_that_is_not_traced_yet_as_one_run(uncoil_server, tmp_
     assert next(s for s in sent if not s.get("parentSpanId"))["traceName"] == "refund"
 
 
-def test_offers_the_first_message_when_the_run_kept_no_request(uncoil_server, tmp_path, capsys):
+def test_offers_the_newest_message_when_the_run_kept_no_request(uncoil_server, tmp_path, capsys):
     uncoil_server["input"] = ""
     target = write_agent(tmp_path, "rerun_no_request", "issue_refund(49)")
     assert main(["rerun", "run_old", target, "--yes"]) == 1

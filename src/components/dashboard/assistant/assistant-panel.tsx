@@ -8,6 +8,8 @@ import { ArrowUp, Bell, Check, ChevronDown, ChevronRight, CircleAlert, Coins, Co
 import { api } from "convex/_generated/api";
 import type { Id } from "convex/_generated/dataModel";
 import { authClient } from "@/lib/auth-client";
+import { useAuthIdentity } from "@/components/auth/auth-identity-context";
+import { accountKey } from "@/lib/account-storage";
 import { HostedAiNotice } from "../hosted-ai-switch";
 import { deleteProjectCompletely } from "@/lib/delete-project";
 import { projectCreateError } from "@/lib/project-errors";
@@ -38,14 +40,14 @@ const MAX_CHATS = 30;
 
 type Chat = { id: string; title: string; updatedAt: number; messages: Message[]; run?: OpenRun; project?: string | null };
 
-/** Chats are kept in this browser only. Keys and invite links are never saved, and a card nobody answered is saved as "not allowed". */
-function loadChats(): Chat[] {
+/** Chats are kept in this browser only, per account. Keys and invite links are never saved, and a card nobody answered is saved as "not allowed". */
+export function loadChats(account: string): Chat[] {
   try {
-    const parsed = JSON.parse(window.localStorage.getItem(CHATS_KEY) ?? "[]") as Chat[];
+    const parsed = JSON.parse(window.localStorage.getItem(accountKey(CHATS_KEY, account)) ?? "[]") as Chat[];
     return Array.isArray(parsed) ? parsed.filter((chat) => chat && typeof chat.id === "string" && Array.isArray(chat.messages)).slice(0, MAX_CHATS).map((chat) => ({ ...chat, run: readSavedRun(chat.run) ?? undefined })) : [];
   } catch { return []; }
 }
-function saveChats(chats: Chat[]) {
+export function saveChats(account: string, chats: Chat[]) {
   const safe = chats.slice(0, MAX_CHATS).map((chat) => ({
     ...chat,
     messages: chat.messages.map((message): Message => {
@@ -54,7 +56,7 @@ function saveChats(chats: Chat[]) {
       return message;
     }),
   }));
-  try { window.localStorage.setItem(CHATS_KEY, JSON.stringify(safe)); } catch { /* storage can be blocked or full */ }
+  try { window.localStorage.setItem(accountKey(CHATS_KEY, account), JSON.stringify(safe)); } catch { /* storage can be blocked or full */ }
 }
 /** Reads the streamed answer line by line, showing the words as they come, and returns the final parsed reply. */
 async function readReply(stream: ReadableStream<Uint8Array>, show: (text: string, thinking: string) => void): Promise<{ reply?: string; action?: AssistantAction | null; thinking?: string }> {
@@ -172,6 +174,8 @@ export function DashboardAssistant() {
   const router = useRouter();
   const convex = useConvex();
   const { data: session } = authClient.useSession();
+  // The whole panel starts over when the account changes (see AuthIdentityProvider), so this never changes while it is open.
+  const account = useAuthIdentity()?.split(":")[0];
   const { data: organization, refetch: refetchOrganization } = authClient.useActiveOrganization();
   const currentId = (params?.projectId as string | undefined) ?? null;
   const projectsQuery = useQuery(api.projects.getProjectsByUserOrOrg, {});
@@ -221,9 +225,12 @@ export function DashboardAssistant() {
   /* eslint-disable react-hooks/set-state-in-effect */
   useEffect(() => {
     try { if (window.localStorage.getItem(STORAGE_KEY) === "1") setOpen(true); if (window.localStorage.getItem(REASONING_KEY) === "1") setShowReasoning(true); } catch { /* storage can be blocked */ }
-    setChats(loadChats());
-    setLoaded(true);
   }, []);
+  useEffect(() => {
+    if (!account) return;
+    setChats(loadChats(account));
+    setLoaded(true);
+  }, [account]);
   /* eslint-enable react-hooks/set-state-in-effect */
   useEffect(() => { openState.current = { open, menu, history: historyOpen, full }; });
   useEffect(() => { try { window.localStorage.setItem(STORAGE_KEY, open ? "1" : "0"); } catch { /* storage can be blocked */ } }, [open]);
@@ -231,14 +238,14 @@ export function DashboardAssistant() {
   useEffect(() => { end.current?.scrollIntoView({ block: "end" }); }, [messages, busy, open, live]);
   // Keep this conversation in the saved list as it grows.
   useEffect(() => {
-    if (!loaded || !messages.length) return;
+    if (!account || !loaded || !messages.length) return;
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setChats((existing) => {
       const next = [{ id: chatId, title: chatTitle(messages, chatRun), updatedAt: Date.now(), messages, run: chatRun ?? undefined, project: chatProject }, ...existing.filter((chat) => chat.id !== chatId)].slice(0, MAX_CHATS);
-      saveChats(next);
+      saveChats(account, next);
       return next;
     });
-  }, [messages, chatId, chatRun, chatProject, loaded]);
+  }, [messages, chatId, chatRun, chatProject, loaded, account]);
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "j") { event.preventDefault(); setOpen((value) => !value); }
@@ -521,7 +528,7 @@ export function DashboardAssistant() {
     setMessages(chat.messages); setChatId(chat.id); setChatRun(chat.run ?? null); setChatProject(chat.project); setRated({}); setHistoryOpen(false);
   }
   function removeChat(id: string) {
-    setChats((existing) => { const next = existing.filter((chat) => chat.id !== id); saveChats(next); return next; });
+    setChats((existing) => { const next = existing.filter((chat) => chat.id !== id); if (account) saveChats(account, next); return next; });
     if (id === chatId) { setMessages([]); setChatId(newId()); setChatRun(null); }
   }
 

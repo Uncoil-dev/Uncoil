@@ -1,3 +1,4 @@
+import { FirstRunGate } from "@/components/dashboard/first-run-gate";
 import { GroupExplorer } from "@/components/dashboard/groups/group-explorer";
 
 export default async function UsersPage({
@@ -12,5 +13,9 @@ export default async function UsersPage({
   const initialQuery = Object.fromEntries(
     Object.entries(raw).flatMap(([key, value]) => (typeof value === "string" && value ? [[key, value.slice(0, key === "q" || key === "id" ? 200 : 4096)]] : [])),
   );
-  return <GroupExplorer projectId={projectId} kind="user" initialQuery={initialQuery} />;
+  return (
+    <FirstRunGate key={projectId} projectId={projectId} title="No users yet" line="Connect your agent and run it once. This page then shows who used it, what they cost and who hit errors.">
+      <GroupExplorer projectId={projectId} kind="user" initialQuery={initialQuery} />
+    </FirstRunGate>
+  );
 }

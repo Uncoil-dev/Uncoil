@@ -141,7 +141,7 @@ export function FailuresExplorer({ projectId }: { projectId: string }) {
         {error ? <FailuresError message={error} onRetry={() => { setNow(Date.now()); setReload((n) => n + 1); }} /> : null}
         {!body && !error ? <div role="status" aria-label="Loading failure types" className="h-48 animate-pulse bg-[#111418]" /> : null}
 
-        {body && (view.allRuns || !notice) ? (
+        {body && (view.allRuns || view.types.length) ? (
           <dl className="flex flex-wrap gap-x-8 gap-y-2 border-b border-[#1F242C] pb-3 font-mono text-xs">
             <div><dt className="text-[#6B7380]">Error rate</dt><dd className="text-sm">{pct(view.errorRate)} <span className="text-[#8B93A1]">({compactNumber(view.erroredRuns)} of {compactNumber(view.allRuns)} finished runs; runs that finished although a step failed are not counted)</span></dd></div>
             <div><dt className="text-[#6B7380]">Runs with a failure type</dt><dd className="text-sm">{compactNumber(view.failedRuns)} <span className="text-[#8B93A1]">({pct(view.failedShare)} of {compactNumber(view.allRuns)})</span></dd></div>

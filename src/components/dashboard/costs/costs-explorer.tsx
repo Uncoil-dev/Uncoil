@@ -1,11 +1,7 @@
 "use client";
 
 import { PageTitle } from "@/components/dashboard/page-title";
-import { FirstTraceEmpty } from "../first-trace-empty";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useQuery } from "convex/react";
-import { api } from "convex/_generated/api";
-import type { Id } from "convex/_generated/dataModel";
 import { RANGES, TimeRangePicker } from "../tracing/time-range-picker";
 import { clearTimeWindow, withRememberedTimeRange, writeTimeRange } from "@/lib/dashboard-time-range";
 import { decodeValues, encodeValues } from "../tracing/facet-filter";
@@ -101,9 +97,6 @@ export function CostsExplorer({ projectId, initialQuery }: { projectId: string; 
   const requestKey = apiParams.toString();
   const base = `/api/projects/${encodeURIComponent(projectId)}/costs`;
   const empty = data?.totals.steps === 0;
-  // The page opens on 30 days, so nothing spent there can also mean a quiet month. Only a project without any run gets the setup prompt.
-  const setup = useQuery(api.agentRuns.getProjectOnboardingState, empty ? { projectId: projectId as Id<"projects"> } : "skip");
-  const noRunsYet = empty && !error && setup?.hasReceivedFirstSpan === false;
   const activity = useActivityPoll(projectId);
   const { mark: activityMark, changedAt: markChangedAtFn, takeFresh: takeFreshMark } = activity;
 
@@ -131,7 +124,7 @@ export function CostsExplorer({ projectId, initialQuery }: { projectId: string; 
   // windows, hidden tabs and pending loads; a good poll clears an earlier error. The cadence follows the project's
   // activity mark (5s while data arrives, a minute when quiet, at once when it moves); failures back off.
   useEffect(() => {
-    if (!(live || noRunsYet) || fixedWindow) return;
+    if (!live || fixedWindow) return;
     const hasMark = activityMark !== undefined;
     const markChangedAt = markChangedAtFn();
     let failures = 0;
@@ -164,7 +157,7 @@ export function CostsExplorer({ projectId, initialQuery }: { projectId: string; 
     // Back in the tab, or back online: refresh now rather than waiting out a long idle interval.
     const stopCatchUp = catchUpOnReturn(() => { if (stopped || Date.now() - lastTick < 2000) return; clearTimeout(timer); timer = setTimeout(tick, 0); });
     return () => { stopped = true; clearTimeout(timer); stopCatchUp(); };
-  }, [markChangedAtFn, takeFreshMark, activityMark, apiParams, base, fixedWindow, live, noRunsYet, range.ms, requestKey, settledKey]);
+  }, [markChangedAtFn, takeFreshMark, activityMark, apiParams, base, fixedWindow, live, range.ms, requestKey, settledKey]);
 
   const loading = settledKey !== requestKey && !data;
   const tab = TABS.find((item) => item.id === query.by) ?? TABS[0];
@@ -200,14 +193,6 @@ export function CostsExplorer({ projectId, initialQuery }: { projectId: string; 
   const traceHref = (runId: string) => `/dashboard/${encodeURIComponent(projectId)}/tracing?${new URLSearchParams({ trace: runId, from: String(data?.range.from ?? ""), to: String(data?.range.to ?? "") })}`;
   const filterHref = (param: string, key: string) => update({ [param]: encodeValues([key]) });
 
-  if (noRunsYet && !activeFilters.length && !fixedWindow) {
-    return (
-      <div className="flex min-h-svh flex-col">
-        <FirstTraceEmpty projectId={projectId} title="No costs yet" line="Connect your agent and run it once. What it spent shows up here." />
-      </div>
-    );
-  }
-
   return (
     <div className="flex min-h-svh flex-col bg-[#0B0D10] font-[family-name:var(--font-geist-sans)] text-[13px] text-[#E6E9EE]">
       <header className="flex flex-wrap items-center gap-2 border-b border-[#1F242C] px-4 py-2">
@@ -240,7 +225,7 @@ export function CostsExplorer({ projectId, initialQuery }: { projectId: string; 
 
       {error ? <CostsError message={error} onRetry={() => { setNow(Date.now()); setAttempt((n) => n + 1); }} /> : null}
 
-      {loading || (empty && setup === undefined && !error) ? (
+      {loading ? (
         <div className="grid gap-px p-4" aria-busy="true"><div className="h-40 animate-pulse bg-[#111418]" /><div className="mt-4 h-56 animate-pulse bg-[#111418]" /></div>
       ) : empty ? (
         <div className="m-4"><EmptyNotice art="filtered" title="No spend in this window" description={activeFilters.length ? "No recorded steps match these filters in this time range." : "No model calls were recorded in this time range."}

@@ -121,7 +121,7 @@ export async function POST(req: NextRequest) {
   const shared = { ...context, projects: context.projects.filter((project) => allowed.has(project.id)) };
   const prompt = promptFor(context.projectId ? shared : { ...shared, projectName: null, alerts: [], views: [] });
   const ai = await startAi({ convex: client, projectId: context.projectId, check: aboutRun, calls: chainCalls(keys, models, prompt) });
-  if (!ai.ok) return NextResponse.json({ error: ai.error }, { status: ai.status });
+  if (!ai.ok) return NextResponse.json({ error: ai.error, reason: ai.reason }, { status: ai.status });
 
   // The chat page asks for a stream: pieces of the answer arrive as they are written, then one final message with the parsed reply.
   if (body?.stream === true) {

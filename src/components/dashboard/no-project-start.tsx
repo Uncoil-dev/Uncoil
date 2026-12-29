@@ -18,8 +18,9 @@ const PROJECT_ID_STORAGE_KEY = "uncoil.onboarding.projectId";
 const PROJECT_NAME_STORAGE_KEY = "uncoil.onboarding.projectName";
 const LAST_PROJECT_STORAGE_KEY = "uncoil.lastProjectId";
 
-/** Start screen for a signed-in account with no project: one button makes a project and goes to the connect step, beside a sample of what they will see. */
-export function NoProjectStart() {
+/** Start screen for a signed-in account with no project: one button makes a project and goes to the connect step, beside a sample of what they will see.
+ * `onCreating` tells the page around it to stay put until this one has opened the connect step. */
+export function NoProjectStart({ onCreating }: { onCreating?: (creating: boolean) => void }) {
   const router = useRouter();
   const createProject = useMutation(api.projects.createProject);
   const [busy, setBusy] = useState(false);
@@ -35,6 +36,7 @@ export function NoProjectStart() {
   async function create() {
     if (busy) return;
     setBusy(true);
+    onCreating?.(true);
     setError("");
     try {
       const result = await createProject({ name: "my-first-project" });
@@ -48,6 +50,7 @@ export function NoProjectStart() {
       if (failure.code === "email_not_verified") return router.replace(CHECK_EMAIL_PATH);
       setError(failure.message);
       setBusy(false);
+      onCreating?.(false);
     }
   }
 

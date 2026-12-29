@@ -4,15 +4,17 @@ import { describe, expect, it, vi } from "vitest";
 import { DEVICE_LOGIN_TTL_MS } from "../../../convex/deviceLogins";
 import AuthErrorPage from "@/app/(frontend)/auth/error/page";
 import { CliLoginConfirm, TERMINAL_SAFETY } from "./cli-login-confirm";
-import { signedInDestination } from "./better-auth-form";
+import { BetterAuthForm, signedInDestination } from "./better-auth-form";
 import { CHECK_EMAIL_PATH, checkEmailPath } from "./confirm-email";
 
 const session = vi.hoisted(() => ({ current: { data: null as unknown, isPending: false } }));
 vi.mock("@/lib/auth-client", () => ({ authClient: { useSession: () => session.current } }));
 
+const address = vi.hoisted(() => ({ query: "code=BCDF-GHJK" }));
+
 // What the terminal sign-in page reads from the backend and the address bar.
 const terminal = vi.hoisted(() => ({ newProjectName: null as string | null, projects: [] as { _id: string; name: string; apiKeyLastUsedAt: number | null }[] }));
-vi.mock("next/navigation", async (original) => ({ ...(await original<typeof import("next/navigation")>()), useSearchParams: () => new URLSearchParams("code=BCDF-GHJK") }));
+vi.mock("next/navigation", async (original) => ({ ...(await original<typeof import("next/navigation")>()), useSearchParams: () => new URLSearchParams(address.query) }));
 vi.mock("@/hooks/use-convex-auth-readiness", () => ({ useConvexAuthReadiness: () => ({ status: "authenticated" }) }));
 vi.mock("convex/react", async () => {
   const { getFunctionName } = await import("convex/server");
@@ -52,6 +54,24 @@ describe("small auth pages in the shared frame", () => {
     expect(onHold.searchParams.get("redirect_url")).toBe("/pricing/checkout?plan=pro&interval=annual");
     expect(signedInDestination({ emailVerified: true }, "/onboarding", "sign-up")).toBe("/onboarding");
     expect(signedInDestination({ emailVerified: false }, "/dashboard", "sign-in")).toBe("/dashboard");
+  });
+
+  it.each([
+    ["", "/onboarding"],
+    ["redirect_url=%2Fdashboard", "/onboarding"],
+    ["redirect_url=%2Faccept-invitation%3Fid%3D1", "/accept-invitation?id=1"],
+    ["redirect_url=%2Fdashboard%2Fp1%2Fruns", "/dashboard/p1/runs"],
+  ])("takes someone who comes from sign-in (%s) and creates an account to %s", (query, start) => {
+    const linkOn = (mode: "sign-in" | "sign-up", search: string) => {
+      address.query = search;
+      const html = renderToStaticMarkup(<BetterAuthForm mode={mode} />);
+      address.query = "code=BCDF-GHJK";
+      const other = mode === "sign-in" ? "sign-up" : "sign-in";
+      return new URL(html.match(new RegExp(`href="(/${other}[^"]*)"`))![1].replaceAll("&amp;", "&"), "https://uncoil.test");
+    };
+    const signUp = linkOn("sign-in", query);
+    // The sign-up form names the page it leads to in its own link back to sign-in.
+    expect(linkOn("sign-up", signUp.search.slice(1)).searchParams.get("redirect_url")).toBe(start);
   });
 
   it("keeps a picked paid plan in the check-email address, and adds nothing else to it", () => {

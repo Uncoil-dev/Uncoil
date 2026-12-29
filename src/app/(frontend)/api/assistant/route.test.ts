@@ -49,9 +49,9 @@ async function post(runId: string | null, { text = "Why did this run fail?", str
   caller += 1;
   const headers = new Headers({ "x-forwarded-for": address || `10.0.0.${caller}` });
   const response = await POST({ headers, json: async () => ({ stream, messages: [{ role: "user", text }], context: { projectId: "p1", projectName: "Refunds", projects: [{ id: "p1", name: "Refunds" }], page: "/dashboard/p1/tracing", runId } }) } as never);
-  if (!stream) return { status: response.status, body: await response.json() as { reply?: string; action?: unknown; error?: string } };
+  if (!stream) return { status: response.status, body: await response.json() as { reply?: string; action?: unknown; error?: string; reason?: string } };
   const last = (await response.text()).trim().split("\n").at(-1)!;
-  return { status: response.status, body: (JSON.parse(last) as { done: { reply?: string; action?: unknown; error?: string } }).done };
+  return { status: response.status, body: (JSON.parse(last) as { done: { reply?: string; action?: unknown; error?: string; reason?: string } }).done };
 }
 const deleteEverything = JSON.stringify({ reply: "Done.", action: { tool: "delete_project", args: { project: "Refunds" } } });
 
@@ -82,6 +82,7 @@ describe("a chat about a run", () => {
     const { status, body } = await post("run-1");
     expect(status).toBe(429);
     expect(body.error).toMatch(/Add your own AI key/);
+    expect(body.reason).toBe("budget");
     expect([state.sent.length, state.checksUsed]).toEqual([0, 0]);
   });
 

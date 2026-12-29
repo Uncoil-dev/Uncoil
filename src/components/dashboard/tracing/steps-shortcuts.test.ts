@@ -5,6 +5,10 @@ const key = (key: string, extra: Partial<Parameters<typeof stepsShortcut>[0]> = 
   stepsShortcut({ key, ctrlKey: false, metaKey: false, altKey: false, target: null, ...extra });
 
 describe("stepsShortcut", () => {
+  it("ignores a key that an open menu already used", () => {
+    expect(key("Escape", { defaultPrevented: true })).toBeNull();
+  });
+
   it("maps / to search and Escape to close", () => {
     expect(key("/")).toBe("search");
     expect(key("Escape")).toBe("close");

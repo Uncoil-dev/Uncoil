@@ -1,6 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { loadChats, saveChats } from "@/components/dashboard/assistant/assistant-panel";
+import { readSaved } from "@/components/dashboard/alerts/alerts-workspace";
+import { accountKey, dropUnownedLists } from "./account-storage";
 import {
   claimFirstTrace,
+  claimSetupFor,
   clearOneTimeApiKey,
   clearReturnPath,
   dismissOnboarding,
@@ -18,6 +22,8 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadUncoilEnv } from "../../packages/ts-sdk/src/login";
+
+vi.mock("@/lib/auth-client", () => ({ authClient: {} }));
 
 function createStorage() {
   const data = new Map<string, string>();
@@ -53,6 +59,40 @@ describe("onboarding client state", () => {
     expect(claimFirstTrace("p2")).toBe(true);
     vi.stubGlobal("window", { sessionStorage: session, get localStorage() { throw new Error("blocked"); } });
     expect(claimFirstTrace("p2")).toBe(true);
+  });
+
+  describe("two accounts in one browser", () => {
+    const chat = { id: "c1", title: "Refund", updatedAt: 1, messages: [{ kind: "user" as const, text: "Refund" }] };
+    const view = { name: "Mine", status: "all", tag: null, query: "acme" };
+
+    it("gives each account its own assistant chats and saved alert views", () => {
+      saveChats("ann", [chat]);
+      local.setItem(accountKey("uncoil.alerts.savedViews", "ann"), JSON.stringify([view]));
+      expect(loadChats("bob")).toEqual([]);
+      expect(readSaved("bob")).toEqual([]);
+      expect(loadChats("ann")).toMatchObject([{ id: "c1" }]);
+      expect(readSaved("ann")).toEqual([view]);
+    });
+
+    it("removes lists saved without an account instead of giving them to anyone", () => {
+      local.setItem("uncoil.assistant.chats", JSON.stringify([chat]));
+      local.setItem("uncoil.alerts.savedViews", JSON.stringify([view]));
+      dropUnownedLists();
+      expect(loadChats("bob")).toEqual([]);
+      expect(local.getItem("uncoil.assistant.chats")).toBeNull();
+      expect(local.getItem("uncoil.alerts.savedViews")).toBeNull();
+    });
+
+    it("drops an unfinished setup when another account signs in, and keeps it for the same one", () => {
+      claimSetupFor("ann");
+      setOneTimeApiKey(fakeKey);
+      session.setItem("uncoil.onboarding.projectName", "Support bot");
+      claimSetupFor("ann");
+      expect(getOneTimeApiKey()).toBe(fakeKey);
+      claimSetupFor("bob");
+      expect(hasOneTimeApiKey()).toBe(false);
+      expect(session.getItem("uncoil.onboarding.projectName")).toBeNull();
+    });
   });
 
   describe("one-time key", () => {

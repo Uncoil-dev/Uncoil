@@ -75,6 +75,11 @@ export function isSettingsPath(pathname: string): boolean {
   return pathname === "/dashboard/account" || pathname === "/dashboard/organization-settings" || /^\/dashboard\/[^/]+\/settings$/.test(pathname);
 }
 
+/** Old addresses that only send people on into settings, so they are nowhere to go back to. */
+export function forwardsToSettings(pathname: string): boolean {
+  return /^\/dashboard\/(settings|manage|billing|api-keys|members)$/.test(pathname) || /^\/dashboard\/[^/]+\/(billing|api-keys|manage|settings\/.+)$/.test(pathname);
+}
+
 /** The settings page an address shows, or null outside settings. */
 export function settingsPageAt(pathname: string, tab: string | null): SettingsPageId | null {
   if (!isSettingsPath(pathname)) return null;
@@ -91,7 +96,7 @@ export const SETTINGS_BACK_KEY = "uncoil.settings.back";
 export function backToAppHref(saved: string | null, projectId: string | null | undefined, projectIds: readonly string[]): string {
   const home = projectId ? `/dashboard/${projectId}` : "/dashboard";
   const path = saved?.split(/[?#]/)[0] ?? "";
-  if (!saved || !/^\/dashboard(\/|$)/.test(path) || isSettingsPath(path)) return home;
+  if (!saved || !/^\/dashboard(\/|$)/.test(path) || isSettingsPath(path) || forwardsToSettings(path)) return home;
   const savedProject = path.split("/")[2];
   return savedProject && savedProject !== projectId && projectIds.includes(savedProject) ? home : saved;
 }

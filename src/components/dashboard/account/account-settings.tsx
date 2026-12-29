@@ -6,8 +6,9 @@ import { Monitor } from "lucide-react";
 import { authClient } from "@/lib/auth-client";
 import { MIN_PASSWORD_LENGTH } from "@/lib/password-rule";
 import { EmailRows } from "@/components/dashboard/project-notifications";
-import { ProjectlessRedirect } from "@/components/dashboard/projectless-redirect";
 import { SettingsBlock, SettingsLoading, SettingsPageFrame, SettingsRow, settingsButton, settingsField, settingsPrimary } from "@/components/dashboard/settings/settings-ui";
+import { KeepAnchorRedirect } from "@/components/dashboard/settings/keep-anchor-redirect";
+import { settingsHref } from "@/lib/settings-pages";
 import { useSettingsProject } from "@/components/dashboard/settings/use-settings-project";
 import { UserAvatar } from "@/components/dashboard/user-avatar";
 import { cn } from "@/lib/utils";
@@ -218,7 +219,7 @@ function Devices() {
 export function AccountSettings() {
   const tab = useSearchParams().get("tab");
   const { data: session } = authClient.useSession();
-  const { projectId } = useSettingsProject();
+  const { projects, projectId } = useSettingsProject();
 
   // Emails link to one block, such as ?tab=email. The blocks above it grow while they load, so follow it for a moment.
   useEffect(() => {
@@ -230,7 +231,7 @@ export function AccountSettings() {
   }, [tab]);
 
   // Usage lives with billing now.
-  if (tab === "usage") return <ProjectlessRedirect page="billing" />;
+  if (tab === "usage") return projects ? <KeepAnchorRedirect to={settingsHref(projectId, "billing")} /> : <SettingsLoading />;
 
   return (
     <SettingsPageFrame title="Account" about={session?.user.name || session?.user.email} menuHref={projectId ? `/dashboard/${projectId}/settings` : "/dashboard"}>

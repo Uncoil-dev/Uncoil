@@ -106,7 +106,7 @@ export function MoveReview({ projectId, projectName, target }: { projectId: Id<"
       <li className="text-[#E6E9EE]">You can&apos;t move it back.</li>
     </ul>
     {review.nameTaken ? <div className="mt-4"><Notice text={`${target.name} already has a project called "${projectName}". Rename this one under General first.`} bad /></div> : null}
-    {review.paysForChecks ? <div className="mt-4"><Notice text={`Stop this project's extra monthly AI checks under Billing first. They are charged to your card, and other admins of ${target.name} could change them after the move.`} bad /></div> : null}
+    {review.paysForChecks ? <div className="mt-4"><Notice text={`Stop this project's extra monthly AI checks under Billing and usage first. They are charged to your card, and other admins of ${target.name} could change them after the move.`} bad /></div> : null}
     {review.limitProblem ? <div className="mt-4"><Notice text={review.limitProblem} bad /></div> : null}
     {problem ? <div className="mt-4"><Notice text={problem} bad /></div> : null}
     <Button tone="primary" className="mt-5" disabled={busy || review.nameTaken || review.paysForChecks || Boolean(review.limitProblem)} onClick={() => void move()}>{busy ? "Moving…" : `Move to ${target.name}`}</Button>

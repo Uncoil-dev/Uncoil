@@ -50,7 +50,7 @@ describe("back to app", () => {
 
   it("goes to the project's home when another project was picked, or nothing usable was saved", () => {
     expect(backToAppHref("/dashboard/p1/tracing", "p2", ["p1", "p2"])).toBe("/dashboard/p2");
-    for (const saved of [null, "https://evil.test", "//evil.test", "/dashboardx", "/dashboard/p1/settings?tab=billing", "/dashboard/account"]) {
+    for (const saved of [null, "https://evil.test", "//evil.test", "/dashboardx", "/dashboard/p1/settings?tab=billing", "/dashboard/account", "/dashboard/p1/billing?checkout=success", "/dashboard/p1/api-keys", "/dashboard/p1/settings/exports", "/dashboard/settings"]) {
       expect(backToAppHref(saved, "p1", ["p1"])).toBe("/dashboard/p1");
     }
     expect(backToAppHref(null, null, [])).toBe("/dashboard");

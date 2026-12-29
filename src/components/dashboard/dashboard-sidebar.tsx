@@ -28,7 +28,7 @@ import { HelpMenu } from "@/components/dashboard/help-menu";
 import { DEMO_BASE_PATH } from "@/lib/demo/demo-config";
 import { lockedForVisitors, observeLeaves, sessionInvestigationHref, type SidebarLeaf } from "@/components/dashboard/sidebar-nav";
 import { SIDEBAR_WIDTH, fadeMask, rowActive, rowClass, rowIdle, useScrollFades } from "@/components/dashboard/sidebar-look";
-import { SETTINGS_BACK_KEY, isSettingsPath } from "@/lib/settings-pages";
+import { SETTINGS_BACK_KEY, forwardsToSettings, isSettingsPath } from "@/lib/settings-pages";
 import { FinishSetupCard, PinButton, PinnedSection, usePins, useSavedViews } from "@/components/dashboard/sidebar-extras";
 
 type Icon = React.ComponentType<{ className?: string; strokeWidth?: number }>;
@@ -142,7 +142,7 @@ export function DashboardSidebar({
   const currentSearch = searchParams.toString();
   // "Back to app" in the settings menu returns to the last page that had this menu.
   useEffect(() => {
-    if (demo || isSynthetic || projectIdOverride || isSettingsPath(pathname)) return;
+    if (demo || isSynthetic || projectIdOverride || isSettingsPath(pathname) || forwardsToSettings(pathname)) return;
     try {
       window.sessionStorage.setItem(SETTINGS_BACK_KEY, currentSearch ? `${pathname}?${currentSearch}` : pathname);
     } catch {

@@ -55,7 +55,7 @@ export function ProjectGeneral({ projectId, project, workspace }: {
     <SettingsBlock title="Project">
       <SettingsRow name={<label htmlFor="project-name">Name</label>} text={notice ? <span role={notice.bad ? "alert" : "status"} className={notice.bad ? "text-[#FF8A8A]" : undefined}>{notice.text}</span> : known && !canAdmin ? <RoleNote need="admin" /> : undefined}>
         <form onSubmit={(event) => void save(event)} className="flex min-w-0 flex-1 gap-2">
-          <input id="project-name" value={name} readOnly={!canAdmin} maxLength={80} onChange={(event) => { setDraft(event.target.value); setNotice(null); }} className={`${settingsField} w-64 flex-1`} />
+          <input id="project-name" value={name} readOnly={!canAdmin} maxLength={100} onChange={(event) => { setDraft(event.target.value); setNotice(null); }} className={`${settingsField} w-64 flex-1`} />
           {canAdmin ? <button type="submit" disabled={saving || !name.trim() || name.trim() === project.name} className={settingsPrimary}>{saving ? "Saving…" : "Save"}</button> : null}
         </form>
       </SettingsRow>

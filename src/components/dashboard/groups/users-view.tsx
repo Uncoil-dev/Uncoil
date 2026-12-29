@@ -87,7 +87,7 @@ export function UsersView({ view }: { view: GroupView }) {
         <FilterChips view={view} />
       </header>
 
-      <section aria-label="Summary" className="border-b border-[#1F242C]">
+      {data && !rows.length && !error && !view.filters.length ? null : <section aria-label="Summary" className="border-b border-[#1F242C]">
         <dl className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6">
           {([
             ["Users", stats ? compactNumber(stats.groups) : "–", ""],
@@ -103,7 +103,7 @@ export function UsersView({ view }: { view: GroupView }) {
             </div>
           ))}
         </dl>
-      </section>
+      </section>}
 
       <UnpricedNote projectId={view.projectId} unknownSteps={stats?.unknownCostSteps} />
 
@@ -133,7 +133,7 @@ export function UsersView({ view }: { view: GroupView }) {
         ) : null}
         {!data && !error ? <div className="p-6 text-[#8B93A1]" role="status">Loading users…</div> : null}
         {data && !rows.length && !error && !view.filters.length ? (
-          <EmptyState tone="dark" eyebrow="Users" title="See who your agent is working for" why="Spend, errors and runs per end user show you who is struggling and who costs the most." sample={<SampleUsers />} action={{ label: "Add an end user id", href: "/docs/tags-and-metadata#set-the-customer-and-chat-for-each-request" }} secondary={{ label: "No runs yet? Set up tracing", href: `${view.basePath}/quickstart` }} />
+          <EmptyState tone="dark" eyebrow="Users" title="See who your agent is working for" why="Spend, errors and runs per end user show you who is struggling and who costs the most." sample={<SampleUsers />} action={{ label: "Add an end user id", href: "/docs/tags-and-metadata#set-the-customer-and-chat-for-each-request" }} />
         ) : null}
         {data && !rows.length && !error && view.filters.length ? (
           <div className="mx-auto max-w-sm p-10 text-center">

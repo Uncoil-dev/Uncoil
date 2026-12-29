@@ -23,7 +23,7 @@ export function SessionsView({ view }: { view: GroupView }) {
       <header className="border-b border-[#2A2A25] pb-4 pl-12 pr-5 pt-5">
         <div className="flex flex-wrap items-end gap-x-10 gap-y-4">
           <PageTitle>Sessions</PageTitle>
-          <dl aria-label="Summary" className="flex flex-wrap gap-x-8 gap-y-2 font-mono">
+          {noSessions ? null : <dl aria-label="Summary" className="flex flex-wrap gap-x-8 gap-y-2 font-mono">
             {([
               ["Sessions", stats ? compactNumber(stats.groups) : "–", ""],
               ["Runs", stats ? compactNumber(stats.runs) : "–", ""],
@@ -34,7 +34,7 @@ export function SessionsView({ view }: { view: GroupView }) {
             ] as const).map(([label, value, tone]) => (
               <div key={label}><dt className="text-[10px] uppercase tracking-[0.16em] text-[#8f8c7b]">{label}</dt><dd className={`text-xl leading-7 ${tone}`}>{value}</dd></div>
             ))}
-          </dl>
+          </dl>}
         </div>
         <div className="mt-4"><GroupControls view={view} /></div>
         <FilterChips view={view} />
@@ -52,7 +52,7 @@ export function SessionsView({ view }: { view: GroupView }) {
           ) : null}
           {!data && !error ? <div className="p-6 text-[#a9a693]" role="status">Loading sessions…</div> : null}
           {data && !rows.length && !error && !view.filters.length ? (
-            <EmptyState eyebrow="Sessions" title="Follow one user through a whole conversation" why="A session groups every run that shares an id, so you see the full journey and where it went wrong." sample={<SampleSessions />} action={{ label: "Add a session id", href: "/docs/tags-and-metadata#set-the-customer-and-chat-for-each-request" }} secondary={{ label: "No runs yet? Set up tracing", href: `${view.basePath}/quickstart` }} />
+            <EmptyState eyebrow="Sessions" title="Follow one user through a whole conversation" why="A session groups every run that shares an id, so you see the full journey and where it went wrong." sample={<SampleSessions />} action={{ label: "Add a session id", href: "/docs/tags-and-metadata#set-the-customer-and-chat-for-each-request" }} />
           ) : null}
           {data && !rows.length && !error && view.filters.length ? (
             <div className="mx-auto max-w-sm p-10 text-center">

@@ -59,6 +59,7 @@ import { keepListed, togglePage, toggleRun } from "./batch-select";
 import { closeTraceHistory, locationKey, queryFromSearch, saveListScroll, syncTraceUrl, takeListScroll, usePushIntent } from "./trace-history";
 import { returnFocusToRow } from "./focus-return";
 import { SkipToTraces, focusFirstTrace } from "./skip-to-traces";
+import { NEWEST_FIRST, nextOrder, orderFrom, orderPatch, sameOrder } from "./table-order";
 import { earlyTracesNow, takeEarlyTraces, writeLastList } from "./early-traces";
 
 type TraceRow = TraceRowExtras & {
@@ -752,10 +753,9 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
     }
   }
 
-  function sortBy(sort: string) {
-    const current = query.sort ?? "startedAt";
-    update({ sort, dir: current === sort && (query.dir ?? "desc") === "desc" ? "asc" : "desc" });
-  }
+  const order = orderFrom(query);
+  const reordered = !chartMode && !sameOrder(order, NEWEST_FIRST);
+  const sortBy = (column: string) => update(orderPatch(nextOrder(order, column, NEWEST_FIRST)));
 
   const activeFilters = [
     ...FACETS.filter((field) => query[field.key]).map((field) => {
@@ -906,7 +906,7 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
               {activeFilters.length ? <span aria-hidden="true" className="min-w-4 rounded-sm bg-[#F4D44D] px-1 text-center text-[10px] font-semibold text-[#0B0D10] sm:hidden">{activeFilters.length}</span> : null}
             </button>
             {renderQuick(false)}
-            {activeFilters.length ? <span aria-hidden="true" className="hidden max-sm:order-1 max-sm:block max-sm:basis-full" /> : null}
+            {activeFilters.length || reordered ? <span aria-hidden="true" className="hidden max-sm:order-1 max-sm:block max-sm:basis-full" /> : null}
             {quickText ? <span role="status" className="hidden text-xs text-[#C9CED6] max-sm:order-1 max-sm:block max-sm:basis-full">{quickText}</span> : null}
             {activeFilters.map((filter) => (
               <button key={filter.key} type="button" onClick={() => update({ [filter.key]: "" })} className="flex h-7 items-center gap-2 max-sm:h-10 max-sm:order-1 max-sm:max-w-full rounded-md bg-[#1A1F27] px-2.5 text-xs text-[#E6E9EE] hover:bg-[#232A34] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F4D44D]" aria-label={`Remove filter ${filter.label}`}>
@@ -914,6 +914,7 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
               </button>
             ))}
             {activeFilters.length ? <button type="button" className="text-xs text-[#8B93A1] hover:text-white max-sm:order-1 max-sm:h-10 max-sm:px-2" onClick={() => update(Object.fromEntries(activeFilters.map((f) => [f.key, ""])))}>Clear all</button> : null}
+            {reordered ? <button type="button" title="Go back to newest first" onClick={() => update(orderPatch(NEWEST_FIRST))} className="h-7 rounded-md border border-[#262C35] px-2.5 text-xs text-[#C9CED6] hover:border-[#4A5260] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F4D44D] max-sm:order-1 max-sm:h-10">Reset sorting</button> : null}
             {/* From sm up the wrapper is transparent and these controls sit in the toolbar as before. On phones they open from the More button. */}
             <TraceMoreMenu activeCount={0}>
             {projectId === DEMO_PROJECT_ID ? null : <a href={stepsHref} data-more-close="" className="flex h-10 items-center justify-center border border-[#262C35] px-2.5 text-xs text-[#C9CED6] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F4D44D] sm:hidden" aria-label="Steps, opens with the current filters">Steps</a>}
@@ -977,7 +978,7 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
               {feedback.failed ? <p role="alert" className="mt-3 text-xs text-[#FF8A8A]">{feedback.failed}</p> : null}
               {projectId !== DEMO_PROJECT_ID && ticked.length > 0 ? <BatchBar projectId={projectId} runIds={ticked} onClear={() => setPicked([])} /> : null}
               <PhoneListBar totals={`${totalErrors}, p50 ${formatDuration(totals.p50Ms)}`} columns={columns}
-                sort={query.sort ?? "startedAt"} dir={(query.dir ?? "desc") === "asc" ? "asc" : "desc"} onSort={sortBy} />
+                sort={order.sort} dir={order.dir} onSort={(sort, dir) => update(orderPatch({ sort, dir }))} />
               <table className="mt-2 w-full min-w-[900px] border-separate border-spacing-0 text-[13px] max-sm:mt-0 max-sm:block max-sm:min-w-0">
                 <thead className="sticky top-0 z-10 bg-[#0B0D10] max-sm:hidden">
                   <tr className="text-left text-xs text-[#8B93A1]">
@@ -985,10 +986,10 @@ export function TracingExplorer({ projectId, initialQuery }: { projectId: string
                     {columns.map((id) => {
                       const label = columnLabel(id);
                       const sortKey = id === "feedback" ? "" : id;
-                      const active = sortKey && (query.sort ?? "startedAt") === sortKey;
+                      const active = sortKey && order.sort === sortKey;
                       return (
-                        <th key={id} scope="col" className="whitespace-nowrap border-b border-[#1F242C] px-2.5 py-1 font-medium" aria-sort={active ? ((query.dir ?? "desc") === "asc" ? "ascending" : "descending") : undefined}>
-                          {sortKey ? <button type="button" onClick={() => sortBy(sortKey)} className={`flex items-center gap-1 hover:text-white max-sm:min-h-10 ${active ? "text-white" : ""}`}>{label}<span aria-hidden="true">{active ? ((query.dir ?? "desc") === "asc" ? "↑" : "↓") : "↕"}</span></button> : label}
+                        <th key={id} scope="col" className="whitespace-nowrap border-b border-[#1F242C] px-2.5 py-1 font-medium" aria-sort={active ? (order.dir === "asc" ? "ascending" : "descending") : undefined}>
+                          {sortKey ? <button type="button" onClick={() => sortBy(sortKey)} className={`flex items-center gap-1 hover:text-white max-sm:min-h-10 ${active ? "text-white" : ""}`}>{label}<span aria-hidden="true">{active ? (order.dir === "asc" ? "↑" : "↓") : "↕"}</span></button> : label}
                         </th>
                       );
                     })}

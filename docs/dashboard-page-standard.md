@@ -61,7 +61,8 @@ dashboard page. A new or rebuilt page is done only when it meets each section be
 - Clicking a value in a row (model, user, session, tag) filters by it. Active filters show as removable
   chips with "Clear all".
 - Clicking a chart bar zooms to that window, with a visible reset.
-- Sortable columns show their direction and set `aria-sort`. Column choice is remembered per browser.
+- Sortable columns show their direction and set `aria-sort`. A third click on a header returns to
+  the normal order, and "Reset sorting" shows whenever the order is not the normal one. Column choice is remembered per browser.
 - Export: the visible rows download as CSV (spreadsheet-safe) and a single record downloads as JSON.
 - Detail opens in a side panel with its own URL (`?trace=`), "Copy link", previous/next, and close.
 - Keyboard: `/` focuses search, `j`/`k` or arrows move through rows, `Esc` closes the panel.

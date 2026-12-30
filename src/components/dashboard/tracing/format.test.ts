@@ -254,6 +254,14 @@ test("chatMessages: recognises message arrays and rejects other shapes", () => {
   assert.equal(chatMessages(null), null);
 });
 
+test("chatMessages: a message that keeps its words outside content still shows them", () => {
+  assert.deepEqual(chatMessages([{ role: "user", text: "Refund order 1003, please." }, { role: "tool", tool: "look_up_order", result: { amount: 120 } }]), [
+    { role: "user", content: "Refund order 1003, please." },
+    { role: "tool", content: JSON.stringify({ tool: "look_up_order", result: { amount: 120 } }, null, 2) },
+  ]);
+  assert.deepEqual(chatMessages([{ role: "assistant", id: "msg_1", content: null, refusal: null, tool_calls: [] }]), [{ role: "assistant", content: "" }]);
+});
+
 test("chatMessages: an OpenAI reply shows the assistant text, not the choices array", () => {
   const choices = [{ index: 0, message: { role: "assistant", content: "Paris is the capital of France.", refusal: null }, logprobs: null, finish_reason: "stop" }];
   assert.deepEqual(chatMessages(choices), [{ role: "assistant", content: "Paris is the capital of France." }]);

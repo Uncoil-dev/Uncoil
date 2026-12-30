@@ -40,8 +40,8 @@ describe("failureLine", () => {
   it("does not blame a key for a file, or a time limit for a rejected setting", () => {
     expect(line(steps("x", fails("write_report", {}, "EACCES: permission denied, open '/var/out.csv'")))).toBe("`write_report` wasn't allowed to do that | “EACCES: permission denied, open '/var/out.csv'”.");
     expect(line(steps("x", fails("search", {}, "timeout must be a positive number")))).toMatch(/^`search` failed and the run ended there/);
-    expect(line(steps("x", fails("search", {}, "got an unexpected keyword argument 'timeout'")))).not.toContain("time limit");
-    for (const real of ["timeout of 5000ms exceeded", "Request timeout", '{"code":"timeout"}', "ETIMEDOUT", "ReadTimeout"]) expect(line(steps("x", fails("search", {}, real)))).toContain("took longer than its time limit");
+    expect(line(steps("x", fails("search", {}, "got an unexpected keyword argument 'timeout'")))).not.toContain("hit a timeout");
+    for (const real of ["timeout of 5000ms exceeded", "Request timeout", '{"code":"timeout"}', "ETIMEDOUT", "ReadTimeout"]) expect(line(steps("x", fails("search", {}, real)))).toContain("hit a timeout");
   });
 
   it("warns before a repeat only when the call may have changed something", () => {
@@ -52,7 +52,7 @@ describe("failureLine", () => {
   it("says first that the run went on, and then why the step failed", () => {
     const lacksAmount = steps("refund", order, fails("refund", { id: "o1" }, "amount is required", "ValidationError"));
     expect(line(lacksAmount, "went on")).toBe("`refund` failed, but the run went on after it | `refund` got no `amount`. `find_order`, the step before, returned `total.amount`: 49. It wasn't passed on.");
-    expect(line(steps("x", fails("get_order", {}, "timed out after 30s")), "running")).toBe("`get_order` failed. The run is still going. | `get_order` took longer than its time limit. Try again, or give it more time.");
+    expect(line(steps("x", fails("get_order", {}, "timed out after 30s")), "running")).toBe("`get_order` failed. The run is still going. | `get_order` hit a timeout. Try again, or give it more time.");
   });
 
   // One error for each rule, in the words services use.

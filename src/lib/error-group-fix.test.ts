@@ -173,7 +173,7 @@ test("a declined payment on a tool step is not blamed on the model provider", ()
 });
 
 test("a 408 inside other text is not read as a timeout", () => {
-  assert.doesNotMatch(suggestGroupFix({ tool: "get_order", message: "order 408 not found" })?.cause ?? "", /time limit/);
+  assert.doesNotMatch(suggestGroupFix({ tool: "get_order", message: "order 408 not found" })?.cause ?? "", /timeout/);
 });
 
 test("a token count of 500 is not read as a server error", () => {
@@ -182,7 +182,7 @@ test("a token count of 500 is not read as a server error", () => {
 });
 
 test("delivery and argument advice points at the failing step in an example trace", () => {
-  assert.match(suggestGroupFix({ tool: "issue_refund", message: "request timed out" })?.fix ?? "", /example trace.*issue_refund's duration/);
+  assert.match(suggestGroupFix({ tool: "issue_refund", message: "request timed out" })?.fix ?? "", /example trace whose time limit ran out: issue_refund's own/);
   assert.match(suggestGroupFix({ tool: "search_kb", message: "429 Too Many Requests" })?.fix ?? "", /example trace of search_kb.*Retry-After/);
   const args = suggestGroupFix({ tool: "create_ticket", errorType: "ToolError", message: "Invalid JSON in tool arguments" });
   assert.match(args?.cause ?? "", /create_ticket rejected its arguments/);
@@ -490,7 +490,7 @@ test("an explicit llm_call always gets model advice, even with an alias name", (
 
 test("suggestStepFix treats a deadline exceeded message as a timeout whatever the flag says", () => {
   const step = { toolName: "charge_card", spanType: "tool_call", errorType: "Error", errorMessage: "DEADLINE_EXCEEDED" };
-  assert.match(suggestStepFix(step)?.cause ?? "", /time limit/);
+  assert.match(suggestStepFix(step)?.cause ?? "", /charge_card hit a timeout/);
   assert.deepEqual(suggestStepFix({ ...step, timedOut: false }), suggestStepFix({ ...step, timedOut: true }));
 });
 

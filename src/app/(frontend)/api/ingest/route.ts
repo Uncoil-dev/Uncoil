@@ -15,7 +15,7 @@ import { FREE_MAX_SPAN_BYTES, ingestLimitPerMinute, trimOversizedSpan } from "@/
 import { claimOnce, consumeRateLimit, extendClaim, releaseClaim, shareRunCost } from "@/lib/redis-cache";
 import { apiKeyProjectCache, cachedProjectForKey, noEvaluatorsCache } from "@/lib/ingest-cache";
 import { cacheTokensFrom, isFastMode, isOneModelCall, resolveCost, withCostSource } from "convex/modelPricing";
-import { listPricesAt } from "@/lib/list-prices";
+import { currentListPrices, withLivePrice } from "@/lib/live-prices";
 import { persistSpan, type SpanEvent } from "@/lib/span-pipeline";
 import { followUpEventData } from "@/lib/span-follow-up";
 import { withRequestId } from "@/lib/request-id";
@@ -176,7 +176,10 @@ async function handlePost(request: NextRequest) {
   const sentCost = payload.metadata?.costInRunTotal === true ? { costUsd: payload.metadata.turnCostUsd as number | undefined, known: payload.metadata.turnCostUsd === 0 } : { costUsd: payload.costUsd, known: payload.metadata?.costKnown === true };
   // A cost the SDK could not work out (NaN, infinite) is stored as unknown, unless tokens and a price can fill it in.
   const reportedCost = costUnknown && !sentCost.costUsd ? Number.NaN : sentCost.costUsd ?? undefined;
-  const cost = resolveCost(reportedCost, payload.modelId, payload.inputTokens ?? Number(payload.metadata?.inputTokens ?? 0), payload.outputTokens ?? Number(payload.metadata?.outputTokens ?? 0), project.modelPrices, listPricesAt(payload.createdAt), sentCost.known, cacheTokensFrom(payload.metadata), isOneModelCall(payload), isFastMode(payload.metadata));
+  const inputTokens = payload.inputTokens ?? Number(payload.metadata?.inputTokens ?? 0);
+  const outputTokens = payload.outputTokens ?? Number(payload.metadata?.outputTokens ?? 0);
+  const listed = resolveCost(reportedCost, payload.modelId, inputTokens, outputTokens, project.modelPrices, currentListPrices(payload.createdAt), sentCost.known, cacheTokensFrom(payload.metadata), isOneModelCall(payload), isFastMode(payload.metadata));
+  const cost = withLivePrice(listed, { ...payload, inputTokens, outputTokens });
   payload.costUsd = cost.costUsd;
   // Token totals on a step that is not a model call and names no model usually repeat its child calls, so only a
   // broken cost makes such a step unknown.

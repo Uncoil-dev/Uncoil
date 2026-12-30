@@ -28,7 +28,7 @@ export const verify = (name: string): IntegrationStep => ({
 
 const COST_NOTE = {
   title: "About cost",
-  body: "Uncoil records the tokens the provider returns and prices well-known models from public list prices, so cost shows from the first trace. For your exact price plan, save your own prices in the project settings or give the wrapper your rates with calculate_cost (Python) or calculateCost (TypeScript).",
+  body: "Uncoil records the tokens the provider returns and prices them from public list prices, which it reads again through the day, so cost shows from the first trace. For your exact price plan, save your own prices in the project settings or give the wrapper your rates with calculate_cost (Python) or calculateCost (TypeScript).",
 };
 
 const LABEL_NOTE = {
@@ -319,7 +319,7 @@ def run(question: str):
     ],
     notes: [
       { title: "Manual, on purpose", body: "The SDK wraps the OpenAI and Anthropic client shapes. Bedrock uses a different API, so there is no one-line wrapper. The step above gives you the same fields with a few lines of your own." },
-      { title: "Prices on Bedrock", body: "Claude and OpenAI models get the price AWS lists: ids that start with global. cost the provider's list price, and ids for one region or geography, such as us. or eu., cost 10% more. For other models, save the price in the project settings." },
+      { title: "Prices on Bedrock", body: "Claude and OpenAI models get the price AWS lists: ids that start with global. cost the provider's list price, and ids for one region or geography, such as us. or eu., cost 10% more. Other models get the price from the public LiteLLM price list when it has their id. Otherwise, save the price in the project settings." },
       { title: "Anthropic models on Bedrock", body: "If you call Claude through the Anthropic library's Bedrock client, you can wrap that client with wrap_anthropic instead and skip the manual step." },
       COST_NOTE,
     ],

@@ -32,3 +32,8 @@ test("leaves a model with a dated price change alone, so older runs keep their p
   assert.deepEqual(changes, []);
   assert.deepEqual(rejected.map((r) => r.id), ["dated"]);
 });
+
+test("finds models the public list names with a provider prefix, and Mistral's newest model behind a short name", () => {
+  const { changes } = diffPrices([{ id: "gemini-x", input: 1, output: 4 }, { id: "mistral-big", input: 1, output: 4 }], { "gemini/gemini-x": entry(2, 8), "mistral/mistral-big": entry(1, 4), "mistral/mistral-big-latest": entry(3, 9) });
+  assert.deepEqual(changes.map((c) => [c.id, c.input, c.output]), [["gemini-x", 2, 8], ["mistral-big", 3, 9]]);
+});

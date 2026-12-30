@@ -399,7 +399,7 @@ test("preserves credential compatibility and rule subsets", () => {
   const keys = [
     "uncoil_sk_" + "eu_abcdefghijk",
     "uncoil_sk_live_" + "eu_abcdefghijklmnop",
-    "tracify_sk_live_" + "abcdefghijklmnop",
+    "earlier_sk_live_" + "abcdefghijklmnop",
     "sk-" + "proj-abcdefghijklmnop",
     "sk_" + "live_abcdefghijklmnop",
     "pk_" + "test_abcdefghijklmnop",

@@ -48,7 +48,7 @@ export function ConsentBanner() {
     // so it stays on the necessary-only default.
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setConsent(readConsent());
-    setVisible(asksOnLoad(process.env.NEXT_PUBLIC_UNCOIL_DEPLOYMENT_KIND ?? process.env.NEXT_PUBLIC_TRACIFY_DEPLOYMENT_KIND) && !hasCurrentConsent() && window.self === window.top);
+    setVisible(asksOnLoad(process.env.NEXT_PUBLIC_UNCOIL_DEPLOYMENT_KIND) && !hasCurrentConsent() && window.self === window.top);
   }, []);
   useEffect(() => { const reopen = () => { setConsent(readConsent()); setOpen(true); setVisible(true); }; window.addEventListener("uncoil:open-consent", reopen); return () => window.removeEventListener("uncoil:open-consent", reopen); }, []);
   // The authenticated dashboard and public Sandbox are reference-captured surfaces; the marketing

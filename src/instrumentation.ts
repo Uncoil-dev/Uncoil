@@ -17,7 +17,7 @@ export async function register() {
   // repository-owned test launcher to provide its isolated fixture environment.
   if (process.env.PLAYWRIGHT_LOCAL_SERVER === "1") return;
 
-  const deploymentKind = (process.env.NEXT_PUBLIC_UNCOIL_DEPLOYMENT_KIND ?? process.env.NEXT_PUBLIC_TRACIFY_DEPLOYMENT_KIND) ?? "marketing";
+  const deploymentKind = process.env.NEXT_PUBLIC_UNCOIL_DEPLOYMENT_KIND ?? "marketing";
   if (deploymentKind !== "cloud") return;
 
   const required = [
@@ -31,13 +31,13 @@ export async function register() {
     "INNGEST_EVENT_KEY",
   ] as const;
   const analytics = ["CLICKHOUSE_URL", "CLICKHOUSE_USER", "CLICKHOUSE_PASSWORD"];
-  const missing = [...required, ...analytics].filter((name) => !(process.env[name] ?? process.env[name.replace("UNCOIL_", "TRACIFY_")])?.trim());
+  const missing = [...required, ...analytics].filter((name) => !process.env[name]?.trim());
   if (missing.length) {
     throw new Error(`Regional cloud deployment is missing required environment variables: ${missing.join(", ")}`);
   }
 
-  const publicRegion = parseUncoilRegion((process.env.NEXT_PUBLIC_UNCOIL_REGION ?? process.env.NEXT_PUBLIC_TRACIFY_REGION));
-  const serverRegion = parseUncoilRegion((process.env.UNCOIL_REGION ?? process.env.TRACIFY_REGION));
+  const publicRegion = parseUncoilRegion(process.env.NEXT_PUBLIC_UNCOIL_REGION);
+  const serverRegion = parseUncoilRegion(process.env.UNCOIL_REGION);
   if (!publicRegion || publicRegion !== serverRegion) {
     throw new Error("NEXT_PUBLIC_UNCOIL_REGION and UNCOIL_REGION must identify the same supported region");
   }
@@ -53,7 +53,7 @@ export async function register() {
   // Staging and PR preview copies run on their own hosts. Opt in explicitly with
   // UNCOIL_ENVIRONMENT=staging; production never sets it.
   const isStagingOrigin =
-    (process.env.UNCOIL_ENVIRONMENT ?? process.env.TRACIFY_ENVIRONMENT) === "staging" &&
+    process.env.UNCOIL_ENVIRONMENT === "staging" &&
     /^https:\/\/(staging|pr-\d+\.preview)\.eu\.cloud\.(uncoil\.dev|tracify\.tech)$/.test(siteUrl ?? "");
   // The EU cloud app is moving to uncoil.dev; accept the new origin until the
   // regional config switches over.

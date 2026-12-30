@@ -73,8 +73,8 @@ export function parseUncoilRegion(value: string | null | undefined): UncoilRegio
 
 export function getDeploymentRegion(): UncoilRegionId {
   return (
-    parseUncoilRegion((process.env.NEXT_PUBLIC_UNCOIL_REGION ?? process.env.NEXT_PUBLIC_TRACIFY_REGION)) ??
-    parseUncoilRegion((process.env.UNCOIL_REGION ?? process.env.TRACIFY_REGION)) ??
+    parseUncoilRegion(process.env.NEXT_PUBLIC_UNCOIL_REGION) ??
+    parseUncoilRegion(process.env.UNCOIL_REGION) ??
     DEFAULT_UNCOIL_REGION
   );
 }
@@ -107,9 +107,9 @@ export function getApiKeyRegion(apiKey: string): UncoilRegionId | null {
   if (apiKey.startsWith(getRegionalApiKeyPrefix("us"))) return "us";
   // Keys issued before regional cloud are assigned to the original EU deployment.
   if (apiKey.startsWith("uncoil_sk_live_")) return "eu";
-  // Keys issued under the previous product name stay valid.
-  if (apiKey.startsWith("tracify_sk_live_us_")) return "us";
-  if (apiKey.startsWith("tracify_sk_live_")) return "eu";
+  // Keys issued with an earlier prefix stay valid.
+  if (/^[a-z]+_sk_live_us_/.test(apiKey)) return "us";
+  if (/^[a-z]+_sk_live_/.test(apiKey)) return "eu";
   return null;
 }
 

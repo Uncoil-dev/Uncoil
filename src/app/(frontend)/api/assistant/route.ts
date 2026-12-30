@@ -31,7 +31,7 @@ const recent = new Map<string, number[]>();
 const NETWORK_FACTOR = 5;
 
 function limit(name: string, fallback: number) {
-  const value = Number((process.env[name] ?? process.env[name.replace("UNCOIL_", "TRACIFY_")]) ?? fallback);
+  const value = Number(process.env[name] ?? fallback);
   return Number.isFinite(value) ? Math.min(1000, Math.max(1, Math.floor(value))) : fallback;
 }
 
@@ -74,7 +74,7 @@ export async function POST(req: NextRequest) {
 
   // With a usable alternate provider set, OpenAI is not used at all.
   const alt = hostedAltKey();
-  const openai = alt ? undefined : hostedKey("UNCOIL_ASK_AI_API_KEY", "TRACIFY_ASK_AI_API_KEY", "OPENAI_API_KEY");
+  const openai = alt ? undefined : hostedKey("UNCOIL_ASK_AI_API_KEY", "OPENAI_API_KEY");
   // Both kinds of chat run on the project's own model connection when there is one.
   // A chat about a run reads its steps. Without an own connection it uses one of the project's AI checks on Uncoil's key, like every other AI feature.
   // It never falls back to a general chat: that one can propose actions and is not counted against the checks.
@@ -105,7 +105,7 @@ export async function POST(req: NextRequest) {
     timeoutMs: 25_000,
   });
   const keys = { alt, openai };
-  const models = { alt: process.env.ASK_AI_ALT_MODEL, openai: (process.env.UNCOIL_ASK_AI_MODEL ?? process.env.TRACIFY_ASK_AI_MODEL) };
+  const models = { alt: process.env.ASK_AI_ALT_MODEL, openai: process.env.UNCOIL_ASK_AI_MODEL };
   const configured = Boolean(alt || openai);
   const failedReply = (failures: string[]) => failures.at(-1) === "daily" ? AI_USED_UP_TODAY_MESSAGE : failureReply(false);
 

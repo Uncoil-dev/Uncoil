@@ -5,7 +5,7 @@ import { builtInAdminEmails } from "convex/adminAccess";
 
 function values(name: string) {
   return new Set(
-    ((process.env[name] ?? process.env[name.replace("UNCOIL_", "TRACIFY_")]) ?? "")
+    (process.env[name] ?? "")
       .split(",")
       .map((value) => value.trim())
       .filter(Boolean),

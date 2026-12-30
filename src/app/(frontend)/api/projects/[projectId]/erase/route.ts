@@ -29,7 +29,7 @@ async function persist(step: () => Promise<unknown>) {
 }
 
 function sign(text: string) {
-  const secret = process.env.UNCOIL_API_KEY_HASH_SECRET ?? process.env.TRACIFY_API_KEY_HASH_SECRET;
+  const secret = process.env.UNCOIL_API_KEY_HASH_SECRET;
   return secret ? createHmac("sha256", secret).update(text).digest("hex") : null;
 }
 

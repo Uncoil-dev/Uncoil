@@ -26,9 +26,9 @@ function remembered(probe: () => Promise<boolean>) {
 /** Whether chats and explanations on Uncoil's key get answers. A self-hosted copy is not probed, because the calls would be on its owner's bill. */
 export const hostedChatWorks = remembered(async () => {
   const alt = hostedAltKey();
-  const key = alt ?? hostedKey("UNCOIL_ASK_AI_API_KEY", "TRACIFY_ASK_AI_API_KEY", "OPENAI_API_KEY");
+  const key = alt ?? hostedKey("UNCOIL_ASK_AI_API_KEY", "OPENAI_API_KEY");
   if (!key || isSelfHosted()) return Boolean(key);
-  if (!alt) return givesAnswers(key, process.env.UNCOIL_ASK_AI_MODEL || process.env.TRACIFY_ASK_AI_MODEL || DEFAULT_OPENAI_MODEL);
+  if (!alt) return givesAnswers(key, process.env.UNCOIL_ASK_AI_MODEL || DEFAULT_OPENAI_MODEL);
   const target = altTarget("AI check-up", process.env.ASK_AI_ALT_MODEL);
   return target ? givesAnswers(alt, target.model, target.baseUrl) : false;
 });

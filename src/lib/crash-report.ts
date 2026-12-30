@@ -18,7 +18,7 @@ const clip = (value: string | undefined, max: number) => (value ?? "").slice(0, 
 export function scrub(text: string) {
   return text
     .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, "[email]")
-    .replace(/(?:(?:uncoil|tracify)_sk_live_|sk-|Bearer\s+)[A-Za-z0-9_\-.]{8,}/g, "[key]");
+    .replace(/(?:(?:uncoil_)?sk_live_|sk-|Bearer\s+)[A-Za-z0-9_\-.]{8,}/g, "[key]");
 }
 
 // Ids that change on every request (Convex request ids and document ids, uuids, long hex) must not make each repeat look new.
@@ -80,7 +80,7 @@ const stamp = (ms: number) => new Date(ms).toISOString().slice(0, 16).replace("T
 export function buildCrashDigest(entries: CrashDigestEntry[]) {
   const sorted = [...entries].sort((a, b) => b.count - a.count || b.lastSeen - a.lastSeen);
   const total = sorted.reduce((sum, e) => sum + e.count, 0);
-  const env = (process.env.UNCOIL_ENVIRONMENT ?? process.env.TRACIFY_ENVIRONMENT) || process.env.NODE_ENV || "production";
+  const env = process.env.UNCOIL_ENVIRONMENT || process.env.NODE_ENV || "production";
   const blocks = sorted.map((e, i) => {
     const frame = e.stack.split("\n").find((line) => line.trim().startsWith("at ")) ?? "";
     return [

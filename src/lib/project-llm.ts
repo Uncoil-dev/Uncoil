@@ -11,7 +11,7 @@ export function connectionKey() {
 
 /** The server-only secret Convex requires before it hands out a stored (sealed) key. */
 export function connectionJobSecret() {
-  return process.env.UNCOIL_RETENTION_SECRET?.trim() || process.env.TRACIFY_RETENTION_SECRET?.trim() || "";
+  return process.env.UNCOIL_RETENTION_SECRET?.trim() || "";
 }
 
 export type ProjectLlm = { apiKey: string; baseUrl: string; model: string | null; provider: string };

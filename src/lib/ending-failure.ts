@@ -45,3 +45,14 @@ export function endingFailure<T extends StepLike>(spans: T[]): { step: T; endedR
   const parents = new Set(raised.map((span) => span.parentSpanId));
   return { step: raised.filter((span) => !parents.has(span.spanId)).sort((a, b) => shared(a) - shared(b) || byTime(a, b)).at(-1) ?? root, endedRun };
 }
+
+/** True when `step` only repeats the error of `problem`, a step somewhere inside it. Advice about the error then belongs to `problem`. */
+export function passesOnError<T extends StepLike>(step: T, problem: T, bySpanId: Map<string, T>): boolean {
+  if (!sameError(problem, step)) return false;
+  const seen = new Set<string>();
+  for (let at = bySpanId.get(problem.parentSpanId ?? ""); at && !seen.has(at.spanId); at = bySpanId.get(at.parentSpanId ?? "")) {
+    if (at.spanId === step.spanId) return true;
+    seen.add(at.spanId);
+  }
+  return false;
+}

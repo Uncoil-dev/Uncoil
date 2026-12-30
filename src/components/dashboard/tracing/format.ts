@@ -496,6 +496,13 @@ function replyMessages(value: unknown, asReply: boolean): unknown {
   return value;
 }
 
+/** What a message without `content` holds: its `text`, or its other fields, so a home-made message shape never shows as an empty box. */
+function ownFields(message: object): string {
+  const { text, ...rest } = Object.fromEntries(Object.entries(message).filter(([key, value]) => !["role", "content", "id"].includes(key) && value !== null && value !== "" && !(Array.isArray(value) && !value.length)));
+  const others = Object.keys(rest).length ? JSON.stringify(rest, null, 2) : "";
+  return [text === undefined ? "" : stringify(text), others].filter(Boolean).join("\n");
+}
+
 /** Recognises OpenAI/Anthropic-style message arrays (also nested under `messages`, or `prompt` as the Vercel AI SDK does), model replies and Gemini `contents` with `parts`. */
 export function chatMessages(input: unknown, options?: { reply?: boolean }): ChatMessage[] | null {
   const value = replyMessages(input, options?.reply === true);
@@ -516,7 +523,7 @@ export function chatMessages(input: unknown, options?: { reply?: boolean }): Cha
       : content === undefined || content === null ? "" : JSON.stringify(content, null, 2);
     const calls = (item as { tool_calls?: unknown }).tool_calls;
     const callText = Array.isArray(calls) ? calls.map(openAiCallText).filter(Boolean).join("\n") : "";
-    const text = [base, callText].filter(Boolean).join("\n");
+    const text = [base, callText].filter(Boolean).join("\n") || (content === undefined || content === null ? ownFields(item) : "");
     messages.push(images.length ? { role, content: text, images } : { role, content: text });
   }
   return messages;

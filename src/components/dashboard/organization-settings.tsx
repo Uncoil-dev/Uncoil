@@ -9,9 +9,10 @@ import { NewWorkspaceForm } from "@/components/dashboard/workspace-switcher";
 import { SettingsBlock, SettingsLoading, SettingsPageFrame, SettingsRow, settingsButton } from "@/components/dashboard/settings/settings-ui";
 import { useSettingsProject } from "@/components/dashboard/settings/use-settings-project";
 import { DomainJoinSetting } from "./domain-join";
+import { LeaveWorkspace } from "./leave-workspace";
 import { SamlLink, SamlSetting } from "./saml-sso";
 
-/** The open workspace: its people, who may join and company sign-in. Without one open, the workspaces to pick from or a new one. */
+/** The open workspace: its people, who may join, company sign-in and the way out. Without one open, the workspaces to pick from or a new one. */
 export function OrganizationSettings() {
   const { data: organization, isPending } = authClient.useActiveOrganization();
   const { data: organizations } = authClient.useListOrganizations();
@@ -31,6 +32,7 @@ export function OrganizationSettings() {
     <SamlSetting organizationId={organization.id} />
     <SamlLink organizationId={organization.id} />
     <p className="text-[13px] leading-5 text-[#8B93A1]">To bring in a personal project of yours, switch to Personal, open the project and go to Settings, then Members. <Link href="/dashboard/projects" className="!text-[#E6E9EE] underline underline-offset-4">All projects</Link></p>
+    <LeaveWorkspace workspace={organization} />
   </>;
 }
 

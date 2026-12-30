@@ -1496,6 +1496,8 @@ export class Step {
   heldOutput?: string;
   /** @internal Set for streams, whose errors versions before 0.9.0 missed: only the error's type is sent without `captureAllText`. */
   heldError?: boolean;
+  /** @internal Why the step failed although its code returned, as told by `failedWhen`. */
+  failure?: Error;
   metadata: Record<string, any>;
   fields: Partial<Pick<SpanData, 'modelId' | 'inputTokens' | 'outputTokens' | 'costUsd' | 'ttftMs'>> = {};
 
@@ -1616,7 +1618,8 @@ export async function span<T>(name: string, fn: (step: Step) => T | Promise<T>, 
       spanType: endsRun ? (failed ? 'error' : 'run_end') : step.type,
       toolName: step.name,
       input: step.input,
-      output: failed ? message : client.captureAllText ? step.output : step.heldOutput ?? step.output,
+      // An agent that returned still has an answer to show next to the reason it failed.
+      output: failed && error !== step.failure ? message : client.captureAllText ? step.output : step.heldOutput ?? step.output,
       latencyMs: Date.now() - started,
       costUsd: 0,
       createdAt: new Date(started).toISOString(),
@@ -1666,14 +1669,14 @@ export async function span<T>(name: string, fn: (step: Step) => T | Promise<T>, 
       if (ownGuard?.stopped) throw new GuardStopError(ownGuard.stopped);
       const result = await fn(step);
       if (step.output === undefined) step.setOutput(result);
-      report({ ...step.fields, output: step.output });
+      report(step.failure ? { ...step.fields, error: step.failure } : { ...step.fields, output: step.output });
       // A run stopped during its last step, or in a step that ignored the abort signal, still ends as stopped. The
       // exception is a framework that never saw the stop and finished the run: its answer is not thrown away.
       if (ownGuard?.stopped && !ownGuard.ranPastStop(result)) throw new GuardStopError(ownGuard.stopped);
       // `streamText` reports a model error through onError and ends its text normally, so the run would look fine.
       const broken = isAgent && !step.metadata.cancelled && hasNoAnswer(step.output) ? context.brokenStream?.error : undefined;
       if (broken) finish(broken, true); // the model call's own step has this text
-      else finish();
+      else finish(step.failure);
       return result;
     } catch (caught) {
       // An abort caused by the guard surfaces as GuardStopError, so callers always get the receipt.
@@ -1930,6 +1933,28 @@ function traceResponse(response: Response, step: Step, args: unknown[], finished
   return { response: traced, ended };
 }
 
+/** What `failedWhen` says about a result: the error to record, or undefined for a good result. A faulty check never breaks the agent. */
+function reportedFailure<R>(failedWhen: (result: R) => unknown, result: R, client: UncoilClient): Error | undefined {
+  let problem: string;
+  try {
+    const answer = failedWhen(result);
+    if (!answer) return undefined;
+    if (answer instanceof Error) return answer;
+    if (typeof (answer as PromiseLike<unknown>).then !== 'function') {
+      const failure = new Error(typeof answer === 'string' ? answer : 'The agent reported that it failed.');
+      failure.name = 'AgentFailed';
+      failure.stack = undefined; // it would only show the SDK's own code
+      return failure;
+    }
+    Promise.resolve(answer).catch(() => {});
+    problem = 'returned a promise';
+  } catch (error) {
+    problem = `threw ${error instanceof Error ? error.name : 'an error'}`;
+  }
+  client.report(new UncoilError('bad_failed_when', `failedWhen ${problem}, so the run was recorded as completed.`, 'Pass a function that is not async and returns true, a reason or an Error for a failed result.'));
+  return undefined;
+}
+
 /** Marks what `traceAgent` returns, so `uncoil rerun` traces only a function that is not traced yet. */
 const markTraced = <T>(agent: T): T => Object.defineProperty(agent as object, Symbol.for('uncoil.tracedAgent'), { value: true }) as T;
 
@@ -1946,6 +1971,11 @@ export function traceAgent<T extends (...args: any[]) => Promise<any> | AsyncGen
     name?: string; maxSteps?: number; guard?: GuardPolicy | 'safe';
     /** Always record a run of its own, also when another traced agent calls this one. For batch scripts and background jobs. */
     separateRun?: boolean;
+    /**
+     * For an agent that returns its failures instead of throwing them. Gets the result; return true, a reason or an
+     * Error to record the run as failed. The caller still gets the result. Streamed answers are not checked.
+     */
+    failedWhen?: (result: Awaited<ReturnType<T>>) => boolean | string | Error | null | undefined;
   } = {}
 ): T {
   const client = new UncoilClient(config);
@@ -1955,7 +1985,9 @@ export function traceAgent<T extends (...args: any[]) => Promise<any> | AsyncGen
     const place = caller?.open && caller.client.sendsWith(client) && !namesSomeoneElse(client.runFields(), caller.fields) ? { nested: true } : { runId: createId(), root: true };
     return span<R>(name, fn, { type: 'agent', client, input: client.captureAllText ? args : undefined, maxSteps: config.maxSteps, guard: config.guard, ...place });
   };
+  const streamNotChecked = () => client.report(new UncoilError('failed_when_stream', `failedWhen does not check streamed answers, so it was skipped for "${name}".`, 'Throw an error in the stream to record the run as failed.'));
   if (Object.prototype.toString.call(func) === '[object AsyncGeneratorFunction]') {
+    if (config.failedWhen) streamNotChecked();
     return markTraced(function (this: unknown, ...args: any[]) {
       return traceStream(func.apply(this, args) as AsyncGenerator, client.captureAllText, (body) => record(args, body));
     }) as unknown as T;
@@ -1964,7 +1996,11 @@ export function traceAgent<T extends (...args: any[]) => Promise<any> | AsyncGen
     return new Promise((resolve, reject) => {
       const run: Promise<unknown> = record<unknown>(args, async (step) => {
         const result = await func.apply(this, args);
-        if (!isStreamedResponse(result)) return result;
+        if (!isStreamedResponse(result)) {
+          if (config.failedWhen) step.failure = reportedFailure(config.failedWhen, result, client);
+          return result;
+        }
+        if (config.failedWhen) streamNotChecked();
         const traced = traceResponse(result, step, args, () => run);
         resolve(traced.response); // the caller gets the response now; the run goes on until its body ends
         return traced.ended;

@@ -898,3 +898,52 @@ def test_spread_out_failures_of_different_jobs_are_not_taken_for_a_loop(sent):
 
     batch()
     assert done == letters
+
+
+@pytest.mark.parametrize("is_async", [False, True])
+def test_failed_when_records_a_returned_failure_as_a_failed_run(client, is_async):
+    options = {"client": client, "name": "refund", "failed_when": lambda r: r["status"] == "failed" and r["error"]}
+    if is_async:
+        @uncoil.trace_agent(**options)
+        async def agent(result): return result
+        call = lambda result: asyncio.run(agent(result))
+    else:
+        call = uncoil.trace_agent(**options)(lambda result: result)
+    failed = {"status": "failed", "error": "Order 404 not found"}
+    assert call(failed) is failed
+    call({"status": "ok"})
+    assert [s["spanType"] for s in client.sent] == ["error", "run_end"]
+    assert client.sent[0]["errorType"] == "AgentFailed" and client.sent[0]["errorMessage"] == "Order 404 not found"
+    assert "failed" in str(client.sent[0]["output"]) and not client.sent[1].get("errorMessage")
+
+
+def test_failed_when_takes_true_or_an_exception_and_marks_only_the_inner_agent(client):
+    @uncoil.trace_agent(client=client, name="inner", failed_when=lambda r: r)
+    def inner(result): return result
+
+    @uncoil.trace_agent(client=client, name="outer")
+    def outer():
+        inner(True)
+        inner(TypeError("bad order"))
+        return "done"
+
+    assert outer() == "done"
+    assert [(s["toolName"], s["spanType"], s.get("errorType")) for s in client.sent] == [
+        ("inner", "agent", "AgentFailed"), ("inner", "agent", "TypeError"), ("outer", "run_end", None)]
+    assert client.sent[0]["errorMessage"] == "The agent reported that it failed."
+
+
+def test_failed_when_never_breaks_the_agent():
+    codes = []
+    client = Recorder(on_error=lambda error: codes.append(error.code))
+    async def is_async(result): return True
+    assert uncoil.trace_agent(client=client, failed_when=lambda r: r["missing"])(lambda: {})() == {}
+    client._warned.clear()
+    assert uncoil.trace_agent(client=client, failed_when=is_async)(lambda: 1)() == 1
+
+    @uncoil.trace_agent(client=client, failed_when=lambda r: True)
+    def stream():
+        yield 1
+    assert list(stream()) == [1]
+    assert [s["spanType"] for s in client.sent] == ["run_end"] * 3
+    assert codes == ["bad_failed_when", "bad_failed_when", "failed_when_stream"]

@@ -184,8 +184,8 @@ class OpenStep:
         self._max_items = max_items
         self._capture_output = capture_output
         self._before: List[Tuple["Var[Any]", Any]] = []
-        self._opened: Any = None
-        self._handed_over = False
+        self.opened: Any = None
+        self.handed_over = False
         self._flushes = _Flushes()
 
     def __enter__(self) -> "OpenStep":
@@ -193,7 +193,7 @@ class OpenStep:
         _flushes.keep((*(known for known in _flushes.get() if known() is not None), weakref.ref(self._flushes)))
         self._before = [(var, var.set(var.get())) for var in self._variables]
         try:
-            self._opened = self._step.__enter__()
+            self.opened = self._step.__enter__()
         except BaseException:  # a stopped agent refuses to start
             self._drop()
             raise
@@ -204,7 +204,7 @@ class OpenStep:
             var.drop(undo)
 
     def __exit__(self, *error: Any) -> Optional[bool]:
-        if not self._handed_over:
+        if not self.handed_over:
             try:
                 return self._step.__exit__(*error)
             finally:
@@ -222,7 +222,7 @@ class OpenStep:
             body = self._stream(value[0])
             if body is not None: returned = (body, *value[1:])
         if returned is None:
-            if self._capture_output: self._opened.set_output(value)
+            if self._capture_output: self.opened.set_output(value)
             return value
         return returned
 
@@ -250,8 +250,8 @@ class OpenStep:
         return value
 
     def _hand_over(self, generator: Any, stream: "_HandedOver") -> Any:
-        stream.adopt(self._opened, self._flushes)
-        self._handed_over = True
+        stream.adopt(self.opened, self._flushes)
+        self.handed_over = True
         traced = wrap_generator(lambda: generator, lambda args, kwargs: stream, inspect.isasyncgen(generator))()
         # A generator that is dropped before its first item never runs any code, so its step is ended from here.
         weakref.finalize(traced, stream.dropped)

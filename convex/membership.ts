@@ -1,5 +1,6 @@
 import { components } from "./_generated/api";
 import type { QueryCtx } from "./_generated/server";
+import { sameMailbox } from "../src/lib/mailbox";
 
 export type Member = { role?: string };
 
@@ -59,10 +60,10 @@ export async function workspaceCreator(ctx: QueryCtx, organizationId: string): P
 
 export type Invitation = { _id: string; organizationId: string; email: string; status: string; inviterId: string; role?: string | null; createdAt?: number; expiresAt?: number };
 
-/** All invitations to a workspace sent to an address, whatever became of them. */
+/** All invitations to a workspace sent to an address, in any spelling of it, whatever became of them. */
 export async function invitationsTo(ctx: QueryCtx, organizationId: string, email: string) {
-  const rows = await rowsBy<Invitation>(ctx, "invitation", "email", email.toLowerCase());
-  return rows.filter((row) => row.organizationId === organizationId);
+  const rows = await rowsBy<Invitation>(ctx, "invitation", "organizationId", organizationId);
+  return rows.filter((row) => sameMailbox(row.email, email));
 }
 
 /** Whether someone's membership of a workspace ever ended. The record stays when they are invited back. */

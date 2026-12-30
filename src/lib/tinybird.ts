@@ -384,7 +384,7 @@ export async function getCostByModel(projectId: string, days = 30) {
       quantile(0.90)(latencyMs) AS p90LatencyMs,
       quantile(0.95)(latencyMs) AS p95LatencyMs,
       quantile(0.99)(latencyMs) AS p99LatencyMs
-    FROM ${uniqueSpans(`projectId = '${sqlString(projectId)}' AND spanType = 'llm_call' AND createdAt >= now() - INTERVAL ${safeDays} DAY`)}
+    FROM ${uniqueSpans(`projectId = '${sqlString(projectId)}' AND ${STEP_TYPE} = 'llm' AND createdAt >= now() - INTERVAL ${safeDays} DAY`)}
     GROUP BY modelId
     ORDER BY totalCostUsd DESC
   `;
@@ -399,6 +399,7 @@ export async function getCostByModel(projectId: string, days = 30) {
 
 /**
  * Get per-tool cost and latency breakdown for a project.
+ * Model calls, agent steps and run ends carry a name in toolName too, so they are left out by type.
  */
 export async function getCostByTool(projectId: string, days = 30) {
   const safeDays = clampDays(days);
@@ -409,7 +410,7 @@ export async function getCostByTool(projectId: string, days = 30) {
       ${UNKNOWN_COST_STEPS},
       count()        AS spanCount,
       avg(latencyMs) AS avgLatencyMs
-    FROM ${uniqueSpans(`projectId = '${sqlString(projectId)}' AND toolName != '' AND createdAt >= now() - INTERVAL ${safeDays} DAY`)}
+    FROM ${uniqueSpans(`projectId = '${sqlString(projectId)}' AND toolName != '' AND ${STEP_TYPE} NOT IN ('llm', 'agent', 'error') AND createdAt >= now() - INTERVAL ${safeDays} DAY`)}
     GROUP BY toolName
     ORDER BY totalCostUsd DESC
     LIMIT 10
@@ -1564,7 +1565,7 @@ export async function getOrchestrationSavings(projectId: string, days = 30) {
       sumIf(
         costUsd,
         JSONExtractBool(metadata, 'orchestrationIsFallback') = 0
-          AND spanType = 'llm_call'
+          AND ${STEP_TYPE} = 'llm'
       ) AS primaryCostUsd
     FROM spans
     WHERE projectId = '${sqlString(projectId)}'

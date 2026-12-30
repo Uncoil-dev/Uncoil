@@ -3,6 +3,7 @@
 //   CLICKHOUSE_URL=http://127.0.0.1:8123 npx vitest run src/lib/trace-paths.integration.test.ts
 import { beforeAll, describe, expect, it } from "vitest";
 import { errorGroupOfRun } from "./fix-check";
+import { windowStats } from "./cost-change-data";
 import { backfillRuns, exportAnalyticsPage, getCostByModel, getCostByTool, listTraces, searchTraces, traceAgentMap, traceAgentPaths, traceAgentTable, traceAgentVersions, traceGroupComparison, traceStats } from "./tinybird";
 import { parseTraceFilters } from "./trace-filters";
 
@@ -181,5 +182,20 @@ describe.skipIf(!url)("steps inside one second against ClickHouse", () => {
     const rows = (await exportAnalyticsPage("spans", S, 0)).filter((row) => row.runId === "quick");
     expect(rows.map((row) => row.spanId)).toEqual(["z0", "y1", "x2", "w3", "v4"]);
     expect(String(rows[1]!.createdAt)).toMatch(/\.020$/);
+  });
+
+  it("counts the step names our help pages teach the same as the ones the integrations send", async () => {
+    const S = "proj_step_names_test";
+    await run(`ALTER TABLE spans DELETE WHERE projectId = '${S}' SETTINGS mutations_sync = 2`);
+    await run(`INSERT INTO spans (spanId,runId,projectId,spanType,latencyMs,costUsd,modelId,toolName,parentSpanId,traceName,input,createdAt) VALUES
+      ('s1','s','${S}','llm',1,0.5,'gpt-x','draft reply','s0','bot','',${ts(30)}),
+      ('s2','s','${S}','llm_call',1,0.25,'gpt-x','','s0','bot','',${ts(29)}),
+      ('s3','s','${S}','tool',1,0,'','search','s0','bot','a',${ts(28)}),
+      ('s4','s','${S}','tool_call',1,0,'','search','s0','bot','b',${ts(27)}),
+      ('s0','s','${S}','run_end',1,0,'','bot','','bot','',${ts(26)}),
+      ('e0','e','${S}','error',1,0,'','bot','','bot','',${ts(25)})`);
+    expect((await getCostByModel(S)).map((row) => [row.modelId, row.spanCount, row.totalCostUsd])).toEqual([["gpt-x", 2, 0.75]]);
+    expect((await getCostByTool(S)).map((row) => [row.toolName, row.spanCount])).toEqual([["search", 2]]);
+    expect((await windowStats(S, NOW - 3_600_000, NOW)).tools.map((row) => [row.tool, row.calls])).toEqual([["search", 2]]);
   });
 });

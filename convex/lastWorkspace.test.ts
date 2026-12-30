@@ -99,6 +99,26 @@ test("losing or leaving one workspace opens another team, not the personal space
   expect((await s.signIn("dev@acme.com")).workspace).toBe(acme);
 });
 
+test("the only owner can leave only after someone else became an owner", async () => {
+  const s = await setup();
+  const acme = await s.workspace("Acme");
+  const boss = await s.signUp("boss@acme.com");
+  const dev = await s.signUp("dev@acme.com");
+  await s.join(acme, boss.id, 100, "owner");
+  const seat = await s.join(acme, dev.id, 200);
+  const projectId = await s.t.run((ctx) => ctx.db.insert("projects", { name: "App", clerkOrgId: acme, clerkUserId: boss.id }));
+  await s.post("organization/set-active", { organizationId: acme }, boss.cookie);
+  const leave = () => s.post("organization/leave", { organizationId: acme }, boss.cookie);
+
+  expect((await leave()).status).toBe(400);
+  expect((await s.post("organization/update-member-role", { memberId: seat, role: "owner", organizationId: acme }, boss.cookie)).status).toBe(200);
+  expect((await leave()).status).toBe(200);
+  expect((await s.signIn("boss@acme.com")).workspace).toBeNull();
+  // The project stays with the workspace and its plan account, out of reach for the person who made it.
+  expect(await s.t.run((ctx) => ctx.db.get(projectId))).toMatchObject({ clerkOrgId: acme, ownerId: boss.id });
+  expect(await s.t.withIdentity({ subject: boss.id }).query(api.projects.getProject, { projectId })).toBeNull();
+});
+
 test("a project link names the project's workspace to its current members only", async () => {
   const s = await setup();
   const acme = await s.workspace("Acme");

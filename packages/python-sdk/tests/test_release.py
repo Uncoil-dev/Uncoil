@@ -7,7 +7,7 @@ from uncoil import release as release_module
 from uncoil.release import PLATFORM_RELEASE_VARIABLES, resolve_release
 
 SHA = "0123456789abcdef0123456789abcdef01234567"
-ALL_VARIABLES = ["UNCOIL_RELEASE", "TRACIFY_RELEASE", *PLATFORM_RELEASE_VARIABLES.values()]
+ALL_VARIABLES = ["UNCOIL_RELEASE", *PLATFORM_RELEASE_VARIABLES.values()]
 
 
 @pytest.fixture(autouse=True)
@@ -50,9 +50,8 @@ def test_explicit_option_wins_over_everything(monkeypatch):
     assert resolve_release("manual") == "manual"
 
 
-@pytest.mark.parametrize("legacy", ["UNCOIL_RELEASE", "TRACIFY_RELEASE"])
-def test_release_variable_wins_over_platform(monkeypatch, legacy):
-    monkeypatch.setenv(legacy, "pinned")
+def test_release_variable_wins_over_platform(monkeypatch):
+    monkeypatch.setenv("UNCOIL_RELEASE", "pinned")
     monkeypatch.setenv("GITHUB_SHA", SHA)
     assert resolve_release() == "pinned"
 

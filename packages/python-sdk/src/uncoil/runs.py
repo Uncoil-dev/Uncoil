@@ -49,7 +49,7 @@ def fetch_runs(api_key: Optional[str] = None, region: Optional[str] = None, host
     if not api_key:
         from . import load_uncoil_env
         load_uncoil_env()
-    key = (api_key or os.environ.get("UNCOIL_API_KEY") or os.environ.get("TRACIFY_API_KEY") or "").strip()
+    key = (api_key or os.environ.get("UNCOIL_API_KEY") or "").strip()
     if not key:
         raise RuntimeError("No API key was found. Set UNCOIL_API_KEY, run `uncoil login`, or pass --key.")
     minutes = parse_since(since)
@@ -57,9 +57,9 @@ def fetch_runs(api_key: Optional[str] = None, region: Optional[str] = None, host
         raise RuntimeError("--since must look like 30m, 24h or 7d (1 minute to 7 days).")
     if not 1 <= limit <= 20:
         raise RuntimeError("--limit must be a whole number from 1 to 20.")
-    env_region = (os.environ.get("UNCOIL_REGION") or os.environ.get("TRACIFY_REGION") or "").strip().lower()
+    env_region = (os.environ.get("UNCOIL_REGION") or "").strip().lower()
     wanted = region or (env_region if env_region in REGION_HOSTS else "") or _key_region(key) or "eu"
-    target = (host or os.environ.get("UNCOIL_HOST") or os.environ.get("TRACIFY_HOST") or REGION_HOSTS[wanted]).rstrip("/")
+    target = (host or os.environ.get("UNCOIL_HOST") or REGION_HOSTS[wanted]).rstrip("/")
     query = f"limit={limit}&sinceMinutes={minutes}&status={'failed' if failed else 'any'}"
     try:
         status, text = _get(f"{target}/api/v1/runs?{query}", key, timeout)

@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { proxyAnswer, proxyFor } from "./proxy-check";
 import { recentRuns } from "./recent-runs";
 import { UNCOIL_REGION_HOSTS, type UncoilRegion } from "./index";
 import { MASKED_KEY_FIX, isMaskedKey, whereEnvWasLookedFor } from "./env-file";
@@ -42,9 +43,9 @@ export interface DoctorReport {
 }
 
 function keyRegion(apiKey: string): UncoilRegion | undefined {
-  if (/^(uncoil|tracify)_sk_live_eu_/.test(apiKey)) return "eu";
-  if (/^(uncoil|tracify)_sk_live_us_/.test(apiKey)) return "us";
-  if (/^(uncoil|tracify)_sk_live_/.test(apiKey)) return "eu";
+  if (/^uncoil_sk_live_eu_/.test(apiKey)) return "eu";
+  if (/^uncoil_sk_live_us_/.test(apiKey)) return "us";
+  if (/^uncoil_sk_live_/.test(apiKey)) return "eu";
   return undefined;
 }
 
@@ -196,16 +197,35 @@ function otlpProblems(host: string) {
   return problems;
 }
 
+/** Why the host cannot be reached. Behind a proxy the direct error says little, so the proxy is asked for the host too. */
+async function unreachable(host: string, reason: string, timeoutMs: number): Promise<{ message: string; hint: string }> {
+  const { hostname, host: name } = new URL(host);
+  const proxy = proxyFor(host);
+  const answer = proxy && await proxyAnswer(proxy, host, timeoutMs);
+  if (proxy && answer) {
+    if (answer.status === 407) return { message: `Your proxy (${proxy.host}) wants a sign-in before it lets ${name} through (HTTP 407).`, hint: "Put the proxy's user name and password in HTTPS_PROXY, or ask who runs the network." };
+    if (answer.status === 403 || answer.status === 451) return { message: `Your network or sandbox blocks this host: the proxy (${proxy.host}) refused ${name} (HTTP ${answer.status}).`, hint: `Allow ${hostname} in the network settings of your sandbox or proxy, or run this on a machine that can reach it.` };
+    if (answer.status !== undefined && answer.status < 300) {
+      return process.env.NODE_USE_ENV_PROXY === "1"
+        ? { message: `Could not reach ${host} (${reason}), though your proxy (${proxy.host}) lets it through.`, hint: "The proxy may use a certificate that Node does not know. Set NODE_EXTRA_CA_CERTS to its certificate file." }
+        : { message: `Could not reach ${host} directly (${reason}). Your proxy (${proxy.host}) lets it through, but Node does not use it.`, hint: "Set NODE_USE_ENV_PROXY=1 where your agent runs and here (Node 22.21 or later)." };
+    }
+    return { message: `Could not reach ${host} directly (${reason}), and your proxy (${proxy.host}) did not get through either (${answer.status ? `HTTP ${answer.status}` : answer.error}).`, hint: "Check that the proxy address in HTTPS_PROXY is right and that the proxy is running." };
+  }
+  if (/^(ENOTFOUND|EAI_AGAIN)$/.test(reason)) return { message: `Could not look up the address of ${host} (${reason}).`, hint: `Check the host setting, your internet connection and DNS. Many sandboxes answer like this for a host they block: allow ${hostname} there, or run this on your own machine.` };
+  return { message: `Could not reach ${host} (${reason}).`, hint: "Check your internet connection, firewall and the host setting." };
+}
+
 /** Runs every setup check in order and never throws. */
 export async function runDoctor(options: DoctorOptions = {}): Promise<DoctorReport> {
   const checks: DoctorCheck[] = [];
   const add = (check: DoctorCheck) => { checks.push(check); return check; };
   const timeoutMs = options.timeoutMs ?? 10_000;
-  const apiKey = (options.apiKey || (process.env.UNCOIL_API_KEY ?? process.env.TRACIFY_API_KEY) || "").trim();
-  const envRegion = (process.env.UNCOIL_REGION ?? process.env.TRACIFY_REGION)?.trim().toLowerCase();
+  const apiKey = (options.apiKey || process.env.UNCOIL_API_KEY || "").trim();
+  const envRegion = process.env.UNCOIL_REGION?.trim().toLowerCase();
   const wanted = (options.region || (envRegion === "eu" || envRegion === "us" ? envRegion : undefined)) as UncoilRegion | undefined;
   const found = keyRegion(apiKey);
-  const host = (options.host || (process.env.UNCOIL_HOST ?? process.env.TRACIFY_HOST) || UNCOIL_REGION_HOSTS[wanted ?? found ?? "eu"]).replace(/\/$/, "");
+  const host = (options.host || process.env.UNCOIL_HOST || UNCOIL_REGION_HOSTS[wanted ?? found ?? "eu"]).replace(/\/$/, "");
   const report = (): DoctorReport => ({ ok: !checks.some((c) => c.status === "fail"), host, checks, runId, traceUrl });
   let runId: string | undefined;
   let traceUrl: string | undefined;
@@ -229,7 +249,7 @@ export async function runDoctor(options: DoctorOptions = {}): Promise<DoctorRepo
     add({ id: "key", title: "API key", status: "fail", message: "No API key was found.", hint: `Run \`npx @uncoil.dev/sdk login\` in this folder to save your key, or set the UNCOIL_API_KEY environment variable, or run with --key. Create a key on the API keys page of your dashboard.${whereEnvWasLookedFor(process.cwd())}` });
     return report();
   }
-  if (!/^(uncoil|tracify)_sk_/.test(apiKey)) {
+  if (!/^uncoil_sk_/.test(apiKey)) {
     add({ id: "key", title: "API key", status: "fail", message: "This does not look like an Uncoil key (they start with uncoil_sk_).", hint: "Copy the key again from the API keys page; make sure no other service's key was pasted by mistake." });
     return report();
   }
@@ -262,17 +282,16 @@ export async function runDoctor(options: DoctorOptions = {}): Promise<DoctorRepo
     add({ id: "otlp", title: "OpenTelemetry exporter", status: "warn", message: otlp.join(" "), hint: "Only matters if you send traces through an OpenTelemetry exporter. Fix the variables named above, or unset them to use the Uncoil SDK directly." });
   }
 
-  const proxyNote = process.env.HTTPS_PROXY || process.env.https_proxy ? " A proxy is set in your environment, and Node's fetch does not use it automatically; allow this host or route the request through your proxy." : "";
   try {
     const response = await fetch(host, { method: "GET", redirect: "manual", signal: AbortSignal.timeout(timeoutMs) });
     add({ id: "network", title: "Network", status: "ok", message: `Reached ${host} (HTTP ${response.status}).` });
   } catch (error) {
-    add({ id: "network", title: "Network", status: "fail", message: `Could not reach ${host} (${errorText(error)}).`, hint: `Check your internet connection, firewall and the host setting.${proxyNote}` });
+    add({ id: "network", title: "Network", status: "fail", ...await unreachable(host, errorText(error), timeoutMs) });
     return report();
   }
 
   // Which project does this key send to? Older servers have no such route, so anything unexpected is skipped quietly.
-  const expectedProject = (options.projectId || (process.env.UNCOIL_PROJECT_ID ?? process.env.TRACIFY_PROJECT_ID) || "").trim();
+  const expectedProject = (options.projectId || process.env.UNCOIL_PROJECT_ID || "").trim();
   try {
     const query = new URLSearchParams({ agentRun: "1" });
     if (options.agent) query.set("agent", options.agent);
@@ -339,7 +358,7 @@ export async function runDoctor(options: DoctorOptions = {}): Promise<DoctorRepo
       add({ id: "trace", title: "Test trace", status: "fail", message: `Uncoil did not accept the test trace (${status}).`, hint: "Update @uncoil.dev/sdk to the latest version; if it still happens, contact support." });
     }
   } catch (error) {
-    add({ id: "trace", title: "Test trace", status: "fail", message: `The test trace could not be sent (${errorText(error)}).`, hint: `Check your connection and try again.${proxyNote}` });
+    add({ id: "trace", title: "Test trace", status: "fail", message: `The test trace could not be sent (${errorText(error)}).`, hint: "Check your connection and try again." });
   }
   if (runId) add(agentCheck(who, libraries, options.agent, !options.agent && recent.silent));
   return report();

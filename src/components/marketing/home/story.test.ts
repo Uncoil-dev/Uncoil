@@ -41,7 +41,7 @@ test("every inventory item has a square 12-cell sprite drawn only in cream and y
 
 test("the setup prompt keeps its own step numbers and gains no second numbering", () => {
   const lines = promptLines(promptFor("Cursor"));
-  assert.deepEqual(lines.filter((l) => l.num).map((l) => l.num), ["1", "2", "3", "4", "5", "6", "7"]);
+  assert.deepEqual(lines.filter((l) => l.num).map((l) => l.num), ["1", "2", "3", "4", "5", "6", "7", "8"]);
   for (const l of lines) assert.doesNotMatch(l.text, /^\d+\.\s/, `"${l.text}" still carries a number`);
   assert.equal(lines[0].num, "");
 });
@@ -55,27 +55,35 @@ test("the setup prompt keeps bare init() as the default and offers await init().
 
 test("the setup prompt is done on the agent's own run, not on the setup check", () => {
   const at = (text: string) => SETUP_STEPS.findIndex((step) => step.includes(text));
-  for (const name of ["traceAgent(", "@uncoil.trace_agent(", 'type: "tool"', "uncoilMiddleware()", "traceTools("]) assert.equal(at(name), 3, name);
-  assert.ok(at("Run my agent once for real") > 3, "the agent runs after it is wrapped");
-  const check = SETUP_STEPS[5];
+  for (const name of ["traceAgent(", "@uncoil.trace_agent(", 'type: "tool"', "uncoilMiddleware()", "traceTools("]) assert.equal(at(name), 4, name);
+  assert.ok(at("Run my agent once for real") > 4, "the agent runs after it is wrapped");
+  const check = SETUP_STEPS[6];
   assert.ok(check.indexOf("runs --since") > check.indexOf("doctor"), "looks for the run after the check");
-  assert.match(check, /done only when the run from step 5 is there as one run/);
+  assert.match(check, /done only when the run from step 6 is there as one run/);
   assert.match(check, /setup is not finished/);
 });
 
 test("the setup prompt covers plain fetch calls, the wait for sign-in and the hosted app", () => {
   const step = (text: string) => SETUP_STEPS.findIndex((item) => item.includes(text)) + 1;
-  assert.equal(step("run it in the background"), 2);
-  assert.equal(step("The SDK reads that file by itself"), 2);
-  assert.equal(step("instrumentation.ts"), 3);
-  assert.equal(step("await span("), 4);
-  assert.equal(step("UncoilClaudeAgent"), 4);
-  assert.equal(step("Model calls with plain fetch or requests"), 4);
-  assert.equal(step("must return its answer, not yield it"), 4);
+  assert.equal(step("run it in the background"), 3);
+  assert.equal(step("The SDK reads that file by itself"), 3);
+  assert.equal(step("instrumentation.ts"), 4);
+  assert.equal(step("await span("), 5);
+  assert.equal(step("UncoilClaudeAgent"), 5);
+  assert.equal(step("Model calls with plain fetch or requests"), 5);
+  assert.equal(step("must return its answer, not yield it"), 5);
   const langChain = /LangChain in my own loop: [^.]*remove init\(\)[^.]*UncoilLangGraphHandler\(\)\]` or [^.]*\.langgraph_callback\(\)[^.]*\. Put no span on tools made with LangChain/;
-  assert.match(SETUP_STEPS[3], langChain, "no init(), or each model call is recorded twice");
-  for (const text of ["wrapGoogleGenAI(client)", "uncoil.wrap_google_genai(client)", ".finally(() => flush())", "atexit.register(uncoil.flush)"]) assert.equal(step(text), 4, text);
+  assert.match(SETUP_STEPS[4], langChain, "no init(), or each model call is recorded twice");
+  for (const text of ["wrapGoogleGenAI(client)", "uncoil.wrap_google_genai(client)", ".finally(() => flush())", "atexit.register(uncoil.flush)"]) assert.equal(step(text), 5, text);
   assert.equal(step("where this app is hosted"), SETUP_STEPS.length);
+});
+
+test("the setup prompt checks the connection before it changes files, and keeps failed runs and keys honest", () => {
+  assert.match(SETUP_STEPS[0], /Before you change any file.*fetch\('https:\/\/eu\.cloud\.uncoil\.dev'\).*tell me at once, before you edit anything/);
+  assert.match(SETUP_STEPS.at(-1)!, /If step 1 was blocked.*setup is not finished.*exact commands to run on my own machine/);
+  assert.match(SETUP_STEPS[4], /only when an error leaves that function.*wrap that one instead, and call it inside the try/);
+  assert.match(SETUP_STEPS[4], /if it has none, leave them out and never make them up/);
+  assert.match(SETUP_STEPS[2], /Never ask me to paste a key in this chat/);
 });
 
 test("the setup prompt only names CLI commands that both SDKs have", () => {

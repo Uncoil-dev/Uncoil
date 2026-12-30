@@ -36,7 +36,7 @@ describe("client config validation", () => {
   ])("with %o", (env, code) => {
     const apiKey = "uncoil_sk_live_eu_abc";
     beforeEach(() => {
-      for (const name of ["UNCOIL_HOST", "UNCOIL_REGION", "TRACIFY_HOST", "TRACIFY_REGION", "UNCOIL_DISABLED"]) vi.stubEnv(name, undefined);
+      for (const name of ["UNCOIL_HOST", "UNCOIL_REGION", "UNCOIL_DISABLED"]) vi.stubEnv(name, undefined);
       for (const [name, value] of Object.entries(env)) vi.stubEnv(name, value);
     });
     afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
@@ -82,7 +82,7 @@ describe("client config validation", () => {
   });
 
   it("sends to the key's region when no region is configured", async () => {
-    const saved = { UNCOIL_REGION: process.env.UNCOIL_REGION, TRACIFY_REGION: process.env.TRACIFY_REGION, UNCOIL_HOST: process.env.UNCOIL_HOST, TRACIFY_HOST: process.env.TRACIFY_HOST };
+    const saved = { UNCOIL_REGION: process.env.UNCOIL_REGION, UNCOIL_HOST: process.env.UNCOIL_HOST };
     for (const name of Object.keys(saved)) delete process.env[name];
     const urls: string[] = [];
     vi.stubGlobal("fetch", vi.fn(async (url: string) => { urls.push(url); return new Response("{}", { status: 200 }); }));
@@ -105,14 +105,11 @@ describe("client config validation", () => {
   it("reports a missing key once through onError", () => {
     const seen: string[] = [];
     const saved = process.env.UNCOIL_API_KEY;
-    const savedLegacy = process.env.TRACIFY_API_KEY;
     delete process.env.UNCOIL_API_KEY;
-    delete process.env.TRACIFY_API_KEY;
     try {
       new UncoilClient({ onError: (e) => seen.push(e.code) });
     } finally {
       if (saved !== undefined) process.env.UNCOIL_API_KEY = saved;
-      if (savedLegacy !== undefined) process.env.TRACIFY_API_KEY = savedLegacy;
     }
     expect(seen).toEqual(["missing_key"]);
   });
@@ -145,7 +142,7 @@ describe("client config validation", () => {
     const dir = mkdtempSync(join(tmpdir(), "uncoil-env-"));
     for (const [name, text] of Object.entries(files)) writeFileSync(join(dir, name), text);
     const cwd = vi.spyOn(process, "cwd").mockReturnValue(dir);
-    const names = ["UNCOIL_API_KEY", "TRACIFY_API_KEY", "UNCOIL_PROJECT_ID"];
+    const names = ["UNCOIL_API_KEY", "UNCOIL_PROJECT_ID"];
     const saved = names.map((n) => process.env[n]);
     for (const n of names) delete process.env[n];
     Object.assign(process.env, env);

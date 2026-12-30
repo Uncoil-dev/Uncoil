@@ -282,7 +282,7 @@ jobs:
       # suites need newer tooling than the declared minimums.
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "20"
+          node-version: "18"
       - run: node -e "require('./packages/ts-sdk/dist/index.js')"
 
   # Python 3.8 has no build on the latest runner image, so its install check

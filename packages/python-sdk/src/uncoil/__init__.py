@@ -298,7 +298,7 @@ def _outside_step() -> Optional[Tuple[str, str, str]]:
 
 
 def current_run_id() -> str:
-    own = _current_run.get() or (os.environ.get("UNCOIL_CURRENT_RUN_ID") or os.environ.get("TRACIFY_CURRENT_RUN_ID"))
+    own = _current_run.get() or os.environ.get("UNCOIL_CURRENT_RUN_ID")
     if own: return own
     step = _outside_step()
     return step[0] if step else "unknown"
@@ -682,7 +682,7 @@ class UncoilClient:
         self.flush_on_exit = flush_on_exit
         # Before the first setting is read: the switches below can be saved in an env file. With a key from elsewhere, the project
         # and address in the file may belong to another key, so only UNCOIL_CAPTURE_CONTENT=false is taken from it.
-        has_key = bool(api_key or os.environ.get("UNCOIL_API_KEY") or os.environ.get("TRACIFY_API_KEY"))
+        has_key = bool(api_key or os.environ.get("UNCOIL_API_KEY"))
         load_uncoil_env(only_content_off=has_key)
         self.capture_content = resolve_capture_content(capture_content)
         self.capture_images = resolve_capture_images(capture_images)
@@ -695,11 +695,11 @@ class UncoilClient:
         enabled = resolve_enabled(enabled)
         self.enabled = enabled
         # A disabled client behaves like one without a key: every send path already returns early.
-        self.api_key = (api_key or (os.environ.get("UNCOIL_API_KEY") or os.environ.get("TRACIFY_API_KEY")) or "").strip() if enabled else ""
+        self.api_key = (api_key or os.environ.get("UNCOIL_API_KEY") or "").strip() if enabled else ""
         if enabled and not self.api_key:
             # Without a key the client records nothing, so tracing never stops the app from running.
             self._report(UncoilError("missing_key", "No Uncoil API key was found, so nothing will be recorded.", "Pass api_key=... to UncoilClient, set the UNCOIL_API_KEY environment variable, or add it to .env or .env.local. You can create a key on the API keys page of your dashboard." + _where_env_was_looked_for()))
-        elif enabled and not re.match(r"^(uncoil|tracify)_sk_", self.api_key):
+        elif enabled and not re.match(r"^uncoil_sk_", self.api_key):
             stray = ' The value starts with a quote or "Bearer "; paste only the key itself.' if re.match(r"""^(["'`]|Bearer\s)""", self.api_key, re.I) else ""
             self._report(UncoilError("odd_key", "That API key does not look like an Uncoil key (they start with uncoil_sk_).", f"Copy the key again from the API keys page of your dashboard; make sure no other service's key was pasted by mistake.{stray}"))
         if not isinstance(sample_rate, (int, float)) or isinstance(sample_rate, bool) or not 0 <= sample_rate <= 1:
@@ -713,12 +713,12 @@ class UncoilClient:
         problem: Optional[UncoilError] = None
         if key_region and _is_masked_key(self.api_key):
             problem = UncoilError("masked_key", "That is a shortened copy of an Uncoil API key, so nothing will be recorded.", _MASKED_KEY_FIX)
-        selected_region = (region or (os.environ.get("UNCOIL_REGION") or os.environ.get("TRACIFY_REGION")) or key_region or "eu").strip().lower()
+        selected_region = (region or os.environ.get("UNCOIL_REGION") or key_region or "eu").strip().lower()
         if selected_region not in self.REGION_HOSTS:
             problem = problem or UncoilError("bad_region", f"The region {selected_region!r} is not one Uncoil offers, so nothing will be recorded.", "Use region='eu' or region='us' (or set UNCOIL_REGION to one of them).")
             selected_region = key_region or "eu"
-        configured_host = (host or "").strip() or (os.environ.get("UNCOIL_HOST") or os.environ.get("TRACIFY_HOST") or "").strip()
-        self.host = ((host or "").strip() or (os.environ.get("UNCOIL_HOST") or os.environ.get("TRACIFY_HOST") or "").strip() or self.REGION_HOSTS[selected_region]).rstrip("/")
+        configured_host = (host or "").strip() or (os.environ.get("UNCOIL_HOST") or "").strip()
+        self.host = ((host or "").strip() or (os.environ.get("UNCOIL_HOST") or "").strip() or self.REGION_HOSTS[selected_region]).rstrip("/")
         try:
             host_name = urlsplit(self.host).hostname if self.host.startswith(("http://", "https://")) else None
         except ValueError:
@@ -801,11 +801,11 @@ class UncoilClient:
 
     @staticmethod
     def _api_key_region(api_key: str) -> Optional[str]:
-        if re.match(r"^(uncoil|tracify)_sk_live_eu_", api_key):
+        if re.match(r"^uncoil_sk_live_eu_", api_key):
             return "eu"
-        if re.match(r"^(uncoil|tracify)_sk_live_us_", api_key):
+        if re.match(r"^uncoil_sk_live_us_", api_key):
             return "us"
-        if re.match(r"^(uncoil|tracify)_sk_live_", api_key):
+        if re.match(r"^uncoil_sk_live_", api_key):
             return "eu"
         return None
 
@@ -1271,8 +1271,8 @@ class UncoilClient:
         span["metadata"] = _cap_metadata(span["metadata"])
         for key, value in _trace_fields.get().items():
             span.setdefault(key, value)
-        span.setdefault("release", self.release or (os.environ.get("UNCOIL_RELEASE") or os.environ.get("TRACIFY_RELEASE")))
-        span.setdefault("environment", self.environment or (os.environ.get("UNCOIL_ENVIRONMENT") or os.environ.get("TRACIFY_ENVIRONMENT")))
+        span.setdefault("release", self.release or os.environ.get("UNCOIL_RELEASE"))
+        span.setdefault("environment", self.environment or os.environ.get("UNCOIL_ENVIRONMENT"))
         span.setdefault("deploymentId", self.deployment_id)
         span.setdefault("sessionId", self.session_id)
         span.setdefault("endUserId", self.end_user_id)
@@ -1537,7 +1537,7 @@ class UncoilClient:
         run_id: Optional[str] = None,
         end_user_id: Optional[str] = None,
     ) -> Any:
-        run_id = run_id or _current_run.get() or (os.environ.get("UNCOIL_CURRENT_RUN_ID") or os.environ.get("TRACIFY_CURRENT_RUN_ID"))
+        run_id = run_id or _current_run.get() or os.environ.get("UNCOIL_CURRENT_RUN_ID")
         if run_id:
             return self._call_models(policy, call, model, input_data, calculate_cost, run_id, end_user_id)
         # Outside a run this call is the whole run, so it gets a root step that ends it as completed or failed.

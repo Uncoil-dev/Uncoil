@@ -72,7 +72,7 @@ export class PlaywrightReporter {
     runMetadata = {};
     constructor(options = {}) {
         this.options = options;
-        this.runId = options.runId ?? (process.env.UNCOIL_CURRENT_RUN_ID ?? process.env.TRACIFY_CURRENT_RUN_ID) ?? createId("run");
+        this.runId = options.runId ?? process.env.UNCOIL_CURRENT_RUN_ID ?? createId("run");
     }
     onBegin(config, suite) {
         this.runMetadata = {
@@ -171,8 +171,8 @@ export class PlaywrightReporter {
     record(event) {
         const span = eventToSpan(event, {
             runId: this.runId,
-            environment: this.options.environment ?? (process.env.UNCOIL_ENVIRONMENT ?? process.env.TRACIFY_ENVIRONMENT),
-            release: this.options.release ?? (process.env.UNCOIL_RELEASE ?? process.env.TRACIFY_RELEASE),
+            environment: this.options.environment ?? process.env.UNCOIL_ENVIRONMENT,
+            release: this.options.release ?? process.env.UNCOIL_RELEASE,
             tags: this.options.tags,
         });
         const delivery = this.send(span);
@@ -212,10 +212,10 @@ export class PlaywrightReporter {
                 await this.options.transport(span);
                 return;
             }
-            if (!this.options.apiKey && !(process.env.UNCOIL_API_KEY ?? process.env.TRACIFY_API_KEY))
+            if (!this.options.apiKey && !process.env.UNCOIL_API_KEY)
                 return;
-            const apiKey = this.options.apiKey ?? (process.env.UNCOIL_API_KEY ?? process.env.TRACIFY_API_KEY);
-            const host = (this.options.host ?? (process.env.UNCOIL_HOST ?? process.env.TRACIFY_HOST) ?? REGION_HOSTS[this.options.region ?? "eu"]).replace(/\/$/, "");
+            const apiKey = this.options.apiKey ?? process.env.UNCOIL_API_KEY;
+            const host = (this.options.host ?? process.env.UNCOIL_HOST ?? REGION_HOSTS[this.options.region ?? "eu"]).replace(/\/$/, "");
             const fetchImpl = this.options.fetch ?? globalThis.fetch;
             if (!fetchImpl)
                 return;

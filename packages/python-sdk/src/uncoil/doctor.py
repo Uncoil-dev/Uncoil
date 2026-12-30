@@ -9,7 +9,7 @@ import re
 import sys
 import uuid
 from datetime import datetime, timedelta, timezone
-from urllib.parse import quote, urlencode
+from urllib.parse import quote, urlencode, urlsplit
 from typing import Any, Dict, List, Optional, Tuple
 
 from ._env_file import MASKED_KEY_FIX, is_masked_key, where_env_was_looked_for
@@ -30,11 +30,11 @@ PLAIN_MARKS = {**MARKS, "ok": "[ok]", "fail": "[fail]"}
 
 
 def _key_region(api_key: str) -> Optional[str]:
-    if re.match(r"^(uncoil|tracify)_sk_live_eu_", api_key):
+    if re.match(r"^uncoil_sk_live_eu_", api_key):
         return "eu"
-    if re.match(r"^(uncoil|tracify)_sk_live_us_", api_key):
+    if re.match(r"^uncoil_sk_live_us_", api_key):
         return "us"
-    if re.match(r"^(uncoil|tracify)_sk_live_", api_key):
+    if re.match(r"^uncoil_sk_live_", api_key):
         return "eu"
     return None
 
@@ -192,11 +192,11 @@ def run_doctor(api_key: Optional[str] = None, region: Optional[str] = None, host
     if not api_key:
         from . import load_uncoil_env
         load_uncoil_env()
-    key = (api_key or (os.environ.get("UNCOIL_API_KEY") or os.environ.get("TRACIFY_API_KEY")) or "").strip()
-    env_region = ((os.environ.get("UNCOIL_REGION") or os.environ.get("TRACIFY_REGION")) or "").strip().lower()
+    key = (api_key or os.environ.get("UNCOIL_API_KEY") or "").strip()
+    env_region = (os.environ.get("UNCOIL_REGION") or "").strip().lower()
     wanted = (region or env_region or "").lower() or None
     found = _key_region(key)
-    target = (host or (os.environ.get("UNCOIL_HOST") or os.environ.get("TRACIFY_HOST")) or REGION_HOSTS.get(wanted or "", REGION_HOSTS[found or "eu"])).rstrip("/")
+    target = (host or os.environ.get("UNCOIL_HOST") or REGION_HOSTS.get(wanted or "", REGION_HOSTS[found or "eu"])).rstrip("/")
 
     def report() -> Dict[str, Any]:
         return {"ok": not any(c["status"] == "fail" for c in checks), "host": target, "checks": checks, "runId": state["runId"]}
@@ -207,7 +207,7 @@ def run_doctor(api_key: Optional[str] = None, region: Optional[str] = None, host
     if not key:
         add("key", "API key", "fail", "No API key was found.", "Run `uncoil login` in this folder to save your key, or set the UNCOIL_API_KEY environment variable, add it to .env or .env.local in this folder, or run with --key. Create a key on the API keys page of your dashboard." + where_env_was_looked_for())
         return report()
-    if not re.match(r"^(uncoil|tracify)_sk_", key):
+    if not re.match(r"^uncoil_sk_", key):
         add("key", "API key", "fail", "This does not look like an Uncoil key (they start with uncoil_sk_).", "Copy the key again from the API keys page; make sure no other service's key was pasted by mistake.")
         return report()
     if is_masked_key(key):
@@ -231,6 +231,10 @@ def run_doctor(api_key: Optional[str] = None, region: Optional[str] = None, host
         status = _request("GET", target, timeout)
         add("network", "Network", "ok", f"Reached {target} (HTTP {status}).")
     except Exception as error:  # network trouble of any kind is the thing being diagnosed
+        name = urlsplit(target).netloc
+        if error.__class__.__name__ == "ProxyError" and re.search(r"\b(403|451)\b", str(error)):
+            add("network", "Network", "fail", f"Your network or sandbox blocks this host: the proxy refused {name} ({_error_text(error)}).", f"Allow {name} in the network settings of your sandbox or proxy, or run this on a machine that can reach it.")
+            return report()
         hint = "Check your internet connection, firewall and proxy settings. If a regional address is blocked, ask your network admin to allow it."
         if not host_region:
             hint = "This is a custom host, so a typo in it is the likeliest cause. Check UNCOIL_HOST (or --host), or remove it and use --region eu or us. Also check your connection and proxy settings."

@@ -114,9 +114,9 @@ def run_login(
     except ImportError:
         return {"ok": False, "message": 'Uncoil login needs the "cryptography" package. Install it with: pip install "uncoil-sdk[login]"'}
 
-    env_region = (os.environ.get("UNCOIL_REGION") or os.environ.get("TRACIFY_REGION") or "").strip().lower()
+    env_region = (os.environ.get("UNCOIL_REGION") or "").strip().lower()
     chosen = region or (env_region if env_region in REGION_HOSTS else "eu")
-    base = (host or os.environ.get("UNCOIL_HOST") or os.environ.get("TRACIFY_HOST") or REGION_HOSTS[chosen]).rstrip("/")
+    base = (host or os.environ.get("UNCOIL_HOST") or REGION_HOSTS[chosen]).rstrip("/")
 
     if out is None:
         # With --json, progress goes to stderr so stdout holds only the final result.

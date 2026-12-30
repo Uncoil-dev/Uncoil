@@ -20,17 +20,15 @@ afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 describe("getPrompt", () => {
   it("needs an API key", async () => {
-    const saved = [process.env.UNCOIL_API_KEY, process.env.TRACIFY_API_KEY];
+    const saved = process.env.UNCOIL_API_KEY;
     delete process.env.UNCOIL_API_KEY;
-    delete process.env.TRACIFY_API_KEY;
     vi.spyOn(console, "warn").mockImplementation(() => {});
     const calls = mockFetch(200, PROMPT);
     try {
       await expect(new UncoilClient().getPrompt("support")).rejects.toThrow(/An Uncoil API key is required to resolve prompts/);
       expect(calls).toHaveLength(0);
     } finally {
-      if (saved[0] !== undefined) process.env.UNCOIL_API_KEY = saved[0];
-      if (saved[1] !== undefined) process.env.TRACIFY_API_KEY = saved[1];
+      if (saved !== undefined) process.env.UNCOIL_API_KEY = saved;
     }
   });
 

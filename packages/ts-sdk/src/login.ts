@@ -94,9 +94,9 @@ export function decryptKey(privateKey: KeyObject, encrypted: string) {
 }
 
 function loginHost(options: LoginOptions) {
-  const envRegion = (process.env.UNCOIL_REGION ?? process.env.TRACIFY_REGION)?.trim().toLowerCase();
+  const envRegion = process.env.UNCOIL_REGION?.trim().toLowerCase();
   const region = options.region ?? (envRegion === "us" || envRegion === "eu" ? envRegion : "eu");
-  return { region, host: (options.host || (process.env.UNCOIL_HOST ?? process.env.TRACIFY_HOST) || UNCOIL_REGION_HOSTS[region]).replace(/\/$/, "") };
+  return { region, host: (options.host || process.env.UNCOIL_HOST || UNCOIL_REGION_HOSTS[region]).replace(/\/$/, "") };
 }
 
 async function post(url: string, body: unknown) {

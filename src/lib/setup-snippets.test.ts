@@ -163,11 +163,11 @@ describe("quickstart snippets match the published SDKs", () => {
   });
 
   it("writes env vars that both SDKs read", () => {
-    const names = [...buildAgentPrompt({ lang: "both", region: "eu", projectId: "p1", apiKey: "k" }).matchAll(/^ *(UNCOIL_\w+)=/gm)].map((match) => match[1]);
-    expect(names).toEqual(["UNCOIL_API_KEY"]);
+    const names = buildAgentPrompt({ lang: "both", region: "eu", projectId: "p1" }).match(/It writes (UNCOIL_\w+) and (UNCOIL_\w+) into \.env\.local/)?.slice(1) ?? [];
+    expect(names).toEqual(["UNCOIL_API_KEY", "UNCOIL_PROJECT_ID"]);
     for (const name of names) {
       expect(tsIndex + read("packages/ts-sdk/src/login.ts")).toContain(name);
-      expect(pyInit).toContain(name);
+      expect(pyInit + read("packages/python-sdk/src/uncoil/login.py")).toContain(name);
     }
   });
 });

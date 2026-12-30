@@ -16,9 +16,9 @@ export interface OpenOptions {
 
 /** Builds the dashboard address: the run, the project's runs list, or the dashboard root when no project is known. */
 export function dashboardUrl(options: OpenOptions, env: NodeJS.ProcessEnv = process.env): string {
-  const envRegion = (env.UNCOIL_REGION ?? env.TRACIFY_REGION)?.trim().toLowerCase();
+  const envRegion = env.UNCOIL_REGION?.trim().toLowerCase();
   const region = options.region ?? (envRegion === "us" || envRegion === "eu" ? envRegion : "eu");
-  const host = (options.host || (env.UNCOIL_HOST ?? env.TRACIFY_HOST) || UNCOIL_REGION_HOSTS[region]).replace(/\/+$/, "");
+  const host = (options.host || env.UNCOIL_HOST || UNCOIL_REGION_HOSTS[region]).replace(/\/+$/, "");
   const projectId = (options.projectId ?? env.UNCOIL_PROJECT_ID ?? "").trim();
   if (!projectId) return `${host}/dashboard`;
   const base = `${host}/dashboard/${encodeURIComponent(projectId)}/runs`;

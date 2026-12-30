@@ -64,7 +64,7 @@ function PromptSummary({ prompt }: { prompt?: string }) {
 }
 
 /** Opens the whole prompt in a dialog, for anyone who wants to read it before pasting it. */
-export function FullPrompt({ prompt, note, className = "mt-2" }: { prompt: string; note?: string; className?: string }) {
+export function FullPrompt({ prompt, className = "mt-2" }: { prompt: string; className?: string }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const pressedBackdrop = useRef(false);
   return (
@@ -90,7 +90,6 @@ export function FullPrompt({ prompt, note, className = "mt-2" }: { prompt: strin
           </button>
         </div>
         <div tabIndex={0} role="region" aria-label="Setup prompt" className="min-h-0 overflow-y-auto overscroll-contain p-5 font-mono text-[12px] leading-6 text-[#eceae3]/85 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[#f4d44d]">
-          {note ? <p className="mb-4 font-sans text-[14px] leading-5 text-[#f4d44d]">{note}</p> : null}
           {promptLines(prompt).map(({ num, text }, i) => (
             <p key={i} className={num ? "mt-3 grid grid-cols-[1.5rem_minmax(0,1fr)]" : "mt-3 first:mt-0 empty:hidden"}>
               {num && <span className="text-[#f4d44d]">{num}.</span>}

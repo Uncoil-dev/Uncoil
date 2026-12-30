@@ -74,7 +74,7 @@ test("a DEADLINE_EXCEEDED error gets the same timeout cause in the box and the p
   const html = renderToStaticMarkup(createElement(FixBox, { step: span, recovered: false })).replaceAll("&#x27;", "'");
   const prompt = buildFixPrompt([span])!;
   const fix = suggestStepFix(span)!;
-  expect(fix.cause).toContain("took longer than its time limit");
+  expect(fix.cause).toContain("hit a timeout");
   expect(html).toContain(fix.cause);
   expect(prompt).toContain("What the run shows: ");
   expect(prompt).toContain(`${fix.cause} ${fix.fix}`);

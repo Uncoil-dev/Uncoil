@@ -1,4 +1,4 @@
-import { AI_CHECKS_ON_SALE } from "@/lib/ai-check-packs";
+import { AI_CHECKS_ON_SALE } from "../ai-check-packs.ts";
 import { appHref } from "@/lib/app-links";
 import type { Copy } from "./types";
 

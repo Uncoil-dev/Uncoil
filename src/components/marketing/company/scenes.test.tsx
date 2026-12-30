@@ -18,7 +18,7 @@ describe("company page scenes", () => {
     const posts = render(createElement(SignpostScene));
     for (const l of [">Price<", ">Support<", ">Your data<", ">Leaving<"]) expect(posts).toContain(l);
     const mail = render(createElement(MailboxScene));
-    for (const l of ["Mailbox", "Fit call", "Enterprise", "Security"]) expect(mail).toContain(l);
+    for (const l of ["Mailbox", "One failure", "Enterprise", "Security"]) expect(mail).toContain(l);
   });
 
   it("renders the scene beside the text only when one is given", () => {

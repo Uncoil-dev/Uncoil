@@ -1,31 +1,30 @@
-export const FIT_CALL_SUBJECT = "Agent Failure Fit Call";
+export const FAILURE_MAIL_SUBJECT = "One agent failure";
 
-export const FIT_CALL_BODY = `Hi Uncoil,
+export const FAILURE_MAIL_BODY = `Hi Uncoil,
 
-I would like to book a 20-minute Agent Failure Fit Call.
+My agent failed, and I would like to know if Uncoil can help.
 
 Agent use case:
 Failure symptom:
 What it cost:
 Framework or stack:
-Sanitized staging evidence available:
-Preferred times and timezone:`;
+Sanitized staging evidence available:`;
 
 const mail = (to: string, subject: string, body?: string) =>
   `mailto:${to}?subject=${encodeURIComponent(subject)}${body ? `&body=${encodeURIComponent(body)}` : ""}`;
 
-export const FIT_CALL_HREF = mail("hello@uncoil.dev", FIT_CALL_SUBJECT, FIT_CALL_BODY);
+export const FAILURE_MAIL_HREF = mail("hello@uncoil.dev", FAILURE_MAIL_SUBJECT, FAILURE_MAIL_BODY);
 
 /** The three inboxes, each with the address and subject its button pre-fills. */
 export const ROUTES = [
   {
-    title: "Agent Failure Fit Call",
-    line: "Free, 20 minutes. Bring one failure and we tell you whether we can investigate it.",
-    body: "A free 20-minute qualification call. Bring the symptom and your stack; we decide whether Uncoil can investigate it, what sanitized evidence is required, and whether the paid review fits. The call does not include written findings, regression cases, or a release recommendation.",
+    title: "One agent failure",
+    line: "Free, by email. Describe one failure and we tell you whether Uncoil can help.",
+    body: "Write down the symptom and your stack. We answer by email whether Uncoil can help and what sanitized evidence it would need. The answer does not include a full investigation, regression cases, or a release recommendation.",
     to: "hello@uncoil.dev",
-    subject: FIT_CALL_SUBJECT,
-    href: FIT_CALL_HREF,
-    action: "Book the fit call",
+    subject: FAILURE_MAIL_SUBJECT,
+    href: FAILURE_MAIL_HREF,
+    action: "Email the failure",
     featured: true,
   },
   {
@@ -50,7 +49,7 @@ export const ROUTES = [
   },
 ] as const;
 
-/** What to have ready, each tied to the line of the fit call email that asks for it. */
+/** What to have ready, each tied to the line of the failure email that asks for it. */
 export const BRING = [
   ["The behavior", "What the agent did that it should not have, in one or two sentences.", "Failure symptom:"],
   ["The consequence", "What it cost a customer or your engineers.", "What it cost:"],
@@ -58,10 +57,9 @@ export const BRING = [
   ["The evidence", "Sanitized staging traces or logs, if you have them.", "Sanitized staging evidence available:"],
 ] as const;
 
-/** What the fit call does and does not include, from the fit call route's own terms. */
-export const ON_CALL = [
-  "We decide whether Uncoil can investigate the failure.",
-  "We name the sanitized evidence it would need.",
-  "We tell you whether the paid review fits.",
+/** What the emailed answer does and does not include. */
+export const IN_ANSWER = [
+  "Whether Uncoil can help with the failure.",
+  "The sanitized evidence it would need.",
 ] as const;
-export const NOT_ON_CALL = ["Written findings", "Regression cases", "A release recommendation"] as const;
+export const NOT_IN_ANSWER = ["A full investigation", "Regression cases", "A release recommendation"] as const;

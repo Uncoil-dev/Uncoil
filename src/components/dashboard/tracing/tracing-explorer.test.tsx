@@ -32,6 +32,16 @@ describe("TracingExplorer toolbar", () => {
     expect(params.has("trace")).toBe(false);
   });
 
+  it("offers Reset sorting only while the list is not newest first", () => {
+    const draw = (search: string) => {
+      vi.stubGlobal("window", { location: { search, pathname: "/dashboard/p1/tracing" } });
+      return renderToStaticMarkup(createElement(TracingExplorer, { projectId: "p1", initialQuery: {} }));
+    };
+    expect(draw("?sort=cost&dir=asc")).toContain(">Reset sorting<");
+    expect(draw("")).not.toContain("Reset sorting");
+    expect(draw("?sort=startedAt&dir=desc")).not.toContain("Reset sorting");
+  });
+
   it("keeps paging controls at least 44px on phones", () => {
     vi.stubGlobal("window", { location: { search: "", pathname: "/dashboard/p1/tracing" } });
     const html = renderToStaticMarkup(createElement(TracingExplorer, { projectId: "p1", initialQuery: {} }));

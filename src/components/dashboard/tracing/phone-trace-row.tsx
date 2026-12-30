@@ -30,7 +30,7 @@ export const PHONE_BOX_CLASS = "max-sm:col-[1] max-sm:row-[1/3] max-sm:flex max-
 
 /** Phones: one line with the page totals and a Sort control that replaces the column header buttons. */
 export function PhoneListBar({ totals, columns, sort, dir, onSort }: {
-  totals: string; columns: string[]; sort: string; dir: "asc" | "desc"; onSort: (key: string) => void;
+  totals: string; columns: string[]; sort: string; dir: "asc" | "desc"; onSort: (key: string, dir: "asc" | "desc") => void;
 }) {
   const keys = columns.filter((id) => id !== "feedback");
   if (!keys.includes(sort)) keys.unshift(sort);
@@ -39,11 +39,11 @@ export function PhoneListBar({ totals, columns, sort, dir, onSort }: {
       <span className="min-w-0 truncate font-mono max-[359px]:hidden" title="Totals for the traces listed on this page, after filters">{totals}</span>
       <span className="ml-auto flex shrink-0 items-center gap-1">
         <label htmlFor="trace-sort-phone" className="text-[#8B93A1]">Sort</label>
-        <select id="trace-sort-phone" value={sort} onChange={(event) => { if (event.target.value !== sort) onSort(event.target.value); }}
+        <select id="trace-sort-phone" value={sort} onChange={(event) => { if (event.target.value !== sort) onSort(event.target.value, "desc"); }}
           className="h-10 max-w-[9rem] rounded-md border border-[#262C35] bg-[#111418] px-2 text-xs text-[#E6E9EE]">
           {keys.map((id) => <option key={id} value={id}>{columnLabel(id)}</option>)}
         </select>
-        <button type="button" onClick={() => onSort(sort)} aria-label={`Sort order: ${dir === "asc" ? "ascending" : "descending"}. Reverse it`}
+        <button type="button" onClick={() => onSort(sort, dir === "asc" ? "desc" : "asc")} aria-label={`Sort order: ${dir === "asc" ? "ascending" : "descending"}. Reverse it`}
           className="size-10 rounded-md border border-[#262C35] text-[#E6E9EE]"><span aria-hidden="true">{String.fromCharCode(dir === "asc" ? 8593 : 8595)}</span></button>
       </span>
     </div>

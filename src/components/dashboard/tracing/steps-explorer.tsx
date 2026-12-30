@@ -21,6 +21,7 @@ import {
   toCsv,
 } from "./format";
 import { RANGES, TimeRangePicker } from "./time-range-picker";
+import { COSTLIEST_FIRST, NEWEST_FIRST, nextOrder, orderFrom, orderPatch, sameOrder } from "./table-order";
 import { stepsShortcut } from "./steps-shortcuts";
 import { ShortcutHelpDialog } from "./shortcut-help-dialog";
 import { TracePanel, TRACE_VIEWS, type TraceView } from "./trace-panel";
@@ -332,14 +333,9 @@ export function StepsExplorer({
         return "";
     }
   }
-  const sort = (id: string) =>
-    update({
-      sort: id,
-      dir:
-        (query.sort ?? "startedAt") === id && (query.dir ?? "desc") === "desc"
-          ? "asc"
-          : "desc",
-    });
+  const order = orderFrom(query);
+  const normalOrder = grouped ? COSTLIEST_FIRST : NEWEST_FIRST;
+  const sort = (id: string) => update(orderPatch(nextOrder(order, id, normalOrder)));
   const tracingHref = `/dashboard/${encodeURIComponent(projectId)}/tracing?${new URLSearchParams(Object.fromEntries(Object.entries(query).filter(([k]) => !["trace", "step", "view", "sort", "dir", "page", "groupBy"].includes(k))))}`;
   const openStepId = query.step;
   useEffect(() => {
@@ -566,6 +562,16 @@ export function StepsExplorer({
                 Clear all
               </button>
             ) : null}
+            {sameOrder(order, normalOrder) ? null : (
+              <button
+                type="button"
+                className={control}
+                title={grouped ? "Go back to the most expensive first" : "Go back to newest first"}
+                onClick={() => update(orderPatch(normalOrder))}
+              >
+                Reset sorting
+              </button>
+            )}
             <button
               type="button"
               disabled={!rows.length || loading}
@@ -661,8 +667,8 @@ export function StepsExplorer({
                         scope="col"
                         className="border-b border-[#262C35] p-2 text-left text-xs font-normal text-[#8B93A1]"
                         aria-sort={
-                          (query.sort ?? "startedAt") === c.key
-                            ? query.dir === "asc"
+                          order.sort === c.key
+                            ? order.dir === "asc"
                               ? "ascending"
                               : "descending"
                             : "none"
@@ -670,8 +676,8 @@ export function StepsExplorer({
                       >
                         <button type="button" onClick={() => sort(c.key)}>
                           {c.label}{" "}
-                          {(query.sort ?? "startedAt") === c.key
-                            ? query.dir === "asc"
+                          {order.sort === c.key
+                            ? order.dir === "asc"
                               ? "↑"
                               : "↓"
                             : "↕"}

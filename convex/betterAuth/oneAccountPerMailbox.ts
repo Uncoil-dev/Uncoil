@@ -1,12 +1,17 @@
 import type { BetterAuthPlugin } from "better-auth";
-import { createAuthMiddleware, getSessionFromCtx } from "better-auth/api";
+import { APIError, createAuthMiddleware, getSessionFromCtx } from "better-auth/api";
 import { mailboxOf, sameMailbox } from "../../src/lib/mailbox";
 
 type Row = { id: string; email: string };
-type Adapter = { findOne: <T>(query: { model: string; where: { field: string; value: string }[] }) => Promise<T | null> };
+type Query = { model: string; where: { field: string; value: string }[] };
+type Adapter = {
+  findOne: <T>(query: Query) => Promise<T | null>;
+  findMany: <T>(query: Query & { limit: number }) => Promise<T[]>;
+};
+type OpenInvitation = Row & { status: string; expiresAt: Date | number };
 
 /** Better Auth finds an account by the exact address in these requests. */
-const EMAIL_PATHS = new Set(["/sign-up/email", "/sign-in/email", "/request-password-reset", "/send-verification-email", "/organization/invite-member"]);
+const EMAIL_PATHS = new Set(["/sign-up/email", "/sign-in/email", "/request-password-reset", "/send-verification-email"]);
 /** Better Auth compares the invited address with the signed-in one here. */
 const INVITATION_PATHS = new Set(["/organization/get-invitation", "/organization/accept-invitation", "/organization/reject-invitation"]);
 
@@ -22,6 +27,12 @@ async function storedEmail(adapter: Adapter, email: string): Promise<string | nu
     if (user) return user.email;
   }
   return null;
+}
+
+/** The address of an open invitation to the same inbox, so inviting someone twice in two spellings does not take two seats. */
+async function invitedEmail(adapter: Adapter, organizationId: string, email: string): Promise<string | undefined> {
+  const invitations = await adapter.findMany<OpenInvitation>({ model: "invitation", where: [{ field: "organizationId", value: organizationId }], limit: 1000 });
+  return invitations.find((row) => row.status === "pending" && Number(row.expiresAt) > Date.now() && sameMailbox(row.email, email))?.email;
 }
 
 /**
@@ -41,8 +52,23 @@ export const oneAccountPerMailbox = () => ({
         return info && stored ? { ...info, user: { ...info.user, email: stored } } : info;
       };
     }
-    const withMailbox = async <T extends { email?: string }>(user: T) => (user.email ? { data: { ...user, mailbox: mailboxOf(user.email) } } : undefined);
-    return { options: { databaseHooks: { user: { create: { before: withMailbox }, update: { before: withMailbox } } } } };
+    const withMailbox = <T extends { email?: string }>(user: T) => (user.email ? { data: { ...user, mailbox: mailboxOf(user.email) } } : undefined);
+    return {
+      options: {
+        databaseHooks: {
+          user: {
+            create: {
+              before: async (user) => {
+                // An older account has no mailbox for the unique check to find.
+                if (await storedEmail(context.adapter, user.email)) throw new APIError("UNPROCESSABLE_ENTITY", { message: "There is already an account for this email." });
+                return withMailbox(user);
+              },
+            },
+            update: { before: async (user) => withMailbox(user) },
+          },
+        },
+      },
+    };
   },
   hooks: {
     before: [
@@ -52,6 +78,17 @@ export const oneAccountPerMailbox = () => ({
           if (typeof ctx.body?.email !== "string") return;
           const email = await storedEmail(ctx.context.adapter, ctx.body.email);
           if (email && email !== ctx.body.email) return { context: { ...ctx, body: { ...ctx.body, email } } };
+        }),
+      },
+      {
+        matcher: ({ path }) => path === "/organization/invite-member",
+        handler: createAuthMiddleware(async (ctx) => {
+          const session = typeof ctx.body?.email === "string" ? await getSessionFromCtx(ctx) : null;
+          const organizationId = ctx.body?.organizationId ?? session?.session.activeOrganizationId;
+          if (!session || typeof organizationId !== "string") return;
+          const { adapter } = ctx.context;
+          const email = (await invitedEmail(adapter, organizationId, ctx.body.email)) ?? (await storedEmail(adapter, ctx.body.email));
+          if (email) return { context: { ...ctx, body: { ...ctx.body, email } } };
         }),
       },
       {

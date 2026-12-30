@@ -160,7 +160,9 @@ test("an invitation reaches the person however either side wrote the address", a
 
   // Invited before they have an account, then signed up with another spelling.
   const { id } = await invite("adalove@gmail.com");
+  expect(await invite("ada.love@gmail.com")).toMatchObject({ code: "USER_IS_ALREADY_INVITED_TO_THIS_ORGANIZATION" });
   await s.signUp("ada.love@gmail.com");
+  expect(await invite("ada.love@gmail.com")).toMatchObject({ code: "USER_IS_ALREADY_INVITED_TO_THIS_ORGANIZATION" });
   const [, ada] = await s.accounts();
   await s.change("user", ada._id, { emailVerified: true });
   await s.signUp("eve@gmail.com");

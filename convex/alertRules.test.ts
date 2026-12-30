@@ -268,7 +268,7 @@ test("every message of a fired alert names the project, and the email opens the 
   expect(runIds).toContain(opened);
   for (const runId of runIds) expect(email.html).toContain(`/dashboard/${projectId}/runs/${runId}"`);
   expect(email.text).toContain(`/dashboard/${projectId}/tracing?failedOnly=1`);
-  expect(email.html).toContain("cost unknown, failed");
+  expect(email.html).toContain("no price yet, failed");
   const slack = sent.filter((item) => new URL(item.url).hostname === "hooks.slack.com");
   expect(slack).toHaveLength(2);
   for (const { body } of slack) expect(JSON.stringify(body)).toContain("Project: Test");

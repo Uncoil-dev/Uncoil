@@ -42,13 +42,13 @@ export function spendInDays(days: SpendDay[], bounds: { start: number; end: numb
 /** Says what a total leaves out, or nothing when every cost is known. */
 export function describeUnknown(unknownSteps: number) {
   if (unknownSteps <= 0) return "";
-  return `${unknownSteps.toLocaleString("en-US")} ${unknownSteps === 1 ? "step has" : "steps have"} no known cost, so the real total may be higher.`;
+  return `${unknownSteps.toLocaleString("en-US")} ${unknownSteps === 1 ? "step has" : "steps have"} no price, so the real total may be higher. Add a price under Settings, Model prices.`;
 }
 
-/** A summed cost in a message. With unknown costs in it, the known part is marked; with nothing known it is not called $0. */
+/** A summed cost in a message. With steps that have no price left out it says "at least"; with nothing priced it is not called $0. */
 export function spendText(usd: number, unknownSteps = 0) {
   if (unknownSteps <= 0) return `$${usd.toFixed(2)}`;
-  return usd > 0 ? `$${usd.toFixed(2)} + unknown` : "cost unknown";
+  return usd > 0 ? `at least $${usd.toFixed(2)}` : "no price yet";
 }
 
 export function spendBetween(runs: Run[], from: number, to: number) {
@@ -229,7 +229,7 @@ export function summaryLines(projectName: string, summary: WeeklySummary, budget
   const { current, previous } = summary;
   const rate = current.runs ? Math.round((current.failed / current.runs) * 1000) / 10 : 0;
   // A total with costs missing is not compared: the difference could be the missing part.
-  const spendChange = summary.unknownCostSteps > 0 ? "" : summary.previousUnknownCostSteps > 0 ? " (no comparison: some of last week's costs are unknown)" : ` (${change(current.costUsd, previous.costUsd)})`;
+  const spendChange = summary.unknownCostSteps > 0 ? "" : summary.previousUnknownCostSteps > 0 ? " (no comparison: some of last week's steps have no price)" : ` (${change(current.costUsd, previous.costUsd)})`;
   const lines = [
     `Runs: ${current.runs.toLocaleString("en-US")} (${change(current.runs, previous.runs)})`,
     `Failed runs: ${current.failed.toLocaleString("en-US")}, ${rate}% of runs (${change(current.failed, previous.failed)})`,

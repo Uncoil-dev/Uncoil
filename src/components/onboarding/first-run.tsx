@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { ArrowRight } from "lucide-react";
-import { costText, formatDuration } from "@/components/dashboard/tracing/format";
+import { NO_TOKENS, costText, formatDuration, sentNoTokens } from "@/components/dashboard/tracing/format";
 import type { RunDetails } from "@/components/onboarding/first-failure";
 import { runStepRows } from "@/components/onboarding/run-steps";
 import { ActionLink, SETUP_BOX, SetupHeading } from "@/components/onboarding/setup-frame";
@@ -27,7 +27,7 @@ export function FirstRun(props: Props) {
 function GoodRun({ projectId, run, details }: Props) {
   const took = run.status === "running" ? "running" : formatDuration(Date.parse(run.finishedAt ?? run.startedAt) - Date.parse(run.startedAt));
   const agent = details.steps ? runStepRows(details.steps).rows[0]?.name : "";
-  const facts = [["Steps", run.spanCount.toLocaleString("en-US")], ["Time", took], ["Cost", costText(run.totalCostUsd, run.unknownCostSteps)]];
+  const facts = [["Steps", run.spanCount.toLocaleString("en-US")], ["Time", took], ["Cost", costText(run.totalCostUsd, run.unknownCostSteps) + (!run.totalCostUsd && details.steps?.some(sentNoTokens) ? ` (${NO_TOKENS})` : "")]];
   return (
     <>
       <SetupHeading title="Your first run is in" line="Uncoil recorded every step your agent sent." />

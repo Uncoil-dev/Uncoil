@@ -33,7 +33,7 @@ type Metric = {
 };
 
 function delta(metric: Metric) {
-  if (metric.unknown?.current || metric.unknown?.previous) return { text: "Some costs are unknown", tone: "text-[#8B93A1]", arrow: "–" };
+  if (metric.unknown?.current || metric.unknown?.previous) return { text: "Some steps have no price", tone: "text-[#8B93A1]", arrow: "–" };
   const diff = metric.current - metric.previous;
   if (!metric.previous && !metric.current) return { text: "No change", tone: "text-[#8B93A1]", arrow: "–" };
   if (!metric.previous) return { text: "New this period", tone: "text-[#8B93A1]", arrow: "▲" };

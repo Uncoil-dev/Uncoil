@@ -66,7 +66,7 @@ describe("ProjectReport", () => {
     expect(html).not.toContain("1 spans");
   });
 
-  it("says when a cost is unknown, and keeps a real $0", () => {
+  it("says when a model has no price, and keeps a real $0", () => {
     queryResults = {
       summary: {
         project: { name: "Demo" },
@@ -80,8 +80,8 @@ describe("ProjectReport", () => {
       stats: { modelCosts: [{ modelId: "local", spanCount: 1, totalCostUsd: 0, unknownCostSteps: 0 }, { modelId: "secret", spanCount: 1, totalCostUsd: 0, unknownCostSteps: 2 }], toolCosts: [] },
     };
     const html = renderToStaticMarkup(createElement(ProjectReport, { projectId: "p1" }));
-    expect(html).toContain("$0.5000 + unknown");
-    expect(html.match(/cost unknown/g)).toHaveLength(2);
+    expect(html).toContain("$0.5000+");
+    expect(html.match(/No price yet/g)).toHaveLength(2);
     expect(html).toContain("$0.0000");
   });
 });

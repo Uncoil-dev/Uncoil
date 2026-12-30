@@ -38,16 +38,16 @@ test("a link that hides cost sends no cost or token figure, also not in the erro
   expect(hidden).toContain("spent [hidden], [hidden] tokens, 3 steps]");
 });
 
-test.each([[0.0523, /\+ unknown/], [0, /cost unknown/]])("a link that hides cost does not say that a cost is unknown either (known part: %s)", async (known, words) => {
+test.each([[0.0523, /\$0\.0523\+/], [0, /No price yet/]])("a link that hides cost does not say that a price is missing either (known part: %s)", async (known, words) => {
   services.shared = { ...services.shared, totalCostUsd: known, unknownCostSteps: 1 };
   services.rows = [row({ costUsd: 0, metadata: '{"costSource":"none"}' })];
   const [, preview] = JSON.parse(await sent());
   expect(preview.title).toMatch(words);
-  expect(await sent()).toContain('"cost":"cost unknown"');
+  expect(await sent()).toContain('"cost":"No price yet"');
 
   // The steps still carry their own marks when the cost is hidden.
   services.shared = { ...services.shared, totalCostUsd: null, unknownCostSteps: 0 };
-  expect(await sent()).not.toMatch(/unknown/i);
+  expect(await sent()).not.toMatch(/no price|unknown/i);
 });
 
 test("prices the agent talked about stay on a link that hides cost", async () => {

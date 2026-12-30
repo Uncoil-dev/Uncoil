@@ -183,10 +183,10 @@ test("the summary that is sent counts every run of both weeks, past 5,000, and s
     expect(sent).toHaveLength(1);
     expect(sent[0]).toContain("Runs: 6,000 (up 500% on last week)");
     expect(sent[0]).toContain("Failed runs: 1,");
-    expect(sent[0]).toContain("Spend: $89.99 + unknown. 2 steps have no known cost, so the real total may be higher.");
-    expect(sent[0]).toContain("Biggest spend: small $59.99, large $30.00 + unknown");
+    expect(sent[0]).toContain("Spend: at least $89.99. 2 steps have no price, so the real total may be higher.");
+    expect(sent[0]).toContain("Biggest spend: small $59.99, large at least $30.00");
     expect(sent[0]).toContain('Budget "Month": $999.99 of $500 this month');
-    expect(sent[0]).toContain("$30.00 + unknown large, failed, run big-0");
+    expect(sent[0]).toContain("at least $30.00 large, failed, run big-0");
   } finally {
     vi.useRealTimers();
     vi.unstubAllGlobals();

@@ -3,7 +3,7 @@ import { notFound } from "next/navigation";
 import { ConvexHttpClient } from "convex/browser";
 import { api } from "convex/_generated/api";
 import { ogImageUrl } from "@/lib/seo";
-import { costText, outputRepeatsError, parseTime, unknownCostStep } from "@/components/dashboard/tracing/format";
+import { NO_TOKENS, costText, outputRepeatsError, parseTime, sentNoTokens, unknownCostStep } from "@/components/dashboard/tracing/format";
 import { formatCurrency } from "@/lib/utils";
 import { mapInTurns } from "@/lib/map-in-turns";
 import { redactForShare } from "@/lib/redaction";
@@ -118,7 +118,7 @@ export default async function SharedTracePage({ params }: { params: Promise<{ to
       input: span.input,
       output: failure && isFailed(listed[i]) && outputRepeatsError(span) ? "" : span.output,
       latencyMs: span.latencyMs,
-      cost: hideCost ? "" : costText(listed[i].costUsd, Number(unknownCostStep(listed[i])), formatCurrency),
+      cost: hideCost ? "" : costText(listed[i].costUsd, Number(unknownCostStep(listed[i])), formatCurrency) + (sentNoTokens(listed[i]) ? ` (${NO_TOKENS})` : ""),
       inputTokens: hideCost ? 0 : Number(listed[i].inputTokens) || 0,
       outputTokens: hideCost ? 0 : Number(listed[i].outputTokens) || 0,
       errorMessage: span.errorMessage,

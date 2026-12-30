@@ -140,7 +140,7 @@ function ProjectRow({ project, numbers: own, overview, sentence, tight }: { proj
         </div>
         <p title={title} className={`truncate ${bad ? "text-[#FF8A8A]" : dim} ${tight ? "mt-px text-[12.5px] leading-4" : "mt-0.5 text-[13.5px] leading-[18px]"} max-[1279px]:text-[14px] max-[1279px]:leading-5`}>{text}</p>
         <p className={`mt-2 grid grid-cols-[34%_26%_minmax(0,1fr)] gap-3 font-mono text-[14px] leading-5 tracking-[-0.02em] text-[#E6E9EE] ${narrow}`}>
-          <span className="truncate">{count(own.runs)} run{own.runs === 1 ? "" : "s"}</span><span className="truncate" title={costNote(own.unknownCostSteps)}>{cost.replace("unknown", "?")}</span>
+          <span className="truncate">{count(own.runs)} run{own.runs === 1 ? "" : "s"}</span><span className="truncate" title={costNote(own.unknownCostSteps)}>{cost}</span>
           {last && state ? <Link href={attentionHref(project._id, last.runId)} className={`flex items-center justify-self-end gap-2 whitespace-nowrap ${dim}`}><i className={`size-[7px] ${state.color}`} aria-hidden /><span className="sr-only">{state.word}</span>{last.state === "running" ? "running" : ago(last.at, now)}</Link> : <span />}
         </p>
       </div>

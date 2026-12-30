@@ -183,7 +183,7 @@ function Totals({ a, b }: { a: RunTotals; b: RunTotals }) {
             <div className="text-[11px] text-[#8B93A1]">{item.label}</div>
             <div className="font-mono text-[13px]"><span>{item.show(item.a, a)}</span><span className="text-[#6B7380]"> vs </span><span>{item.show(item.b, b)}</span></div>
             <div className={`font-mono text-[11px] ${item.unknown || delta === 0 ? "text-[#6B7380]" : worse ? "text-[#FF8A8A]" : "text-[#5BE3A0]"}`}>
-              {item.unknown ? "some costs are unknown" : delta === 0 ? "same" : `${worse ? "+" : "−"}${Math.abs(Math.round(delta * 100)).toLocaleString()}%`}
+              {item.unknown ? "some steps have no price" : delta === 0 ? "same" : `${worse ? "+" : "−"}${Math.abs(Math.round(delta * 100)).toLocaleString()}%`}
             </div>
           </div>
         );
@@ -283,7 +283,7 @@ function GroupsCompare({ projectId, range, by, set }: { projectId: string; range
       {rows && winners && rows.length > 1 ? (
         <div className="flex flex-wrap gap-2 text-xs" aria-label="Best in range">
           {([["Cheapest", winners.cheapest], ["Fails least", winners.mostReliable], ["Fastest", winners.fastest]] as const).map(([label, key]) => key ? <span key={label} className="rounded border border-[#262C35] bg-[#0E1115] px-2.5 py-1"><span className="text-[#8B93A1]">{label}: </span><span className="font-mono text-[#F4D44D]">{key}</span></span> : null)}
-          {winners.costUnknown ? <span className="text-[#8B93A1]">No cheapest: some costs are unknown.</span> : null}
+          {winners.costUnknown ? <span className="text-[#8B93A1]">No cheapest: some steps have no price.</span> : null}
           {!winners.mostReliable ? <span className="text-[#8B93A1]">Not enough runs yet to pick a best ({MIN_SAMPLE}+ per group).</span> : null}
         </div>
       ) : null}

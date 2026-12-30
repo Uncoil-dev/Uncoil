@@ -147,7 +147,7 @@ test("a reading from before midnight is not judged against the new month", async
   expect(await t.mutation(internal.budgets.evaluate, { budgetId, periodKey: "2025-12", spent: 500, unknownSteps: 0, behind: {} })).toBeNull();
 });
 
-test("steps with no known cost are named next to the total, on the page and in messages", async () => {
+test("steps without a price are named next to the total, on the page and in messages", async () => {
   const { t, projectId, owner, step, check, shown } = await setup();
   await owner.mutation(api.budgets.create, { projectId, ...budget });
   await step(0, { costUnknown: true });
@@ -157,7 +157,7 @@ test("steps with no known cost are named next to the total, on the page and in m
   expect((await shown()).budgets).toEqual([{ spent: 0, unknownSteps: 1, level: "ok" }]);
   await step(0, { costUnknown: true });
   await step(90);
-  expect((await check())[0]).toContain("2 steps have no known cost, so the real total may be higher.");
+  expect((await check())[0]).toContain("2 steps have no price, so the real total may be higher.");
   await owner.mutation(api.weeklySummary.save, { projectId, enabled: true, emailTo: ["me@example.com"] });
   const [summaryId] = await t.query(internal.weeklySummary.dueIds, { day: 0, hour: 8 });
   expect((await t.query(internal.weeklySummary.content, { summaryId }))?.budgets).toEqual([{ name: "Monthly spend", period: "month", limitUsd: 100, spent: 90, unknownSteps: 2 }]);

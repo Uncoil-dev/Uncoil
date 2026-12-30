@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
+import { HOSTED_AI } from "./hosted-ai";
 import { plans } from "./pricing-plans";
 import { notDoing, sections } from "./how-we-work";
 import { UNCOIL_REGIONS, getAvailableRegions } from "./regions";
@@ -34,6 +35,11 @@ describe("how we work statements", () => {
       expect(claimsOffered).toBe(offered);
       if (!offered) expect(text).toContain(`A ${region.shortName} region is not offered yet`);
     }
+  });
+
+  it("lists AI checks as a service outside the EU only while Uncoil's own AI runs there", () => {
+    const text = [...titled("Where data is stored"), ...notDoing].map((s) => s.text).join(" ");
+    expect(/AI checks use services outside the EU|what an AI check or AI answer needs/.test(text)).toBe(!HOSTED_AI.eu);
   });
 
   it("does not advertise the US cloud in the site guide while it is closed", () => {

@@ -104,8 +104,7 @@ function Top({ chapters }: { chapters: readonly Chapter[] }) {
             </a>
           </motion.div>
           <motion.p {...fade(0.36)} className={`mt-10 text-[#090909]/60 ${LABEL}`}>
-            {release?.date ? `Latest release ${release.code}, ${formatDate(release.date)}` : "No dated release yet"}
-            {since ? ` · ${since.entries.length} notes merged since` : ""}
+            {since && release?.date ? `${since.entries.length} notes since ${formatDate(release.date)}` : release?.date ? `Released ${formatDate(release.date)}` : "No dated release yet"}
           </motion.p>
         </div>
         {pick && shot && (
@@ -332,7 +331,7 @@ function Log({ chapters, filter, setFilter }: { chapters: readonly Chapter[]; fi
               <article key={chapter.code} id={`release-${chapter.code}`} className={`scroll-mt-24 ${n > 0 ? "mt-14" : ""}`}>
                 <header className="flex flex-wrap items-end justify-between gap-x-8 gap-y-2 border-b-[3px] border-[#090909] pb-3">
                   <h3 className={H3}>{chapter.title}</h3>
-                  <p className={`pb-1 text-[#090909]/60 ${LABEL}`}>{chapter.date ? `Released ${formatDate(chapter.date)}` : "Merged, waiting for its release number"}</p>
+                  <p className={`pb-1 text-[#090909]/60 ${LABEL}`}>{chapter.date ? `Released ${formatDate(chapter.date)}` : "Newest changes"}</p>
                 </header>
                 <ul>
                   {entries.map((entry, i) => {

@@ -10,7 +10,7 @@ const recentRequests = new Map<string, number[]>();
 const localDailyUsage = new Map<string, number>();
 
 function configuredLimit(name: string, fallback: number, minimum: number, maximum: number) {
-  const value = Number((process.env[name] ?? process.env[name.replace("UNCOIL_", "TRACIFY_")]) ?? fallback);
+  const value = Number(process.env[name] ?? fallback);
   return Number.isFinite(value) ? Math.min(maximum, Math.max(minimum, Math.floor(value))) : fallback;
 }
 
@@ -48,12 +48,12 @@ export async function POST(request: NextRequest) {
   const fallback = fallbackAssistantAnswer(message);
   let answer = fallback.answer;
   let citations: AssistantCitation[] = fallback.citations;
-  const openaiKey = hostedKey("UNCOIL_ASSISTANT_OPENAI_API_KEY", "TRACIFY_ASSISTANT_OPENAI_API_KEY", "OPENAI_API_KEY") ?? "";
+  const openaiKey = hostedKey("UNCOIL_ASSISTANT_OPENAI_API_KEY", "OPENAI_API_KEY") ?? "";
   // Low reasoning still spends tokens thinking, so the cap needs headroom or the answer comes back empty.
   const maxCompletionTokens = configuredLimit("UNCOIL_ASSISTANT_MAX_COMPLETION_TOKENS", 800, 200, 1500);
 
   const keys = { openai: openaiKey };
-  const models = { openai: (process.env.UNCOIL_ASSISTANT_MODEL ?? process.env.TRACIFY_ASSISTANT_MODEL) };
+  const models = { openai: process.env.UNCOIL_ASSISTANT_MODEL };
   const prompt = { system: ASSISTANT_SYSTEM_PROMPT, user: `Public context:\n${context.map((entry) => `${entry.title}: ${entry.text}`).join("\n")}\n\nVisitor message: ${message}`, temperature: 0.4, maxOutputTokens: maxCompletionTokens, timeoutMs: 15_000 };
   // When the month's AI budget is used up, the visitor gets the built-in answer.
   const ai = openaiKey ? await startAi({ site: true, calls: chainCalls(keys, models, prompt) }) : null;

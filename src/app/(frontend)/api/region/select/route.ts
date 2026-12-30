@@ -21,7 +21,7 @@ export function GET(request: NextRequest) {
   const localCloudOrigin =
     process.env.NODE_ENV !== "production" &&
     (request.nextUrl.hostname === "localhost" || request.nextUrl.hostname === "127.0.0.1")
-      ? ((process.env.UNCOIL_LOCAL_CLOUD_ORIGIN ?? process.env.TRACIFY_LOCAL_CLOUD_ORIGIN) ?? "http://localhost:4000")
+      ? (process.env.UNCOIL_LOCAL_CLOUD_ORIGIN ?? "http://localhost:4000")
       : null;
   const destination = new URL(`${destinationPath.pathname}${destinationPath.search}`, localCloudOrigin ?? UNCOIL_REGIONS[regionId].origin);
   const response = NextResponse.redirect(destination);

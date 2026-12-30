@@ -5,7 +5,7 @@ export type UnsubscribeScope = "weekly" | "setup" | "alerts";
 const SCOPES: readonly string[] = ["weekly", "setup", "alerts"];
 
 function secret() {
-  const value = process.env.UNCOIL_API_KEY_HASH_SECRET ?? process.env.TRACIFY_API_KEY_HASH_SECRET;
+  const value = process.env.UNCOIL_API_KEY_HASH_SECRET;
   if (!value) throw new Error("UNCOIL_API_KEY_HASH_SECRET is not set");
   return value;
 }

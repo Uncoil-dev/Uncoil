@@ -19,7 +19,7 @@ const WINDOW_DAYS = 7;
 export const TOPIC_BUILD_EVENT = "uncoil/topics.build";
 
 function jobSecret() {
-  return process.env.UNCOIL_RETENTION_SECRET ?? process.env.TRACIFY_RETENTION_SECRET ?? "";
+  return process.env.UNCOIL_RETENTION_SECRET ?? "";
 }
 
 /** The project's own connection only. Without one (or without the server key) the built-in rules summarize. */

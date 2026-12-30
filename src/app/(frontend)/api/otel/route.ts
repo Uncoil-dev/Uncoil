@@ -53,7 +53,7 @@ const REPORTED_CALLS_TTL_SECONDS = 60 * 60;
 const COUNTED_ONCE_SCOPES = new Set(["jas"]);
 /** Amazon's tracer reports input tokens the way Bedrock does: without the ones read from or written to the prompt cache. */
 const BEDROCK_SCOPE = "opentelemetry.instrumentation.botocore.bedrock-runtime";
-const PAID_INGEST_LIMIT_PER_MINUTE = Number((process.env.UNCOIL_INGEST_LIMIT_PER_MINUTE ?? process.env.TRACIFY_INGEST_LIMIT_PER_MINUTE) ?? 6_000);
+const PAID_INGEST_LIMIT_PER_MINUTE = Number(process.env.UNCOIL_INGEST_LIMIT_PER_MINUTE ?? 6_000);
 
 // ─── OTLP protobuf-JSON types ────────────────────────────────────
 // See: https://opentelemetry.io/docs/specs/otlp/#otlphttp-response

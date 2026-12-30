@@ -23,7 +23,7 @@ import { isUnfinishedNote, noteOnly, validatePayload } from "@/lib/ingest-payloa
 import { anotherTryFollows, withoutFalseRunFailure } from "@/lib/orchestrate-tries";
 
 const MAX_BODY_BYTES = 1024 * 1024;
-const PAID_INGEST_LIMIT_PER_MINUTE = Number((process.env.UNCOIL_INGEST_LIMIT_PER_MINUTE ?? process.env.TRACIFY_INGEST_LIMIT_PER_MINUTE) ?? 6_000);
+const PAID_INGEST_LIMIT_PER_MINUTE = Number(process.env.UNCOIL_INGEST_LIMIT_PER_MINUTE ?? 6_000);
 
 const PAYLOAD_TOO_LARGE_MESSAGE = "Payload too large. A request can be at most 1 MB; send fewer spans per request or shorter inputs and outputs.";
 const INVALID_API_KEY_MESSAGE = "Invalid API key. Send it as 'Authorization: Bearer <key>'; create a key on the API keys page of your project dashboard.";

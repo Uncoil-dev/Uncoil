@@ -4,15 +4,13 @@ import { api } from "./_generated/api";
 import schema from "./schema";
 const modules = import.meta.glob("./**/*.ts");
 
-const saved = { retention: process.env.UNCOIL_RETENTION_SECRET, legacy: process.env.TRACIFY_RETENTION_SECRET };
+const saved = process.env.UNCOIL_RETENTION_SECRET;
 beforeEach(() => {
   process.env.UNCOIL_RETENTION_SECRET = "right-secret";
 });
 afterEach(() => {
-  for (const [key, value] of [["UNCOIL_RETENTION_SECRET", saved.retention], ["TRACIFY_RETENTION_SECRET", saved.legacy]] as const) {
-    if (value === undefined) delete process.env[key];
-    else process.env[key] = value;
-  }
+  if (saved === undefined) delete process.env.UNCOIL_RETENTION_SECRET;
+  else process.env.UNCOIL_RETENTION_SECRET = saved;
 });
 
 async function setup() {

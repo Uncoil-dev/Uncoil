@@ -8,7 +8,7 @@ import { isAllowedAdminEmail } from "./adminAccess";
 export type AuthUser = { id?: string; _id?: string; name: string; email: string; emailVerified: boolean; createdAt: number };
 
 function list(name: string) {
-  return ((process.env[name] ?? process.env[name.replace("UNCOIL_", "TRACIFY_")]) ?? "").split(",").map((x) => x.trim()).filter(Boolean);
+  return (process.env[name] ?? "").split(",").map((x) => x.trim()).filter(Boolean);
 }
 
 /** The caller's email when they are on the allowlist AND their account email is verified, else null. */

@@ -15,7 +15,7 @@ import { SWEPT_TABLES, clearLinkedToRun, deletesLinkedRecords, sizeOf, spent, sw
  * this mutation keeps the dashboard's durable summaries aligned with it.
  */
 export function isJobAuthorized(jobSecret: string | undefined) {
-  const configured = (process.env.UNCOIL_RETENTION_SECRET ?? process.env.TRACIFY_RETENTION_SECRET);
+  const configured = process.env.UNCOIL_RETENTION_SECRET;
   if (!configured || !jobSecret) return false;
   // Compare every character so the time taken does not reveal how much of a guess was right.
   let diff = configured.length ^ jobSecret.length;

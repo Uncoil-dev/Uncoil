@@ -10,7 +10,7 @@ import { recordJobRun } from "@/lib/job-health";
 const MAX_PROJECTS = 200;
 
 function jobSecret() {
-  return process.env.UNCOIL_RETENTION_SECRET ?? process.env.TRACIFY_RETENTION_SECRET ?? "";
+  return process.env.UNCOIL_RETENTION_SECRET ?? "";
 }
 
 type Watched = { projectId: Id<"projects">; signature: string; resolvedAt: number };

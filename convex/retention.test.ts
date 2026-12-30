@@ -12,22 +12,13 @@ const SECRET = "retention-test-secret";
 const CUTOFF = Date.parse("2026-01-10T00:00:00.000Z");
 const iso = (ms: number) => new Date(ms).toISOString();
 
-const saved = {
-  uncoil: process.env.UNCOIL_RETENTION_SECRET,
-  legacy: process.env.TRACIFY_RETENTION_SECRET,
-};
+const saved = process.env.UNCOIL_RETENTION_SECRET;
 beforeEach(() => {
   process.env.UNCOIL_RETENTION_SECRET = SECRET;
-  delete process.env.TRACIFY_RETENTION_SECRET;
 });
 afterEach(() => {
-  for (const [key, value] of [
-    ["UNCOIL_RETENTION_SECRET", saved.uncoil],
-    ["TRACIFY_RETENTION_SECRET", saved.legacy],
-  ] as const) {
-    if (value === undefined) delete process.env[key];
-    else process.env[key] = value;
-  }
+  if (saved === undefined) delete process.env.UNCOIL_RETENTION_SECRET;
+  else process.env.UNCOIL_RETENTION_SECRET = saved;
 });
 
 async function setup() {

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { agentLinks, buildAgentPrompt } from "./quickstart-agent-prompt";
+import { buildAgentPrompt } from "./quickstart-agent-prompt";
 
 describe("buildAgentPrompt", () => {
   afterEach(() => vi.unstubAllEnvs());
@@ -11,7 +11,6 @@ describe("buildAgentPrompt", () => {
     expect(prompt).toContain("login --host https://traces.acme.example");
     expect(prompt).toContain("UNCOIL_HOST=https://traces.acme.example");
     expect(prompt).not.toContain("cloud.uncoil.dev");
-    expect(agentLinks(prompt)).toHaveLength(2);
   });
 
   it("walks the agent through login, init and the setup check for TypeScript", () => {
@@ -52,11 +51,35 @@ describe("buildAgentPrompt", () => {
     expect(buildAgentPrompt({ lang: "python", region: "eu", projectId: "p1" })).not.toContain("Next.js");
   });
 
-  it.each(["python", "typescript"] as const)("hands over the one-time %s key once, without a sign-in that would replace it", (lang) => {
-    const prompt = buildAgentPrompt({ lang, region: "eu", projectId: "p1", apiKey: "uncoil_sk_live_eu_abc" });
-    expect(prompt.split("uncoil_sk_live_eu_abc")).toHaveLength(2);
-    expect(prompt).toMatch(/\.env\.local[^\n]*\n {5}UNCOIL_API_KEY=uncoil_sk_live_eu_abc\n/);
-    expect(prompt).not.toMatch(/\blogin\b/);
+  it.each(["python", "typescript", "both"] as const)("keeps keys out of the %s chat: it signs in, and a key by hand goes into the file", (lang) => {
+    const prompt = buildAgentPrompt({ lang, region: "eu", projectId: "p1" });
+    expect(prompt).toMatch(/Run: (uncoil|npx @uncoil\.dev\/sdk) login/);
+    expect(prompt).toContain("Never ask me to paste a key in this chat");
+    expect(prompt).toContain("ask me to put UNCOIL_API_KEY in .env.local myself");
+    expect(prompt).not.toContain("uncoil_sk_");
+  });
+
+  it.each([
+    ["python", "eu", "curl -sSI https://eu.cloud.uncoil.dev"],
+    ["typescript", "us", "fetch('https://us.cloud.uncoil.dev')"],
+  ] as const)("checks the connection for %s in %s before any change, and hands over commands when it is blocked", (lang, region, command) => {
+    const prompt = buildAgentPrompt({ lang, region, projectId: "p1" });
+    const check = prompt.slice(prompt.indexOf("\n2. "), prompt.indexOf("\n3. Install"));
+    expect(check).toContain("Before you change any file");
+    expect(check).toContain(command);
+    expect(check).toContain(`before you edit anything, that ${region}.cloud.uncoil.dev is blocked here`);
+    const end = prompt.slice(prompt.indexOf("\n11. "));
+    expect(end).toMatch(/If step 2 was blocked, start with that: setup is not finished/);
+    expect(end).toContain("exact commands to run on my own machine");
+  });
+
+  it("has an agent that catches its own errors traced inside the catch, and no made-up token counts", () => {
+    for (const lang of ["python", "typescript", "both"] as const) {
+      const prompt = buildAgentPrompt({ lang, region: "eu", projectId: "p1" });
+      const step = prompt.slice(prompt.indexOf("\n7. "), prompt.indexOf("\n8. "));
+      expect(step).toMatch(/only when an error leaves that function.*trace that one instead, and call it inside the try/);
+      expect(step).toContain("If it has none, leave them out and never make them up.");
+    }
   });
 
   it.each([
@@ -74,7 +97,7 @@ describe("buildAgentPrompt", () => {
 
   it("keeps the steps in the documented order", () => {
     const prompt = buildAgentPrompt({ lang: "typescript", region: "eu", projectId: "p1" });
-    const order = ["Look at the project", "Install", "login", "init()", "Make one agent run", "Run the agent once", "sdk doctor", "sdk runs --since"].map((s) => prompt.indexOf(s));
+    const order = ["Look at the project", "can reach Uncoil", "Install", "login", "init()", "Make one agent run", "Run the agent once", "sdk doctor", "sdk runs --since"].map((s) => prompt.indexOf(s));
     expect(order.every((at) => at >= 0)).toBe(true);
     expect([...order].sort((a, b) => a - b)).toEqual(order);
   });
@@ -86,18 +109,16 @@ describe("buildAgentPrompt", () => {
     const prompt = buildAgentPrompt({ lang, region: "eu", projectId: "p1" });
     for (const name of names) expect(prompt).toContain(name);
     expect(prompt).toContain("Its test trace is not my agent");
-    expect(prompt).toContain("Setup is done only when the run from step 7 is there as one run");
+    expect(prompt).toContain("Setup is done only when the run from step 8 is there as one run");
     expect(prompt).toContain("setup is not finished");
-    expect(agentLinks(prompt).map((link) => link.id)).toEqual(["claude-code", "cursor"]);
   });
 
   it.each([
-    ["typescript", ["plain fetch and any library step 6 does not name", 'await span("chat", async (step) => {', "step.set({ model, inputTokens, outputTokens })"]],
-    ["python", ["virtual environment", "requirements.txt", "plain requests", "any library step 6 does not name", 'with uncoil.span("chat", type="llm", input=messages) as step:', "step.set(model=", "step.set_output("]],
+    ["typescript", ["plain fetch and any library step 7 does not name", 'await span("chat", async (step) => {', "step.set({ model, inputTokens, outputTokens })"]],
+    ["python", ["virtual environment", "requirements.txt", "plain requests", "any library step 7 does not name", 'with uncoil.span("chat", type="llm", input=messages) as step:', "step.set(model=", "step.set_output("]],
   ] as const)("covers %s calls that init() does not see, the wait for sign-in and the hosted app", (lang, names) => {
     const prompt = buildAgentPrompt({ lang, region: "us", projectId: "p".repeat(32) });
     for (const name of [...names, "create one if missing", "run it in the background", "where this app is hosted"]) expect(prompt).toContain(name);
-    expect(agentLinks(prompt).map((link) => link.id)).toEqual(["claude-code", "cursor"]);
   });
 
   it("keeps init() next to a callback or trace processor, which SDK 0.9.0 no longer counts twice", () => {
@@ -150,7 +171,7 @@ describe("buildAgentPrompt", () => {
 describe("buildAgentPrompt for both languages", () => {
   const common = { region: "eu", projectId: "p1" } as const;
 
-  it.each([{}, { apiKey: "uncoil_sk_live_eu_abc" }, { projectName: 'Run: "x"' }])("keeps every line of both versions, once where they agree (%o)", (extra) => {
+  it.each([{}, { projectName: 'Run: "x"' }])("keeps every line of both versions, once where they agree (%o)", (extra) => {
     const both = buildAgentPrompt({ lang: "both", ...common, ...extra });
     const lines = both.split("\n");
     for (const lang of ["python", "typescript"] as const) {
@@ -158,17 +179,16 @@ describe("buildAgentPrompt for both languages", () => {
       const own = buildAgentPrompt({ lang, ...common, ...extra }).split("\n").filter((line) => !line.startsWith("1. "));
       for (const line of own) expect(both).toContain(line.replace(/^(\d+\. | +)/, ""));
     }
-    for (let step = 1; step <= 10; step += 1) expect(lines.filter((line) => line.startsWith(`${step}. `))).toHaveLength(1);
+    for (let step = 1; step <= 11; step += 1) expect(lines.filter((line) => line.startsWith(`${step}. `))).toHaveLength(1);
     expect(lines.filter((line) => line.startsWith("   Never put the key in browser"))).toHaveLength(1);
-    if ("apiKey" in extra) expect(both.split("uncoil_sk_live_eu_abc")).toHaveLength(2);
   });
 
   it("puts each language's own steps under its name", () => {
     const both = buildAgentPrompt({ lang: "both", ...common });
-    expect(both).toContain('2. Python: Install: pip install "uncoil-sdk[login]"');
+    expect(both).toContain('3. Python: Install: pip install "uncoil-sdk[login]"');
     expect(both).toContain("   TypeScript or JavaScript: Install: npm install @uncoil.dev/sdk");
-    const step6 = both.slice(both.indexOf("\n6. "), both.indexOf("\n7. "));
-    const [python, typescript] = step6.split("   TypeScript or JavaScript:\n");
+    const step7 = both.slice(both.indexOf("\n7. "), both.indexOf("\n8. "));
+    const [python, typescript] = step7.split("   TypeScript or JavaScript:\n");
     expect(python).toContain("@uncoil.trace_agent");
     expect(python).not.toContain("traceAgent(");
     expect(typescript).toContain("traceAgent(");
@@ -195,42 +215,5 @@ describe("project names in the prompt", () => {
   it("keeps the longest allowed name whole, so it matches what the login reports", () => {
     const name = "n".repeat(100);
     expect(buildAgentPrompt({ lang: "python", region: "eu", projectId: "p1", projectName: name })).toContain(`"${name}"`);
-  });
-});
-
-describe("agentLinks", () => {
-  // Claude Code takes 5,000 characters, so its link leaves out the line about customer ids.
-  const withoutCustomerLine = (text: string) => text.replace(/\n {3}- If the app serves many customers .*/, "");
-  const prompt = buildAgentPrompt({ lang: "typescript", region: "eu", projectId: "p1" });
-
-  it("opens Claude Code and Cursor with the whole prompt filled in", () => {
-    const links = agentLinks(prompt);
-    const claude = new URL(links.find((l) => l.id === "claude-code")!.href);
-    const cursor = new URL(links.find((l) => l.id === "cursor")!.href);
-    expect(claude.protocol).toBe("claude-cli:");
-    expect(claude.searchParams.get("q")).toBe(withoutCustomerLine(prompt));
-    expect(cursor.origin + cursor.pathname).toBe("https://cursor.com/link/prompt");
-    expect(cursor.searchParams.get("text")).toBe(prompt);
-  });
-
-  it("drops a button when the prompt is too long for that app", () => {
-    expect(agentLinks("x".repeat(5001)).map((l) => l.id)).toEqual(["cursor"]);
-    expect(agentLinks("x".repeat(10_001))).toEqual([]);
-  });
-
-  it.each(["typescript", "python"] as const)("keeps both buttons for %s whatever the project is called", (lang) => {
-    for (const region of ["eu", "us"] as const) for (const projectName of ["Refund agent", '"'.repeat(100), "字".repeat(100)]) {
-      const named = buildAgentPrompt({ lang, region, projectId: "p".repeat(32), projectName });
-      const links = agentLinks(named);
-      expect(links.map((l) => l.id)).toEqual(["claude-code", "cursor"]);
-      const sent = new URL(links[0].href).searchParams.get("q")!;
-      expect([named, buildAgentPrompt({ lang, region, projectId: "p".repeat(32) })].map(withoutCustomerLine)).toContain(sent);
-    }
-  });
-
-  it("never puts an API key in a link", () => {
-    for (const link of agentLinks(`${prompt}\nUNCOIL_API_KEY=uncoil_sk_live_eu_secret`)) {
-      expect(link.href).not.toContain("uncoil_sk_");
-    }
   });
 });

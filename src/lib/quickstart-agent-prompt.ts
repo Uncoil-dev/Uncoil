@@ -19,27 +19,25 @@ const LLM_SPAN = {
   typescript: 'await span("chat", async (step) => { const reply = await callModel(messages); step.set({ model, inputTokens, outputTokens }); return reply; }, { type: "llm", input: messages })',
 } as const;
 
-const CUSTOMER_LINE_START = "If the app serves many customers or chats";
-
 /**
  * The prompt the in-app quickstart copies for a coding agent. Mirrors the steps on the agent setup docs page.
- * With the project's one-time key it hands that key over. Without one it signs in, which makes the project a new key,
- * and `projectName` says which project to choose in the browser.
+ * It never holds an API key, because a pasted prompt stays in the coding agent's history. It signs in instead, which
+ * makes the project a new key, and `projectName` says which project to choose in the browser.
  * `lang: "both"` covers both languages in one text and lets the coding agent pick the one that fits the code.
  */
-export function buildAgentPrompt({ lang, ...options }: { lang: QuickstartLang | "both"; region: UncoilRegionId; projectId: string; apiKey?: string; projectName?: string }): string {
+export function buildAgentPrompt({ lang, ...options }: { lang: QuickstartLang | "both"; region: UncoilRegionId; projectId: string; projectName?: string }): string {
   if (lang === "both") return mergeLanguages(buildAgentPrompt({ lang: "python", ...options }), buildAgentPrompt({ lang: "typescript", ...options }));
-  const { region, projectId, apiKey, projectName } = options;
+  const { region, projectId, projectName } = options;
   const python = lang === "python";
   // A self-hosted copy is not in the key, so the SDKs have to be told its address.
   const host = ownOrigin();
   const login = loginCommand(lang, region);
   const install = python
-    ? `pip install ${apiKey ? "uncoil-sdk" : '"uncoil-sdk[login]"'} (version 0.9.0 or later, in the project's virtual environment, with its own tool, such as uv, if it has one). Add uncoil-sdk to requirements.txt or pyproject.toml.`
+    ? `pip install "uncoil-sdk[login]" (version 0.9.0 or later, in the project's virtual environment, with its own tool, such as uv, if it has one). Add uncoil-sdk to requirements.txt or pyproject.toml.`
     : "npm install @uncoil.dev/sdk (version 0.9.0 or later, with the project's own package manager)";
   const tracing = python
-    ? "Call uncoil.init() once at startup, before the first model call. Skip init() for Gemini and any library step 6 does not name:\n     import uncoil\n     uncoil.init()"
-    : 'Call init() once at startup, before the first model call. Skip init() for Gemini, the Vercel AI SDK, the Claude Agent SDK, plain fetch and any library step 6 does not name. In a CommonJS file write init(); without await:\n     import { init } from "@uncoil.dev/sdk";\n     await init().ready;\n   In a Next.js app put this in instrumentation.ts instead, in the folder that holds the app folder:\n     export async function register() { if (process.env.NEXT_RUNTIME === "nodejs") { const { init } = await import("@uncoil.dev/sdk"); await init().ready; } }\n   and add this to next.config, or init() does not see the calls. Keep names that are already in the list:\n     serverExternalPackages: ["@uncoil.dev/sdk", "openai", "@anthropic-ai/sdk"],';
+    ? "Call uncoil.init() once at startup, before the first model call. Skip init() for Gemini and any library step 7 does not name:\n     import uncoil\n     uncoil.init()"
+    : 'Call init() once at startup, before the first model call. Skip init() for Gemini, the Vercel AI SDK, the Claude Agent SDK, plain fetch and any library step 7 does not name. In a CommonJS file write init(); without await:\n     import { init } from "@uncoil.dev/sdk";\n     await init().ready;\n   In a Next.js app put this in instrumentation.ts instead, in the folder that holds the app folder:\n     export async function register() { if (process.env.NEXT_RUNTIME === "nodejs") { const { init } = await import("@uncoil.dev/sdk"); await init().ready; } }\n   and add this to next.config, or init() does not see the calls. Keep names that are already in the list:\n     serverExternalPackages: ["@uncoil.dev/sdk", "openai", "@anthropic-ai/sdk"],';
   const loadKey = " The SDK reads it by itself when the app starts from this folder.";
   const doctor = python ? "uncoil doctor" : "npx @uncoil.dev/sdk doctor";
   const doctorPass = 'It must name the project under "Traces will land in". Its test trace is not my agent, so a pass does not finish the setup.';
@@ -63,13 +61,17 @@ export function buildAgentPrompt({ lang, ...options }: { lang: QuickstartLang | 
   // The sign-in page lets the person pick any project. A name is typed by people, so it stays quoted on one line.
   const name = projectName?.replace(/[\u0000-\u001f\u007f\u2028\u2029]+/g, " ").trim().slice(0, 100);
   const pick = name ? `\n   In the browser I have to choose the project ${JSON.stringify(name)}. Tell me that with the address. If the command then reports another project, stop and tell me.` : "";
-  const signIn = apiKey
-    ? `Save my key. Add ${host ? "these lines" : "this line"} to .env.local in the folder the app starts from, and keep what is already in that file:\n     UNCOIL_API_KEY=${apiKey}${host ? `\n     UNCOIL_HOST=${host}` : ""}\n   Use the key nowhere else and do not repeat it to me.`
-    : `Sign me in. Run: ${login}
-   It prints a web address and a short code. Show both to me and wait while I approve it in the browser. It waits for me, so run it in the background${python ? ", with PYTHONUNBUFFERED=1 set, or the address does not show up in a log" : ""}. If its code runs out first, run it again. It writes UNCOIL_API_KEY and UNCOIL_PROJECT_ID into .env.local. Never ask me to paste a key, and never invent or hard-code one.${host ? ` Then add UNCOIL_HOST there too.` : ""}${pick}`;
+  const signIn = `Sign me in. Run: ${login}
+   It prints a web address and a short code. Show both to me and wait while I approve it in the browser. It waits for me, so run it in the background${python ? ", with PYTHONUNBUFFERED=1 set, or the address does not show up in a log" : ""}. If its code runs out first, run it again. It writes UNCOIL_API_KEY and UNCOIL_PROJECT_ID into .env.local. Never ask me to paste a key in this chat, and never invent or hard-code one. If I cannot sign in this way, ask me to put UNCOIL_API_KEY in .env.local myself, with the key from the By hand tab of the setup page or a new one from the API keys page.${host ? ` Then add UNCOIL_HOST there too.` : ""}${pick}`;
   const traceUrl = `${getUncoilRegion(region).origin}/dashboard/${projectId}/tracing`;
 
   const { name: regionName, hostname } = getUncoilRegion(region);
+
+  const address = host ?? `https://${hostname}`;
+  // Node's fetch ignores proxy variables unless told otherwise, so curl can pass where the SDK fails. The Python SDK follows them, like curl.
+  const reach = python
+    ? `curl -sSI ${address} (curl.exe in PowerShell)`
+    : `node -e "fetch('${address}').then(r=>console.log('reached',r.status),e=>console.log('failed',e.cause?.code||e.message))"\n   If it fails and HTTPS_PROXY is set, try once more with NODE_USE_ENV_PROXY=1 (Node 22.21 or later). If that works, set it for every command below that talks to Uncoil, and tell me the app needs it on this network.`;
 
   const where = host
     ? `This project is on a self-hosted Uncoil, so the SDK needs UNCOIL_HOST=${host}.`
@@ -79,25 +81,34 @@ export function buildAgentPrompt({ lang, ...options }: { lang: QuickstartLang | 
 ${where}
 
 1. Look at the project first: which model SDK or agent framework does it use? Tell me in one line.
-2. Install: ${install}
-3. ${signIn}
-4. Add .env.local to .gitignore (create one if missing). Never print or commit the key.${loadKey}
-5. ${tracing}
+2. Before you change any file, check that this machine can reach Uncoil.
+   Run: ${reach}
+   Any answer from the site itself is fine, also a redirect. No answer, or a proxy that refuses (such as "CONNECT tunnel failed, response 403"), means this network or sandbox blocks it. Then:
+   - Tell me at once, before you edit anything, that ${new URL(address).host} is blocked here and has to be allowed. Do not look for a way around the block.
+   - Still do steps 3 and 5 to 7, so the code is ready, and check it with the project's own type check or tests. Skip steps 4 and 8 to 10.
+   - Setup is not finished then. End as step 11 says for a blocked network.
+3. Install: ${install}
+4. ${signIn}
+5. Add .env.local to .gitignore (create one if missing). Never print or commit the key.${loadKey}
+6. ${tracing}
    Never put the key in browser or client code.
-6. Make one agent run show up as one run with its tool calls. Name it after this agent. Use the line that fits:
+7. Make one agent run show up as one run with its tool calls. Name it after this agent. Use the line that fits:
    ${routes.join("\n   ")}
    - ${CLAUDE_AGENT_PROMPT[lang]}
    - Another model library or plain ${python ? "requests" : "fetch"}: as for my own loop, plus each model call in an llm span with the reply's model and tokens: ${LLM_SPAN[lang]}
-   - ${CUSTOMER_LINE_START} and you traced the agent function yourself: remove that ${python ? "decorator" : "wrap"} and wrap the function at each call instead, with ids the app already has (never an email or a name): ${CUSTOMER_IDS_CALL[lang]}${python ? " (client = uncoil.UncoilClient(), made once at startup)" : ""}
+   - If the app serves many customers or chats and you traced the agent function yourself: remove that ${python ? "decorator" : "wrap"} and wrap the function at each call instead, with ids the app already has (never an email or a name): ${CUSTOMER_IDS_CALL[lang]}${python ? " (client = uncoil.UncoilClient(), made once at startup)" : ""}
    - Another agent framework: follow https://www.uncoil.dev/docs/provider-integrations
-7. Run the agent once for real, on a task with a tool. Ask me first if it could send a message, spend money or change live data.
-8. Check the key and connection. Run: ${doctor}
+   Then read the function you traced. Uncoil marks a run as failed only when an error leaves that function. If it catches its own errors and returns something like { status: "failed" }, a failed run shows as completed. Move the body of its try into a function of its own, trace that one instead, and call it inside the try. The catch stays outside, so callers get the same answer as before. If the body also returns a failure without an error, throw there and let the catch return it. Errors the agent recovers from stay as they are.
+   Set token counts only from the reply. If it has none, leave them out and never make them up.
+8. Run the agent once for real, on a task with a tool. Ask me first if it could send a message, spend money or change live data.
+9. Check the key and connection. Run: ${doctor}
    ${doctorPass} Fix lines marked ✗ and run it again. Ignore hints to install a model library this project does not use.
-9. Check that the agent's own run arrived. Run: ${runs}
-   Setup is done only when the run from step 7 is there as one run (check its start time) and its spanCount covers its model and tool calls, plus one for the agent. If it is missing or split into several runs, go back to step 6.
-10. Tell me which files you changed, the run's name and this link: ${traceUrl}
+10. Check that the agent's own run arrived. Run: ${runs}
+   Setup is done only when the run from step 8 is there as one run (check its start time) and its spanCount covers its model and tool calls, plus one for the agent. If it is missing or split into several runs, go back to step 7.
+11. Tell me which files you changed, the run's name and this link: ${traceUrl}
    Say too that UNCOIL_API_KEY has to be set where this app is hosted.
-   If step 9 did not pass or the agent did not run, say plainly that setup is not finished and why.`;
+   If step 10 did not pass or the agent did not run, say plainly that setup is not finished and why.
+   If step 2 was blocked, start with that: setup is not finished, and which host to allow. Then give me the exact commands to run on my own machine, in one block and in this order: install this project's dependencies, sign in (step 4), run this agent, and the checks from steps 9 and 10. If your changes are not on my machine yet, say how I get them there.`;
 }
 
 /** Joins the two versions step by step: lines they share appear once, the others under their language. */
@@ -124,25 +135,4 @@ function mergeLanguages(python: string, typescript: string): string {
     return [`${number}${PYTHON_LABEL} ${pythonFirst.slice(number.length)}`, ...pythonRest, `   ${TYPESCRIPT_LABEL} ${typescriptFirst.slice(number.length)}`, ...typescriptRest, ...shared].join("\n");
   });
   return [intro, ...steps].join("\n");
-}
-
-export type AgentLink = { id: "claude-code" | "cursor"; label: string; href: string };
-
-/**
- * Links that open a coding agent with the setup prompt already typed in; the person still presses
- * Enter. Claude Code takes at most 5,000 prompt characters and Cursor 10,000 URL characters, so a
- * button is left out when the prompt would not fit (Copy still works). Before that, the line about
- * customer ids goes, then the line that names the project: the sign-in page starts on that project
- * anyway. Keys never go into a URL.
- */
-export function agentLinks(prompt: string): AgentLink[] {
-  const full = prompt.replace(/uncoil_sk_\S+/g, "<key from .env.local>");
-  const short = full.split("\n").filter((line) => !line.startsWith(`   - ${CUSTOMER_LINE_START}`)).join("\n");
-  const texts = [full, short, short.replace(/\n {3}In the browser I have to choose the project .*/, "")];
-  const links: AgentLink[] = [];
-  const claude = texts.find((text) => text.length <= 5000);
-  if (claude !== undefined) links.push({ id: "claude-code", label: "Open Claude Code", href: `claude-cli://open?q=${encodeURIComponent(claude)}` });
-  const cursor = texts.map((text) => `https://cursor.com/link/prompt?text=${encodeURIComponent(text)}`).find((href) => href.length <= 10_000);
-  if (cursor) links.push({ id: "cursor", label: "Open Cursor", href: cursor });
-  return links;
 }

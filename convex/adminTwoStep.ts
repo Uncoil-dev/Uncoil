@@ -2,6 +2,7 @@ import { v } from "convex/values";
 import { action, internalMutation, internalQuery, query } from "./functions";
 import { internal } from "./_generated/api";
 import { requireAdminAccount } from "./adminGuard";
+import { mailboxOf } from "../src/lib/mailbox";
 import { base32Decode, base32Encode, otpauthUrl, verifyTotp } from "./adminTotp";
 
 // Admin two-step check: an authenticator-app code on top of sign-in, whatever the sign-in method
@@ -16,7 +17,7 @@ export const status = query({
   handler: async (ctx) => {
     const { email } = await requireAdminAccount(ctx);
     const identity = await ctx.auth.getUserIdentity();
-    const row = await ctx.db.query("adminTwoStep").withIndex("by_email", (q) => q.eq("email", email)).unique();
+    const row = await ctx.db.query("adminTwoStep").withIndex("by_email", (q) => q.eq("email", mailboxOf(email))).unique();
     const sessionId = typeof identity?.sessionId === "string" ? identity.sessionId : null;
     const stepUp = sessionId ? await ctx.db.query("adminStepUps").withIndex("by_sessionId", (q) => q.eq("sessionId", sessionId)).unique() : null;
     return { enrolled: !!row?.confirmedAt, passedUntil: stepUp && stepUp.email === email ? stepUp.expiresAt : null };
@@ -28,7 +29,7 @@ export const caller = internalQuery({
   handler: async (ctx) => {
     const { email } = await requireAdminAccount(ctx);
     const identity = await ctx.auth.getUserIdentity();
-    const row = await ctx.db.query("adminTwoStep").withIndex("by_email", (q) => q.eq("email", email)).unique();
+    const row = await ctx.db.query("adminTwoStep").withIndex("by_email", (q) => q.eq("email", mailboxOf(email))).unique();
     return { email, sessionId: typeof identity?.sessionId === "string" ? identity.sessionId : null, row };
   },
 });
@@ -36,17 +37,17 @@ export const caller = internalQuery({
 export const saveSetup = internalMutation({
   args: { email: v.string(), secret: v.string() },
   handler: async (ctx, args) => {
-    const row = await ctx.db.query("adminTwoStep").withIndex("by_email", (q) => q.eq("email", args.email)).unique();
+    const row = await ctx.db.query("adminTwoStep").withIndex("by_email", (q) => q.eq("email", mailboxOf(args.email))).unique();
     if (row?.confirmedAt) throw new Error("Two-step is already set up");
     if (row) await ctx.db.delete(row._id);
-    await ctx.db.insert("adminTwoStep", { email: args.email, secret: args.secret, failures: 0, createdAt: Date.now() });
+    await ctx.db.insert("adminTwoStep", { email: mailboxOf(args.email), secret: args.secret, failures: 0, createdAt: Date.now() });
   },
 });
 
 export const recordAttempt = internalMutation({
   args: { email: v.string(), sessionId: v.string(), ok: v.boolean() },
   handler: async (ctx, args) => {
-    const row = await ctx.db.query("adminTwoStep").withIndex("by_email", (q) => q.eq("email", args.email)).unique();
+    const row = await ctx.db.query("adminTwoStep").withIndex("by_email", (q) => q.eq("email", mailboxOf(args.email))).unique();
     if (!row) return;
     const now = Date.now();
     if (!args.ok) {

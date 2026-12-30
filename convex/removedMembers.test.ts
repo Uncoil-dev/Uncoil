@@ -287,3 +287,12 @@ test("the setup reminder goes to a workspace owner once the project's creator wa
   await s.remove("dev@acme.com");
   expect(await goesTo()).toBe(boss.ownerId);
 });
+
+test("a removed person cannot come back through an invitation written in another spelling", async () => {
+  const s = await setup();
+  const id = await s.create("user", { name: "Ada", email: "ada.love@gmail.com", emailVerified: true, createdAt: s.now, updatedAt: s.now });
+  await s.create("member", { organizationId: s.orgId, userId: id, role: "member", createdAt: s.now });
+  const invitation = await s.invite(s.orgId, "adalove@gmail.com", "member");
+  await s.t.mutation(internal.endedMemberships.record, { organizationId: s.orgId, userId: id });
+  expect(await s.find("invitation", { _id: invitation })).toMatchObject({ status: "canceled" });
+});

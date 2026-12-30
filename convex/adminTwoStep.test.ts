@@ -10,15 +10,14 @@ const modules = import.meta.glob("./**/*.ts");
 beforeEach(() => { vi.stubEnv("SITE_URL", "https://eu.cloud.uncoil.dev"); });
 afterEach(() => vi.unstubAllEnvs());
 
-async function setup() {
+async function setup(email = "admin@uncoil.dev") {
   const t = convexTest(schema, modules);
   t.registerComponent("betterAuth", authSchema, import.meta.glob("./betterAuth/**/*.ts"));
   const now = Date.now();
-  const email = "admin@uncoil.dev";
   const user = (await t.mutation(components.betterAuth.adapter.create, {
     input: { model: "user", data: { name: "Admin", email, emailVerified: true, createdAt: now, updatedAt: now } } as never,
   })) as { _id: string };
-  return { t, admin: t.withIdentity({ subject: user._id, email, sessionId: "session-1" }), otherSession: t.withIdentity({ subject: user._id, email, sessionId: "session-2" }) };
+  return { t, userId: user._id, admin: t.withIdentity({ subject: user._id, email, sessionId: "session-1" }), otherSession: t.withIdentity({ subject: user._id, email, sessionId: "session-2" }) };
 }
 
 const codeFor = (secret: string) => totpAt(base32Decode(secret), Date.now() / 1000);
@@ -74,4 +73,16 @@ test("passing the code again in the same sign-in keeps admin open", async () => 
   await admin.action(api.adminTwoStep.verify, { code: await codeFor(secret) });
   await admin.action(api.adminTwoStep.verify, { code: await codeFor(secret) });
   await expect(admin.query(api.leads.list, {})).resolves.toEqual([]);
+});
+
+test("an admin code stays set up when the account's address gets its dots back", async () => {
+  const { t, userId, admin } = await setup("kristofferbon@gmail.com");
+  const { secret } = await admin.action(api.adminTwoStep.startSetup, {});
+  await admin.action(api.adminTwoStep.verify, { code: await codeFor(secret) });
+  const email = "kristoffer.bon@gmail.com";
+  await t.mutation(components.betterAuth.adapter.updateOne, { input: { model: "user", where: [{ field: "_id", value: userId }], update: { email } } } as never);
+  const renamed = t.withIdentity({ subject: userId, email, sessionId: "session-3" });
+  expect(await renamed.query(api.adminTwoStep.status, {})).toEqual({ enrolled: true, passedUntil: null });
+  expect(await renamed.action(api.adminTwoStep.verify, { code: await codeFor(secret) })).toEqual({ ok: true });
+  await expect(renamed.query(api.leads.list, {})).resolves.toEqual([]);
 });

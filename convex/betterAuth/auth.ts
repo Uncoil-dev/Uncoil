@@ -15,6 +15,7 @@ import { ac, roles } from "./roles";
 import { orgClaims } from "./orgClaims";
 import { samlFinish } from "./samlFinish";
 import { signUpBotCheck } from "./signUpBotCheck";
+import { oneAccountPerMailbox } from "./oneAccountPerMailbox";
 import { checkNewPassword } from "./passwordRule";
 import { MIN_PASSWORD_LENGTH } from "../../src/lib/password-rule";
 import { renderConfirmEmail, renderInviteEmail, renderResetPasswordEmail, type RenderedEmail } from "../../src/lib/email-templates";
@@ -139,6 +140,8 @@ export const createAuthOptions = (ctx: GenericCtx<DataModel>) => {
   },
   secret: process.env.BETTER_AUTH_SECRET,
   database,
+  // The inbox an account belongs to, however its address is written. Unique, so two sign-ups at once make one account.
+  user: { additionalFields: { mailbox: { type: "string", required: false, input: false, returned: false, unique: true } } },
   emailAndPassword: {
     enabled: true,
     // Auth requests run as Convex HTTP actions. Hash in the Node.js runtime there: the
@@ -277,8 +280,10 @@ export const createAuthOptions = (ctx: GenericCtx<DataModel>) => {
       disableOrganizationDeletion: true,
     }),
     samlFinish(ctx),
+    oneAccountPerMailbox(),
     dash({ apiKey: process.env.BETTER_AUTH_API_KEY }),
-    sentinel({ apiKey: process.env.BETTER_AUTH_API_KEY }),
+    // Left on, this would store "first.last@gmail.com" as "firstlast@gmail.com". oneAccountPerMailbox does the matching.
+    sentinel({ apiKey: process.env.BETTER_AUTH_API_KEY, security: { emailNormalization: { enabled: false } } }),
     // After sentinel: its puzzle makes the browser send the sign-up twice, and a Turnstile token works once.
     ...signUpBotCheck(),
     convex({

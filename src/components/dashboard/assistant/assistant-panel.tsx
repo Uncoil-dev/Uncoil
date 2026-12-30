@@ -18,6 +18,7 @@ import { ASK_EVENT, type AskDetail } from "@/lib/assistant-ask";
 import { getOpenRun, readSavedRun, runQuestions, sameRun, subscribeOpenRun, type OpenRun } from "@/lib/open-run";
 import { chatContinues, describeAction, findByName, partialReply, partialThinking, TOOL_RISK, tracingHref, type AssistantAction, type AssistantContext, type AssistantTurn } from "@/lib/assistant";
 import { splitUpgradeUrl } from "@/lib/plan-limits";
+import { sameMailbox } from "@/lib/mailbox";
 import { FreeAiUsedUp, isUsedUp, type UsedUp } from "./free-ai-used-up";
 
 type Status = "pending" | "running" | "done" | "denied" | "failed";
@@ -456,7 +457,7 @@ export function DashboardAssistant() {
         }
         case "remove_teammate": {
           if (!organization) return fail("Removing teammates needs a team workspace.");
-          const member = organization.members?.find((entry) => entry.user.email.toLowerCase() === action.email);
+          const member = organization.members?.find((entry) => sameMailbox(entry.user.email, action.email));
           if (!member) return fail(`${action.email} isn't on this team.`);
           if (member.role === "owner") return fail("The owner can't be removed.");
           const keys = await convex.query(api.projects.listMemberKeys, { organizationId: organization.id, userId: member.userId });

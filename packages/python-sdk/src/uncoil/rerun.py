@@ -233,7 +233,7 @@ def _connect(api_key: Optional[str], region: Optional[str], host: Optional[str],
     from . import load_uncoil_env
     _load_agent_env()
     load_uncoil_env()
-    key = (api_key or os.environ.get("UNCOIL_API_KEY") or os.environ.get("TRACIFY_API_KEY") or "").strip()
+    key = (api_key or os.environ.get("UNCOIL_API_KEY") or "").strip()
     if not key:
         raise RuntimeError("No API key was found. Set UNCOIL_API_KEY, run `uncoil login`, or pass --key.")
     env_region = (os.environ.get("UNCOIL_REGION") or "").strip().lower()

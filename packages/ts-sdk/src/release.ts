@@ -56,7 +56,7 @@ export function resetGitReleaseCache(): void {
 /** Explicit value, then UNCOIL_RELEASE (and its legacy name), then platform commit variables, then local git. */
 export function resolveRelease(explicit?: string, env: Record<string, string | undefined> = typeof process === "undefined" ? {} : process.env, git: () => string | undefined = localGitRelease): string | undefined {
   if (explicit) return explicit;
-  const configured = (env.UNCOIL_RELEASE || env.TRACIFY_RELEASE || "").trim();
+  const configured = (env.UNCOIL_RELEASE || "").trim();
   if (configured) return configured;
   for (const name of Object.values(PLATFORM_RELEASE_VARIABLES)) {
     const value = (env[name] || "").trim();

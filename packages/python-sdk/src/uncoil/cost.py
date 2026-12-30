@@ -15,12 +15,12 @@ def fetch_cost(run_id: str, api_key: Optional[str] = None, region: Optional[str]
     if not api_key:
         from . import load_uncoil_env
         load_uncoil_env()
-    key = (api_key or os.environ.get("UNCOIL_API_KEY") or os.environ.get("TRACIFY_API_KEY") or "").strip()
+    key = (api_key or os.environ.get("UNCOIL_API_KEY") or "").strip()
     if not key:
         raise RuntimeError("No API key was found. Set UNCOIL_API_KEY, run `uncoil login`, or pass --key.")
-    env_region = (os.environ.get("UNCOIL_REGION") or os.environ.get("TRACIFY_REGION") or "").strip().lower()
+    env_region = (os.environ.get("UNCOIL_REGION") or "").strip().lower()
     wanted = region or (env_region if env_region in REGION_HOSTS else "") or _key_region(key) or "eu"
-    target = (host or os.environ.get("UNCOIL_HOST") or os.environ.get("TRACIFY_HOST") or REGION_HOSTS[wanted]).rstrip("/")
+    target = (host or os.environ.get("UNCOIL_HOST") or REGION_HOSTS[wanted]).rstrip("/")
     try:
         status, text = _get(f"{target}/api/v1/runs/{quote(run_id, safe='')}/cost", key, timeout)
     except Exception:

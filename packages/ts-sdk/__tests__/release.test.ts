@@ -21,8 +21,8 @@ describe("release detection", () => {
     expect(resolveRelease("manual", { UNCOIL_RELEASE: "env", GITHUB_SHA: SHA }, noGit)).toBe("manual");
   });
 
-  it.each(["UNCOIL_RELEASE", "TRACIFY_RELEASE"])("%s wins over platform variables", (name) => {
-    expect(resolveRelease(undefined, { [name]: "pinned", GITHUB_SHA: SHA }, noGit)).toBe("pinned");
+  it("UNCOIL_RELEASE wins over platform variables", () => {
+    expect(resolveRelease(undefined, { UNCOIL_RELEASE: "pinned", GITHUB_SHA: SHA }, noGit)).toBe("pinned");
   });
 
   it("falls back to local git last", () => {

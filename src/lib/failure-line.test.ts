@@ -40,7 +40,7 @@ describe("failureLine", () => {
   it("does not blame a key for a file, or a time limit for a rejected setting", () => {
     expect(line(steps("x", fails("write_report", {}, "EACCES: permission denied, open '/var/out.csv'")))).toBe("`write_report` wasn't allowed to do that | “EACCES: permission denied, open '/var/out.csv'”.");
     expect(line(steps("x", fails("search", {}, "timeout must be a positive number")))).toMatch(/^`search` failed and the run ended there/);
-    expect(line(steps("x", fails("search", {}, "got an unexpected keyword argument 'timeout'")))).not.toContain("time limit");
+    expect(line(steps("x", fails("search", {}, "got an unexpected keyword argument 'timeout'")))).not.toContain("hit a timeout");
     for (const real of ["timeout of 5000ms exceeded", "Request timeout", '{"code":"timeout"}', "ETIMEDOUT", "ReadTimeout"]) expect(line(steps("x", fails("search", {}, real)))).toContain("hit a timeout");
   });
 

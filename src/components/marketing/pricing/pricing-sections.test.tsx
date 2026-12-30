@@ -11,6 +11,7 @@ import { PricingPage } from "./pricing-page";
 import { PricingTop } from "./pricing-top";
 import { PricingTable } from "./pricing-table";
 import { PricingCalc } from "./pricing-calc";
+import { AI_CHECKS_ON_SALE } from "@/lib/ai-check-packs";
 import { PricingChecks } from "./pricing-checks";
 import { PricingClosing } from "./pricing-closing";
 
@@ -68,9 +69,11 @@ describe("pricing page", () => {
     expect(calc).toContain(t.getPlan("Pro"));
   });
 
-  it("states each plan's AI checks and the prepaid prices from the billing constants", () => {
+  it("states each plan's AI checks, and sells more only while they can be bought", () => {
     const checks = renderToStaticMarkup(createElement(PricingChecks));
-    for (const text of ["50", "2,000", "5,000", "5,000 for $5", "10,000 for $10", "70,000 for $50"]) expect(checks).toContain(text);
+    for (const text of ["50", "2,000", "5,000"]) expect(checks).toContain(text);
+    for (const text of ["5,000 for $5", "10,000 for $10", "70,000 for $50"]) expect(checks.includes(text)).toBe(AI_CHECKS_ON_SALE);
+    expect(checks.includes("AI judges and test grades on our model are paused right now")).toBe(!AI_CHECKS_ON_SALE);
   });
 
   it("ends on a plan pick whose button starts free, with the builder's ways to reach him", () => {

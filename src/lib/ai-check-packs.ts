@@ -1,5 +1,5 @@
-/** Whether AI check packs and monthly levels can be bought. A project that bought some is not held to the monthly budget for its checks. */
-export const AI_CHECKS_ON_SALE = true as boolean;
+/** Whether AI check packs and monthly levels can be bought. Off while AI judges and test grades can't run on Uncoil's model; the pricing texts follow it. A project that bought some is not held to the monthly budget for its checks. */
+export const AI_CHECKS_ON_SALE = false as boolean;
 
 /** Prepaid AI check packs sold on the Billing page. Prices in US cents; checks never bill after use. */
 export const AI_CHECK_PACKS = [

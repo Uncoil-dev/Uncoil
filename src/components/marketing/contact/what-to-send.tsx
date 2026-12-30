@@ -5,7 +5,7 @@ import { useInView } from "framer-motion";
 import { CopyButton } from "@/components/marketing/company/copy-button";
 import { H2, LABEL } from "@/components/marketing/home/ui";
 import { useCalm } from "@/components/marketing/home/use-calm";
-import { BRING, FIT_CALL_BODY, FIT_CALL_SUBJECT } from "./contact-data";
+import { BRING, FAILURE_MAIL_BODY, FAILURE_MAIL_SUBJECT } from "./contact-data";
 import { BUG, COIN, FILE, PixelIcon, STACK } from "./contact-icons";
 
 const ICONS = [BUG, COIN, STACK, FILE] as const;
@@ -43,11 +43,11 @@ function Note({ i, active, onPick }: { i: number; active: boolean; onPick: (i: n
 }
 
 /**
- * What should I bring? The email the fit call button opens, written out on a ruled sheet, with the
+ * What should I send? The email the failure button opens, written out on a ruled sheet, with the
  * four things it asks for as notes in the margins. Scrolled into view, a thin yellow frame walks
  * down the four lines once; pointing at or focusing a note moves it back to that line.
  */
-export function BeforeCall() {
+export function WhatToSend() {
   const calm = useCalm();
   const ref = useRef<HTMLDivElement>(null);
   const seen = useInView(ref, { once: true, margin: "-120px" });
@@ -65,13 +65,13 @@ export function BeforeCall() {
     setActive(i);
   };
   const target = active >= 0 ? BRING[active][2] : null;
-  const lines = FIT_CALL_BODY.split("\n");
+  const lines = FAILURE_MAIL_BODY.split("\n");
 
   return (
-    <section className="px-5 py-16 md:px-10 md:py-20" aria-labelledby="contact-bring">
+    <section className="px-5 py-16 md:px-10 md:py-20" aria-labelledby="contact-send">
       <div className="mx-auto w-full max-w-[1280px]">
         <div className="mx-auto max-w-3xl text-center">
-          <h2 id="contact-bring" className={H2}>Bring four things.</h2>
+          <h2 id="contact-send" className={H2}>Send four things.</h2>
           <p className="mx-auto mt-6 max-w-[44ch] text-base leading-7 text-[#090909]/75 md:text-lg md:leading-8">
             Short answers are fine. Skip anything you cannot share; sanitized staging data is always enough.
           </p>
@@ -85,13 +85,13 @@ export function BeforeCall() {
           <figure className="order-1 min-w-0 border-2 border-[#090909] shadow-[8px_8px_0_0_#090909] lg:order-2">
             <figcaption className="flex items-center justify-between gap-4 border-b-2 border-[#090909] bg-[#090909] px-4 py-2 text-[#eceae3]">
               <span className={`${LABEL} text-[#eceae3]/70`}>The email your button opens</span>
-              <CopyButton text={FIT_CALL_BODY} label="Copy template" className="min-h-11 px-2 text-[#f4d44d] hover:text-[#eceae3] focus-visible:outline-2 focus-visible:outline-[#f4d44d]" />
+              <CopyButton text={FAILURE_MAIL_BODY} label="Copy template" className="min-h-11 px-2 text-[#f4d44d] hover:text-[#eceae3] focus-visible:outline-2 focus-visible:outline-[#f4d44d]" />
             </figcaption>
             <div className="relative font-mono text-[12px] md:text-[13px]" style={RULED}>
               <span aria-hidden="true" className="absolute inset-y-0 left-[4.5rem] w-[5px] border-x border-[#090909]/20 md:left-20" />
               <dl className="leading-[40px]">
                 <div className="flex"><dt className="w-[4.5rem] shrink-0 pl-4 text-[#090909]/50 md:w-20">To</dt><dd className="pl-4">hello@uncoil.dev</dd></div>
-                <div className="flex"><dt className="w-[4.5rem] shrink-0 pl-4 text-[#090909]/50 md:w-20">Subject</dt><dd className="min-w-0 truncate pl-4">{FIT_CALL_SUBJECT}</dd></div>
+                <div className="flex"><dt className="w-[4.5rem] shrink-0 pl-4 text-[#090909]/50 md:w-20">Subject</dt><dd className="min-w-0 truncate pl-4">{FAILURE_MAIL_SUBJECT}</dd></div>
               </dl>
               <pre className="whitespace-pre-wrap break-words pb-[40px] pl-[5.5rem] pr-4 font-mono leading-[40px] text-[#090909]/85 md:pl-24">
                 {lines.map((l, i) => (

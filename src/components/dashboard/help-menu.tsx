@@ -1,13 +1,13 @@
 "use client";
 
-import { CalendarClock, Mail, BookOpen, Lightbulb, LifeBuoy } from "lucide-react";
+import { Mail, BookOpen, Lightbulb, LifeBuoy } from "lucide-react";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { helpItems } from "@/components/dashboard/help-menu-items";
 import { cn } from "@/lib/utils";
 
-const ICONS = { email: Mail, call: CalendarClock, docs: BookOpen, ideas: Lightbulb } as const;
+const ICONS = { email: Mail, docs: BookOpen, ideas: Lightbulb } as const;
 
-/** Sidebar "Help" row that opens a small panel: email us, book a call, docs, feature ideas. */
+/** Sidebar "Help" row that opens a small panel: email us, docs, feature ideas. */
 export function HelpMenu({ marketingOrigin, projectId, expanded, rowClass, idleClass, onNavigate }: {
   marketingOrigin: string;
   projectId?: string;
@@ -33,7 +33,7 @@ export function HelpMenu({ marketingOrigin, projectId, expanded, rowClass, idleC
       <DropdownMenuContent align="end" side="right" collisionPadding={8} sideOffset={8} className="w-72">
         <DropdownMenuLabel className="px-2 py-2 normal-case !text-[#dedede]">
           <span className="block text-[12px]">Stuck or curious?</span>
-          <span className="block text-[10px] opacity-55">Talk to the person who builds Uncoil.</span>
+          <span className="block text-[10px] opacity-55">Write to the person who builds Uncoil.</span>
         </DropdownMenuLabel>
         <DropdownMenuSeparator />
         {items.map((item) => {
@@ -45,7 +45,7 @@ export function HelpMenu({ marketingOrigin, projectId, expanded, rowClass, idleC
                 href={item.href}
                 {...(external ? { target: "_blank", rel: "noreferrer" } : {})}
                 onClick={onNavigate}
-                className={cn("items-start gap-3 py-2", item.id === "call" && "border-l-2 border-[#f4d44d]")}
+                className="items-start gap-3 py-2"
               >
                 <Icon className="mt-0.5 size-4" strokeWidth={1.7} />
                 <span className="flex flex-col gap-0.5 normal-case">

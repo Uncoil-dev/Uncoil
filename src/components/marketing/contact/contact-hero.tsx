@@ -9,14 +9,14 @@ import { GRAIN } from "@/components/marketing/home/paper";
 import { EASE, LABEL } from "@/components/marketing/home/ui";
 import { useCalm } from "@/components/marketing/home/use-calm";
 import { ROUTES } from "./contact-data";
-import { CALENDAR, CASE, PixelIcon, SHIELD } from "./contact-icons";
+import { BUG, CASE, PixelIcon, SHIELD } from "./contact-icons";
 
-const ICONS = [CALENDAR, CASE, SHIELD] as const;
+const ICONS = [BUG, CASE, SHIELD] as const;
 
 /**
  * The top of the contact page, on the homepage's drafting sheet: the pixel headline with its
  * shadowed period and one sentence, then the three inboxes as big tiles right under it. The free
- * fit call is the one yellow box. Each tile is a mailto link with its subject already filled in.
+ * answer about one failure is the one yellow box. Each tile is a mailto link with its subject already filled in.
  */
 export function ContactHero() {
   const calm = useCalm();

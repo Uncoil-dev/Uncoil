@@ -44,7 +44,7 @@ export function costCell(usd: number, unknownSteps: number | null | undefined): 
 export function costNote(unknownSteps: number | string | null | undefined) {
   const count = Number(unknownSteps) || 0;
   if (count <= 0) return undefined;
-  return `${count.toLocaleString("en-US")} ${count === 1 ? "step has" : "steps have"} no known cost, so ${count === 1 ? "it is" : "they are"} not in the total. Save a price for the model under Settings, Model prices, or check the cost function in your code. A new price applies to new runs.`;
+  return `${count.toLocaleString("en-US")} ${count === 1 ? "step has" : "steps have"} no known cost, so ${count === 1 ? "it is" : "they are"} not in the total. Send the token counts from the model's reply. If they are there, save a price for the model under Settings, Model prices, or check the cost function in your code. Changes apply to new runs.`;
 }
 
 /** Errors, cost and median latency across the listed runs; null latency when there are none. The failed steps of runs that finished or are still going are counted apart from errors. */
@@ -313,7 +313,7 @@ export function listPriced(metadata: string | object | null | undefined): boolea
   return typeof parsed === "object" && parsed !== null && (parsed as { costSource?: unknown }).costSource === "list";
 }
 
-/** True when the step's cost is unknown rather than zero: no price is known for its model, or its cost function gave no usable number. */
+/** True when the step's cost is unknown rather than zero: a model call came without token counts, no price is known for its model, or its cost function gave no usable number. */
 export function unpriced(metadata: string | object | null | undefined): boolean {
   const parsed = typeof metadata === "string" ? parsePayload(metadata) : metadata;
   return typeof parsed === "object" && parsed !== null && (parsed as { costSource?: unknown }).costSource === "none";
@@ -326,7 +326,7 @@ export function unknownCostStep(step: { costUsd?: number | null; modelId?: strin
   return !repeatsChildCalls && unpriced(step.metadata);
 }
 
-export const NO_PRICE_NOTE = "Uncoil has no usable cost for this step. Save a price for the model under Settings, Model prices, or check the cost function in your code. A new price applies to new runs.";
+export const NO_PRICE_NOTE = "Uncoil has no usable cost for this step. Send the token counts from the model's reply. If they are there, save a price for the model under Settings, Model prices, or check the cost function in your code. Changes apply to new runs.";
 
 export const LIST_PRICE_NOTE = "Worked out from public list prices. Save your own price under Settings, Model prices.";
 

@@ -11,7 +11,7 @@ describe("UnpricedNote", () => {
     const html = render(3);
     expect(html).toContain('role="note"');
     expect(html).toContain('href="/dashboard/p_1/settings?tab=model-prices"');
-    expect(html).toContain("Add a price");
+    expect(html).toContain("add a price");
   });
 
   it("renders nothing when every cost is known", () => {

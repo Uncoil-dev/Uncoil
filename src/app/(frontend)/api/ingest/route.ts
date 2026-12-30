@@ -183,7 +183,9 @@ async function handlePost(request: NextRequest) {
   const totalsOnly = !payload.modelId && payload.spanType !== "llm_call" && (reportedCost === undefined || (Number.isFinite(reportedCost) && reportedCost >= 0));
   // The run's total already holds the cost of a Claude Agent SDK call that has no figure of its own.
   const inRunTotal = payload.metadata?.costInRunTotal === true && payload.metadata.turnCostUsd === undefined && !costUnknown;
-  const source = (totalsOnly || inRunTotal) && cost.source === "unpriced" ? "none" : cost.source;
+  // A model call that answered cost something, so without tokens and a cost its 0 is unknown. A failed call may have cost nothing.
+  const usageMissing = cost.source === "none" && Boolean(payload.modelId) && ["llm", "llm_call"].includes(payload.spanType) && !payload.errorType && !inRunTotal;
+  const source = usageMissing ? "unpriced" : (totalsOnly || inRunTotal) && cost.source === "unpriced" ? "none" : cost.source;
   if (payload.metadata || source === "list" || source === "unpriced") payload.metadata = withCostSource(payload.metadata ?? {}, source);
   const redactionEnabled = project.redactionEnabled !== false;
   const redactionRules = project.redactionRules?.length ? project.redactionRules : [...DEFAULT_REDACTION_RULES];

@@ -248,6 +248,23 @@ describe("POST /api/ingest rejections", () => {
     expect(zero.metadata ?? {}).not.toHaveProperty("costSource");
   });
 
+  it("marks an answered model call without tokens or a cost as unknown, and no other step", async () => {
+    vi.mocked(persistSpan).mockClear();
+    const step = { ...span, spanType: "llm", modelId: "claude-sonnet-5-6", costUsd: 0 };
+    const bodies = [
+      step,
+      { ...step, spanType: "llm_call" },
+      { ...step, errorType: "TimeoutError" },
+      { ...step, metadata: { costKnown: true } },
+      { ...step, modelId: undefined },
+      { ...step, spanType: "tool" },
+      { ...step, metadata: { costInRunTotal: true } },
+    ];
+    for (const [i, body] of bodies.entries()) await call(JSON.stringify({ ...body, spanId: `usage${i}` }));
+    const unknown = vi.mocked(persistSpan).mock.calls.map(([event]) => (event.metadata as { costSource?: string } | undefined)?.costSource === "none");
+    expect(unknown).toEqual([true, true, false, false, false, false, false]);
+  });
+
   it("does not call a cost unknown when the run's total already holds it", async () => {
     vi.mocked(persistSpan).mockClear();
     const step = { ...span, spanType: "llm_call", modelId: "mystery", inputTokens: 1000, outputTokens: 500, costUsd: 0 };

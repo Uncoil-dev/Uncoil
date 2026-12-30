@@ -20,8 +20,8 @@ const BLUE = "#8AB4FF";
 const GRAY = "#8B93A1";
 const MAX_BAR = 28;
 const MARGIN = { left: 50, right: 8, top: 8, bottom: 22 };
-/** Under this height the plot has no room for a label on the half line. */
-const LOW_CHART = 80;
+/** Under this height a chart takes closer axis steps and labels only the top and the bottom line. */
+const LOW_CHART = 100;
 
 /** The top of the axis: the next round number. A low chart takes closer steps, so its bars use the little height there is. */
 export function niceMax(value: number, low = false) {
@@ -203,8 +203,8 @@ function Card({ title, summary, legend, children, wide = false }: { title: strin
   );
 }
 
-/** Low on purpose: the runs below it are what the page is for. */
-const LIST_CHART_HEIGHT = 60;
+/** Tall enough to compare bars, low enough that the runs below it still start high on the page. */
+const LIST_CHART_HEIGHT = 96;
 
 /**
  * The bar chart above the trace list: traces per period on a continuous time axis (empty periods are gaps),

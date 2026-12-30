@@ -3,7 +3,7 @@ import type { AddressInfo } from "node:net";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { formatReport, maskKey, runDoctor } from "../src/index";
 import * as recentRuns from "../src/recent-runs";
 
@@ -23,7 +23,9 @@ function mockFetch(ingestStatus = 200, reach: "ok" | "down" = "ok") {
   }));
 }
 const status = (report: Awaited<ReturnType<typeof runDoctor>>, id: string) => report.checks.find((c) => c.id === id)?.status;
-afterEach(() => { vi.unstubAllGlobals(); delete process.env.UNCOIL_API_KEY; delete process.env.UNCOIL_REGION; delete process.env.UNCOIL_HOST; for (const name of Object.keys(process.env)) if (name.startsWith("OTEL_EXPORTER_OTLP_")) delete process.env[name]; });
+const PROXY_NAMES = ["HTTPS_PROXY", "https_proxy", "NO_PROXY", "no_proxy", "NODE_USE_ENV_PROXY"];
+beforeEach(() => { for (const name of PROXY_NAMES) vi.stubEnv(name, undefined); });
+afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); delete process.env.UNCOIL_API_KEY; delete process.env.UNCOIL_REGION; delete process.env.UNCOIL_HOST; for (const name of Object.keys(process.env)) if (name.startsWith("OTEL_EXPORTER_OTLP_")) delete process.env[name]; });
 
 describe("setup checker", () => {
   it("passes and sends one tagged test trace", async () => {
@@ -254,6 +256,50 @@ describe("setup checker", () => {
     expect(status(report, "network")).toBe("fail");
     expect(report.checks.find((c) => c.id === "network")?.message).toContain("ENOTFOUND");
     expect(report.checks.find((c) => c.id === "trace")).toBeUndefined();
+  });
+  describe("when the direct request fails", () => {
+    /** A proxy that answers every CONNECT with this status, and the doctor's network line behind it. */
+    const networkBehind = async (answer: number | "stopped" | "none", code = "EAI_AGAIN", env: Record<string, string> = {}) => {
+      const asked: string[] = [], signIns: unknown[] = [];
+      const proxy = createServer();
+      proxy.on("connect", (request, socket) => { asked.push(request.url!); signIns.push(request.headers["proxy-authorization"]); socket.end(`HTTP/1.1 ${answer} Answer\r\n\r\n`); });
+      await new Promise<void>((resolve) => proxy.listen(0, "127.0.0.1", resolve));
+      const address = `127.0.0.1:${(proxy.address() as AddressInfo).port}`;
+      if (answer === "stopped") await new Promise((resolve) => proxy.close(resolve));
+      if (answer !== "none") vi.stubEnv("HTTPS_PROXY", `http://me:s%40cret@${address}`);
+      for (const [name, value] of Object.entries(env)) vi.stubEnv(name, value);
+      vi.stubGlobal("fetch", vi.fn(async () => { throw Object.assign(new TypeError("fetch failed"), { cause: { code } }); }));
+      const report = await runDoctor({ apiKey: KEY });
+      proxy.close();
+      expect(formatReport(report)).not.toMatch(/s%40cret|s@cret/);
+      expect(report.checks.at(-1)).toMatchObject({ id: "network", status: "fail" });
+      return { ...report.checks.at(-1)!, asked, signIns };
+    };
+
+    it("says the network blocks the host, and which one to allow, when the proxy refuses it", async () => {
+      const { message, hint, asked, signIns } = await networkBehind(403);
+      expect(message).toMatch(/^Your network or sandbox blocks this host: .* refused eu\.cloud\.uncoil\.dev \(HTTP 403\)/);
+      expect(hint).toContain("Allow eu.cloud.uncoil.dev");
+      expect(message + hint).not.toMatch(/EAI_AGAIN|internet connection/);
+      expect(asked).toEqual(["eu.cloud.uncoil.dev:443"]);
+      expect(signIns).toEqual([`Basic ${Buffer.from("me:s@cret").toString("base64")}`]);
+    });
+
+    it.each([
+      ["a DNS failure", "none", "EAI_AGAIN", {}, /Could not look up .*EAI_AGAIN/, /DNS/],
+      ["a refused connection", "none", "ECONNREFUSED", {}, /Could not reach .*ECONNREFUSED/, /firewall/],
+      ["a proxy that lets the host through", 200, "EAI_AGAIN", {}, /lets it through, but Node does not use it/, /NODE_USE_ENV_PROXY=1/],
+      ["a proxy that Node already uses", 200, "SELF_SIGNED_CERT_IN_CHAIN", { NODE_USE_ENV_PROXY: "1" }, /SELF_SIGNED_CERT_IN_CHAIN/, /NODE_EXTRA_CA_CERTS/],
+      ["a proxy that wants a sign-in", 407, "EAI_AGAIN", {}, /wants a sign-in/, /user name and password/],
+      ["a proxy that fails itself", 502, "EAI_AGAIN", {}, /did not get through either \(HTTP 502\)/, /proxy is running/],
+      ["a proxy that is not running", "stopped", "EAI_AGAIN", {}, /did not get through either \(ECONNREFUSED\)/, /proxy is running/],
+      ["a host that NO_PROXY keeps off the proxy", 403, "ECONNREFUSED", { NO_PROXY: "localhost, .uncoil.dev" }, /Could not reach .*ECONNREFUSED/, /firewall/],
+    ] as const)("tells %s apart from a refusal", async (_name, answer, code, env, says, fix) => {
+      const { message, hint } = await networkBehind(answer, code, env);
+      expect(message).toMatch(says);
+      expect(hint).toMatch(fix);
+      expect(message).not.toContain("blocks this host");
+    });
   });
   it.each([[401, "revoked"], [403, "paused"], [429, "limit"], [503, "status page"], [422, "Update @uncoil.dev/sdk to the latest version"]])("explains HTTP %i", async (code, word) => {
     mockFetch(code);

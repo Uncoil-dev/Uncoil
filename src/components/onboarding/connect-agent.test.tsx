@@ -11,25 +11,16 @@ const render = (props: Partial<Parameters<typeof ConnectAgent>[0]> = {}) =>
 afterEach(() => vi.unstubAllEnvs());
 
 describe("with a coding agent", () => {
-  it("never puts the one-time key on the page, and says the copied prompt has it", () => {
+  it("signs in and leaves the one-time key out of the prompt, also while this tab has it", () => {
     const html = render({ apiKey });
-    expect(html).toContain("Your key is inside, so paste it nowhere else.");
-    expect(html).toContain("Saves your key in .env.local");
-    expect(html).toContain("UNCOIL_API_KEY=uncoil_sk_live_eu_••••");
-    expect(html).not.toContain(HIDDEN);
-  });
-
-  it("says it signs you in when this tab has no key", () => {
-    const html = render();
+    expect(html).toBe(render());
     expect(html).toContain("Signs you in in the browser");
     expect(html).toContain("You approve one sign-in in your browser.");
-    expect(html).not.toContain("Your key is hidden here");
+    expect(html).not.toContain("uncoil_sk_");
   });
 
-  it("says nothing about the key, and copies nothing, until it knows whether there is one", () => {
+  it("copies nothing until the project is known", () => {
     const html = render({ ready: false });
-    expect(html).not.toContain("Signs you in");
-    expect(html).not.toContain("You approve one sign-in");
     expect(html).toMatch(/<button[^>]*disabled=""[^>]*>(?:(?!<\/button>).)*Copy setup prompt/);
   });
 });

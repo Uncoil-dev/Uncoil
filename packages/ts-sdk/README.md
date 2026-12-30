@@ -12,7 +12,7 @@ npm install @uncoil.dev/sdk
 yarn add @uncoil.dev/sdk
 ```
 
-Requires Node 20 or newer. CI runs the full test suite on Node 24 and checks that the built package loads on Node 20.
+Requires Node 18 or newer. CI runs the full test suite on Node 24 and checks that the built package loads on Node 18.
 
 ## Quickstart
 

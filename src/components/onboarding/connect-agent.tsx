@@ -23,7 +23,7 @@ const FOOT_LINK = "underline underline-offset-4 outline-none !text-[#ECEAE3]/70 
 type Props = {
   projectId: string;
   projectName?: string;
-  /** The project's one-time key while this tab still holds it, else empty: the prompt then signs in instead. */
+  /** The project's one-time key while this tab still holds it, else empty. Only "By hand" offers it: a pasted prompt stays in the agent's chat. */
   apiKey: string;
   /** False until the browser's storage was read, so the texts that depend on the key never flip on screen. */
   ready?: boolean;
@@ -80,11 +80,10 @@ export function ConnectAgent({ tab, onTab, offer, ...props }: Props) {
   );
 }
 
-function WithAgent({ projectId, projectName, apiKey, ready = true, onCopied, outlineWhenNarrow }: Omit<Props, "tab" | "onTab" | "offer"> & { outlineWhenNarrow: boolean }) {
+function WithAgent({ projectId, projectName, ready = true, onCopied, outlineWhenNarrow }: Omit<Props, "tab" | "onTab" | "offer"> & { outlineWhenNarrow: boolean }) {
   const [copied, setCopied] = useState(false);
   const [manual, setManual] = useState(false);
-  const prompt = useMemo(() => buildAgentPrompt({ lang: "both", region: getDeploymentRegion(), projectId, apiKey, projectName }), [projectId, apiKey, projectName]);
-  const shown = apiKey ? prompt.replaceAll(apiKey, `${apiKey.slice(0, 18)}••••••••`) : prompt;
+  const prompt = useMemo(() => buildAgentPrompt({ lang: "both", region: getDeploymentRegion(), projectId, projectName }), [projectId, projectName]);
 
   async function copy() {
     const ok = await copyText(prompt);
@@ -92,26 +91,25 @@ function WithAgent({ projectId, projectName, apiKey, ready = true, onCopied, out
     setManual(!ok);
     // A blocked copy opens the text to copy by hand, so it counts as the start of the wait too.
     onCopied();
-    if (ok) captureAnalytics("setup_copied", { what: "prompt", has_key: Boolean(apiKey) });
+    if (ok) captureAnalytics("setup_copied", { what: "prompt", has_key: false });
   }
 
-  const lines = ["Installs the Uncoil SDK", ready ? (apiKey ? "Saves your key in .env.local" : "Signs you in in the browser") : "", "Adds tracing to your agent and its tools", "Runs your agent and checks it arrived"];
-  const note = !ready ? "" : apiKey ? "Your key is inside, so paste it nowhere else." : "You approve one sign-in in your browser.";
+  const lines = ["Installs the Uncoil SDK", "Signs you in in the browser", "Adds tracing to your agent and its tools", "Runs your agent and checks it arrived"];
   return (
     <>
       <ol className="grid flex-1 content-evenly px-6 pt-[22px] text-[16.5px] leading-6 text-[#ECEAE3]">
         {lines.map((text, index) => (
-          <li key={index} className="grid min-h-6 grid-cols-[28px_minmax(0,1fr)] @max-[939px]:py-1"><span aria-hidden="true" className="font-mono text-[13px] leading-6 text-[#f4d44d]">{index + 1}</span>{text}</li>
+          <li key={text} className="grid min-h-6 grid-cols-[28px_minmax(0,1fr)] @max-[939px]:py-1"><span aria-hidden="true" className="font-mono text-[13px] leading-6 text-[#f4d44d]">{index + 1}</span>{text}</li>
         ))}
       </ol>
-      <div className="mb-3 ml-[52px] mt-1.5"><FullPrompt prompt={shown} note={apiKey ? "Your key is hidden here. The copy button puts it in." : undefined} className="" /></div>
+      <div className="mb-3 ml-[52px] mt-1.5"><FullPrompt prompt={prompt} className="" /></div>
       <ActionBar
         onClick={() => void copy()}
         disabled={!ready}
         tone={copied ? "done" : "yellow"}
         outlineWhenNarrow={outlineWhenNarrow}
         title={copied ? "Copied. Now paste it" : "Copy setup prompt"}
-        note={copied ? "Open your coding agent in your agent's folder and paste it there." : note}
+        note={copied ? "Open your coding agent in your agent's folder and paste it there." : "You approve one sign-in in your browser."}
         icon={copied ? <Check strokeWidth={3} /> : <Copy />}
       />
       {manual ? <ManualCopy text={prompt} onClose={() => setManual(false)} className="bottom-20 left-0" /> : null}

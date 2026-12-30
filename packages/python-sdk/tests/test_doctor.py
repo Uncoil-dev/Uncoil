@@ -1,5 +1,7 @@
 import io
+import threading
 from datetime import datetime, timedelta, timezone
+from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import pytest
 
@@ -215,6 +217,27 @@ def test_unreachable_host_skips_trace(calls):
     calls.fake(reach="down")
     result = doctor.run_doctor(api_key=KEY)
     assert status(result, "network") == "fail" and status(result, "trace") is None
+
+
+def test_a_proxy_that_refuses_the_host_is_named_as_the_cause(monkeypatch):
+    class Refuse(BaseHTTPRequestHandler):
+        def do_CONNECT(self):
+            self.send_error(403)
+
+        def log_message(self, *args):
+            pass
+    server = HTTPServer(("127.0.0.1", 0), Refuse)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    for name in ("NO_PROXY", "no_proxy", "ALL_PROXY", "all_proxy", "https_proxy"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("HTTPS_PROXY", f"http://127.0.0.1:{server.server_port}")
+    try:
+        network = doctor.run_doctor(api_key=KEY)["checks"][-1]
+    finally:
+        server.shutdown()
+        server.server_close()
+    assert network["id"] == "network" and network["status"] == "fail"
+    assert network["message"].startswith("Your network or sandbox blocks this host") and "eu.cloud.uncoil.dev" in network["hint"]
 
 
 def test_unreachable_custom_host_points_at_the_host_setting(calls):

@@ -9,7 +9,7 @@ import re
 import sys
 import uuid
 from datetime import datetime, timedelta, timezone
-from urllib.parse import quote, urlencode
+from urllib.parse import quote, urlencode, urlsplit
 from typing import Any, Dict, List, Optional, Tuple
 
 from ._env_file import MASKED_KEY_FIX, is_masked_key, where_env_was_looked_for
@@ -231,6 +231,10 @@ def run_doctor(api_key: Optional[str] = None, region: Optional[str] = None, host
         status = _request("GET", target, timeout)
         add("network", "Network", "ok", f"Reached {target} (HTTP {status}).")
     except Exception as error:  # network trouble of any kind is the thing being diagnosed
+        name = urlsplit(target).netloc
+        if error.__class__.__name__ == "ProxyError" and re.search(r"\b(403|451)\b", str(error)):
+            add("network", "Network", "fail", f"Your network or sandbox blocks this host: the proxy refused {name} ({_error_text(error)}).", f"Allow {name} in the network settings of your sandbox or proxy, or run this on a machine that can reach it.")
+            return report()
         hint = "Check your internet connection, firewall and proxy settings. If a regional address is blocked, ask your network admin to allow it."
         if not host_region:
             hint = "This is a custom host, so a typo in it is the likeliest cause. Check UNCOIL_HOST (or --host), or remove it and use --region eu or us. Also check your connection and proxy settings."

@@ -1,20 +1,20 @@
 // @vitest-environment node
 // Runs the run labelling queries against a real ClickHouse. Skipped unless CLICKHOUSE_URL is set:
-//   CLICKHOUSE_URL=http://127.0.0.1:8123 CLICKHOUSE_DATABASE=tracify_preview npx vitest run src/lib/run-labels.integration.test.ts
+//   CLICKHOUSE_URL=http://127.0.0.1:8123 CLICKHOUSE_DATABASE=uncoil_preview npx vitest run src/lib/run-labels.integration.test.ts
 import { beforeAll, describe, expect, it } from "vitest";
 import { labelProjectRuns } from "@/inngest/run-labels";
 import { buildSampleSpans } from "./demo/sample-data";
 import { checkTinybirdHealth, deleteSampleData, ensureRunLabelsTable, failureImpact, getSpansForRun, ingestSpanRows, insertRunLabels, runsToLabel, sampleDataCounts } from "./tinybird";
 
 const url = process.env.CLICKHOUSE_URL;
-if (url && (!["127.0.0.1", "localhost"].includes(new URL(url).hostname) || process.env.CLICKHOUSE_DATABASE !== "tracify_preview")) {
-  throw new Error("Use a disposable local ClickHouse and explicitly set CLICKHOUSE_DATABASE=tracify_preview");
+if (url && (!["127.0.0.1", "localhost"].includes(new URL(url).hostname) || process.env.CLICKHOUSE_DATABASE !== "uncoil_preview")) {
+  throw new Error("Use a disposable local ClickHouse and explicitly set CLICKHOUSE_DATABASE=uncoil_preview");
 }
 const P = "proj_run_labels_test";
 const DAY = 24 * 60;
 
 async function run(sql: string) {
-  const res = await fetch(`${url}/?database=tracify_preview`, { method: "POST", headers: { Authorization: `Basic ${Buffer.from(`${process.env.CLICKHOUSE_USER}:${process.env.CLICKHOUSE_PASSWORD}`).toString("base64")}` }, body: sql });
+  const res = await fetch(`${url}/?database=uncoil_preview`, { method: "POST", headers: { Authorization: `Basic ${Buffer.from(`${process.env.CLICKHOUSE_USER}:${process.env.CLICKHOUSE_PASSWORD}`).toString("base64")}` }, body: sql });
   if (!res.ok) throw new Error(await res.text());
 }
 let next = 0;
@@ -106,7 +106,7 @@ describe.skipIf(!url)("run labels against ClickHouse", () => {
 describe.skipIf(!url)("removing sample data against ClickHouse", () => {
   const MINE = "proj_sample_removal_test", OTHER = "proj_sample_other_test";
   const table = async (sql: string) => {
-    const res = await fetch(`${url}/?database=tracify_preview`, { method: "POST", headers: { Authorization: `Basic ${Buffer.from(`${process.env.CLICKHOUSE_USER}:${process.env.CLICKHOUSE_PASSWORD}`).toString("base64")}` }, body: `${sql} FORMAT TabSeparated` });
+    const res = await fetch(`${url}/?database=uncoil_preview`, { method: "POST", headers: { Authorization: `Basic ${Buffer.from(`${process.env.CLICKHOUSE_USER}:${process.env.CLICKHOUSE_PASSWORD}`).toString("base64")}` }, body: `${sql} FORMAT TabSeparated` });
     if (!res.ok) throw new Error(await res.text());
     return (await res.text()).trim().split("\n").filter(Boolean);
   };
@@ -125,7 +125,7 @@ describe.skipIf(!url)("removing sample data against ClickHouse", () => {
   const labelled = async (projectId: string) => new Set(await table(`SELECT runId FROM run_labels WHERE projectId = '${projectId}'`));
   const scored = async () => new Set(await table(`SELECT traceId FROM evaluation_scores WHERE projectId = '${MINE}'`));
   const settled = async () => {
-    for (let i = 0; i < 100 && (await table("SELECT count() FROM system.mutations WHERE database = 'tracify_preview' AND NOT is_done"))[0] !== "0"; i++) await new Promise((r) => setTimeout(r, 100));
+    for (let i = 0; i < 100 && (await table("SELECT count() FROM system.mutations WHERE database = 'uncoil_preview' AND NOT is_done"))[0] !== "0"; i++) await new Promise((r) => setTimeout(r, 100));
   };
 
   it("removes the sample steps, labels and scores, and nothing real", async () => {

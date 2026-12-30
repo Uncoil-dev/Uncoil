@@ -10,7 +10,7 @@ const NOW = Date.now();
 const P = "proj_versions_test";
 
 async function run(sql: string) {
-  const res = await fetch(`${url}/?database=${process.env.CLICKHOUSE_DATABASE ?? "tracify"}`, {
+  const res = await fetch(`${url}/?database=${process.env.CLICKHOUSE_DATABASE ?? "uncoil"}`, {
     method: "POST", body: sql,
     headers: process.env.CLICKHOUSE_USER ? { Authorization: `Basic ${Buffer.from(`${process.env.CLICKHOUSE_USER}:${process.env.CLICKHOUSE_PASSWORD ?? ""}`).toString("base64")}` } : {},
   });

@@ -7,8 +7,8 @@ vi.mock("@/lib/project-route-access", () => ({ denyProjectAccess: async () => nu
 vi.mock("@/lib/convex-server", () => ({ getAuthedConvexClient: async () => ({ query: async () => ({}) }) }));
 
 const url = process.env.CLICKHOUSE_URL;
-if (url && (!["127.0.0.1", "localhost"].includes(new URL(url).hostname) || process.env.CLICKHOUSE_DATABASE !== "tracify_preview")) {
-  throw new Error("Use a disposable local ClickHouse and explicitly set CLICKHOUSE_DATABASE=tracify_preview");
+if (url && (!["127.0.0.1", "localhost"].includes(new URL(url).hostname) || process.env.CLICKHOUSE_DATABASE !== "uncoil_preview")) {
+  throw new Error("Use a disposable local ClickHouse and explicitly set CLICKHOUSE_DATABASE=uncoil_preview");
 }
 
 describe.skipIf(!url)("GET failures/yesterday against ClickHouse", () => {

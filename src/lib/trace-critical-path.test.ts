@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { criticalPath, criticalSteps, slowestStep, type CriticalPathSpan } from "./trace-critical-path";
+import { criticalPath, criticalSteps, slowestStep, type CriticalPathSpan, timeOutsideSteps } from "./trace-critical-path";
 
 const span = (spanId: string, startMs: number, latencyMs: number, parentSpanId = ""): CriticalPathSpan => ({
   spanId, parentSpanId, spanType: "tool_call", label: spanId, startMs, latencyMs, costUsd: 0,
@@ -52,6 +52,33 @@ describe("slowestStep", () => {
   it("returns null when there is nothing to compare", () => {
     expect(slowestStep([])).toBeNull();
     expect(slowestStep([step("only", "2026-11-26 10:00:00", 400)])).toBeNull();
+  });
+});
+
+describe("a fast run with most of its time between steps", () => {
+  const at = (ms: number) => new Date(Date.parse("2026-12-30T01:00:00.100Z") + ms).toISOString();
+  const step = (spanId: string, startMs: number, latencyMs: number, parentSpanId = "root") => ({ spanId, parentSpanId, spanType: "tool_call", createdAt: at(startMs), latencyMs });
+  const refund = [step("root", 0, 43, ""), step("chat", 5, 1), step("look_up_order", 20, 1), step("chat2", 30, 0), step("refund_order", 42, 0)];
+
+  it("names no slowest step when none stands out", () => {
+    expect(slowestStep(refund)).toBeNull();
+    expect(slowestStep([step("root", 0, 6000, ""), step("a", 0, 3000), step("b", 3000, 2800)])).toBeNull();
+    expect(slowestStep([step("root", 0, 60_000, ""), step("a", 0, 3000), step("b", 3000, 100)])).toBeNull();
+  });
+
+  it("measures the time no step covers", () => {
+    expect(timeOutsideSteps(refund)).toBe(41);
+  });
+
+  it("counts steps that overlap once, and leaves out small gaps", () => {
+    expect(timeOutsideSteps([step("root", 0, 1000, ""), step("a", 0, 400), step("b", 200, 400), step("c", 100, 100)])).toBe(400);
+    expect(timeOutsideSteps([step("root", 0, 1000, ""), step("a", 0, 900)])).toBeNull();
+    expect(timeOutsideSteps([step("root", 0, 6, ""), step("a", 1, 1)])).toBeNull();
+  });
+
+  it("stays quiet when start times were stored in whole seconds", () => {
+    const old = (spanId: string, createdAt: string, latencyMs: number, parentSpanId = "root") => ({ spanId, parentSpanId, spanType: "tool_call", createdAt, latencyMs });
+    expect(timeOutsideSteps([old("root", "2026-11-26 10:00:00", 2000, ""), old("a", "2026-11-26 10:00:00", 300)])).toBeNull();
   });
 });
 

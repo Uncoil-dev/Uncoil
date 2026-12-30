@@ -89,12 +89,25 @@ export function criticalPath(spans: CriticalPathSpan[]): CriticalPathResult {
 
 type StoredSpan = { spanId: string; parentSpanId: string; spanType: string; createdAt: string; latencyMs: number; costUsd?: number };
 
-function pathOfStored(spans: StoredSpan[]): CriticalPathResult {
-  return criticalPath(spans.map((span) => ({
+function toPathSpans(spans: StoredSpan[]): CriticalPathSpan[] {
+  return spans.map((span) => ({
     spanId: span.spanId, parentSpanId: span.parentSpanId, spanType: span.spanType, label: span.spanId,
     startMs: Date.parse(span.createdAt.includes("T") ? span.createdAt : `${span.createdAt.replace(" ", "T")}Z`),
     latencyMs: Number(span.latencyMs ?? 0), costUsd: Number(span.costUsd ?? 0),
-  })));
+  }));
+}
+
+const pathOfStored = (spans: StoredSpan[]) => criticalPath(toPathSpans(spans));
+
+/** First start and last end over every step, the ones that wrap others included. */
+function runBounds(spans: CriticalPathSpan[]) {
+  let from = Infinity, to = -Infinity;
+  for (const span of spans) {
+    if (!Number.isFinite(span.startMs)) continue;
+    from = Math.min(from, span.startMs);
+    to = Math.max(to, span.startMs + Math.max(0, span.latencyMs));
+  }
+  return { from, to };
 }
 
 /**
@@ -111,12 +124,40 @@ export function criticalSteps(spans: StoredSpan[]): { ids: Set<string>; slowestI
   return { ids: pathSpanIds, slowestId: top && top.latencyMs > 0 ? top.spanId : null };
 }
 
+/** Below this, a difference between steps or a gap is timer noise. */
+const NOTICEABLE_MS = 10;
+
 /**
  * The longest step on a trace's critical path, from spans as the trace panel stores them
- * ("YYYY-MM-DD hh:mm:ss" UTC or ISO start times). Null for traces with fewer than two steps.
+ * ("YYYY-MM-DD hh:mm:ss" UTC or ISO start times). Null when no step stands out: fewer than two steps, a step
+ * under 10 ms or a tenth of the run, or one less than half again as long as the next.
  */
 export function slowestStep(spans: StoredSpan[]): { spanId: string; latencyMs: number } | null {
   if (spans.length < 2) return null;
-  const top = pathOfStored(spans).bottlenecks[0];
-  return top && top.latencyMs > 0 ? { spanId: top.spanId, latencyMs: top.latencyMs } : null;
+  const stored = toPathSpans(spans);
+  const [top, next] = criticalPath(stored).bottlenecks;
+  if (!top || top.latencyMs < NOTICEABLE_MS || top.latencyMs < 1.5 * (next?.latencyMs ?? 0)) return null;
+  const { from, to } = runBounds(stored);
+  return top.latencyMs * 10 >= to - from ? { spanId: top.spanId, latencyMs: top.latencyMs } : null;
+}
+
+/**
+ * Time in a run that no step covers, when it is at least a quarter of the run. Steps that only wrap others do not
+ * count as covering it. Null when the gap is small, or when the start times are too coarse to measure one.
+ */
+export function timeOutsideSteps(spans: StoredSpan[]): number | null {
+  const stored = toPathSpans(spans).filter((span) => Number.isFinite(span.startMs));
+  if (stored.length < 2 || stored.every((span) => span.startMs % 1000 === 0)) return null;
+  const parents = new Set(stored.map((span) => span.parentSpanId).filter(Boolean));
+  const working = stored.filter((span) => !parents.has(span.spanId)).sort((a, b) => a.startMs - b.startMs);
+  const { from, to } = runBounds(stored);
+  let covered = 0, reached = from;
+  for (const span of working) {
+    const end = span.startMs + Math.max(0, span.latencyMs);
+    covered += Math.max(0, end - Math.max(reached, span.startMs));
+    reached = Math.max(reached, end);
+  }
+  const outside = to - from - covered;
+  // Durations are whole milliseconds, so each step can hide up to one.
+  return outside >= NOTICEABLE_MS + working.length && outside * 4 >= to - from ? outside : null;
 }

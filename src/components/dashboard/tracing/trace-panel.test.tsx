@@ -39,6 +39,30 @@ describe("traceStatusLabel", () => {
   });
 });
 
+describe("a fast run recorded by the Python SDK", () => {
+  const at = (ms: number) => new Date(Date.parse("2026-12-30T01:00:00.100Z") + ms).toISOString();
+  const steps = [
+    { spanId: "root", parentSpanId: "", spanType: "agent", createdAt: at(0), latencyMs: 43, costUsd: 0, traceName: "support-agent", input: '["Refund order 1003"]' },
+    { spanId: "look", parentSpanId: "root", spanType: "tool", createdAt: at(20), latencyMs: 1, costUsd: 0, toolName: "look_up_order", input: '["1003"]' },
+    { spanId: "chat", parentSpanId: "root", spanType: "llm", createdAt: at(30), latencyMs: 1, costUsd: 0, traceName: "chat" },
+  ];
+  const html = (summary?: object) => {
+    rememberSpans("p1", "run_fast", steps as never);
+    return renderToStaticMarkup(createElement(TracePanel, { projectId: "p1", runId: "run_fast", summary: summary as never, view: "tree", onView: () => {}, onClose: () => {}, onFilter: () => {}, onStep: () => {} }));
+  };
+
+  it("says how long no step ran, names no slowest step and shows the message without brackets", () => {
+    const text = html();
+    expect(text).toContain("41 ms outside steps");
+    expect(text).not.toContain("Slowest:");
+    expect(text).toMatch(/<pre[^>]*>\s*Refund order 1003\s*<\/pre>/);
+  });
+
+  it("does not measure a run that is still going", () => {
+    expect(html({ traceName: "support-agent", durationMs: 43, totalCostUsd: 0, inputTokens: 0, outputTokens: 0, endUserId: "", sessionId: "", tags: [], errorCount: 0, running: 1 })).not.toContain("outside steps");
+  });
+});
+
 describe("TracePanel navigation", () => {
   it("falls back to the visible failure when the selected call is hidden", () => {
     const visible = new Map([["root", {}], ["lookup", {}]]);

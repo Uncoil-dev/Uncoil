@@ -6,8 +6,8 @@ import { readFailedRun, readProjectsOverview } from "./projects-overview-data";
 import { traceStats } from "./tinybird";
 
 const url = process.env.CLICKHOUSE_URL;
-if (url && (!["127.0.0.1", "localhost"].includes(new URL(url).hostname) || process.env.CLICKHOUSE_DATABASE !== "tracify_preview")) {
-  throw new Error("Use a disposable local ClickHouse and explicitly set CLICKHOUSE_DATABASE=tracify_preview");
+if (url && (!["127.0.0.1", "localhost"].includes(new URL(url).hostname) || process.env.CLICKHOUSE_DATABASE !== "uncoil_preview")) {
+  throw new Error("Use a disposable local ClickHouse and explicitly set CLICKHOUSE_DATABASE=uncoil_preview");
 }
 const NOW = Date.now();
 const [A, B, QUIET, TESTS, FRESH, OTHER] = ["ov_a", "ov_b", "ov_quiet", "ov_tests", "ov_fresh", "ov_other"];

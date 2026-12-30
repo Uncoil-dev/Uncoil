@@ -13,14 +13,14 @@ import { encodeValues } from "@/components/dashboard/tracing/facet-filter";
 import { stackSeries } from "./cost-breakdown";
 
 const url = process.env.CLICKHOUSE_URL;
-if (url && (!["127.0.0.1", "localhost"].includes(new URL(url).hostname) || process.env.CLICKHOUSE_DATABASE !== "tracify_preview")) {
-  throw new Error("Use a disposable local ClickHouse and explicitly set CLICKHOUSE_DATABASE=tracify_preview");
+if (url && (!["127.0.0.1", "localhost"].includes(new URL(url).hostname) || process.env.CLICKHOUSE_DATABASE !== "uncoil_preview")) {
+  throw new Error("Use a disposable local ClickHouse and explicitly set CLICKHOUSE_DATABASE=uncoil_preview");
 }
 const NOW = Date.now();
 const P = "proj_groups_test";
 
 async function run(sql: string) {
-  const res = await fetch(`${url}/?database=${process.env.CLICKHOUSE_DATABASE ?? "tracify"}`, { method: "POST", headers: { Authorization: `Basic ${Buffer.from(`${process.env.CLICKHOUSE_USER}:${process.env.CLICKHOUSE_PASSWORD}`).toString("base64")}` }, body: sql });
+  const res = await fetch(`${url}/?database=${process.env.CLICKHOUSE_DATABASE ?? "uncoil"}`, { method: "POST", headers: { Authorization: `Basic ${Buffer.from(`${process.env.CLICKHOUSE_USER}:${process.env.CLICKHOUSE_PASSWORD}`).toString("base64")}` }, body: sql });
   if (!res.ok) throw new Error(await res.text());
 }
 const ts = (minutesAgo: number) => `toDateTime(${Math.floor((NOW - minutesAgo * 60_000) / 1000)})`;

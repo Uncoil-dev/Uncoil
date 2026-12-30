@@ -1,6 +1,6 @@
 // @vitest-environment node
 // The ClickHouse block runs only when CLICKHOUSE_URL is set:
-//   CLICKHOUSE_URL=http://127.0.0.1:8123 CLICKHOUSE_DATABASE=tracify_preview CLICKHOUSE_USER=default CLICKHOUSE_PASSWORD=... npx vitest run src/lib/fix-check.test.ts
+//   CLICKHOUSE_URL=http://127.0.0.1:8123 CLICKHOUSE_DATABASE=uncoil_preview CLICKHOUSE_USER=default CLICKHOUSE_PASSWORD=... npx vitest run src/lib/fix-check.test.ts
 import { describe, expect, it } from "vitest";
 import { traceErrorGroups } from "./tinybird";
 import { parseTraceFilters } from "./trace-filters";
@@ -141,15 +141,15 @@ describe("fixStatus", () => {
 });
 
 const url = process.env.CLICKHOUSE_URL;
-if (url && (!["127.0.0.1", "localhost"].includes(new URL(url).hostname) || process.env.CLICKHOUSE_DATABASE !== "tracify_preview")) {
-  throw new Error("Use a disposable local ClickHouse and explicitly set CLICKHOUSE_DATABASE=tracify_preview");
+if (url && (!["127.0.0.1", "localhost"].includes(new URL(url).hostname) || process.env.CLICKHOUSE_DATABASE !== "uncoil_preview")) {
+  throw new Error("Use a disposable local ClickHouse and explicitly set CLICKHOUSE_DATABASE=uncoil_preview");
 }
 const P = `proj_fixcheck_${Date.now()}`;
 const NOW = Date.now();
 const HOUR = 3_600_000;
 
 async function sql(query: string) {
-  const res = await fetch(`${url}/?database=${process.env.CLICKHOUSE_DATABASE ?? "tracify"}`, { method: "POST", headers: process.env.CLICKHOUSE_PASSWORD ? { Authorization: "Basic " + Buffer.from((process.env.CLICKHOUSE_USER ?? "default") + ":" + process.env.CLICKHOUSE_PASSWORD).toString("base64") } : undefined, body: query });
+  const res = await fetch(`${url}/?database=${process.env.CLICKHOUSE_DATABASE ?? "uncoil"}`, { method: "POST", headers: process.env.CLICKHOUSE_PASSWORD ? { Authorization: "Basic " + Buffer.from((process.env.CLICKHOUSE_USER ?? "default") + ":" + process.env.CLICKHOUSE_PASSWORD).toString("base64") } : undefined, body: query });
   if (!res.ok) throw new Error(await res.text());
 }
 

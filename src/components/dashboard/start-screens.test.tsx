@@ -27,6 +27,11 @@ describe("dashboard start screens", () => {
     expect(html).not.toContain("spans this month");
   });
 
+  it("no-project start asks for the project's name before making it", () => {
+    const html = renderToStaticMarkup(createElement(NoProjectStart));
+    expect(html).toMatch(/<form.*<label for="project-name".*Project name.*<input id="project-name"[^>]*value="my-first-agent".*<button type="submit".*<\/form>/);
+  });
+
   it("no-project start opens the same failed call the sample card tells about", () => {
     const html = renderToStaticMarkup(createElement(NoProjectStart));
     expect(html).toContain(`trace=${DEMO_VOICE_RUN_ID}`);

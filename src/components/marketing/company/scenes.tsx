@@ -110,11 +110,11 @@ export function SignpostScene() {
   );
 }
 
-/** Contact: a mailbox with the three inboxes the page offers; a letter travels into the fit call slot. */
+/** Contact: a mailbox with the three inboxes the page offers; a letter travels into the one failure slot. */
 export function MailboxScene() {
-  const slots = [["01", "Fit call", true], ["02", "Enterprise", false], ["03", "Security", false]] as const;
+  const slots = [["01", "One failure", true], ["02", "Enterprise", false], ["03", "Security", false]] as const;
   return (
-    <Stage label="A mailbox with three slots: fit call, enterprise and security">
+    <Stage label="A mailbox with three slots: one failure, enterprise and security">
       <div className="absolute bottom-[8%] left-[7%] top-[12%] flex w-[46%] flex-col">
         <Label className="mb-2 block">Mailbox</Label>
         <div className="flex flex-col gap-[7%] border-[3px] border-[#eceae3] bg-[#eceae3]/10 px-4 py-[9%] sm:border-4">

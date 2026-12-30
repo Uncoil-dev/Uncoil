@@ -46,9 +46,10 @@ dashboard page. A new or rebuilt page is done only when it meets each section be
   Phones and touch screens keep the normal sizes. Do not shrink a page by hand on top of this.
   Put `data-reading` on text people read at length, such as answers and errors: it stays at 12 to 13 px.
   Prefer type icons in the step colours over text badges.
-- The list comes first. On computers everything above a table stays low: summary stats on one line (details in the
-  tooltip when the line is full), a 60 px chart, and closed summary panels side by side in one row. Table rows are one
-  line, about 28 px, and at 1280 x 630 at least 12 full rows show without scrolling. Touch screens keep 37 px rows.
+- The list comes first, but the numbers above it need room to be read. On computers summary stats are boxes with the
+  label, the value and a detail line under each other, the chart is 96 px, and closed summary panels sit side by side in
+  one row. Table rows are one line, about 28 px, and at 1280 x 630 at least 10 full rows show without scrolling. Touch
+  screens keep 37 px rows.
 - Side panels split into panes that each scroll on their own (`min-h-0` + `overflow-auto` on every pane,
   CSS grid, never `flex-wrap`), so the end of a long list is always reachable. Test it with a long record.
 - No horizontal page scroll at any width from 360 px up. Wide tables scroll inside their container.

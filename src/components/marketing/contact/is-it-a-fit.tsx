@@ -8,7 +8,7 @@ import { DarkField } from "@/components/marketing/home/rounds/dark-field";
 import { Corners } from "@/components/marketing/home/rounds/broke-simple";
 import { EASE, H2, LABEL, primary } from "@/components/marketing/home/ui";
 import { useCalm } from "@/components/marketing/home/use-calm";
-import { FIT_CALL_HREF, NOT_ON_CALL, ON_CALL } from "./contact-data";
+import { FAILURE_MAIL_HREF, NOT_IN_ANSWER, IN_ANSWER } from "./contact-data";
 import { CHECK, CROSS, PixelIcon } from "./contact-icons";
 
 const QUESTIONS = [
@@ -20,9 +20,9 @@ const QUESTIONS = [
 
 /** The verdict for a number of ticked boxes. Nothing is sent anywhere. */
 function fitVerdict(score: number) {
-  if (score === QUESTIONS.length) return { text: "Strong fit. Book the call.", book: true };
-  if (score >= 2) return { text: "Probably a fit. Bring what you have.", book: true };
-  return { text: "Not yet. Start with the demo or the docs.", book: false };
+  if (score === QUESTIONS.length) return { text: "Strong fit. Send it.", write: true };
+  if (score >= 2) return { text: "Probably a fit. Send what you have.", write: true };
+  return { text: "Not yet. Start with the demo or the docs.", write: false };
 }
 
 /** Four boxes on a cream card: tick what is true and the verdict and button follow. */
@@ -59,8 +59,8 @@ function FitCheck() {
             {score}/4 {verdict.text}
           </p>
         </div>
-        <a href={verdict.book ? FIT_CALL_HREF : appHref("/demo/project")} className={`shrink-0 ${primary("cream")}`}>
-          {verdict.book ? "Book the fit call" : "Open the demo"}
+        <a href={verdict.write ? FAILURE_MAIL_HREF : appHref("/demo/project")} className={`shrink-0 ${primary("cream")}`}>
+          {verdict.write ? "Email the failure" : "Open the demo"}
           <ArrowRight className="size-4 transition-transform group-hover:translate-x-1" aria-hidden="true" />
         </a>
       </div>
@@ -69,10 +69,10 @@ function FitCheck() {
 }
 
 /**
- * Is a call worth your time? A night panel: what the free call covers and what it leaves out on
+ * Is it worth writing? A night panel: what the free answer covers and what it leaves out on
  * the left, the ten-second fit check on a cream card with a yellow hard shadow on the right.
  */
-export function FitCall() {
+export function IsItAFit() {
   const calm = useCalm();
   return (
     <section className="relative isolate bg-[#090909] px-5 py-16 text-[#eceae3] md:px-10 md:py-24" aria-labelledby="contact-fit">
@@ -81,15 +81,15 @@ export function FitCall() {
         <Corners />
         <div className="grid gap-12 px-1 py-4 md:px-8 md:py-8 lg:grid-cols-[minmax(0,5fr)_minmax(0,6fr)] lg:items-center lg:gap-16">
           <div>
-            <h2 id="contact-fit" className={`max-w-[12ch] ${H2}`}>Is a call worth your time?</h2>
+            <h2 id="contact-fit" className={`max-w-[12ch] ${H2}`}>Is it worth writing to us?</h2>
             <p className="mt-6 max-w-[40ch] text-base leading-7 text-[#eceae3]/75 md:text-lg md:leading-8">
-              Twenty minutes, free. We look at one real failure and say plainly whether we can investigate it.
+              It is free. Describe one real failure and we write back whether Uncoil can help.
             </p>
             <div className="mt-10 grid gap-8 sm:grid-cols-2">
               <div>
-                <p className={`${LABEL} text-[#eceae3]/60`}>On the call</p>
+                <p className={`${LABEL} text-[#eceae3]/60`}>In the answer</p>
                 <ul className="mt-4 space-y-4">
-                  {ON_CALL.map((t) => (
+                  {IN_ANSWER.map((t) => (
                     <li key={t} className="grid grid-cols-[1.5rem_1fr] gap-3 text-[15px] leading-6">
                       <PixelIcon icon={CHECK} line="#eceae3" className="mt-0.5 size-5" />
                       {t}
@@ -98,9 +98,9 @@ export function FitCall() {
                 </ul>
               </div>
               <div>
-                <p className={`${LABEL} text-[#eceae3]/60`}>Not on the call</p>
+                <p className={`${LABEL} text-[#eceae3]/60`}>Not in the answer</p>
                 <ul className="mt-4 space-y-4">
-                  {NOT_ON_CALL.map((t) => (
+                  {NOT_IN_ANSWER.map((t) => (
                     <li key={t} className="grid grid-cols-[1.5rem_1fr] gap-3 text-[15px] leading-6 text-[#eceae3]/55">
                       <PixelIcon icon={CROSS} line="rgba(236,234,227,0.45)" className="mt-0.5 size-5" />
                       {t}

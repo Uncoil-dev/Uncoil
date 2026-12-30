@@ -9,7 +9,7 @@ import { peekRateLimit } from "@/lib/redis-cache";
 import { ingestLimitPerMinute } from "@/lib/plan-limits";
 import { readDayUsage } from "@/lib/plan-limits-server";
 
-const PAID_INGEST_LIMIT_PER_MINUTE = Number((process.env.UNCOIL_INGEST_LIMIT_PER_MINUTE ?? process.env.TRACIFY_INGEST_LIMIT_PER_MINUTE) ?? 6_000);
+const PAID_INGEST_LIMIT_PER_MINUTE = Number(process.env.UNCOIL_INGEST_LIMIT_PER_MINUTE ?? 6_000);
 
 export async function GET(
   _req: NextRequest,

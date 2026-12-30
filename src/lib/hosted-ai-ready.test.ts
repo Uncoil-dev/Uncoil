@@ -11,7 +11,7 @@ const MINUTE = 60_000;
 beforeEach(() => {
   hostedChatWorks.forget();
   hostedJudgesWork.forget();
-  for (const name of ["UNCOIL_ASK_AI_API_KEY", "TRACIFY_ASK_AI_API_KEY", "OPENAI_API_KEY", "ASK_AI_ALT_API_KEY", "MISTRAL_API_KEY"]) vi.stubEnv(name, "");
+  for (const name of ["UNCOIL_ASK_AI_API_KEY", "OPENAI_API_KEY", "ASK_AI_ALT_API_KEY", "MISTRAL_API_KEY"]) vi.stubEnv(name, "");
   vi.spyOn(console, "error").mockImplementation(() => {});
 });
 afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });

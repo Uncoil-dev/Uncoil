@@ -23,7 +23,6 @@ beforeEach(() => {
   queries.length = 0;
   project = null;
   vi.stubEnv("UNCOIL_API_KEY_HASH_SECRET", "test-secret");
-  vi.stubEnv("TRACIFY_API_KEY_HASH_SECRET", "");
 });
 afterEach(() => vi.unstubAllEnvs());
 
@@ -47,8 +46,7 @@ describe("api key helpers", () => {
 
   it("refuses to hash without a secret instead of using an empty one", () => {
     vi.stubEnv("UNCOIL_API_KEY_HASH_SECRET", "");
-    vi.stubEnv("TRACIFY_API_KEY_HASH_SECRET", "");
-    expect(() => hashApiKey(SAMPLE)).toThrow(/HASH_SECRET/);
+      expect(() => hashApiKey(SAMPLE)).toThrow(/HASH_SECRET/);
   });
 
   it("only recognises Uncoil key prefixes", () => {
@@ -56,6 +54,14 @@ describe("api key helpers", () => {
     expect(isUncoilApiKey("uncoil_sk_live_xxxx")).toBe(true);
     expect(isUncoilApiKey("sk-xxxxxxxx")).toBe(false);
     expect(isUncoilApiKey("")).toBe(false);
+  });
+
+  it("keeps keys with an earlier prefix valid in their own region", () => {
+    const key = `earlier_sk_live_eu_${"a".repeat(32)}`;
+    expect(isUncoilApiKey(key)).toBe(true);
+    expect(isUncoilApiKey(`sk_live_${"a".repeat(32)}`)).toBe(false);
+    expect(getWrongRegionApiKeyResponse(key)).toBeNull();
+    expect(getWrongRegionApiKeyResponse(`earlier_sk_live_us_${"a".repeat(32)}`)?.status).toBe(401);
   });
 
   it("stores only the last four characters for display", () => {

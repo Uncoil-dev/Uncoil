@@ -13,7 +13,7 @@ const PATTERNS: Record<RedactionRule, { pattern: RegExp; replacement: string }> 
   phone: { pattern: /(?:\+?\(?\d[\d .()\-]{7,}\d)/g, replacement: "[REDACTED_PHONE]" },
   credit_card: { pattern: /(?:\d[ -]?){12,18}\d/g, replacement: "[REDACTED_CARD]" },
   api_key: {
-    pattern: /(?:(?<![A-Za-z0-9])(?:whsec_[A-Za-z0-9]{20,}|rk_(?:test|live)_[A-Za-z0-9]{16,})|(?:uncoil|tracify)_sk_[A-Za-z0-9_\-.]{8,}|api[_-]?key[A-Za-z0-9_\-.]{8,}|(?:sk|pk)[_-](?:live|test|proj|ant)[_-][A-Za-z0-9_\-.]{3,}|(?<![A-Za-z0-9_])(?:sk|pk)[_-][A-Za-z0-9_\-.]{7,})/gi,
+    pattern: /(?:(?<![A-Za-z0-9])(?:whsec_[A-Za-z0-9]{20,}|rk_(?:test|live)_[A-Za-z0-9]{16,})|uncoil_sk_[A-Za-z0-9_\-.]{8,}|api[_-]?key[A-Za-z0-9_\-.]{8,}|(?:sk|pk)[_-](?:live|test|proj|ant)[_-][A-Za-z0-9_\-.]{3,}|(?<![A-Za-z0-9_])(?:sk|pk)[_-][A-Za-z0-9_\-.]{7,})/gi,
     replacement: "[REDACTED_API_KEY]",
   },
   ssn: { pattern: /\b\d{3}-\d{2}-\d{4}\b/g, replacement: "[REDACTED_SSN]" },
@@ -319,7 +319,7 @@ const CREDENTIAL_SHAPES: Array<[RegExp, Replacement]> = [
   [JWT, maskJwt],
   // Keys with a fixed start. The wider api_key rule also takes names such as ApiKeyExpiredError and "pk_customers",
   // which have to stay in error text.
-  [/(?:(?:uncoil|tracify)_sk_[\w.-]{8,}|(?<![A-Za-z0-9])(?:sk|pk|rk)[_-](?:live|test|proj|ant)[_-](?=[\w.-]{0,200}\d)[\w.-]{8,}|(?<![A-Za-z0-9_])(?:sk|pk)[_-](?=[A-Za-z0-9]{0,200}\d)[A-Za-z0-9]{20,})/gi, "[REDACTED_API_KEY]"],
+  [/(?:uncoil_sk_[\w.-]{8,}|(?<![A-Za-z0-9])(?:sk|pk|rk)[_-](?:live|test|proj|ant)[_-](?=[\w.-]{0,200}\d)[\w.-]{8,}|(?<![A-Za-z0-9_])(?:sk|pk)[_-](?=[A-Za-z0-9]{0,200}\d)[A-Za-z0-9]{20,})/gi, "[REDACTED_API_KEY]"],
   // A token has a digit or is long. Other words after "Bearer" or "Basic" are part of a sentence.
   [/\b(Bearer\s+)(?=[\w.~+/=-]*\d|[\w.~+/=-]{20})(?![a-z_]+=["\s])[\w.~+/=-]+/gi, "$1[REDACTED_TOKEN]"],
   [/\b(Authorization(?:\\*["'])?\s*[:=]\s*(?:\\*["'])?(?:Basic|Bearer)\s+)(?!auth|token)[\w.~+/=-]{6,}/gi, "$1[REDACTED_TOKEN]"],

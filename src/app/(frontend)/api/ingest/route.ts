@@ -15,7 +15,7 @@ import { FREE_MAX_SPAN_BYTES, ingestLimitPerMinute, trimOversizedSpan } from "@/
 import { claimOnce, consumeRateLimit, extendClaim, releaseClaim, shareRunCost } from "@/lib/redis-cache";
 import { apiKeyProjectCache, cachedProjectForKey, noEvaluatorsCache } from "@/lib/ingest-cache";
 import { cacheTokensFrom, isFastMode, isOneModelCall, resolveCost, withCostSource } from "convex/modelPricing";
-import { listPricesAt } from "@/lib/list-prices";
+import { currentListPrices, withLivePrice } from "@/lib/live-prices";
 import { persistSpan, type SpanEvent } from "@/lib/span-pipeline";
 import { followUpEventData } from "@/lib/span-follow-up";
 import { withRequestId } from "@/lib/request-id";
@@ -23,7 +23,7 @@ import { isUnfinishedNote, noteOnly, validatePayload } from "@/lib/ingest-payloa
 import { anotherTryFollows, withoutFalseRunFailure } from "@/lib/orchestrate-tries";
 
 const MAX_BODY_BYTES = 1024 * 1024;
-const PAID_INGEST_LIMIT_PER_MINUTE = Number((process.env.UNCOIL_INGEST_LIMIT_PER_MINUTE ?? process.env.TRACIFY_INGEST_LIMIT_PER_MINUTE) ?? 6_000);
+const PAID_INGEST_LIMIT_PER_MINUTE = Number(process.env.UNCOIL_INGEST_LIMIT_PER_MINUTE ?? 6_000);
 
 const PAYLOAD_TOO_LARGE_MESSAGE = "Payload too large. A request can be at most 1 MB; send fewer spans per request or shorter inputs and outputs.";
 const INVALID_API_KEY_MESSAGE = "Invalid API key. Send it as 'Authorization: Bearer <key>'; create a key on the API keys page of your project dashboard.";
@@ -176,7 +176,10 @@ async function handlePost(request: NextRequest) {
   const sentCost = payload.metadata?.costInRunTotal === true ? { costUsd: payload.metadata.turnCostUsd as number | undefined, known: payload.metadata.turnCostUsd === 0 } : { costUsd: payload.costUsd, known: payload.metadata?.costKnown === true };
   // A cost the SDK could not work out (NaN, infinite) is stored as unknown, unless tokens and a price can fill it in.
   const reportedCost = costUnknown && !sentCost.costUsd ? Number.NaN : sentCost.costUsd ?? undefined;
-  const cost = resolveCost(reportedCost, payload.modelId, payload.inputTokens ?? Number(payload.metadata?.inputTokens ?? 0), payload.outputTokens ?? Number(payload.metadata?.outputTokens ?? 0), project.modelPrices, listPricesAt(payload.createdAt), sentCost.known, cacheTokensFrom(payload.metadata), isOneModelCall(payload), isFastMode(payload.metadata));
+  const inputTokens = payload.inputTokens ?? Number(payload.metadata?.inputTokens ?? 0);
+  const outputTokens = payload.outputTokens ?? Number(payload.metadata?.outputTokens ?? 0);
+  const listed = resolveCost(reportedCost, payload.modelId, inputTokens, outputTokens, project.modelPrices, currentListPrices(payload.createdAt), sentCost.known, cacheTokensFrom(payload.metadata), isOneModelCall(payload), isFastMode(payload.metadata));
+  const cost = withLivePrice(listed, { ...payload, inputTokens, outputTokens });
   payload.costUsd = cost.costUsd;
   // Token totals on a step that is not a model call and names no model usually repeat its child calls, so only a
   // broken cost makes such a step unknown.

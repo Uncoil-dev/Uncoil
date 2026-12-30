@@ -8,7 +8,7 @@ export function generateApiKey() {
 }
 
 export function hashApiKey(apiKey: string) {
-  const secret = (process.env.UNCOIL_API_KEY_HASH_SECRET ?? process.env.TRACIFY_API_KEY_HASH_SECRET);
+  const secret = process.env.UNCOIL_API_KEY_HASH_SECRET;
   if (!secret) {
     throw new Error("UNCOIL_API_KEY_HASH_SECRET is not set");
   }
@@ -16,8 +16,9 @@ export function hashApiKey(apiKey: string) {
   return createHmac("sha256", secret).update(apiKey).digest("hex");
 }
 
+/** Only the shape is checked here. The stored hash decides whether a key is real, so keys issued with an earlier prefix stay valid. */
 export function isUncoilApiKey(apiKey: string) {
-  return apiKey.startsWith("uncoil_sk_live_") || apiKey.startsWith("tracify_sk_live_");
+  return /^[a-z]+_sk_live_/.test(apiKey);
 }
 
 export function getWrongRegionApiKeyResponse(apiKey: string) {

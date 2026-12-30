@@ -24,13 +24,13 @@ export const maxDuration = 30;
 const recent = new Map<string, number[]>();
 
 function limit(name: string, fallback: number) {
-  const value = Number((process.env[name] ?? process.env[name.replace("UNCOIL_", "TRACIFY_")]) ?? fallback);
+  const value = Number(process.env[name] ?? fallback);
   return Number.isFinite(value) ? Math.min(1000, Math.max(1, Math.floor(value))) : fallback;
 }
 
 /** Key order: dedicated Ask AI key, then OpenAI, then Anthropic. The key's own prefix decides the provider. */
 function askKey() {
-  return hostedKey("UNCOIL_ASK_AI_API_KEY", "TRACIFY_ASK_AI_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY") ?? "";
+  return hostedKey("UNCOIL_ASK_AI_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY") ?? "";
 }
 
 /** An alternate OpenAI-compatible provider (allowed models only) is used when its key and address are usable; then OpenAI, which can cost money, is not used at all. */
@@ -39,7 +39,7 @@ const altSet = () => Boolean(hostedAltKey());
 type AskResult = { answer: AskAnswer | null; usedUp?: boolean };
 
 const CLAUDE_MAX_TOKENS = 600;
-const claudeModel = () => (process.env.UNCOIL_ASK_AI_MODEL ?? process.env.TRACIFY_ASK_AI_MODEL) || "claude-haiku-5-5";
+const claudeModel = () => process.env.UNCOIL_ASK_AI_MODEL || "claude-haiku-5-5";
 
 function askClaude(apiKey: string, user: string): Promise<{ text: string }> {
   const model = claudeModel();
@@ -65,7 +65,7 @@ function askClaude(apiKey: string, user: string): Promise<{ text: string }> {
   });
 }
 
-const MODELS = () => ({ alt: process.env.ASK_AI_ALT_MODEL, openai: (process.env.UNCOIL_ASK_AI_MODEL ?? process.env.TRACIFY_ASK_AI_MODEL) });
+const MODELS = () => ({ alt: process.env.ASK_AI_ALT_MODEL, openai: process.env.UNCOIL_ASK_AI_MODEL });
 const KEYS = () => ({ alt: hostedAltKey(), openai: altSet() ? undefined : askKey() || undefined });
 
 const usesClaude = () => Boolean(askKey()) && !altSet() && providerForKey(askKey()) === "anthropic";

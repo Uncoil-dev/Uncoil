@@ -45,7 +45,7 @@ export function DashboardShell({
   const compact = demo || pathname === "/dashboard" || pathname.startsWith("/dashboard/");
   const isUncoilOverview = synthetic || preview || Boolean(projectId);
 
-  const defaultTheme = dashboardTheme ?? ((process.env.NEXT_PUBLIC_UNCOIL_DASHBOARD_V2 ?? process.env.NEXT_PUBLIC_TRACIFY_DASHBOARD_V2) === "false" ? "legacy" : "uncoil-v2");
+  const defaultTheme = dashboardTheme ?? (process.env.NEXT_PUBLIC_UNCOIL_DASHBOARD_V2 === "false" ? "legacy" : "uncoil-v2");
 
   const requestedTheme = useSyncExternalStore(
     () => () => undefined,

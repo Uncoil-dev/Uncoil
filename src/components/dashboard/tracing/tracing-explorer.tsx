@@ -1120,28 +1120,29 @@ function FilterNumber({ label, value, step = "1", onChange }: { label: string; v
 
 function StatsStrip({ stats, loading, onErrors }: { stats?: Stats; loading: boolean; onErrors: () => void }) {
   const errorRate = stats ? errorRateShare(stats) : 0;
-  const tiles: Array<{ label: string; prefix?: string; value: string; hint?: string; tone?: string; onClick?: () => void; title?: string }> = [
+  const tiles: Array<{ label: string; value: string; hint?: string; tone?: string; onClick?: () => void; title?: string }> = [
     { label: "Traces", value: stats ? compactNumber(stats.traces) : "—" },
     { label: "Error rate", value: stats ? `${(errorRate * 100).toFixed(errorRate && errorRate < 0.1 ? 1 : 0)}%` : "—", hint: stats ? errorRateHint(stats) : undefined, tone: errorRate > 0 ? "text-[#FF8A8A]" : undefined, onClick: stats?.errors || stats?.recovered ? onErrors : undefined, title: stats?.errors ? "Show only the runs that ended failed" : "Show the runs that hit an error" },
     { label: "Latency p50", value: stats && stats.traces > stats.runningTraces ? formatDuration(stats.p50DurationMs) : "—", hint: stats?.runningTraces ? `${compactNumber(stats.runningTraces)} running` : undefined },
-    { label: "p95", prefix: "Latency ", value: stats && stats.traces > stats.runningTraces ? formatDuration(stats.p95DurationMs) : "—", hint: stats?.runningTraces ? `${compactNumber(stats.runningTraces)} running` : undefined },
-    { label: "p99", prefix: "Latency ", value: stats && stats.traces > stats.runningTraces ? formatDuration(stats.p99DurationMs) : "—", hint: stats?.runningTraces ? `${compactNumber(stats.runningTraces)} running` : undefined },
+    { label: "Latency p95", value: stats && stats.traces > stats.runningTraces ? formatDuration(stats.p95DurationMs) : "—", hint: stats?.runningTraces ? `${compactNumber(stats.runningTraces)} running` : undefined },
+    { label: "Latency p99", value: stats && stats.traces > stats.runningTraces ? formatDuration(stats.p99DurationMs) : "—", hint: stats?.runningTraces ? `${compactNumber(stats.runningTraces)} running` : undefined },
     { label: "Total cost", value: stats ? costText(stats.totalCostUsd, stats.unknownCostSteps) : "—", hint: stats?.unknownCostSteps ? "some costs are unknown" : stats?.traces ? `${formatCost(stats.totalCostUsd / stats.traces)} per trace` : undefined },
     { label: "Tokens", value: stats ? compactNumber(stats.inputTokens + stats.outputTokens) : "—", hint: stats ? `${compactNumber(stats.inputTokens)} in · ${compactNumber(stats.outputTokens)} out` : undefined },
   ];
   return (
-    <section aria-label="Summary for this range" aria-busy={loading} className="@container mx-4 mt-2 max-sm:mx-2">
-      {/* Computers: one line of label and value, with the detail beside it when the line has room and in the tooltip when not. Phones: a strip to swipe. */}
+    <section aria-label="Summary for this range" aria-busy={loading} className="mx-4 mt-2 max-sm:mx-2">
+      {/* Computers: equal boxes that share the row and wrap when it is narrow. Phones: a strip to swipe. */}
       <div className="flex gap-px overflow-hidden rounded-lg border border-[#1F242C] bg-[#1F242C] sm:flex-wrap max-sm:max-h-16 max-sm:overflow-x-auto max-sm:[scrollbar-width:none] max-sm:[&::-webkit-scrollbar]:hidden">
         {tiles.map((tile) => {
           const body = (
             <>
-              <span className="whitespace-nowrap text-xs text-[#8B93A1] max-sm:block">{tile.prefix ? <span className="sm:sr-only">{tile.prefix}</span> : null}{tile.label}</span>
-              <span className={`whitespace-nowrap font-mono text-[13px] leading-5 max-sm:mt-0.5 max-sm:block max-sm:text-[15px] ${tile.tone ?? "text-[#E6E9EE]"}`}>{tile.value}</span>
-              {tile.hint ? <span className="hidden whitespace-nowrap text-[11px] tabular-nums text-[#8B93A1] @min-[1240px]:inline">{tile.hint}</span> : null}
+              <span className="block whitespace-nowrap text-xs text-[#8B93A1]">{tile.label}</span>
+              <span className={`mt-0.5 block whitespace-nowrap font-mono text-[15px] leading-5 ${tile.tone ?? "text-[#E6E9EE]"}`}>{tile.value}</span>
+              {/* The detail line keeps its height before the numbers arrive, so the boxes do not grow. Phones drop it. */}
+              <span className="mt-0.5 block h-4 truncate text-[11px] tabular-nums text-[#8B93A1] max-sm:hidden">{tile.hint ?? ""}</span>
             </>
           );
-          const shape = "min-w-0 bg-[#0E1115] sm:flex sm:flex-auto sm:items-baseline sm:gap-1.5 sm:px-2.5 sm:py-0.5 max-sm:w-28 max-sm:shrink-0 max-sm:px-3 max-sm:py-1.5";
+          const shape = "min-w-0 bg-[#0E1115] px-3 sm:flex-[1_1_110px] sm:py-2 max-sm:w-28 max-sm:shrink-0 max-sm:py-1.5";
           const title = [tile.hint, tile.title].filter(Boolean).join(". ") || undefined;
           return tile.onClick ? (
             <button key={tile.label} type="button" onClick={tile.onClick} title={title} className={`${shape} text-left hover:bg-[#12161C] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#F4D44D] max-sm:min-h-10`}>{body}</button>

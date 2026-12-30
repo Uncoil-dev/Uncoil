@@ -23,7 +23,7 @@ import { cleanKeyName, keyLabel, lastKeyUse, MAX_EXTRA_KEYS, projectForKeyHash, 
 type DeploymentRegion = "eu" | "us";
 
 function deploymentRegion(): DeploymentRegion {
-  const value = (process.env.UNCOIL_REGION ?? process.env.TRACIFY_REGION)?.trim().toLowerCase();
+  const value = process.env.UNCOIL_REGION?.trim().toLowerCase();
   if (value === "us") return "us";
   return "eu";
 }
@@ -38,7 +38,7 @@ export function newPlaintextApiKey() {
 }
 
 function getHmacSecret() {
-  const secret = (process.env.UNCOIL_API_KEY_HASH_SECRET ?? process.env.TRACIFY_API_KEY_HASH_SECRET);
+  const secret = process.env.UNCOIL_API_KEY_HASH_SECRET;
   if (!secret) {
     throw new Error(
       "UNCOIL_API_KEY_HASH_SECRET is not set. Set it in Convex before creating API keys.",
@@ -87,7 +87,7 @@ function getOrgRole(identity: unknown) {
 }
 
 function isAdmin(identity: { subject: string; tokenIdentifier: string }) {
-  const adminIds = ((process.env.UNCOIL_ADMIN_USER_IDS ?? process.env.TRACIFY_ADMIN_USER_IDS) ?? "")
+  const adminIds = (process.env.UNCOIL_ADMIN_USER_IDS ?? "")
     .split(",")
     .map((id) => id.trim())
     .filter(Boolean);

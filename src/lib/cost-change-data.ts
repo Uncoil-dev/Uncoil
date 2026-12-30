@@ -1,4 +1,4 @@
-import { sqlString, tinybirdRows } from "@/lib/tinybird";
+import { sqlString, STEP_TYPE, tinybirdRows } from "@/lib/tinybird";
 import { uniqueSpans } from "@/lib/trace-list-sql";
 import { contextGrowth, explainChange, type ModelWindow, type ReleaseWindow, type ToolWindow, type TurnRow, type WindowStats } from "@/lib/cost-change";
 
@@ -19,10 +19,10 @@ export async function windowStats(projectId: string, fromMs: number, toMs: numbe
       SELECT runId, sum(costUsd) AS runCost, maxIf(latencyMs, parentSpanId = '') AS latency, max(errorType != '') AS failed FROM ${uniqueSpans(scope)} GROUP BY runId)`),
     tinybirdRows<Record<string, unknown>>(`SELECT modelId AS model, count() AS calls, sum(costUsd) AS costUsd, sum(inputTokens) AS inputTokens, sum(outputTokens) AS outputTokens, avg(latencyMs) AS avgLatencyMs
       FROM ${uniqueSpans(calls)} GROUP BY modelId ORDER BY costUsd DESC LIMIT 20`),
-    tinybirdRows<Record<string, unknown>>(`SELECT toolName AS tool, count() AS calls, quantile(0.95)(latencyMs) AS p95 FROM ${uniqueSpans(`${scope} AND spanType = 'tool_call' AND toolName != ''`)} GROUP BY toolName ORDER BY calls DESC LIMIT 30`),
+    tinybirdRows<Record<string, unknown>>(`SELECT toolName AS tool, count() AS calls, quantile(0.95)(latencyMs) AS p95 FROM ${uniqueSpans(`${scope} AND ${STEP_TYPE} = 'tool' AND toolName != ''`)} GROUP BY toolName ORDER BY calls DESC LIMIT 30`),
     tinybirdRows<Record<string, unknown>>(`SELECT countIf(retryCount > 0) AS calls, sumIf(costUsd, retryCount > 0) AS costUsd FROM ${uniqueSpans(calls)}`),
     tinybirdRows<Record<string, unknown>>(`SELECT uniqExact(runId) AS runs FROM (
-      SELECT runId, toolName, count() AS n FROM ${uniqueSpans(`${scope} AND spanType = 'tool_call' AND toolName != '' AND input != ''`)} GROUP BY runId, toolName, cityHash64(input) HAVING n >= ${LOOP_REPEATS})`),
+      SELECT runId, toolName, count() AS n FROM ${uniqueSpans(`${scope} AND ${STEP_TYPE} = 'tool' AND toolName != '' AND input != ''`)} GROUP BY runId, toolName, cityHash64(input) HAVING n >= ${LOOP_REPEATS})`),
     cohorts(scope, "release"),
     cohorts(scope, "JSONExtractString(metadata, 'promptVersion')"),
   ]);

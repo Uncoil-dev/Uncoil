@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { getCopy } from "@/lib/i18n";
 import { faqJsonLd } from "@/lib/seo";
 import { PLAN_RETENTION_DAYS } from "@/lib/retention";
@@ -89,9 +89,26 @@ describe("pricing page title", () => {
 });
 
 describe("AI checks question", () => {
-  it("states the included checks, levels and packs from the numbers billing uses", () => {
-    const [, answer] = aiChecksFaq;
+  afterEach(() => { vi.doUnmock("@/lib/ai-check-packs"); vi.resetModules(); });
+  const answerWhen = async (onSale: boolean) => {
+    vi.resetModules();
+    vi.doMock("@/lib/ai-check-packs", async (original) => ({ ...await original<object>(), AI_CHECKS_ON_SALE: onSale }));
+    return (await import("@/lib/pricing-faq")).aiChecksFaq[1];
+  };
+
+  it("states the included checks, levels and packs from the numbers billing uses while they are sold", async () => {
+    const answer = await answerWhen(true);
     for (const text of ["50 a day", "2,000", "5,000", "for $5", "for $15", "for $39", "10,000 for $10", "Nothing is billed after use"]) expect(answer).toContain(text);
+    expect(answer).not.toContain("paused there");
+  });
+
+  it("says AI judges are paused and offers nothing for sale while they are not sold", async () => {
+    const answer = await answerWhen(false);
+    for (const text of ["50 a day", "2,000", "AI judges and AI test grades are paused there right now", "aren't for sale right now", "your own AI key"]) expect(answer).toContain(text);
+    expect(answer).not.toMatch(/for \$\d|top-ups/);
+  });
+
+  it("is one of the pricing questions", () => {
     expect(pricingFaqEntries(getCopy("en").pricing, false)).toContainEqual(aiChecksFaq);
   });
 });

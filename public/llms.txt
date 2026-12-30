@@ -95,6 +95,6 @@ Public pages use the canonical origin https://www.uncoil.dev. Every docs page is
 ## Optional
 
 - [Changelog](https://www.uncoil.dev/changelog): Product updates and release notes.
-- [Contact](https://www.uncoil.dev/contact): Fit call, enterprise and security contact by email.
+- [Contact](https://www.uncoil.dev/contact): Help with a failed agent, enterprise and security contact by email.
 - [Privacy](https://www.uncoil.dev/privacy): Privacy policy.
 - [Terms](https://www.uncoil.dev/terms): Terms of service.

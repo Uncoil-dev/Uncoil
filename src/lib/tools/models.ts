@@ -8,7 +8,7 @@
  * Always confirm against the provider before you commit to a budget.
  *
  * The LiteLLM price list is MIT licensed. Copyright (c) 2023 Berri AI.
- * scripts/ci/price-refresh.mjs refreshes these prices weekly.
+ * scripts/ci/price-refresh.mjs checks these prices daily.
  */
 
 import { longPromptFactors, longPromptRates } from "../../../convex/modelPricing.ts";
@@ -109,6 +109,7 @@ const priceTable: readonly Model[] = [
   { id: "gemini-3.1-pro-preview", name: "Gemini 3.1 Pro (preview)", provider: "Google", family: "gemini", input: 2, output: 12, cached: 0.2, context: 1048576, note: "Prompts over 200K tokens cost $4 in, $18 out" },
   { id: "gemini-3.5-flash", name: "Gemini 3.5 Flash", provider: "Google", family: "gemini", input: 1.5, output: 9, cached: 0.15, context: 1048576, maxOutput: 65535 },
   { id: "gemini-3.8-flash", name: "Gemini 3.8 Flash", provider: "Google", family: "gemini", input: 0.75, output: 3.75, cached: 0.075, context: 1048576, maxOutput: 65536, note: "Launch price; $1.50 in, $7.50 out from 1 January 2027", next: GEMINI_FLASH_2027 },
+  { id: "gemini-3.7-flash", name: "Gemini 3.7 Flash", provider: "Google", family: "gemini", input: 0.75, output: 3.75, cached: 0.075, context: 1048576, note: "Launch price; $1.50 in, $7.50 out from 1 January 2027", next: GEMINI_FLASH_2027 },
   { id: "gemini-3.6-flash", name: "Gemini 3.6 Flash", provider: "Google", family: "gemini", input: 0.75, output: 3.75, cached: 0.075, context: 1048576, note: "Launch price; $1.50 in, $7.50 out from 1 January 2027", next: GEMINI_FLASH_2027 },
   { id: "gemini-3.5-flash-lite", name: "Gemini 3.5 Flash-Lite", provider: "Google", family: "gemini", input: 0.3, output: 2.5, cached: 0.03, context: 1048576 },
   { id: "gemini-3.1-flash-lite", name: "Gemini 3.1 Flash-Lite", provider: "Google", family: "gemini", input: 0.25, output: 1.5, cached: 0.025, context: 1048576, maxOutput: 65536 },
@@ -121,7 +122,7 @@ const priceTable: readonly Model[] = [
   { id: "llama-3.3-70b", name: "Llama 3.3 70B", provider: "Meta", family: "llama", input: 0.23, output: 0.4, context: 131072, note: "Priced at DeepInfra" },
   // Mistral
   { id: "mistral-medium", name: "Mistral Medium", provider: "Mistral", family: "mistral", input: 1.5, output: 7.5, cached: 0.15, context: 262144, maxOutput: 262144 },
-  { id: "mistral-large", name: "Mistral Large", provider: "Mistral", family: "mistral", input: 0.5, output: 1.5, cached: 0.05, context: 262144, maxOutput: 262144 },
+  { id: "mistral-large", name: "Mistral Large", provider: "Mistral", family: "mistral", input: 0.7, output: 2.1, cached: 0.07, context: 262144, maxOutput: 262144 },
   { id: "mistral-small", name: "Mistral Small", provider: "Mistral", family: "mistral", input: 0.15, output: 0.6, cached: 0.015, context: 262144, maxOutput: 262144 },
   // DeepSeek
   { id: "deepseek-v4-pro", name: "DeepSeek V4 Pro", provider: "DeepSeek", family: "deepseek", input: 1.32, output: 3.96, cached: 0.044, context: 1000000, maxOutput: 393216, note: "Peak price; half off outside peak hours" },

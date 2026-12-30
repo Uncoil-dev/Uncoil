@@ -114,10 +114,10 @@ const REJECTED: ShortFix = { title: "{step} rejected what it was given" };
 const DELIVERY_RULES: Rule[] = [
   {
     test: new RegExp(String.raw`${TIMEOUT_WORDS}|\b(?:HTTP|status|code)[\s:/]*408\b|\b408\s+request\s+time`, "i"),
-    short: (harmless) => ({ title: "{step} took longer than its time limit", line: harmless ? "Try again, or give it more time." : MAY_HAVE_RUN }),
-    fix: (tool) => ({ cause: `${tool || "A step"} took longer than its time limit. A timeout does not show the call failed.`, check: "Compare the next matching calls with the timeout. Check that they finish within the deadline without extra attempts.", fix: readsData(tool)
-      ? `Open an example trace and compare ${possessive(tool)} duration with its time limit. If ${tool} only reads data, retry it once within the remaining time budget. ${READ_SIDE_EFFECTS}`
-      : `Open an example trace and compare ${possessive(tool)} duration with its time limit. Retry only ${READ_ONLY}, within the remaining time budget. ${VERIFY_WRITE}` }),
+    short: (harmless) => ({ title: "{step} hit a timeout", line: harmless ? "Try again, or give it more time." : MAY_HAVE_RUN }),
+    fix: (tool) => ({ cause: `${tool || "A step"} hit a timeout. A timeout does not show the call failed.`, check: "Compare the next matching calls with the timeout. Check that they finish within the deadline without extra attempts.", fix: readsData(tool)
+      ? `Check in an example trace whose time limit ran out: ${possessive(tool)} own, or that of a service it calls. If ${tool} only reads data, retry it once within the remaining time budget. ${READ_SIDE_EFFECTS}`
+      : `Check in an example trace whose time limit ran out: ${possessive(tool)} own, or that of a service it calls. Retry only ${READ_ONLY}, within the remaining time budget. ${VERIFY_WRITE}` }),
   },
   {
     test: /ECONNRESET|ECONNREFUSED|connection (reset|refused|error|closed)|could not reach|network (?:error|request failed)|fetch failed|failed to fetch|request aborted|socket hang up|\bENOTFOUND|getaddrinfo|ECONNABORTED|EPIPE|EAI_AGAIN|connection lost|stream (?:terminated|closed)|closed (?:the )?stream|response (?:was )?(?:lost|not received)|never received (?:a )?response|connection (?:dropped|interrupted)|empty reply/i,

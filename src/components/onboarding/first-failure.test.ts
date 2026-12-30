@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { endingFailure } from "@/lib/ending-failure";
+import { endingFailure, passesOnError } from "@/lib/ending-failure";
 import { firstFailure, readFirstFailure } from "./first-failure";
 
 const at = (second: number) => `2026-12-22 03:00:0${second}.000`;
@@ -36,6 +36,13 @@ describe("firstFailure", () => {
     expect(firstFailure([{ ...root, errorType: "AgentError", errorMessage: `Refund failed: ${refund.errorMessage}` }, lookup, refund])?.step).toBe("issue_refund");
     const inner = { ...root, spanId: "inner", parentSpanId: "root", traceName: "refunds", createdAt: at(1) };
     expect(firstFailure([root, inner, { ...refund, parentSpanId: "inner" }])?.step).toBe("issue_refund");
+  });
+
+  it("tells an agent step that only passes on an error from one with an error of its own", () => {
+    const steps = new Map([root, lookup, refund].map((step) => [step.spanId, step]));
+    expect(passesOnError(root, refund, steps)).toBe(true);
+    expect(passesOnError(root, lookup, steps)).toBe(false);
+    expect(passesOnError(refund, root, steps)).toBe(false);
   });
 
   it("uses the first unrecovered failure when the agent's own step did not fail", () => {

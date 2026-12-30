@@ -53,7 +53,7 @@ export function setupNudgeEmail(projects: readonly { name: string; projectId: st
   const headline = one ? `"${projects[0].name}" has not received a run from your agent yet.` : "These projects have not received a run from your agent yet:";
   const lines = projects.map((p) => ({ name: p.name, url: `${SITE}/dashboard/${p.projectId}` }));
   const steps = [
-    "Check the key and the connection with `npx @uncoil.dev/sdk doctor` (JavaScript or TypeScript) or `uncoil doctor` (Python).",
+    "Check the key and the connection with `npx \"@uncoil.dev/sdk\" doctor` (JavaScript or TypeScript) or `uncoil doctor` (Python).",
     "Run your agent once. The test trace from the setup check does not count: only a run from your own agent shows that it is traced.",
   ];
   const detail = steps.join("\n");

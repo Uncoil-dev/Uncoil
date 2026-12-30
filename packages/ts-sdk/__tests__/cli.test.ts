@@ -169,7 +169,7 @@ describe("uncoil verify", () => {
 describe("README commands", () => {
   const readme = readFileSync(new URL("../README.md", import.meta.url), "utf8");
   const helpCommands = [...HELP.matchAll(/^([\w-]+) {2,}\S/gm)].map((match) => match[1]);
-  const readmeCommands = new Set([...readme.matchAll(/npx @uncoil\.dev\/sdk ([a-z-]+)\b/g)].map((match) => match[1]));
+  const readmeCommands = new Set([...readme.matchAll(/npx "@uncoil\.dev\/sdk" ([a-z-]+)\b/g)].map((match) => match[1]));
 
   it("accepts every command the help lists", () => {
     expect(helpCommands.length).toBeGreaterThan(5);

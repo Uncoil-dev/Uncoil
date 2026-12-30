@@ -46,8 +46,8 @@ describe("by hand", () => {
   it("adds the region or a self-hosted address to the sign-in, and leaves the note about the key out of the copy", () => {
     expect(installSteps("python").copy).toBe('pip install "uncoil-sdk[login]"\nuncoil login');
     expect(installSteps("python").shown).toContain("# saves your key in .env.local");
-    expect(installSteps("nextjs").copy).toBe("npm install @uncoil.dev/sdk\nnpx @uncoil.dev/sdk login");
+    expect(installSteps("nextjs").copy).toBe("npm install \"@uncoil.dev/sdk\"\nnpx \"@uncoil.dev/sdk\" login");
     vi.stubEnv("NEXT_PUBLIC_UNCOIL_REGION", "us");
-    expect(installSteps("typescript")).toEqual({ copy: "npm install @uncoil.dev/sdk\nnpx @uncoil.dev/sdk login --region us", shown: "npm install @uncoil.dev/sdk\nnpx @uncoil.dev/sdk login --region us" });
+    expect(installSteps("typescript")).toEqual({ copy: "npm install \"@uncoil.dev/sdk\"\nnpx \"@uncoil.dev/sdk\" login --region us", shown: "npm install \"@uncoil.dev/sdk\"\nnpx \"@uncoil.dev/sdk\" login --region us" });
   });
 });

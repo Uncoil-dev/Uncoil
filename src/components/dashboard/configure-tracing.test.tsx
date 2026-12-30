@@ -17,7 +17,7 @@ vi.mock("@/hooks/use-copy-text", async (importOriginal) => {
 const { Copyable } = await import("./configure-tracing");
 
 describe("setup page copy buttons", () => {
-  const render = () => renderToStaticMarkup(createElement(Copyable, { label: "Install", value: "npm install @uncoil.dev/sdk" }));
+  const render = () => renderToStaticMarkup(createElement(Copyable, { label: "Install", value: "npm install \"@uncoil.dev/sdk\"" }));
 
   it("shows Copy failed when the clipboard write did not work", () => {
     copyState.current = "failed";

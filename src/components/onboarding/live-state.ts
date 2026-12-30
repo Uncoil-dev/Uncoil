@@ -159,7 +159,7 @@ function liveBody({ run, online, health, keyPaused, tab, hasKey, probe }: LiveFa
     ],
     text: hasKey
       ? "Uncoil is up. Send a test run to see if your key works."
-      : "Uncoil is up. Run uncoil doctor in that folder, or npx @uncoil.dev/sdk doctor for TypeScript. It names what is wrong.",
+      : "Uncoil is up. Run uncoil doctor in that folder, or npx \"@uncoil.dev/sdk\" doctor for TypeScript. It names what is wrong.",
     button: hasKey ? (probe.state === "sending" ? "sending" : "send") : null,
   };
 }

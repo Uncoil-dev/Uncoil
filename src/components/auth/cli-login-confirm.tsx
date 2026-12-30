@@ -42,7 +42,7 @@ function SafetyPanel() {
   );
 }
 
-/** The browser half of `npx @uncoil.dev/sdk login`: confirm the code, pick a project, send the key to the terminal. */
+/** The browser half of `npx "@uncoil.dev/sdk" login`: confirm the code, pick a project, send the key to the terminal. */
 export function CliLoginConfirm() {
   const code = useSearchParams().get("code") ?? "";
   const auth = useConvexAuthReadiness();
@@ -100,7 +100,7 @@ export function CliLoginConfirm() {
   }
 
   let body;
-  if (!code) body = <Notice>This link is missing its code. Run <Mono>npx @uncoil.dev/sdk login</Mono> in your terminal again.</Notice>;
+  if (!code) body = <Notice>This link is missing its code. Run <Mono>npx &quot;@uncoil.dev/sdk&quot; login</Mono> in your terminal again.</Notice>;
   else if (auth.status === "loading") body = <Notice>Checking your account…</Notice>;
   else if (auth.status === "error") body = <Notice>We could not check your sign-in. Reload this page.</Notice>;
   else if (!signedIn) {
@@ -124,8 +124,8 @@ export function CliLoginConfirm() {
     );
   } else if (phase === "denied") body = <Notice>Cancelled. Nothing was connected.</Notice>;
   else if (request === undefined || projects === undefined) body = <Notice>Loading…</Notice>;
-  else if (!request || request.state === "invalid") body = <Notice>We do not know this code. Run <Mono>npx @uncoil.dev/sdk login</Mono> again and open the new link.</Notice>;
-  else if (request.state === "expired") body = <Notice>This code has expired. Run <Mono>npx @uncoil.dev/sdk login</Mono> again.</Notice>;
+  else if (!request || request.state === "invalid") body = <Notice>We do not know this code. Run <Mono>npx &quot;@uncoil.dev/sdk&quot; login</Mono> again and open the new link.</Notice>;
+  else if (request.state === "expired") body = <Notice>This code has expired. Run <Mono>npx &quot;@uncoil.dev/sdk&quot; login</Mono> again.</Notice>;
   else if (request.state === "done") body = <Notice>This code was already used.</Notice>;
   else {
     body = (

@@ -13,8 +13,8 @@ const AGENTS = ["Claude Code", "Cursor", "Codex"] as const;
 type Agent = (typeof AGENTS)[number];
 
 const PM = [
-  { id: "npm", cmd: "npm install @uncoil.dev/sdk" },
-  { id: "pnpm", cmd: "pnpm add @uncoil.dev/sdk" },
+  { id: "npm", cmd: "npm install \"@uncoil.dev/sdk\"" },
+  { id: "pnpm", cmd: "pnpm add \"@uncoil.dev/sdk\"" },
   { id: "pip", cmd: "pip install uncoil-sdk" },
 ] as const;
 
@@ -51,11 +51,11 @@ type Line = { k: "you" | "run" | "ok"; text: string; meta?: string };
 function replayFor(agent: Agent): Line[] {
   return [
     { k: "you", text: "Set up Uncoil tracing in this project", meta: agent },
-    { k: "run", text: "npm install @uncoil.dev/sdk", meta: "1.8s" },
-    { k: "run", text: "npx @uncoil.dev/sdk login", meta: "opening browser" },
+    { k: "run", text: "npm install \"@uncoil.dev/sdk\"", meta: "1.8s" },
+    { k: "run", text: "npx \"@uncoil.dev/sdk\" login", meta: "opening browser" },
     { k: "ok", text: "Signed in · connected to support-agent" },
     { k: "run", text: "init() added to src/index.ts" },
-    { k: "run", text: "npx @uncoil.dev/sdk doctor", meta: "key ok · project ok" },
+    { k: "run", text: "npx \"@uncoil.dev/sdk\" doctor", meta: "key ok · project ok" },
     { k: "ok", text: "First trace sent" },
   ];
 }

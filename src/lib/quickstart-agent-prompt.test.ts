@@ -15,20 +15,20 @@ describe("buildAgentPrompt", () => {
 
   it("walks the agent through login, init and the setup check for TypeScript", () => {
     const prompt = buildAgentPrompt({ lang: "typescript", region: "eu", projectId: "p1" });
-    expect(prompt).toContain("npm install @uncoil.dev/sdk");
-    expect(prompt).toContain("npx @uncoil.dev/sdk login");
+    expect(prompt).toContain("npm install \"@uncoil.dev/sdk\"");
+    expect(prompt).toContain("npx \"@uncoil.dev/sdk\" login");
     expect(prompt).not.toContain("--region us");
     expect(prompt).toContain('import { init } from "@uncoil.dev/sdk"');
-    expect(prompt).toContain("npx @uncoil.dev/sdk doctor");
+    expect(prompt).toContain("npx \"@uncoil.dev/sdk\" doctor");
   });
 
   it("uses the Python package, init and doctor for Python", () => {
     const prompt = buildAgentPrompt({ lang: "python", region: "eu", projectId: "p1" });
     expect(prompt).toContain("pip install \"uncoil-sdk[login]\"");
     expect(prompt).toContain("uncoil.init()");
-    expect(prompt).toContain("Run: uncoil doctor");
+    expect(prompt).toContain("run uncoil doctor, fix");
     expect(prompt).toContain("Run: uncoil login");
-    expect(prompt).not.toContain("npx");
+    expect(prompt).not.toContain("npx \"@uncoil");
     expect(prompt).not.toContain("uncoil-doctor");
     expect(buildAgentPrompt({ lang: "python", region: "us", projectId: "p1" })).toContain("uncoil login --region us");
   });
@@ -53,7 +53,7 @@ describe("buildAgentPrompt", () => {
 
   it.each(["python", "typescript", "both"] as const)("keeps keys out of the %s chat: it signs in, and a key by hand goes into the file", (lang) => {
     const prompt = buildAgentPrompt({ lang, region: "eu", projectId: "p1" });
-    expect(prompt).toMatch(/Run: (uncoil|npx @uncoil\.dev\/sdk) login/);
+    expect(prompt).toMatch(/Run: (uncoil|npx "@uncoil\.dev\/sdk") login/);
     expect(prompt).toContain("Never ask me to paste a key in this chat");
     expect(prompt).toContain("ask me to put UNCOIL_API_KEY in .env.local myself");
     expect(prompt).not.toContain("uncoil_sk_");
@@ -62,15 +62,23 @@ describe("buildAgentPrompt", () => {
   it.each([
     ["python", "eu", "curl -sSI https://eu.cloud.uncoil.dev"],
     ["typescript", "us", "fetch('https://us.cloud.uncoil.dev')"],
-  ] as const)("checks the connection for %s in %s before any change, and hands over commands when it is blocked", (lang, region, command) => {
+  ] as const)("checks the connection for %s in %s before any change, and asks for access when it is blocked", (lang, region, command) => {
     const prompt = buildAgentPrompt({ lang, region, projectId: "p1" });
     const check = prompt.slice(prompt.indexOf("\n2. "), prompt.indexOf("\n3. Install"));
     expect(check).toContain("Before you change any file");
     expect(check).toContain(command);
-    expect(check).toContain(`before you edit anything, that ${region}.cloud.uncoil.dev is blocked here`);
-    const end = prompt.slice(prompt.indexOf("\n11. "));
-    expect(end).toMatch(/If step 2 was blocked, start with that: setup is not finished/);
-    expect(end).toContain("exact commands to run on my own machine");
+    expect(check).toMatch(/Let me lift it, before you edit anything:\n.*ask me to approve network access.*and go on\./);
+    expect(check).toContain(`Allow ${region}.cloud.uncoil.dev in its network settings`);
+    expect(check).toMatch(/say "done" and I do the rest/);
+    const end = prompt.slice(prompt.indexOf("\n10. "));
+    expect(end).toContain("no commands for me");
+    expect(end).toMatch(/If the app stayed blocked, say that setup is not finished and give me one line to paste/);
+  });
+
+  it("quotes the package in every command, because PowerShell stops at a bare @uncoil.dev", () => {
+    for (const region of ["eu", "us"] as const) {
+      expect(buildAgentPrompt({ lang: "both", region, projectId: "p1" })).not.toMatch(/(npx|install) @uncoil/);
+    }
   });
 
   it("has an agent that catches its own errors traced inside the catch, and no made-up token counts", () => {
@@ -92,12 +100,12 @@ describe("buildAgentPrompt", () => {
   });
 
   it("signs in to the US region when the dashboard runs there", () => {
-    expect(buildAgentPrompt({ lang: "typescript", region: "us", projectId: "p1" })).toContain("npx @uncoil.dev/sdk login --region us");
+    expect(buildAgentPrompt({ lang: "typescript", region: "us", projectId: "p1" })).toContain("npx \"@uncoil.dev/sdk\" login --region us");
   });
 
   it("keeps the steps in the documented order", () => {
     const prompt = buildAgentPrompt({ lang: "typescript", region: "eu", projectId: "p1" });
-    const order = ["Look at the project", "can reach Uncoil", "Install", "login", "init()", "Make one agent run", "Run the agent once", "sdk doctor", "sdk runs --since"].map((s) => prompt.indexOf(s));
+    const order = ["Look at the project", "can reach Uncoil", "Install", "login", "init()", "Make one agent run", "Run the agent once", "runs --since", "\" doctor"].map((s) => prompt.indexOf(s));
     expect(order.every((at) => at >= 0)).toBe(true);
     expect([...order].sort((a, b) => a - b)).toEqual(order);
   });
@@ -179,22 +187,22 @@ describe("buildAgentPrompt for both languages", () => {
       const own = buildAgentPrompt({ lang, ...common, ...extra }).split("\n").filter((line) => !line.startsWith("1. "));
       for (const line of own) expect(both).toContain(line.replace(/^(\d+\. | +)/, ""));
     }
-    for (let step = 1; step <= 11; step += 1) expect(lines.filter((line) => line.startsWith(`${step}. `))).toHaveLength(1);
+    for (let step = 1; step <= 10; step += 1) expect(lines.filter((line) => line.startsWith(`${step}. `))).toHaveLength(1);
     expect(lines.filter((line) => line.startsWith("   Never put the key in browser"))).toHaveLength(1);
   });
 
   it("puts each language's own steps under its name", () => {
     const both = buildAgentPrompt({ lang: "both", ...common });
     expect(both).toContain('3. Python: Install: pip install "uncoil-sdk[login]"');
-    expect(both).toContain("   TypeScript or JavaScript: Install: npm install @uncoil.dev/sdk");
+    expect(both).toContain("   TypeScript or JavaScript: Install: npm install \"@uncoil.dev/sdk\"");
     const step7 = both.slice(both.indexOf("\n7. "), both.indexOf("\n8. "));
     const [python, typescript] = step7.split("   TypeScript or JavaScript:\n");
     expect(python).toContain("@uncoil.trace_agent");
     expect(python).not.toContain("traceAgent(");
     expect(typescript).toContain("traceAgent(");
     expect(typescript).not.toContain("@uncoil.trace_agent");
-    expect(both).toContain("Run: uncoil doctor");
-    expect(both).toContain("Run: npx @uncoil.dev/sdk doctor");
+    expect(both).toContain("run uncoil doctor, fix");
+    expect(both).toContain("run npx \"@uncoil.dev/sdk\" doctor, fix");
   });
 });
 

@@ -80,7 +80,7 @@ export function Inside({ eyebrow = "What's inside", heading, items }: { eyebrow?
   );
 }
 
-const INSTALL = { ts: "npm install @uncoil.dev/sdk", py: "pip install uncoil-sdk" } as const;
+const INSTALL = { ts: "npm install \"@uncoil.dev/sdk\"", py: "pip install uncoil-sdk" } as const;
 const LANGS = { ts: "TypeScript", py: "Python" } as const;
 
 /** How much work it is to turn on: the code for this page's topic, ready to copy. */

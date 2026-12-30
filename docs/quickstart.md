@@ -44,7 +44,7 @@ async def my_agent():
 ### TypeScript / Node.js
 Install the package:
 ```bash
-npm install @uncoil.dev/sdk
+npm install "@uncoil.dev/sdk"
 ```
 
 Instrument your agent:

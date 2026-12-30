@@ -19,5 +19,5 @@ export function mcpSetup(client: McpClientId, host: string): { kind: "command" |
   if (client === "vscode") return json({ servers: { uncoil: { type: "http", url, headers: { Authorization: "Bearer ${env:UNCOIL_API_KEY}" } } } });
   if (client === "opencode") return json({ mcp: { uncoil: { type: "remote", url, headers: { Authorization: "Bearer {env:UNCOIL_API_KEY}" }, enabled: true } } });
   if (client === "codex") return { kind: "file", code: `[mcp_servers.uncoil]\nurl = "${url}"\nbearer_token_env_var = "UNCOIL_API_KEY"` };
-  return { kind: "command", code: `npx @uncoil.dev/sdk mcp install --client ${client}` };
+  return { kind: "command", code: `npx "@uncoil.dev/sdk" mcp install --client ${client}` };
 }

@@ -20,7 +20,7 @@ _30 seconds, one failed run from the [live demo](https://www.uncoil.dev/demo/pro
 ## Your first trace in three lines
 
 ```bash
-npm install @uncoil.dev/sdk            # or: pip install uncoil-sdk
+npm install "@uncoil.dev/sdk"            # or: pip install uncoil-sdk
 export UNCOIL_API_KEY=uncoil_sk_live_...   # free key, no card
 ```
 
@@ -62,7 +62,7 @@ New here? [Sign up](https://eu.cloud.uncoil.dev/sign-up) and copy your key. Alre
 ### TypeScript
 
 ```bash
-npm install @uncoil.dev/sdk
+npm install "@uncoil.dev/sdk"
 export UNCOIL_API_KEY=uncoil_sk_live_...
 ```
 

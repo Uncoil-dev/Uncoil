@@ -16,7 +16,7 @@ export const coreAnswers: readonly Answer[] = [
       { heading: "Why logs are not enough", body: "A log line shows that a call happened. It rarely shows the full prompt, the model's reply, the tool result it was given and the cost, side by side for every step of the same run." },
     ],
     steps: [
-      { heading: "Install the SDK", body: "Run npm install @uncoil.dev/sdk, or pip install uncoil-sdk for Python, and set UNCOIL_API_KEY on the server." },
+      { heading: "Install the SDK", body: "Run npm install \"@uncoil.dev/sdk\", or pip install uncoil-sdk for Python, and set UNCOIL_API_KEY on the server." },
       { heading: "Wrap the workflow", body: "Wrap the function that handles one request with traceAgent. If you use the OpenAI or Anthropic SDK, wrap the client once and every prompt and reply is recorded." },
       { heading: "Track the prompt version", body: "Fetch the prompt with getPrompt (get_prompt in Python) and pass its version id as promptVersionId on the model call, so each trace names the prompt version it used." },
       { heading: "Open a run", body: "Run the workflow once and open the newest run in the trace viewer. Each LLM call shows its prompt, reply, tokens and cost." },

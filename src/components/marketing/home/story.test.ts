@@ -58,9 +58,9 @@ test("the setup prompt is done on the agent's own run, not on the setup check", 
   for (const name of ["traceAgent(", "@uncoil.trace_agent(", 'type: "tool"', "uncoilMiddleware()", "traceTools("]) assert.equal(at(name), 4, name);
   assert.ok(at("Run my agent once for real") > 4, "the agent runs after it is wrapped");
   const check = SETUP_STEPS[6];
-  assert.ok(check.indexOf("runs --since") > check.indexOf("doctor"), "looks for the run after the check");
+  assert.ok(check.indexOf("runs --since") < check.indexOf("doctor"), "the check only helps when the run is missing");
   assert.match(check, /done only when the run from step 6 is there as one run/);
-  assert.match(check, /setup is not finished/);
+  assert.match(SETUP_STEPS[7], /If step 7 did not pass, say plainly that setup is not finished/);
 });
 
 test("the setup prompt covers plain fetch calls, the wait for sign-in and the hosted app", () => {
@@ -79,8 +79,8 @@ test("the setup prompt covers plain fetch calls, the wait for sign-in and the ho
 });
 
 test("the setup prompt checks the connection before it changes files, and keeps failed runs and keys honest", () => {
-  assert.match(SETUP_STEPS[0], /Before you change any file.*fetch\('https:\/\/eu\.cloud\.uncoil\.dev'\).*tell me at once, before you edit anything/);
-  assert.match(SETUP_STEPS.at(-1)!, /If step 1 was blocked.*setup is not finished.*exact commands to run on my own machine/);
+  assert.match(SETUP_STEPS[0], /Before you change any file.*fetch\('https:\/\/eu\.cloud\.uncoil\.dev'\).*Let me lift it, before you edit anything.*approve network access.*Allow eu\.cloud\.uncoil\.dev in its network settings/);
+  assert.match(SETUP_STEPS.at(-1)!, /no commands for me.*If the app stayed blocked.*setup is not finished.*one line to paste/);
   assert.match(SETUP_STEPS[4], /only when an error leaves that function.*wrap that one instead, and call it inside the try/);
   assert.match(SETUP_STEPS[4], /if it has none, leave them out and never make them up/);
   assert.match(SETUP_STEPS[2], /Never ask me to paste a key in this chat/);
@@ -90,10 +90,10 @@ test("the setup prompt only names CLI commands that both SDKs have", () => {
   const prompt = promptFor("Cursor");
   const tsHelp = readFileSync("packages/ts-sdk/src/cli.ts", "utf8");
   const pyMain = readFileSync("packages/python-sdk/src/uncoil/__main__.py", "utf8");
-  const ts = [...prompt.matchAll(/npx @uncoil\.dev\/sdk ([a-z-]+)/g)].map((m) => m[1]);
-  const py = [...prompt.matchAll(/(?<!sdk )`uncoil ([a-z-]+)/g)].map((m) => m[1]);
-  assert.deepEqual([...new Set(ts)], ["login", "doctor", "runs"], "JavaScript route: sign in, check, then look for the agent's run");
-  assert.deepEqual([...new Set(py)], ["login", "doctor", "runs"], "Python route: sign in, check, then look for the agent's run");
+  const ts = [...prompt.matchAll(/npx "@uncoil\.dev\/sdk" ([a-z-]+)/g)].map((m) => m[1]);
+  const py = [...prompt.matchAll(/`uncoil ([a-z-]+)/g)].map((m) => m[1]);
+  assert.deepEqual([...new Set(ts)], ["login", "runs", "doctor"], "JavaScript route: sign in, look for the agent's run, then check what is wrong");
+  assert.deepEqual([...new Set(py)], ["login", "runs", "doctor"], "Python route: sign in, look for the agent's run, then check what is wrong");
   for (const cmd of ts) assert.match(tsHelp, new RegExp(`uncoil ${cmd} \\[`), `TypeScript CLI has no "${cmd}"`);
   for (const cmd of py) assert.ok(pyMain.includes(`("${cmd}", "`), `Python CLI has no "${cmd}"`);
 });

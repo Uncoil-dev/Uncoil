@@ -79,6 +79,6 @@ export const GROUPS: readonly Group[] = [
 
 /** The two lines that turn tracing on, as the SDK READMEs give them. */
 export const START = [
-  { lang: "TypeScript", install: "npm install @uncoil.dev/sdk", code: 'import { init } from "@uncoil.dev/sdk";\ninit();' },
+  { lang: "TypeScript", install: "npm install \"@uncoil.dev/sdk\"", code: 'import { init } from "@uncoil.dev/sdk";\ninit();' },
   { lang: "Python", install: "pip install uncoil-sdk", code: "import uncoil\nuncoil.init()" },
 ] as const;

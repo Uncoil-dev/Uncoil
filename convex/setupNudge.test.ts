@@ -35,7 +35,7 @@ test("skips projects with a run, a previous nudge, or an unsubscribed owner", ()
 test("the email asks for a real agent run, says a setup check does not count, and has no tracking", () => {
   const email = setupNudgeEmail([{ name: "Demo <agent>", projectId: "abc123" }]);
   for (const body of [email.text, email.html]) {
-    expect(body).toContain("npx @uncoil.dev/sdk doctor");
+    expect(body.replaceAll("&quot;", '"')).toContain('npx "@uncoil.dev/sdk" doctor');
     expect(body).toContain("uncoil doctor");
     expect(body).toContain("Run your agent once");
     expect(body).toContain("does not count");

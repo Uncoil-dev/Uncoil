@@ -71,7 +71,7 @@ const CUSTOMER_IDS_CODE = {
 /** The same code with the cases that need something else, for the setup screens. */
 export const SETUP_SNIPPETS = {
   python: { install: "pip install uncoil-sdk", code: `${ONE_RUN_CODE.python}\n\n${CUSTOMER_IDS_CODE.python}\n\n# Gemini: init() does not see it. Wrap the client instead:\n#   client = uncoil.wrap_google_genai(genai.Client())\n\n${CLAUDE_AGENT_CODE.python}` },
-  typescript: { install: "npm install @uncoil.dev/sdk", code: `${ONE_RUN_CODE.typescript}\n\n${CUSTOMER_IDS_CODE.typescript}\n\n// Gemini: init() does not see it. Wrap the client instead:\n//   const ai = wrapGoogleGenAI(new GoogleGenAI({ apiKey }));\n\n${NEXTJS_CODE}\n\n${CLAUDE_AGENT_CODE.typescript}` },
+  typescript: { install: "npm install \"@uncoil.dev/sdk\"", code: `${ONE_RUN_CODE.typescript}\n\n${CUSTOMER_IDS_CODE.typescript}\n\n// Gemini: init() does not see it. Wrap the client instead:\n//   const ai = wrapGoogleGenAI(new GoogleGenAI({ apiKey }));\n\n${NEXTJS_CODE}\n\n${CLAUDE_AGENT_CODE.typescript}` },
 } as const;
 
 type Lang = keyof typeof SETUP_SNIPPETS;
@@ -110,7 +110,7 @@ const MODEL_STEP = {
 /** What to install for the by-hand setup. The Python extra brings the terminal sign-in. */
 export const INSTALL_COMMANDS = {
   python: 'pip install "uncoil-sdk[login]"',
-  typescript: "npm install @uncoil.dev/sdk",
+  typescript: "npm install \"@uncoil.dev/sdk\"",
 } as const;
 
 /** init(), the tools and the agent, in as few lines as still make one question one run. */

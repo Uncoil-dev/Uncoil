@@ -25,10 +25,10 @@ describe("own plan grading prompts", () => {
   });
 
   it("signs in to the region or host of the page", () => {
-    expect(connectPrompt(project)).toContain("sdk login --region eu)");
-    expect(connectPrompt({ ...project, origin: "https://us.cloud.uncoil.dev" })).toContain("sdk login --region us)");
+    expect(connectPrompt(project)).toContain('sdk" login --region eu)');
+    expect(connectPrompt({ ...project, origin: "https://us.cloud.uncoil.dev" })).toContain('sdk" login --region us)');
     const own = connectPrompt({ ...project, origin: "http://localhost:3100" });
-    expect(own).toContain("sdk login --host http://localhost:3100)");
+    expect(own).toContain('sdk" login --host http://localhost:3100)');
     expect(own).toContain("http://localhost:3100/api/mcp");
   });
 

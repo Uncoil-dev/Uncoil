@@ -27,7 +27,7 @@ export function connectPrompt({ id, name, origin }: GradingProject) {
   return `Connect yourself to my Uncoil project ${quoted(name)} (project id ${id}), so you can grade its AI checks. This only adds the grading tools: do not turn on tracing, do not create a project and do not change files in this folder. Follow the steps in order and stop to tell me if one fails. Never print the API key or ask me to paste it.
 
 1. If ${file} exists, go to step 3.
-2. Sign me in. Run this in the background, because it waits for me: mkdir -p ${folder} && (cd ${folder} && npx -y @uncoil.dev/sdk login${target})
+2. Sign me in. Run this in the background, because it waits for me: mkdir -p ${folder} && (cd ${folder} && npx -y "@uncoil.dev/sdk" login${target})
    Without Node, run uvx --from "uncoil-sdk[login]" uncoil login${target} in that folder instead.
    Show me the web address and the code it prints. Tell me to choose the project ${quoted(name)} in the browser, not a new one. Ignore the "Next" hint it ends with.
 3. Check that you are on the right project. Run: grep -x "UNCOIL_PROJECT_ID=${id}" ${file}

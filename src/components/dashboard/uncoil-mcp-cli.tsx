@@ -55,8 +55,8 @@ export function UncoilMcpCli({ projectId }: { projectId: string }) {
   const steps = [
     { n: "1", title: "Sign in from your terminal", body: (
       <div className="grid gap-5">
-        <Snippet title="Log in and save the key" note="Opens your browser, you pick this project, and the key is saved to .env.local in the current folder. Nothing to copy by hand." code={`npx @uncoil.dev/sdk login`} />
-        <Snippet title="Check that everything works" note="Checks the key, the region and the network, then sends one test trace that shows up in Tracing." code={`npx @uncoil.dev/sdk doctor`} />
+        <Snippet title="Log in and save the key" note="Opens your browser, you pick this project, and the key is saved to .env.local in the current folder. Nothing to copy by hand." code={`npx "@uncoil.dev/sdk" login`} />
+        <Snippet title="Check that everything works" note="Checks the key, the region and the network, then sends one test trace that shows up in Tracing." code={`npx "@uncoil.dev/sdk" doctor`} />
       </div>
     ) },
     { n: "2", title: "Let your coding agent read your runs", body: (

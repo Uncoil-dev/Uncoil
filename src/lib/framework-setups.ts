@@ -64,7 +64,7 @@ export const frameworkSetups = [
     name: "Mastra",
     language: "TypeScript",
     line: "UncoilMastraExporter",
-    install: "npm install @uncoil.dev/sdk @mastra/core @mastra/observability",
+    install: "npm install \"@uncoil.dev/sdk\" @mastra/core @mastra/observability",
     sample: [
       { label: "agent run: 'support'", kind: "agent", start: 0, width: 100 },
       { label: "llm: 'gpt-6-luna'", kind: "llm", start: 2, width: 94 },
@@ -76,7 +76,7 @@ export const frameworkSetups = [
     name: "Vercel AI SDK",
     language: "TypeScript",
     line: "uncoilMiddleware()",
-    install: "npm install @uncoil.dev/sdk ai @ai-sdk/openai zod",
+    install: "npm install \"@uncoil.dev/sdk\" ai @ai-sdk/openai zod",
     sample: [
       { label: "order-bot", kind: "agent", start: 0, width: 100 },
       { label: "generateText: step 1", kind: "llm", start: 2, width: 30 },

@@ -8,8 +8,8 @@ describe("mcpSetup", () => {
   it("shows the command only for the editors the published CLI accepts", () => {
     const commands = MCP_CLIENT_TABS.map((tab) => mcpSetup(tab.id, HOST)).filter((setup) => setup.kind === "command");
     expect(commands.map((setup) => setup.code)).toEqual([
-      "npx @uncoil.dev/sdk mcp install --client claude-code",
-      "npx @uncoil.dev/sdk mcp install --client cursor",
+      "npx \"@uncoil.dev/sdk\" mcp install --client claude-code",
+      "npx \"@uncoil.dev/sdk\" mcp install --client cursor",
     ]);
   });
 

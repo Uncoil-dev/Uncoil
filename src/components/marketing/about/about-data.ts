@@ -168,6 +168,6 @@ export const LOG = [
 /** Where the project is public, with the command that installs it. Same order as ORG_PROFILES. */
 export const PLACES = [
   ["GitHub", "Source code", "git clone https://github.com/Uncoil-dev/Uncoil"],
-  ["npm", "@uncoil.dev/sdk", "npm install @uncoil.dev/sdk"],
+  ["npm", "@uncoil.dev/sdk", "npm install \"@uncoil.dev/sdk\""],
   ["PyPI", "uncoil-sdk", "pip install uncoil-sdk"],
 ] as const;

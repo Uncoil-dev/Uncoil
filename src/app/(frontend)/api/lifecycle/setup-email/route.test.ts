@@ -28,7 +28,7 @@ describe("POST /api/lifecycle/setup-email", () => {
     expect((await call({ projectId: "p1", lang: "typescript", email: "someone-else@example.com" })).status).toBe(200);
     expect(sent).toHaveLength(1);
     expect(sent[0].to).toBe("dev@example.com");
-    expect(sent[0].text).toContain("npm install @uncoil.dev/sdk");
+    expect(sent[0].text).toContain("npm install \"@uncoil.dev/sdk\"");
     expect(sent[0].text).toContain("/dashboard/p1/tracing");
     expect(sent[0].text).toContain('choose the project "Refund agent"');
     expect(sent[0].html).not.toContain("someone-else@example.com");
@@ -39,7 +39,7 @@ describe("POST /api/lifecycle/setup-email", () => {
     expect(sent).toHaveLength(3);
     for (const message of sent) {
       expect(message.text).toContain("pip install");
-      expect(message.text).toContain("npm install @uncoil.dev/sdk");
+      expect(message.text).toContain("npm install \"@uncoil.dev/sdk\"");
     }
   });
 

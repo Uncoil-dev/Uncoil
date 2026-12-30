@@ -134,7 +134,7 @@ describe("quickstart snippets match the published SDKs", () => {
   const tsPackage = JSON.parse(read("packages/ts-sdk/package.json")) as { name: string };
 
   it("installs the package names the SDKs publish", () => {
-    expect(SNIPPETS.typescript.install).toBe(`npm install ${tsPackage.name}`);
+    expect(SNIPPETS.typescript.install).toBe(`npm install "${tsPackage.name}"`);
     expect(INSTALL_COMMANDS.typescript).toBe(SNIPPETS.typescript.install);
     expect(INSTALL_COMMANDS.python).toBe('pip install "uncoil-sdk[login]"');
     expect(read("packages/python-sdk/pyproject.toml")).toMatch(/^login = \[/m);

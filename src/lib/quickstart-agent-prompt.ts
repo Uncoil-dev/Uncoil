@@ -10,7 +10,7 @@ const TYPESCRIPT_LABEL = "TypeScript or JavaScript:";
 /** The terminal sign-in, with the address of a self-hosted copy or the region when it is not the default one. */
 export function loginCommand(lang: QuickstartLang, region: UncoilRegionId): string {
   const host = ownOrigin();
-  return `${lang === "python" ? "uncoil login" : "npx @uncoil.dev/sdk login"}${host ? ` --host ${host}` : region === "us" ? " --region us" : ""}`;
+  return `${lang === "python" ? "uncoil login" : 'npx "@uncoil.dev/sdk" login'}${host ? ` --host ${host}` : region === "us" ? " --region us" : ""}`;
 }
 
 /** One whole model call in a span, so a coding agent does not have to guess where `step` comes from. */
@@ -34,14 +34,14 @@ export function buildAgentPrompt({ lang, ...options }: { lang: QuickstartLang | 
   const login = loginCommand(lang, region);
   const install = python
     ? `pip install "uncoil-sdk[login]" (version 0.9.0 or later, in the project's virtual environment, with its own tool, such as uv, if it has one). Add uncoil-sdk to requirements.txt or pyproject.toml.`
-    : "npm install @uncoil.dev/sdk (version 0.9.0 or later, with the project's own package manager)";
+    : "npm install \"@uncoil.dev/sdk\" (version 0.9.0 or later, with the project's own package manager)";
   const tracing = python
     ? "Call uncoil.init() once at startup, before the first model call. Skip init() for Gemini and any library step 7 does not name:\n     import uncoil\n     uncoil.init()"
     : 'Call init() once at startup, before the first model call. Skip init() for Gemini, the Vercel AI SDK, the Claude Agent SDK, plain fetch and any library step 7 does not name. In a CommonJS file write init(); without await:\n     import { init } from "@uncoil.dev/sdk";\n     await init().ready;\n   In a Next.js app put this in instrumentation.ts instead, in the folder that holds the app folder:\n     export async function register() { if (process.env.NEXT_RUNTIME === "nodejs") { const { init } = await import("@uncoil.dev/sdk"); await init().ready; } }\n   and add this to next.config, or init() does not see the calls. Keep names that are already in the list:\n     serverExternalPackages: ["@uncoil.dev/sdk", "openai", "@anthropic-ai/sdk"],';
   const loadKey = " The SDK reads it by itself when the app starts from this folder.";
-  const doctor = python ? "uncoil doctor" : "npx @uncoil.dev/sdk doctor";
-  const doctorPass = 'It must name the project under "Traces will land in". Its test trace is not my agent, so a pass does not finish the setup.';
-  const runs = `${python ? "uncoil" : "npx @uncoil.dev/sdk"} runs --since 30m --json`;
+  const doctor = python ? "uncoil doctor" : "npx \"@uncoil.dev/sdk\" doctor";
+  const doctorPass = 'If you need the doctor check, it must name the project under "Traces will land in". Its test trace is not my agent, so a pass does not finish the setup.';
+  const runs = `${python ? "uncoil" : 'npx "@uncoil.dev/sdk"'} runs --since 30m --json`;
   // init() alone records each model call as its own run, which splits one agent run and leaves its tools out.
   const routes = python
     ? [
@@ -71,7 +71,7 @@ export function buildAgentPrompt({ lang, ...options }: { lang: QuickstartLang | 
   // Node's fetch ignores proxy variables unless told otherwise, so curl can pass where the SDK fails. The Python SDK follows them, like curl.
   const reach = python
     ? `curl -sSI ${address} (curl.exe in PowerShell)`
-    : `node -e "fetch('${address}').then(r=>console.log('reached',r.status),e=>console.log('failed',e.cause?.code||e.message))"\n   If it fails and HTTPS_PROXY is set, try once more with NODE_USE_ENV_PROXY=1 (Node 22.21 or later). If that works, set it for every command below that talks to Uncoil, and tell me the app needs it on this network.`;
+    : `node -e "fetch('${address}').then(r=>console.log('reached',r.status),e=>console.log('failed',e.cause?.code||e.message))"\n   If it fails and HTTPS_PROXY is set, try once more with NODE_USE_ENV_PROXY=1 (Node 22.21 or later; with an older one, run it as npx -y -p node@24 -c "<command>"). If that works, do the same for every command below that talks to Uncoil, and tell me the app needs it on this network.`;
 
   const where = host
     ? `This project is on a self-hosted Uncoil, so the SDK needs UNCOIL_HOST=${host}.`
@@ -83,10 +83,10 @@ ${where}
 1. Look at the project first: which model SDK or agent framework does it use? Tell me in one line.
 2. Before you change any file, check that this machine can reach Uncoil.
    Run: ${reach}
-   Any answer from the site itself is fine, also a redirect. No answer, or a proxy that refuses (such as "CONNECT tunnel failed, response 403"), means this network or sandbox blocks it. Then:
-   - Tell me at once, before you edit anything, that ${new URL(address).host} is blocked here and has to be allowed. Do not look for a way around the block.
-   - Still do steps 3 and 5 to 7, so the code is ready, and check it with the project's own type check or tests. Skip steps 4 and 8 to 10.
-   - Setup is not finished then. End as step 11 says for a blocked network.
+   Any answer from the site itself is fine, also a redirect. No answer, or a proxy that refuses (such as "CONNECT tunnel failed, response 403"), means this app or network blocks it. Do not work around a block. Let me lift it, before you edit anything:
+   - If you can ask me to approve network access for a command, or to run it outside the sandbox, ask that now. Do the same for every command below that talks to Uncoil, and go on.
+   - If you cannot, write only this and wait for my answer: this app blocks Uncoil. Allow ${new URL(address).host} in its network settings (in the Claude app: Settings > Capabilities > Allowed websites > Manage > Add a website), then say "done" and I do the rest. When I answer, check again and go on.
+   - Only if it is still blocked, or I say I cannot allow it: do steps 3 and 5 to 7, check the code with the project's own type check or tests, skip steps 4, 8 and 9, and end as step 10 says for a blocked app.
 3. Install: ${install}
 4. ${signIn}
 5. Add .env.local to .gitignore (create one if missing). Never print or commit the key.${loadKey}
@@ -101,14 +101,12 @@ ${where}
    Then read the function you traced. Uncoil marks a run as failed only when an error leaves that function. If it catches its own errors and returns something like { status: "failed" }, a failed run shows as completed. Move the body of its try into a function of its own, trace that one instead, and call it inside the try. The catch stays outside, so callers get the same answer as before. If the body also returns a failure without an error, throw there and let the catch return it. Errors the agent recovers from stay as they are.
    Set token counts only from the reply. If it has none, leave them out and never make them up.
 8. Run the agent once for real, on a task with a tool. Ask me first if it could send a message, spend money or change live data.
-9. Check the key and connection. Run: ${doctor}
-   ${doctorPass} Fix lines marked ✗ and run it again. Ignore hints to install a model library this project does not use.
-10. Check that the agent's own run arrived. Run: ${runs}
-   Setup is done only when the run from step 8 is there as one run (check its start time) and its spanCount covers its model and tool calls, plus one for the agent. If it is missing or split into several runs, go back to step 7.
-11. Tell me which files you changed, the run's name and this link: ${traceUrl}
-   Say too that UNCOIL_API_KEY has to be set where this app is hosted.
-   If step 10 did not pass or the agent did not run, say plainly that setup is not finished and why.
-   If step 2 was blocked, start with that: setup is not finished, and which host to allow. Then give me the exact commands to run on my own machine, in one block and in this order: install this project's dependencies, sign in (step 4), run this agent, and the checks from steps 9 and 10. If your changes are not on my machine yet, say how I get them there.`;
+9. Check that the run arrived. Run: ${runs}
+   If the run is not listed after a minute, run ${doctor} and fix the lines marked ✗.
+   Setup is done only when the run from step 8 is there as one run (check its start time) and its spanCount covers its model and tool calls, plus one for the agent. It can take a few seconds. If it is split into several runs, go back to step 7. ${doctorPass} Ignore hints to install a model library this project does not use.
+10. End with a short answer, at most six lines and no commands for me: that setup is done, the link to my run (${traceUrl}), which files you changed, and that UNCOIL_API_KEY has to be set where this app is hosted.
+   If step 9 did not pass, say plainly that setup is not finished and why.
+   If the app stayed blocked, say that setup is not finished and give me one line to paste in a terminal on my own computer, and nothing else to do. It goes to this folder, installs the dependencies, signs in (step 4) and runs this agent, joined with ; in PowerShell (where npm and npx are npm.cmd and npx.cmd) and && elsewhere. Say that my run then shows at the link above. If your changes are not on my computer yet, say how I get them there.`;
 }
 
 /** Joins the two versions step by step: lines they share appear once, the others under their language. */

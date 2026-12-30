@@ -599,7 +599,7 @@ const reply = await openrouter.chat.completions.create({
   messages: [{ role: "user", content: "Hello" }],
 });`,
     steps: [
-      { title: "Install", body: "OpenRouter uses the OpenAI library.", language: "bash", code: `npm install @uncoil.dev/sdk openai` },
+      { title: "Install", body: "OpenRouter uses the OpenAI library.", language: "bash", code: `npm install "@uncoil.dev/sdk" openai` },
       KEY_STEP,
       { title: "Wrap the client", body: "Set OpenRouter's base URL and your OpenRouter key, then wrap the client.", language: "typescript", code: `import OpenAI from "openai";
 import { wrapOpenAI } from "@uncoil.dev/sdk";
@@ -665,7 +665,7 @@ const reply = await deepseek.chat.completions.create({
   messages: [{ role: "user", content: "Hello" }],
 });`,
     steps: [
-      { title: "Install", body: "DeepSeek's API is OpenAI-compatible, so it uses the OpenAI library.", language: "bash", code: `npm install @uncoil.dev/sdk openai` },
+      { title: "Install", body: "DeepSeek's API is OpenAI-compatible, so it uses the OpenAI library.", language: "bash", code: `npm install "@uncoil.dev/sdk" openai` },
       KEY_STEP,
       { title: "Wrap the client", body: "Set DeepSeek's base URL and your DeepSeek key, then wrap the client.", language: "typescript", code: `import OpenAI from "openai";
 import { wrapOpenAI } from "@uncoil.dev/sdk";
@@ -1145,7 +1145,7 @@ export async function POST(request: Request) {
   return handle(prompt);
 }`,
     steps: [
-      { title: "Install", body: "The Uncoil SDK plus the Vercel AI SDK and a provider.", language: "bash", code: `npm install @uncoil.dev/sdk ai @ai-sdk/openai zod` },
+      { title: "Install", body: "The Uncoil SDK plus the Vercel AI SDK and a provider.", language: "bash", code: `npm install "@uncoil.dev/sdk" ai @ai-sdk/openai zod` },
       { title: "Add your key", body: "Put the key in .env.local for development and in your Vercel project settings for production.", language: "bash", code: `UNCOIL_API_KEY=uncoil_sk_live_...` },
       { title: "Keep the route on Node.js", body: "Route handlers run on Node.js by default, so there is nothing to set. If the file has a line that sets runtime to edge, remove it: the SDK needs Node.js to keep concurrent requests in separate traces. Leave out a line that sets it to nodejs too, because a Next.js app with Cache Components switched on does not build with it." },
       { title: "Wrap the model and the handler", body: "uncoilMiddleware records every generateText and streamText call made with the wrapped model. traceAgent turns each request into one run. In TypeScript, SDK versions before 0.9.0 need the \"as never\", because their types do not match the AI SDK's. Leave it out in plain JavaScript.", language: "typescript", code: `// app/api/chat/route.ts

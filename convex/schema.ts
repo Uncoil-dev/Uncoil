@@ -169,7 +169,7 @@ export default defineSchema({
     .index("by_createdBy", ["createdBy"])
     .index("by_projectId", ["projectId"]),
 
-  // Terminal sign-in (`npx @uncoil.dev/sdk login`). The key is encrypted to the CLI's own public key, so the server never keeps a usable key.
+  // Terminal sign-in (`npx "@uncoil.dev/sdk" login`). The key is encrypted to the CLI's own public key, so the server never keeps a usable key.
   deviceLogins: defineTable({
     deviceCodeHash: v.string(),
     userCode: v.string(),

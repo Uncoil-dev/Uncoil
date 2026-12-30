@@ -30,7 +30,7 @@ Depending on your environment, run one of the following commands:
 pip install uncoil-sdk
 
 # TypeScript / Node.js
-npm install @uncoil.dev/sdk
+npm install "@uncoil.dev/sdk"
 \`\`\`
 
 ## 2. Set your API key
@@ -118,7 +118,7 @@ High-performance observability for Node.js and Browser-based agents.
 
 ## Installation
 \`\`\`bash
-npm install @uncoil.dev/sdk
+npm install "@uncoil.dev/sdk"
 \`\`\`
 
 ## Usage

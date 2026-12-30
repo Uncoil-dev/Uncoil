@@ -8,7 +8,7 @@ import { SECTION_Y } from "./page-kit";
 export type Snippet = { title: string; lede: string; ts: string; py?: string };
 
 const imp = {
-  ts: "npm install @uncoil.dev/sdk",
+  ts: "npm install \"@uncoil.dev/sdk\"",
   py: "pip install uncoil-sdk",
 };
 

@@ -42,9 +42,9 @@ export interface DoctorReport {
 }
 
 function keyRegion(apiKey: string): UncoilRegion | undefined {
-  if (/^(uncoil|tracify)_sk_live_eu_/.test(apiKey)) return "eu";
-  if (/^(uncoil|tracify)_sk_live_us_/.test(apiKey)) return "us";
-  if (/^(uncoil|tracify)_sk_live_/.test(apiKey)) return "eu";
+  if (/^uncoil_sk_live_eu_/.test(apiKey)) return "eu";
+  if (/^uncoil_sk_live_us_/.test(apiKey)) return "us";
+  if (/^uncoil_sk_live_/.test(apiKey)) return "eu";
   return undefined;
 }
 
@@ -201,11 +201,11 @@ export async function runDoctor(options: DoctorOptions = {}): Promise<DoctorRepo
   const checks: DoctorCheck[] = [];
   const add = (check: DoctorCheck) => { checks.push(check); return check; };
   const timeoutMs = options.timeoutMs ?? 10_000;
-  const apiKey = (options.apiKey || (process.env.UNCOIL_API_KEY ?? process.env.TRACIFY_API_KEY) || "").trim();
-  const envRegion = (process.env.UNCOIL_REGION ?? process.env.TRACIFY_REGION)?.trim().toLowerCase();
+  const apiKey = (options.apiKey || process.env.UNCOIL_API_KEY || "").trim();
+  const envRegion = process.env.UNCOIL_REGION?.trim().toLowerCase();
   const wanted = (options.region || (envRegion === "eu" || envRegion === "us" ? envRegion : undefined)) as UncoilRegion | undefined;
   const found = keyRegion(apiKey);
-  const host = (options.host || (process.env.UNCOIL_HOST ?? process.env.TRACIFY_HOST) || UNCOIL_REGION_HOSTS[wanted ?? found ?? "eu"]).replace(/\/$/, "");
+  const host = (options.host || process.env.UNCOIL_HOST || UNCOIL_REGION_HOSTS[wanted ?? found ?? "eu"]).replace(/\/$/, "");
   const report = (): DoctorReport => ({ ok: !checks.some((c) => c.status === "fail"), host, checks, runId, traceUrl });
   let runId: string | undefined;
   let traceUrl: string | undefined;
@@ -229,7 +229,7 @@ export async function runDoctor(options: DoctorOptions = {}): Promise<DoctorRepo
     add({ id: "key", title: "API key", status: "fail", message: "No API key was found.", hint: `Run \`npx @uncoil.dev/sdk login\` in this folder to save your key, or set the UNCOIL_API_KEY environment variable, or run with --key. Create a key on the API keys page of your dashboard.${whereEnvWasLookedFor(process.cwd())}` });
     return report();
   }
-  if (!/^(uncoil|tracify)_sk_/.test(apiKey)) {
+  if (!/^uncoil_sk_/.test(apiKey)) {
     add({ id: "key", title: "API key", status: "fail", message: "This does not look like an Uncoil key (they start with uncoil_sk_).", hint: "Copy the key again from the API keys page; make sure no other service's key was pasted by mistake." });
     return report();
   }
@@ -272,7 +272,7 @@ export async function runDoctor(options: DoctorOptions = {}): Promise<DoctorRepo
   }
 
   // Which project does this key send to? Older servers have no such route, so anything unexpected is skipped quietly.
-  const expectedProject = (options.projectId || (process.env.UNCOIL_PROJECT_ID ?? process.env.TRACIFY_PROJECT_ID) || "").trim();
+  const expectedProject = (options.projectId || process.env.UNCOIL_PROJECT_ID || "").trim();
   try {
     const query = new URLSearchParams({ agentRun: "1" });
     if (options.agent) query.set("agent", options.agent);

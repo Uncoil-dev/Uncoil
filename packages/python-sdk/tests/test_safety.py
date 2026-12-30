@@ -44,7 +44,6 @@ def test_key_is_read_from_env_files(monkeypatch, tmp_path):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("UNCOIL_API_KEY", "")
     monkeypatch.delenv("UNCOIL_API_KEY", raising=False)
-    monkeypatch.delenv("TRACIFY_API_KEY", raising=False)
     (tmp_path / ".env").write_text(f"OTHER=1\nUNCOIL_API_KEY={ENV_KEY}\n")
     seen = []
     assert UncoilClient(on_error=seen.append).api_key == ENV_KEY
@@ -184,7 +183,7 @@ def test_network_failure_does_not_raise(monkeypatch):
 
 
 def test_us_key_without_region_sends_to_the_us_host(monkeypatch):
-    for name in ("UNCOIL_REGION", "TRACIFY_REGION", "UNCOIL_HOST", "TRACIFY_HOST"):
+    for name in ("UNCOIL_REGION", "UNCOIL_HOST"):
         monkeypatch.delenv(name, raising=False)
     urls = []
     monkeypatch.setattr("uncoil._requests_fallback.post", lambda url, **k: urls.append(url) or FakeResponse(200))
@@ -196,7 +195,6 @@ def test_us_key_without_region_sends_to_the_us_host(monkeypatch):
 
 
 def test_host_from_the_environment_ignores_surrounding_whitespace(monkeypatch):
-    monkeypatch.delenv("TRACIFY_HOST", raising=False)
     monkeypatch.setenv("UNCOIL_HOST", " https://ingest.example.com/ \n")
     client = UncoilClient(api_key=KEY, on_error=lambda e: None)
     assert client.ingest_url == "https://ingest.example.com/api/ingest"
@@ -217,7 +215,7 @@ BAD_SETUPS = [
 
 @pytest.fixture
 def bad_setup(monkeypatch, request):
-    for name in ("UNCOIL_REGION", "UNCOIL_HOST", "TRACIFY_HOST", "TRACIFY_REGION", "UNCOIL_DISABLED"):
+    for name in ("UNCOIL_REGION", "UNCOIL_HOST", "UNCOIL_DISABLED"):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("UNCOIL_API_KEY", KEY)
     env, code = request.param
@@ -719,8 +717,6 @@ def test_shared_client_with_a_bad_setup_keeps_the_app_running_and_warns_once(mon
     monkeypatch.setattr(uncoil, "_default_client", None)
     monkeypatch.delenv("UNCOIL_REGION", raising=False)
     monkeypatch.delenv("UNCOIL_HOST", raising=False)
-    monkeypatch.delenv("TRACIFY_HOST", raising=False)
-    monkeypatch.delenv("TRACIFY_REGION", raising=False)
     monkeypatch.setenv("UNCOIL_API_KEY", KEY)
     for name, value in env.items():
         monkeypatch.setenv(name, value)

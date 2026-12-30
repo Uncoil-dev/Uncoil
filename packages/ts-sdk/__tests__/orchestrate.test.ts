@@ -779,7 +779,6 @@ describe("CostCeilingError", () => {
 describe("orchestrate without an API key", () => {
   it("returns the call result and makes no cost-check request", async () => {
     delete process.env.UNCOIL_API_KEY;
-    delete process.env.TRACIFY_API_KEY;
     const fetchMock = vi.fn(async () => new Response("{}", { status: 200 }));
     vi.stubGlobal("fetch", fetchMock);
     try {

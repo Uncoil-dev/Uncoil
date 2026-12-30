@@ -135,9 +135,9 @@ function parseRegion(value: string | undefined): UncoilRegion | undefined {
 }
 
 function apiKeyRegion(apiKey: string): UncoilRegion | undefined {
-  if (/^(uncoil|tracify)_sk_live_eu_/.test(apiKey)) return "eu";
-  if (/^(uncoil|tracify)_sk_live_us_/.test(apiKey)) return "us";
-  if (/^(uncoil|tracify)_sk_live_/.test(apiKey)) return "eu";
+  if (/^uncoil_sk_live_eu_/.test(apiKey)) return "eu";
+  if (/^uncoil_sk_live_us_/.test(apiKey)) return "us";
+  if (/^uncoil_sk_live_/.test(apiKey)) return "eu";
   return undefined;
 }
 
@@ -281,7 +281,7 @@ interface AgentScope {
 }
 
 export function currentRunId() {
-  return activeStep()?.runId || (readEnv('UNCOIL_CURRENT_RUN_ID') ?? readEnv('TRACIFY_CURRENT_RUN_ID')) || 'unknown';
+  return activeStep()?.runId || readEnv('UNCOIL_CURRENT_RUN_ID') || 'unknown';
 }
 
 /** Inside a nested agent: the run it is part of. Another client started that run, and its values and sampling hold for all of it. */
@@ -662,12 +662,12 @@ export class UncoilClient {
     const cwd = workingDirectory();
     // With a key from elsewhere, the project and address in the file may belong to another key, so only
     // UNCOIL_CAPTURE_CONTENT=false is taken from it.
-    const hasKey = Boolean(config.apiKey || readEnv('UNCOIL_API_KEY') || readEnv('TRACIFY_API_KEY'));
+    const hasKey = Boolean(config.apiKey || readEnv('UNCOIL_API_KEY'));
     if (cwd) loadUncoilEnv(cwd, undefined, hasKey);
     const enabled = resolveEnabled(config.enabled);
     this.disabled = !enabled;
     // A disabled client behaves like one without a key: every send path already returns early.
-    this.apiKey = enabled ? (config.apiKey || (readEnv('UNCOIL_API_KEY') || readEnv('TRACIFY_API_KEY')) || '').trim() : '';
+    this.apiKey = enabled ? (config.apiKey || readEnv('UNCOIL_API_KEY') || '').trim() : '';
     this.onError = config.onError;
     this.flushOnExit = config.flushOnExit !== false;
     if (this.flushOnExit) installExitFlush();
@@ -683,7 +683,7 @@ export class UncoilClient {
     this.redactor = buildRedactor(config.redact);
     if (enabled && !this.apiKey) {
       this.report(new UncoilError("missing_key", "No Uncoil API key was found, so nothing will be recorded.", `Pass { apiKey } to the client, set the UNCOIL_API_KEY environment variable, or add it to .env or .env.local. You can create a key on the API keys page of your dashboard.${whereEnvWasLookedFor(cwd)}`));
-    } else if (enabled && !/^(uncoil|tracify)_sk_live_/.test(this.apiKey)) {
+    } else if (enabled && !/^uncoil_sk_live_/.test(this.apiKey)) {
       const stray = /^(["'`]|Bearer\s)/i.test(this.apiKey) ? " The value starts with a quote or \"Bearer \"; paste only the key itself." : "";
       this.report(new UncoilError("odd_key", "That API key does not look like an Uncoil key (they start with uncoil_sk_live_).", `Copy the key again from the API keys page of your dashboard; make sure no other service's key was pasted by mistake.${stray}`));
     }
@@ -694,12 +694,12 @@ export class UncoilClient {
     if (keyRegion && isMaskedKey(this.apiKey)) {
       problem = new UncoilError("masked_key", "That is a shortened copy of an Uncoil API key, so nothing will be recorded.", MASKED_KEY_FIX);
     }
-    const requestedRegion = config.region ?? (readEnv('UNCOIL_REGION') ?? readEnv('TRACIFY_REGION'));
+    const requestedRegion = config.region ?? readEnv('UNCOIL_REGION');
     if (requestedRegion !== undefined && requestedRegion !== "" && parseRegion(requestedRegion) === undefined) {
       problem ??= new UncoilError("bad_region", `The region ${JSON.stringify(requestedRegion)} is not one Uncoil offers, so nothing will be recorded.`, 'Use region: "eu" or "us" (or set UNCOIL_REGION to one of them).');
     }
     const configuredRegion = parseRegion(requestedRegion) ?? keyRegion ?? "eu";
-    const rawHost = (config.host?.trim() || (readEnv('UNCOIL_HOST') ?? readEnv('TRACIFY_HOST'))?.trim() || UNCOIL_REGION_HOSTS[configuredRegion]);
+    const rawHost = (config.host?.trim() || readEnv('UNCOIL_HOST')?.trim() || UNCOIL_REGION_HOSTS[configuredRegion]);
     this.host = rawHost.slice(0, trailingEnd(rawHost, '/'));
     const selectedHostRegion = regionOfHost(this.host, UNCOIL_REGION_HOSTS);
     if (keyRegion && selectedHostRegion && keyRegion !== selectedHostRegion) {
@@ -707,7 +707,7 @@ export class UncoilClient {
     }
     this.projectId = config.projectId?.trim() || (readEnv('UNCOIL_PROJECT_ID') ?? '').trim() || undefined;
     this.release = resolveRelease(config.release);
-    this.environment = config.environment?.trim() || (readEnv('UNCOIL_ENVIRONMENT') ?? readEnv('TRACIFY_ENVIRONMENT'))?.trim() || undefined;
+    this.environment = config.environment?.trim() || readEnv('UNCOIL_ENVIRONMENT')?.trim() || undefined;
     this.deploymentId = config.deploymentId;
     this.sessionId = config.sessionId;
     this.endUserId = config.endUserId;
@@ -1294,7 +1294,7 @@ export class UncoilClient {
   }
 
   async orchestrate<T>(options: OrchestrateOptions<T>): Promise<T> {
-    const runId = options.runId || activeStep()?.runId || (readEnv('UNCOIL_CURRENT_RUN_ID') ?? readEnv('TRACIFY_CURRENT_RUN_ID'));
+    const runId = options.runId || activeStep()?.runId || readEnv('UNCOIL_CURRENT_RUN_ID');
     if (runId) return this.callModels(options, runId);
     // Outside a run this call is the whole run, so it gets a root step that ends it as completed or failed.
     return span("orchestrate", () => this.callModels(options, currentRunId()), { client: this, runId: createId(), root: true, input: options.input });

@@ -226,6 +226,7 @@ Every pull request description has a Changelog section: one ticked category and 
   - A traced worker that never returns never completes its run, and a background job that is still going when the outer agent returns adds its steps to that finished run.
 - In the same change that upgrades the SDK, set `separateRun: true` (Python: `separate_run=True`; 0.9.0 and older do not know this option) on the inner agents of traced batch scripts, queue workers and background jobs. Inner agents that name a session or user that is not the outer run's stay runs of their own without it.
 - TypeScript and Python SDKs from version 0.10.0: `uncoil doctor` exits with 1 until a run from your own agent has arrived in the last hour. It used to pass on its own test trace alone, so a script or CI job that only runs `doctor` can start to fail. Run your agent first, or name it with `--agent`.
+- TypeScript and Python SDKs from version 0.11.0: settings that use the product's previous name are no longer read, and a key that starts with the old prefix gets a warning. Name your settings `UNCOIL_API_KEY`, `UNCOIL_REGION`, `UNCOIL_HOST`, `UNCOIL_ENVIRONMENT` and `UNCOIL_RELEASE`. Older SDK versions keep working as before.
 
 ### Migrations
 - None.

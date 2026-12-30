@@ -53,7 +53,7 @@ def resolve_release(explicit: Optional[str] = None) -> Optional[str]:
     """Explicit value, then UNCOIL_RELEASE (and its legacy name), then platform commit variables, then local git."""
     if explicit:
         return explicit
-    configured = (os.environ.get("UNCOIL_RELEASE") or os.environ.get("TRACIFY_RELEASE") or "").strip()
+    configured = (os.environ.get("UNCOIL_RELEASE") or "").strip()
     if configured:
         return configured
     for name in PLATFORM_RELEASE_VARIABLES.values():

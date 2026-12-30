@@ -134,8 +134,7 @@ def test_fetch_topics_without_a_key_explains_how_to_set_one(monkeypatch, tmp_pat
     from uncoil.topics import fetch_topics
 
     monkeypatch.chdir(tmp_path)
-    for name in ("UNCOIL_API_KEY", "TRACIFY_API_KEY"):
-        monkeypatch.delenv(name, raising=False)
+    monkeypatch.delenv("UNCOIL_API_KEY", raising=False)
     with pytest.raises(RuntimeError, match="UNCOIL_API_KEY"):
         fetch_topics()
 
@@ -155,7 +154,7 @@ def test_fetch_topics_picks_the_region_from_option_then_environment_then_key(mon
 
     seen = []
     monkeypatch.setattr(topics, "_get", lambda url, key, timeout: (seen.append(url) or (200, "{}")))
-    for name in ("UNCOIL_HOST", "TRACIFY_HOST", "UNCOIL_REGION", "TRACIFY_REGION"):
+    for name in ("UNCOIL_HOST", "UNCOIL_REGION"):
         monkeypatch.delenv(name, raising=False)
     us, eu = topics.REGION_HOSTS["us"], topics.REGION_HOSTS["eu"]
     topics.fetch_topics("uncoil_sk_live_eu_abc", region="us")
@@ -265,9 +264,7 @@ def test_open_prints_without_launching_and_launches_otherwise(monkeypatch, capsy
     monkeypatch.setattr(open_module.webbrowser, "open", lambda url: opened.append(url))
     monkeypatch.setenv("UNCOIL_PROJECT_ID", "p1")
     monkeypatch.delenv("UNCOIL_HOST", raising=False)
-    monkeypatch.delenv("TRACIFY_HOST", raising=False)
     monkeypatch.delenv("UNCOIL_REGION", raising=False)
-    monkeypatch.delenv("TRACIFY_REGION", raising=False)
     assert run_module(monkeypatch, "open", "--print") == 0
     assert capsys.readouterr().out.strip() == "https://eu.cloud.uncoil.dev/dashboard/p1/runs"
     assert opened == []
@@ -385,7 +382,6 @@ def test_status_reports_the_masked_key_and_never_prints_the_full_key(monkeypatch
 def test_status_json_and_exit_codes_for_rejected_missing_and_unreachable(monkeypatch, capsys, status_server, tmp_path):
     import json
     monkeypatch.delenv("UNCOIL_API_KEY", raising=False)
-    monkeypatch.delenv("TRACIFY_API_KEY", raising=False)
     monkeypatch.chdir(tmp_path)
     assert run_module(monkeypatch, "status", "--json", "--key", "uncoil_sk_live_bad", "--host", status_server) == 1
     report = json.loads(capsys.readouterr().out)
@@ -434,7 +430,6 @@ def test_tail_without_any_key_raises_a_plain_message(monkeypatch):
     import uncoil.tail as tail
 
     monkeypatch.delenv("UNCOIL_API_KEY", raising=False)
-    monkeypatch.delenv("TRACIFY_API_KEY", raising=False)
     monkeypatch.setattr("uncoil.load_uncoil_env", lambda: None)
     with pytest.raises(RuntimeError, match="No API key"):
         tail.run_tail()

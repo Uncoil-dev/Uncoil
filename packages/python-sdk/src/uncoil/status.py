@@ -12,7 +12,7 @@ from .topics import _get
 
 def mask_key(key: str) -> str:
     """Shows enough of a key to tell two keys apart without revealing it."""
-    parts = re.match(r"^((?:uncoil|tracify)_sk_live_(?:us_|eu_)?)(.*)$", key)
+    parts = re.match(r"^(uncoil_sk_live_(?:us_|eu_)?)(.*)$", key)
     head, rest = (parts.group(1), parts.group(2)) if parts else ("", key)
     return f"{head}{rest[:4]}…"
 
@@ -22,10 +22,10 @@ def run_status(api_key: Optional[str] = None, region: Optional[str] = None, host
     if not api_key:
         from . import load_uncoil_env
         load_uncoil_env()
-    key = (api_key or os.environ.get("UNCOIL_API_KEY") or os.environ.get("TRACIFY_API_KEY") or "").strip()
-    env_region = (os.environ.get("UNCOIL_REGION") or os.environ.get("TRACIFY_REGION") or "").strip().lower()
+    key = (api_key or os.environ.get("UNCOIL_API_KEY") or "").strip()
+    env_region = (os.environ.get("UNCOIL_REGION") or "").strip().lower()
     wanted = region or (env_region if env_region in REGION_HOSTS else "") or _key_region(key) or "eu"
-    target = (host or os.environ.get("UNCOIL_HOST") or os.environ.get("TRACIFY_HOST") or REGION_HOSTS[wanted]).rstrip("/")
+    target = (host or os.environ.get("UNCOIL_HOST") or REGION_HOSTS[wanted]).rstrip("/")
     base: Dict[str, Any] = {
         "projectId": (os.environ.get("UNCOIL_PROJECT_ID") or "").strip() or None,
         "keyPrefix": mask_key(key) if key else None,

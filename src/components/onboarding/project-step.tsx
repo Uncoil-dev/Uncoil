@@ -9,13 +9,14 @@ import { useRouter } from "next/navigation";
 import { ArrowRight, RefreshCw } from "lucide-react";
 import { captureAnalytics } from "@/lib/analytics";
 import { firstName } from "@/lib/first-name";
-import { MAX_PROJECT_NAME_LENGTH, projectCreateError, projectNameError, type ProjectCreateFailure } from "@/lib/project-errors";
+import { projectCreateError, projectNameError, type ProjectCreateFailure } from "@/lib/project-errors";
 
 import { hasOneTimeApiKey, setOneTimeApiKey, subscribeToOneTimeApiKey } from "@/lib/onboarding-client-state";
 import { LiveWindow } from "@/components/onboarding/live-window";
 import { NAME_STATE } from "@/components/onboarding/live-state";
 import { OnboardingEscapeLink } from "@/components/onboarding/onboarding-escape-link";
 import { ActionBar, ActionLink, SETUP_BOX, SETUP_LINK, SetupColumns, SetupFrame, SetupHeading } from "@/components/onboarding/setup-frame";
+import { ProjectNameField, SETUP_FIELD, STARTER_PROJECT_NAME } from "@/components/onboarding/project-name-field";
 import { DomainJoinOffer } from "@/components/dashboard/domain-join";
 import { useConvexAuthReadiness } from "@/hooks/use-convex-auth-readiness";
 import { queuedSubmitAction, verificationSentMessage } from "@/components/onboarding/project-step-queue";
@@ -45,8 +46,7 @@ export function ProjectStep() {
   const createProject = useMutation(api.projects.createProject);
   const saveAnswer = useMutation(api.onboardingAnswers.submit);
   const [goal, setGoal] = useState("");
-  // A ready name lets people press Enter straight away. It is selected on focus, so typing replaces it.
-  const [name, setName] = useState("my-first-agent");
+  const [name, setName] = useState(STARTER_PROJECT_NAME);
   const [error, setError] = useState("");
   const [hint, setHint] = useState<ProjectCreateFailure["hint"]>();
   const [needsVerification, setNeedsVerification] = useState(false);
@@ -132,16 +132,9 @@ export function ProjectStep() {
     readyWaiter.current = null;
   }, [auth.status]);
 
-  // On a computer people can type or press Enter at once. On a phone the keyboard would cover the button.
-  const input = useRef<HTMLInputElement>(null);
-  useEffect(() => {
-    if (window.matchMedia("(min-width: 1024px)").matches && document.activeElement === document.body) input.current?.focus();
-  }, []);
-
   const madeBefore = useSyncExternalStore(subscribeToOneTimeApiKey, unusedProjectName, () => "");
 
   const box = `${SETUP_BOX} mt-[22px] shrink-0`;
-  const field = "w-full border-2 border-[#ECEAE3]/40 bg-[#090909] px-4 font-mono text-[#ECEAE3] outline-none transition-colors placeholder:text-[#ECEAE3]/55 focus:border-[#f4d44d]";
   const hello = firstName(session?.user.name) ? `Hi ${firstName(session?.user.name)}. ` : "";
   let left: ReactNode;
   if (!isSessionPending && !session) {
@@ -177,20 +170,12 @@ export function ProjectStep() {
         ) : null}
         <form onSubmit={onSubmit} className={box}>
           <div className="px-6 pb-2 pt-[22px]">
-            <label htmlFor="project-name" className="block font-mono text-[11px] font-medium uppercase leading-none tracking-[0.14em] text-[#ECEAE3]/70">Project name</label>
-            <input
-              ref={input}
-              id="project-name"
+            <ProjectNameField
               value={name}
-              maxLength={MAX_PROJECT_NAME_LENGTH}
+              onChange={setName}
               disabled={isCreating}
-              aria-invalid={Boolean(error) || undefined}
-              aria-describedby="project-error"
-              onFocus={(event) => event.currentTarget.select()}
-              onChange={(event) => setName(event.target.value)}
-              className={`mt-3 h-[60px] text-[20px] disabled:opacity-70 ${field}`}
+              error={error ? <>{error}{hint ? <> <Link href={hint.href} className="!text-[#ECEAE3] underline underline-offset-4">{hint.label}</Link></> : null}</> : null}
             />
-            <div id="project-error" role="alert">{error ? <p className="mt-3 text-[14px] leading-5 text-[#FF8A8A]">{error}{hint ? <> <Link href={hint.href} className="!text-[#ECEAE3] underline underline-offset-4">{hint.label}</Link></> : null}</p> : null}</div>
             {needsVerification ? (
               <button
                 type="button"
@@ -214,7 +199,7 @@ export function ProjectStep() {
                 rows={3}
                 maxLength={500}
                 placeholder="e.g. my agent loops and burns money, and I can't see why"
-                className={`mb-3 block resize-none py-3 text-[16px] leading-6 @min-[940px]:text-[14px] @min-[940px]:leading-5 ${field}`}
+                className={`mb-3 block resize-none py-3 text-[16px] leading-6 @min-[940px]:text-[14px] @min-[940px]:leading-5 ${SETUP_FIELD}`}
               />
             </details>
           </div>

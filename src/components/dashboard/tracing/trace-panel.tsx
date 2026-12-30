@@ -241,7 +241,7 @@ const StepRow = memo(function StepRow({ node, span, failed, depth, toggleable, c
           </span>
           <span className="mt-0.5 flex min-w-0 items-center gap-2 max-sm:flex-wrap pl-[19px] font-mono text-[11px] text-[#8B93A1]">
             <span>{formatDuration(span.latencyMs)}</span>
-            {Number(span.costUsd) ? <span>{formatCost(Number(span.costUsd))}{listPriced(span.metadata) ? <span title={LIST_PRICE_NOTE}> list</span> : null}{share ? <span title="Share of this run's cost"> · {share}</span> : null}</span> : unknownCostStep(span) ? <span title={NO_PRICE_NOTE}>{NO_PRICE.toLowerCase()}</span> : sentNoTokens(span) ? <span title={NO_TOKENS_NOTE}>$0 · {NO_TOKENS}</span> : null}
+            {Number(span.costUsd) ? <span>{formatCost(Number(span.costUsd))}{listPriced(span.metadata) ? <span title={LIST_PRICE_NOTE}> list price</span> : null}{share ? <span title="Share of this run's cost"> · {share}</span> : null}</span> : unknownCostStep(span) ? <span title={NO_PRICE_NOTE}>{NO_PRICE.toLowerCase()}</span> : sentNoTokens(span) ? <span title={NO_TOKENS_NOTE}>$0 · {NO_TOKENS}</span> : null}
             {tokenCount ? <span>{compactNumber(tokenCount)} tok</span> : null}
             {failed && span.errorType ? <span className="truncate text-[#FF8A8A]">{span.errorType}</span> : null}
             {oneLine && spoken.length ? <span className="min-w-0 flex-1 basis-0 truncate font-sans text-[#C9CED6]">{spoken.map((line) => `${line.who}: ${line.text}`).join(" · ")}</span> : null}

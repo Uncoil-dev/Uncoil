@@ -1130,7 +1130,7 @@ function StatsStrip({ stats, loading, onErrors }: { stats?: Stats; loading: bool
     { label: "Latency p50", value: stats && stats.traces > stats.runningTraces ? formatDuration(stats.p50DurationMs) : "—", hint: stats?.runningTraces ? `${compactNumber(stats.runningTraces)} running` : undefined },
     { label: "Latency p95", value: stats && stats.traces > stats.runningTraces ? formatDuration(stats.p95DurationMs) : "—", hint: stats?.runningTraces ? `${compactNumber(stats.runningTraces)} running` : undefined },
     { label: "Latency p99", value: stats && stats.traces > stats.runningTraces ? formatDuration(stats.p99DurationMs) : "—", hint: stats?.runningTraces ? `${compactNumber(stats.runningTraces)} running` : undefined },
-    { label: "Total cost", value: stats ? costText(stats.totalCostUsd, stats.unknownCostSteps) : "—", hint: stats?.unknownCostSteps ? "some steps have no price" : stats?.traces ? `${formatCost(stats.totalCostUsd / stats.traces)} per trace` : undefined },
+    { label: "Total cost", value: stats ? costText(stats.totalCostUsd, stats.unknownCostSteps) : "—", hint: stats?.unknownCostSteps ? "some without a price" : stats?.traces ? `${formatCost(stats.totalCostUsd / stats.traces)} per trace` : undefined },
     { label: "Tokens", value: stats ? compactNumber(stats.inputTokens + stats.outputTokens) : "—", hint: stats ? `${compactNumber(stats.inputTokens)} in · ${compactNumber(stats.outputTokens)} out` : undefined },
   ];
   return (

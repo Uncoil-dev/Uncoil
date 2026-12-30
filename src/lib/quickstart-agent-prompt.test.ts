@@ -26,7 +26,7 @@ describe("buildAgentPrompt", () => {
     const prompt = buildAgentPrompt({ lang: "python", region: "eu", projectId: "p1" });
     expect(prompt).toContain("pip install \"uncoil-sdk[login]\"");
     expect(prompt).toContain("uncoil.init()");
-    expect(prompt).toContain("run uncoil doctor and fix");
+    expect(prompt).toContain("run uncoil doctor, fix");
     expect(prompt).toContain("Run: uncoil login");
     expect(prompt).not.toContain("npx \"@uncoil");
     expect(prompt).not.toContain("uncoil-doctor");
@@ -201,8 +201,8 @@ describe("buildAgentPrompt for both languages", () => {
     expect(python).not.toContain("traceAgent(");
     expect(typescript).toContain("traceAgent(");
     expect(typescript).not.toContain("@uncoil.trace_agent");
-    expect(both).toContain("run uncoil doctor and fix");
-    expect(both).toContain("run npx \"@uncoil.dev/sdk\" doctor and fix");
+    expect(both).toContain("run uncoil doctor, fix");
+    expect(both).toContain("run npx \"@uncoil.dev/sdk\" doctor, fix");
   });
 });
 

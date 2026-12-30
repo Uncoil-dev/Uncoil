@@ -71,7 +71,7 @@ export function buildAgentPrompt({ lang, ...options }: { lang: QuickstartLang | 
   // Node's fetch ignores proxy variables unless told otherwise, so curl can pass where the SDK fails. The Python SDK follows them, like curl.
   const reach = python
     ? `curl -sSI ${address} (curl.exe in PowerShell)`
-    : `node -e "fetch('${address}').then(r=>console.log('reached',r.status),e=>console.log('failed',e.cause?.code||e.message))"\n   If it fails and HTTPS_PROXY is set, try once more with NODE_USE_ENV_PROXY=1 (Node 22.21 or later; with an older one, run it as npx -y -p node@24 -c "<command>"). If that works, do the same for every command below that talks to Uncoil, and tell me the app needs it on this network.`;
+    : `node -e "fetch('${address}').then(r=>console.log('reached',r.status),e=>console.log('failed',e.cause?.code||e.message))"\n   If it fails and HTTPS_PROXY is set, try once more with NODE_USE_ENV_PROXY=1 (Node 22.21 or later; with an older one, run npx -y -p node@24 -c "node -p process.execPath" and put the folder it prints first in PATH). If that works, do the same for every command below that talks to Uncoil, and tell me the app needs it on this network.`;
 
   const where = host
     ? `This project is on a self-hosted Uncoil, so the SDK needs UNCOIL_HOST=${host}.`
@@ -102,7 +102,7 @@ ${where}
    Set token counts only from the reply. If it has none, leave them out and never make them up.
 8. Run the agent once for real, on a task with a tool. Ask me first if it could send a message, spend money or change live data.
 9. Check that the run arrived. Run: ${runs}
-   If the run is not listed after a minute, run ${doctor} and fix the lines marked ✗.
+   If the run is not listed after a minute, run ${doctor}, fix the lines marked ✗, then do step 8 and this check again.
    Setup is done only when the run from step 8 is there as one run (check its start time) and its spanCount covers its model and tool calls, plus one for the agent. It can take a few seconds. If it is split into several runs, go back to step 7. ${doctorPass} Ignore hints to install a model library this project does not use.
 10. End with a short answer, at most six lines and no commands for me: that setup is done, the link to my run (${traceUrl}), which files you changed, and that UNCOIL_API_KEY has to be set where this app is hosted.
    If step 9 did not pass, say plainly that setup is not finished and why.

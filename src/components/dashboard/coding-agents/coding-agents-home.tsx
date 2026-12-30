@@ -8,12 +8,13 @@ import { CostsError } from "../costs/costs-error";
 import { UnpricedNote } from "../costs/unpriced-note";
 import { compactNumber } from "../tracing/format";
 import { encodeValues } from "../tracing/facet-filter";
+import { costText } from "../tracing/format";
 import { formatCostUsd as money } from "@/lib/cost-breakdown";
 import type { CodingAgentRow, CodingAgentSummary } from "@/lib/coding-agents";
 
 const AGENT_NAMES: Record<string, string> = { "claude-code": "Claude Code", codex: "Codex", opencode: "OpenCode" };
 const POLL_MS = 30_000;
-const spent = (usd: number, unknownSteps: number | undefined) => (!unknownSteps ? money(usd) : usd > 0 ? `${money(usd)} + unknown` : "cost unknown");
+const spent = (usd: number, unknownSteps: number | undefined) => costText(usd, unknownSteps, money);
 /** Matches CODING_AGENT_DAYS on the server, kept here so the page does not pull in the query code. */
 const RANGES = [7, 30, 90] as const;
 
@@ -88,7 +89,7 @@ export function CodingAgentsView({ data, project }: { data: CodingAgentSummary; 
         <div className="border-b border-[#1F242C] p-5 lg:border-b-0 lg:border-r">
           <div className="font-mono text-[10px] uppercase tracking-[0.18em] text-[#6B7380]">Coding agent spend · last {days} days</div>
           <div className="mt-2 font-mono text-[44px] font-medium leading-none tracking-tight text-[#F4D44D] sm:text-[56px]" data-testid="coding-spend">
-            {!totals.unknownCostSteps ? money(totals.costUsd) : totals.costUsd > 0 ? <>{money(totals.costUsd)} <span className="text-2xl">+ unknown</span></> : "unknown"}
+            {spent(totals.costUsd, totals.unknownCostSteps)}
           </div>
           <p className="mt-3 font-mono text-xs text-[#8B93A1]">{data.agents.map((agent) => `${AGENT_NAMES[agent.key] ?? agent.key} ${spent(agent.costUsd, agent.unknownCostSteps)}`).join(" · ")}</p>
           <dl className="mt-6 grid grid-cols-2 gap-px border border-[#1F242C] bg-[#1F242C] font-mono text-xs">

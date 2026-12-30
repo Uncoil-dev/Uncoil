@@ -11,7 +11,7 @@ import { buildSpanTree, type SpanTreeNode } from "@/lib/uncoil-ports/treeBuildin
 import { criticalSteps, slowestStep } from "@/lib/trace-critical-path";
 import { failedStepIds } from "@/lib/failed-steps";
 import { endingFailure, passesOnError } from "@/lib/ending-failure";
-import { runRecovered, runRunning, runUnfinished, runEndedFailed, argKeyDrift, type ArgKeyDrift, chatMessages, compactNumber, costNote, costText, imageDataUrl, missingImageNote, parseImageAttachments, type ImageAttachment, contentNotRecorded, questionStepId, listPriced, LIST_PRICE_NOTE, unknownCostStep, NO_PRICE_NOTE, hiddenErrorReason, outputRepeatsError, downloadFile, formatCost, formatDuration, formatTime, parsePayload, traceJson, traceLinkUrl, editorRunUrl, isMalformedJson, finishReason, costShareLabel, firstProblemSpan, type ProblemReason, agentPrefixedName, unchangedPrefix, toolSchemaEstimate, detectPersonalData, tokenSplit, runTokenSplit } from "./format";
+import { runRecovered, runRunning, runUnfinished, runEndedFailed, argKeyDrift, type ArgKeyDrift, chatMessages, compactNumber, costNote, costText, imageDataUrl, missingImageNote, parseImageAttachments, type ImageAttachment, contentNotRecorded, questionStepId, listPriced, LIST_PRICE_NOTE, unknownCostStep, NO_PRICE_NOTE, NO_PRICE, NO_TOKENS, NO_TOKENS_NOTE, sentNoTokens, runSentNoTokens, hiddenErrorReason, outputRepeatsError, downloadFile, formatCost, formatDuration, formatTime, parsePayload, traceJson, traceLinkUrl, editorRunUrl, isMalformedJson, finishReason, costShareLabel, firstProblemSpan, type ProblemReason, agentPrefixedName, unchangedPrefix, toolSchemaEstimate, detectPersonalData, tokenSplit, runTokenSplit } from "./format";
 
 
 import { STATUS_LABELS } from "./status-cell";
@@ -241,7 +241,7 @@ const StepRow = memo(function StepRow({ node, span, failed, depth, toggleable, c
           </span>
           <span className="mt-0.5 flex min-w-0 items-center gap-2 max-sm:flex-wrap pl-[19px] font-mono text-[11px] text-[#8B93A1]">
             <span>{formatDuration(span.latencyMs)}</span>
-            {Number(span.costUsd) ? <span>{formatCost(Number(span.costUsd))}{listPriced(span.metadata) ? <span title={LIST_PRICE_NOTE}> list</span> : null}{share ? <span title="Share of this run's cost"> · {share}</span> : null}</span> : unknownCostStep(span) ? <span title={NO_PRICE_NOTE}>cost unknown</span> : null}
+            {Number(span.costUsd) ? <span>{formatCost(Number(span.costUsd))}{listPriced(span.metadata) ? <span title={LIST_PRICE_NOTE}> list</span> : null}{share ? <span title="Share of this run's cost"> · {share}</span> : null}</span> : unknownCostStep(span) ? <span title={NO_PRICE_NOTE}>{NO_PRICE.toLowerCase()}</span> : sentNoTokens(span) ? <span title={NO_TOKENS_NOTE}>$0 · {NO_TOKENS}</span> : null}
             {tokenCount ? <span>{compactNumber(tokenCount)} tok</span> : null}
             {failed && span.errorType ? <span className="truncate text-[#FF8A8A]">{span.errorType}</span> : null}
             {oneLine && spoken.length ? <span className="min-w-0 flex-1 basis-0 truncate font-sans text-[#C9CED6]">{spoken.map((line) => `${line.who}: ${line.text}`).join(" · ")}</span> : null}
@@ -533,6 +533,7 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
   const tokens = summary ? Number(summary.inputTokens) + Number(summary.outputTokens) : (spans ?? []).reduce((sum, span) => sum + Number(span.inputTokens ?? 0) + Number(span.outputTokens ?? 0), 0);
   const cost = summary?.totalCostUsd ?? (spans ?? []).reduce((sum, span) => sum + Number(span.costUsd ?? 0), 0);
   const unknownCostSteps = summary?.unknownCostSteps ?? (spans ?? []).filter(unknownCostStep).length;
+  const noTokens = summary ? runSentNoTokens(summary, runFailed) : !tokens && !cost && (spans ?? []).some(sentNoTokens);
   const runSplit = useMemo(() => runTokenSplit(spans ?? []), [spans]);
   const whatIf = useMemo(() => modelWhatIf((spans ?? []).map((span) => ({ ...span, metadata: parsePayload(span.metadata) }))), [spans]);
   const firstWithUser = spans?.find((span) => span.endUserId);
@@ -629,7 +630,7 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
           {copied ? "copied" : `${runId.slice(0, 16)}… copy`}
         </button>
         <span>{formatDuration(summary?.durationMs ?? totalMs)}</span>
-        {unknownCostSteps ? <Link href={`/dashboard/${encodeURIComponent(projectId)}/settings?tab=model-prices`} title={costNote(unknownCostSteps)} className="text-[#E8D88A] underline underline-offset-2 hover:text-white">{costText(cost, unknownCostSteps)}</Link> : <span>{formatCost(cost)}</span>}
+        {unknownCostSteps ? <Link href={`/dashboard/${encodeURIComponent(projectId)}/settings?tab=model-prices`} title={costNote(unknownCostSteps)} className="text-[#E8D88A] underline underline-offset-2 hover:text-white">{cost > 0 ? costText(cost, unknownCostSteps) : "Add a price"}</Link> : <span title={noTokens ? NO_TOKENS_NOTE : undefined}>{formatCost(cost)}{noTokens ? ` · ${NO_TOKENS}` : ""}</span>}
         <span>{compactNumber(tokens)} tokens</span>
         {runSplit.cacheHitPct !== null && runSplit.cacheRead + runSplit.cacheWrite > 0 ? (
           <span title={`Fresh input ${runSplit.fresh.toLocaleString("en-US")} · cache read ${runSplit.cacheRead.toLocaleString("en-US")} · cache write ${runSplit.cacheWrite.toLocaleString("en-US")} · output ${runSplit.output.toLocaleString("en-US")}`}>{runSplit.cacheHitPct}% cached</span>
@@ -807,7 +808,7 @@ function StepDetail({ span, projectId, drift, previousInput, recovered = false, 
     ["Input tokens", span.inputTokens ? String(span.inputTokens) : ""],
     ["Fresh input", cached ? num(split.fresh) : ""], ["Cache read", split.cacheRead ? num(split.cacheRead) : ""], ["Cache write", split.cacheWrite ? num(split.cacheWrite) : ""],
     ["Cache hit", cached && split.cacheHitPct !== null ? `${split.cacheHitPct}% of input` : ""], ["Context used", contextLabel], ["Output tokens", span.outputTokens ? String(span.outputTokens) : ""], ["Throughput", tps === null ? "" : `${tps.toFixed(1)} tokens/s`],
-    ["Cost", Number(span.costUsd) ? `${formatCost(Number(span.costUsd))}${listPriced(span.metadata) ? " (list price)" : ""}` : unknownCostStep(span) ? "cost unknown" : ""], ["Retries", span.retryCount ? String(span.retryCount) : ""],
+    ["Cost", Number(span.costUsd) ? `${formatCost(Number(span.costUsd))}${listPriced(span.metadata) ? " (list price)" : ""}` : unknownCostStep(span) ? NO_PRICE : sentNoTokens(span) ? `$0 (${NO_TOKENS})` : ""], ["Retries", span.retryCount ? String(span.retryCount) : ""],
     ["Prompt version", span.promptVersionId ?? ""], ["Environment", span.environment ?? ""], ["Release", span.release ?? ""], ["Span id", span.spanId],
   ].filter(([, value]) => value) as Array<[string, string]>;
   return (

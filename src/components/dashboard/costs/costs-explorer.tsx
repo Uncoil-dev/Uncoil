@@ -5,7 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { RANGES, TimeRangePicker } from "../tracing/time-range-picker";
 import { clearTimeWindow, withRememberedTimeRange, writeTimeRange } from "@/lib/dashboard-time-range";
 import { decodeValues, encodeValues } from "../tracing/facet-filter";
-import { compactNumber, downloadFile, formatDuration, toCsv, costNote, UNKNOWN_STEPS_HEADER, costCell } from "../tracing/format";
+import { compactNumber, downloadFile, formatDuration, toCsv, costNote, costText, UNKNOWN_STEPS_HEADER, costCell } from "../tracing/format";
 import { useActivityPoll } from "@/hooks/use-activity-poll";
 import { catchUpOnReturn, livePollDelay } from "@/lib/live-poll-delay";
 import { StartedAt } from "./started-at";
@@ -37,8 +37,8 @@ const FILTER_PARAMS = TABS.map((tab) => tab.param);
 const SLICE_COLORS = ["#F4D44D", "#E6E9EE", "#9AA3B2", "#6B7380", "#454C58", "#2C323B"];
 
 const money = formatCostUsd;
-/** Like money, but says when part of the sum is unknown. */
-const spent = (usd: number, unknownSteps: number | undefined) => (!unknownSteps ? money(usd) : usd > 0 ? `${money(usd)} + unknown` : "cost unknown");
+/** Like money, but says when steps without a price are left out. */
+const spent = (usd: number, unknownSteps: number | undefined) => costText(usd, unknownSteps, money);
 const percent = (value: number) => `${value >= 10 || value === 0 ? value.toFixed(0) : value.toFixed(1)}%`;
 
 function niceMax(value: number) {
@@ -240,9 +240,9 @@ export function CostsExplorer({ projectId, initialQuery }: { projectId: string; 
           <section aria-label="Spend summary" className="grid grid-cols-[minmax(0,1fr)] border-b border-[#1F242C] lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]">
             <div className="border-b border-[#1F242C] p-5 lg:border-b-0 lg:border-r">
               <div className="font-mono text-[10px] uppercase tracking-[0.18em] text-[#6B7380]">Total spend · {range && !fixedWindow ? range.label.toLowerCase() : "selected window"}</div>
-              <div className="mt-2 font-mono text-[44px] font-medium leading-none tracking-tight text-[#F4D44D] sm:text-[56px]" data-testid="total-spend" title={costNote(totals.unknownCostSteps)}>{totals.unknownCostSteps && totals.costUsd > 0 ? <>{money(totals.costUsd)} <span className="whitespace-nowrap text-2xl sm:text-3xl">+ unknown</span></> : spent(totals.costUsd, totals.unknownCostSteps)}</div>
+              <div className="mt-2 font-mono text-[44px] font-medium leading-none tracking-tight text-[#F4D44D] sm:text-[56px]" data-testid="total-spend" title={costNote(totals.unknownCostSteps)}>{spent(totals.costUsd, totals.unknownCostSteps)}</div>
               <div className="mt-3 font-mono text-xs text-[#8B93A1]">
-                {totals.unknownCostSteps || data.previous.unknownCostSteps ? "Some costs are unknown, so there is no comparison with the period before" : change?.kind === "tiny" ? `The period before had only ${money(data.previous.costUsd)}, too little for a percentage` : delta === null ? "No spend in the period before to compare with" : (
+                {totals.unknownCostSteps || data.previous.unknownCostSteps ? "Some steps have no price, so there is no comparison with the period before" : change?.kind === "tiny" ? `The period before had only ${money(data.previous.costUsd)}, too little for a percentage` : delta === null ? "No spend in the period before to compare with" : (
                   <><span className={delta > 0 ? "text-[#FF8A8A]" : "text-[#5BE3A0]"}>{delta > 0 ? "▲" : delta < 0 ? "▼" : "■"} {percent(Math.abs(delta))}</span> vs {money(data.previous.costUsd)} in the period before</>
                 )}
               </div>

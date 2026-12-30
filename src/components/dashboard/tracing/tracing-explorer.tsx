@@ -7,6 +7,7 @@ import { SavedViews } from "./saved-views";
 import { DEMO_BASE_PATH, DEMO_PROJECT_ID } from "@/lib/demo/demo-config";
 import { columnsFromUrl } from "@/lib/saved-view-state";
 
+import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps } from "react";
 import { useMutation, useQuery } from "convex/react";
 import { api } from "convex/_generated/api";
@@ -43,7 +44,7 @@ import { TraceMoreMenu } from "./trace-more-menu";
 import { TRACE_VIEWS, TracePanel, type TraceView } from "./trace-panel";
 import { neighbourRunIds, prefetchSpans } from "./span-prefetch";
 import { MEANING_SEARCH_ON } from "@/lib/hosted-ai";
-import { compactNumber, costNote, costOutlier, costText, quickFilterThresholds, downloadFile, emptyTracesState, errorRateHint, errorRateShare, formatCost, formatDuration, fullTimestamp, parseTime, previewText, relativeTime, runEndedFailed, startingQuery, traceRowLabel, traceTotals } from "./format";
+import { NO_TOKENS, NO_TOKENS_NOTE, runSentNoTokens, compactNumber, costNote, costOutlier, costText, quickFilterThresholds, downloadFile, emptyTracesState, errorRateHint, errorRateShare, formatCost, formatDuration, fullTimestamp, parseTime, previewText, relativeTime, runEndedFailed, startingQuery, traceRowLabel, traceTotals } from "./format";
 import { STATUS_LABELS, StatusCell } from "./status-cell";
 import { PHONE_BOX_CLASS, PHONE_IDS, PhoneListBar, phoneCellClass, phoneRowClass } from "./phone-trace-row";
 import { OLDER_CHECKS_NOT_READ } from "@/lib/run-verdict";
@@ -1085,11 +1086,14 @@ export function cell(id: string, row: TraceRow, update: (patch: TraceQuery, rese
     case "cost": {
       const value = Number(row.totalCostUsd) || 0;
       const high = value > 0 && costScale.median > 0 && value >= costScale.median * 3;
+      const unpricedRun = projectId !== DEMO_PROJECT_ID && value <= 0 && Number(row.unknownCostSteps) > 0;
+      const noTokens = runSentNoTokens(row, runEndedFailed(row));
       const outlier = row.traceName ? costOutlier(value, costsByAgent.get(row.traceName) ?? []) : null;
       return (
-        <span className="flex min-w-[96px] flex-col gap-0.5 max-sm:min-w-0" title={costNote(row.unknownCostSteps) ?? (high ? "Costs 3× or more than the typical run on this page" : undefined)}>
+        <span className="flex min-w-[96px] flex-col gap-0.5 max-sm:min-w-0" title={costNote(row.unknownCostSteps) ?? (noTokens ? NO_TOKENS_NOTE : high ? "Costs 3× or more than the typical run on this page" : undefined)}>
           <span className="flex items-baseline gap-2">
-          <span className={`font-mono text-xs ${high ? "font-bold text-[#F4D44D]" : ""}`}>{costText(value, row.unknownCostSteps)}{high ? " ▲" : ""}</span>
+          <span className={`font-mono text-xs ${high ? "font-bold text-[#F4D44D]" : ""}`}>{unpricedRun ? <Link href={`/dashboard/${encodeURIComponent(projectId)}/settings?tab=model-prices`} onClick={(event) => event.stopPropagation()} className="text-[#E8D88A] underline underline-offset-2 hover:text-white">Add a price</Link> : costText(value, row.unknownCostSteps)}{high ? " ▲" : ""}</span>
+          {noTokens ? <span className="whitespace-nowrap text-[11px] text-[#8B93A1]">{NO_TOKENS}</span> : null}
           {outlier ? <span className="whitespace-nowrap rounded bg-[#3A331A] max-sm:hidden px-1.5 font-mono text-[10px] text-[#F4D44D]" title={`${outlier.toFixed(1)}x the median cost of ${row.traceName} runs on this page`}>{Math.floor(outlier)}x median</span> : null}
           </span>
           <span aria-hidden="true" className="block h-0.5 w-full max-sm:hidden bg-[#1A1F27]"><span className={`block h-full ${high ? "bg-[#F4D44D]" : "bg-[#4A5260]"}`} style={{ width: `${costScale.max > 0 ? Math.max(2, Math.round((value / costScale.max) * 100)) : 0}%` }} /></span>
@@ -1126,7 +1130,7 @@ function StatsStrip({ stats, loading, onErrors }: { stats?: Stats; loading: bool
     { label: "Latency p50", value: stats && stats.traces > stats.runningTraces ? formatDuration(stats.p50DurationMs) : "—", hint: stats?.runningTraces ? `${compactNumber(stats.runningTraces)} running` : undefined },
     { label: "Latency p95", value: stats && stats.traces > stats.runningTraces ? formatDuration(stats.p95DurationMs) : "—", hint: stats?.runningTraces ? `${compactNumber(stats.runningTraces)} running` : undefined },
     { label: "Latency p99", value: stats && stats.traces > stats.runningTraces ? formatDuration(stats.p99DurationMs) : "—", hint: stats?.runningTraces ? `${compactNumber(stats.runningTraces)} running` : undefined },
-    { label: "Total cost", value: stats ? costText(stats.totalCostUsd, stats.unknownCostSteps) : "—", hint: stats?.unknownCostSteps ? "some costs are unknown" : stats?.traces ? `${formatCost(stats.totalCostUsd / stats.traces)} per trace` : undefined },
+    { label: "Total cost", value: stats ? costText(stats.totalCostUsd, stats.unknownCostSteps) : "—", hint: stats?.unknownCostSteps ? "some steps have no price" : stats?.traces ? `${formatCost(stats.totalCostUsd / stats.traces)} per trace` : undefined },
     { label: "Tokens", value: stats ? compactNumber(stats.inputTokens + stats.outputTokens) : "—", hint: stats ? `${compactNumber(stats.inputTokens)} in · ${compactNumber(stats.outputTokens)} out` : undefined },
   ];
   return (

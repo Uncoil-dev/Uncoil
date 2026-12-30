@@ -37,7 +37,7 @@ import {
   listQuery,
   costCell,
   costNote,
-  costText,
+  costText, runSentNoTokens, sentNoTokens,
   formatCost,
   formatDuration,
   formatErrorRate,
@@ -89,15 +89,15 @@ test("formatDuration: very large values stay in days", () => {
   assert.equal(formatDuration(86_400_000 * 400), "400d 0h");
 });
 
-test("costText: unknown is not $0, a part-known sum keeps the known part, a real zero stays $0", () => {
+test("costText: steps without a price are not $0, a partly priced sum says there is more, a real zero stays $0", () => {
   assert.equal(costText(0, 0), "$0");
   assert.equal(costText(0, undefined), "$0");
-  assert.equal(costText(0, 1), "cost unknown");
-  assert.equal(costText(0.25, 2), "$0.2500 + unknown");
-  assert.equal(costText(0.25, 2, (usd) => `$${usd.toFixed(2)}`), "$0.25 + unknown");
+  assert.equal(costText(0, 1), "No price yet");
+  assert.equal(costText(0.25, 2), "$0.2500+");
+  assert.equal(costText(0.25, 2, (usd) => `$${usd.toFixed(2)}`), "$0.25+");
   assert.deepEqual([costCell(0, 0), costCell(0, 1), costCell(0.25, 2)], [0, "", 0.25]);
   assert.equal(costNote(0), undefined);
-  assert.match(costNote(1) ?? "", /^1 step has no known cost/);
+  assert.match(costNote(1) ?? "", /^1 step has no price/);
 });
 
 test("formatCost: zero, null and negative", () => {
@@ -722,4 +722,15 @@ test("the compare picker pairs a failed run with a healthy one and treats recove
   const pair = comparePair(runs);
   assert.deepEqual([pair.bad.runId, pair.good.runId], ["failed", "clean"]);
   assert.deepEqual([comparePair([run("retried", 1, 1), run("clean", 0)]).bad.runId], ["retried"]);
+});
+
+test("a $0 says no tokens were sent only for an answered model call without tokens, a cost or a missing price", () => {
+  const call = { spanType: "llm", modelId: "claude-sonnet-5-6", costUsd: 0, inputTokens: 0, outputTokens: 0 };
+  assert.equal(sentNoTokens(call), true);
+  for (const other of [{ inputTokens: 12 }, { costUsd: 0.01 }, { modelId: "" }, { spanType: "tool" }, { errorType: "RateLimitError" }, { metadata: '{"costSource":"none"}' }]) assert.equal(sentNoTokens({ ...call, ...other }), false);
+  const run = { modelId: "claude-sonnet-5-6", totalCostUsd: 0, inputTokens: 0, outputTokens: 0 };
+  assert.equal(runSentNoTokens(run, false), true);
+  assert.equal(runSentNoTokens(run, true), false);
+  assert.equal(runSentNoTokens({ ...run, outputTokens: 5 }, false), false);
+  assert.equal(runSentNoTokens({ ...run, unknownCostSteps: 1 }, false), false);
 });

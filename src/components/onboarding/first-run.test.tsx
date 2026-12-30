@@ -20,7 +20,7 @@ describe("a run that worked", () => {
   });
 
   it("does not show a price for steps without one, or a time for a run still going", () => {
-    expect(render({ totalCostUsd: 0, unknownCostSteps: 2 })).toContain("cost unknown");
+    expect(render({ totalCostUsd: 0, unknownCostSteps: 2 })).toContain("No price yet");
     expect(render({ status: "running", finishedAt: undefined })).toContain("running");
   });
 });

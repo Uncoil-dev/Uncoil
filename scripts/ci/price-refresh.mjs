@@ -1,4 +1,4 @@
-// Weekly model price refresh. Reads the public LiteLLM price list
+// Daily model price refresh. Reads the public LiteLLM price list
 // (https://github.com/BerriAI/litellm, MIT licence, Copyright (c) 2023 Berri AI)
 // and rewrites prices in src/lib/tools/models.ts for models we already list.
 // Only prices (facts) are copied, and the licence notice is kept in that file's header.
@@ -10,12 +10,18 @@ export const MAX_DROP = 0.85;
 const FILE = "src/lib/tools/models.ts";
 const round = (n) => Math.round(n * 1e6) / 1e6;
 
+/** Pure: the upstream row for one of our names. Some providers are listed with a prefix, and Mistral's short names point to its newest model. */
+export function upstreamRow(id, upstream) {
+  const names = [`mistral/${id}-latest`, id, ...["gemini", "xai", "deepseek", "mistral"].map((prefix) => `${prefix}/${id}`)];
+  return upstream[names.find((name) => upstream[name])];
+}
+
 /** Pure: compares our models with the upstream list. Returns { changes, rejected }. */
 export function diffPrices(ours, upstream) {
   const changes = [];
   const rejected = [];
   for (const model of ours) {
-    const up = upstream[model.id];
+    const up = upstreamRow(model.id, upstream);
     if (!up || typeof up !== "object") continue;
     const input = Number(up.input_cost_per_token) * 1e6;
     const output = Number(up.output_cost_per_token) * 1e6;

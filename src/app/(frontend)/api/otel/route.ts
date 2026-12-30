@@ -12,7 +12,7 @@ import type { FunctionReturnType } from "convex/server";
 import type { Id } from "convex/_generated/dataModel";
 
 import { cacheTokensFrom, isOneModelCall, resolveCost, withCostSource } from "convex/modelPricing";
-import { listPricesAt } from "@/lib/list-prices";
+import { currentListPrices, withLivePrice } from "@/lib/live-prices";
 import { getConvexClient } from "@/lib/convex";
 import { inngest } from "@/lib/inngest";
 import { getWrongRegionApiKeyResponse, hashApiKey, isUncoilApiKey } from "@/lib/api-keys";
@@ -757,7 +757,9 @@ async function handlePost(request: NextRequest) {
         const outputTokens = repeatsChildUsage ? 0 : attrs.outputTokens ?? Number(attrs.metadata.outputTokens ?? 0);
         // In a voice call only a model request may look like one, so the turns and checks around it have none. A failed one gives its name to the failure.
         const modelId = attrs.modelId ?? (voiceCalls.has(otelSpan.traceId) && mappedSpanType !== "llm_call" ? (isErrorSpan && !attrs.toolName ? otelSpan.name : "") : defaultServiceName);
-        const cost = resolveCost(repeatsChildUsage ? 0 : attrs.costUsd, modelId, inputTokens, outputTokens, project.modelPrices, listPricesAt(nanoToIso(otelSpan.startTimeUnixNano, otelSpan.endTimeUnixNano)), [true, "true"].includes(attrs.metadata.costKnown as never), cacheTokensFrom(attrs.metadata), isOneModelCall({ spanType: mappedSpanType, tags: attrs.tags, metadata: { ...attrs.metadata, otelSpanType: mappedSpanType } }));
+        const call = { spanType: mappedSpanType, tags: attrs.tags, metadata: { ...attrs.metadata, otelSpanType: mappedSpanType } };
+        const listed = resolveCost(repeatsChildUsage ? 0 : attrs.costUsd, modelId, inputTokens, outputTokens, project.modelPrices, currentListPrices(nanoToIso(otelSpan.startTimeUnixNano, otelSpan.endTimeUnixNano)), [true, "true"].includes(attrs.metadata.costKnown as never), cacheTokensFrom(attrs.metadata), isOneModelCall(call));
+        const cost = withLivePrice(listed, { ...call, modelId, inputTokens, outputTokens });
         // Token totals on a span that is not a model call and names no model usually repeat its child calls, so
         // only a broken cost makes such a span unknown.
         const totalsOnly = !attrs.namesModel && mappedSpanType !== "llm_call" && (attrs.costUsd === undefined || (Number.isFinite(attrs.costUsd) && attrs.costUsd >= 0));

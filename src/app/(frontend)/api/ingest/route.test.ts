@@ -45,6 +45,7 @@ vi.mock("@/lib/ingest-cache", () => ({
 }));
 vi.mock("@/lib/span-pipeline", () => ({ persistSpan: vi.fn() }));
 
+import { refreshLivePrices } from "@/lib/live-prices";
 import { persistSpan } from "@/lib/span-pipeline";
 import { POST } from "./route";
 
@@ -218,6 +219,18 @@ describe("POST /api/ingest rejections", () => {
     expect(listed.metadata).toMatchObject({ costSource: "list" });
     expect(local.costUsd).toBe(0);
     expect(local.metadata).not.toHaveProperty("costSource");
+  });
+
+  it("prices a model we do not list ourselves from the public price list", async () => {
+    vi.mocked(persistSpan).mockClear();
+    const rows = Array.from({ length: 1000 }, (_, i) => [`brand-new-${i}`, { litellm_provider: "openai", mode: "chat", input_cost_per_token: 3e-6, output_cost_per_token: 15e-6 }]);
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json(Object.fromEntries(rows))));
+    await refreshLivePrices();
+    vi.unstubAllGlobals();
+    await call(JSON.stringify({ ...span, modelId: "brand-new-7", inputTokens: 1000, outputTokens: 1000 }));
+    const [[event]] = vi.mocked(persistSpan).mock.calls;
+    expect(event).toMatchObject({ costUsd: 0.018, metadata: { costSource: "list" } });
+    delete (globalThis as { __uncoilLivePrices?: unknown }).__uncoilLivePrices;
   });
 
   it("uses the list price from when the step ran, not from when it arrived", async () => {

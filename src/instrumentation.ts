@@ -65,6 +65,11 @@ export async function register() {
     throw new Error(`NEXT_PUBLIC_SITE_URL must be ${expectedOrigin} for the ${publicRegion.toUpperCase()} deployment`);
   }
 
+  if (process.env.NEXT_RUNTIME === "nodejs") {
+    const { keepLivePricesFresh } = await import("@/lib/live-prices");
+    void keepLivePricesFresh();
+  }
+
   // Self-hosted Inngest does not re-sync a healthy app, so each deploy pushes its
   // own function list. Only with a pinned origin, or the loopback URL gets registered.
   if (process.env.NEXT_RUNTIME === "nodejs" && process.env.NODE_ENV === "production" && process.env.INNGEST_SERVE_ORIGIN?.trim()) {

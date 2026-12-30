@@ -1,12 +1,12 @@
 name: Price refresh
 
-# Weekly: compares the model prices in src/lib/tools/models.ts with a public
+# Daily: compares the model prices in src/lib/tools/models.ts with a public
 # MIT-licensed price list and opens a draft pull request when any changed.
 # Uses only the built-in token. Pull requests it opens are reviewed by the owner.
 
 on:
   schedule:
-    - cron: "17 6 * * 1"
+    - cron: "17 6 * * *"
   workflow_dispatch:
 
 permissions:

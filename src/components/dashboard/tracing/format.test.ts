@@ -46,6 +46,7 @@ import {
   parsePayload,
   parseTime,
   previewText,
+  callInput,
   relativeTime,
   stepRowLabel,
   stepKind,
@@ -314,6 +315,16 @@ test("imageDataUrl: only png, jpeg, gif and webp base64 become pictures; the res
   assert.match(missingImageNote({ kind: "image", omitted: "too_large", bytes: 300000 }), /over the size limit.*293 KB/);
   assert.deepEqual(parseImageAttachments("not json"), []);
   assert.equal(parseImageAttachments('[{"kind":"image","bytes":5},{"name":"trace.zip"}]').length, 2);
+});
+
+test("callInput takes a lone argument out of its brackets and leaves real lists alone", () => {
+  assert.equal(callInput(["Refund order 1003"]), "Refund order 1003");
+  assert.equal(callInput([1003]), 1003);
+  assert.deepEqual(callInput(["1003", 20]), ["1003", 20]);
+  assert.deepEqual(callInput([{ role: "user", content: "hi" }]), [{ role: "user", content: "hi" }]);
+  assert.deepEqual(callInput({ args: [], kwargs: { message: "hi" } }), { message: "hi" });
+  assert.deepEqual(callInput({ args: ["1003"], kwargs: { reason: "late" } }), { args: ["1003"], kwargs: { reason: "late" } });
+  assert.equal(previewText('["Refund order 1003"]'), "Refund order 1003");
 });
 
 test("previewText: last chat message, collapsed whitespace, 160 char cap", () => {

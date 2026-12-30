@@ -8,10 +8,10 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode
 import { markFailedRunSeen } from "@/components/dashboard/sidebar-extras";
 import { idsWithFailedDescendant } from "@/lib/trace-failed-descendants";
 import { buildSpanTree, type SpanTreeNode } from "@/lib/uncoil-ports/treeBuilding";
-import { criticalSteps, slowestStep } from "@/lib/trace-critical-path";
+import { criticalSteps, slowestStep, timeOutsideSteps } from "@/lib/trace-critical-path";
 import { failedStepIds } from "@/lib/failed-steps";
 import { endingFailure, passesOnError } from "@/lib/ending-failure";
-import { runRecovered, runRunning, runUnfinished, runEndedFailed, argKeyDrift, type ArgKeyDrift, chatMessages, compactNumber, costNote, costText, imageDataUrl, missingImageNote, parseImageAttachments, type ImageAttachment, contentNotRecorded, questionStepId, listPriced, LIST_PRICE_NOTE, unknownCostStep, NO_PRICE_NOTE, NO_PRICE, NO_TOKENS, NO_TOKENS_NOTE, sentNoTokens, runSentNoTokens, hiddenErrorReason, outputRepeatsError, downloadFile, formatCost, formatDuration, formatTime, parsePayload, traceJson, traceLinkUrl, editorRunUrl, isMalformedJson, finishReason, costShareLabel, firstProblemSpan, type ProblemReason, agentPrefixedName, unchangedPrefix, toolSchemaEstimate, detectPersonalData, tokenSplit, runTokenSplit } from "./format";
+import { runRecovered, runRunning, runUnfinished, runEndedFailed, argKeyDrift, type ArgKeyDrift, chatMessages, compactNumber, costNote, costText, imageDataUrl, missingImageNote, parseImageAttachments, type ImageAttachment, contentNotRecorded, questionStepId, listPriced, LIST_PRICE_NOTE, unknownCostStep, NO_PRICE_NOTE, NO_PRICE, NO_TOKENS, NO_TOKENS_NOTE, sentNoTokens, runSentNoTokens, hiddenErrorReason, outputRepeatsError, downloadFile, formatCost, formatDuration, formatTime, callInput, parsePayload, traceJson, traceLinkUrl, editorRunUrl, isMalformedJson, finishReason, costShareLabel, firstProblemSpan, type ProblemReason, agentPrefixedName, unchangedPrefix, toolSchemaEstimate, detectPersonalData, tokenSplit, runTokenSplit } from "./format";
 
 
 import { STATUS_LABELS } from "./status-cell";
@@ -461,6 +461,7 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
     failed: isFailed(span), contentRecorded: !contentNotRecorded(span.metadata),
   }))), [spans]);
   const slowest = useMemo(() => slowestStep(spans ?? []), [spans]);
+  const outsideMs = useMemo(() => (summary && (runRunning(summary) || runUnfinished(summary)) ? null : timeOutsideSteps(spans ?? [])), [spans, summary]);
   const critical = useMemo(() => criticalSteps(spans ?? []), [spans]);
   const deadEnds = useMemo(() => shownSpans.filter((span) => stepKind(span.spanType) === "tool" && !isFailed(span) && !contentNotRecorded(span.metadata) && isEmptyToolResult(span.output)).length, [shownSpans]);
   const counts = useMemo(() => Object.fromEntries(STEP_FILTERS.map((filter) => [filter.id, shownSpans.filter((span) => matchesFilter(span, filter.id, failures)).length])) as Record<StepFilter, number>, [shownSpans, failures]);
@@ -651,6 +652,11 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
         {slowest && bySpanId.get(slowest.spanId) ? (
           <button type="button" onClick={() => jumpToStep(slowest.spanId)} title="The longest step on the path that set this trace's duration" className="rounded bg-[#1A1F27] px-1.5 py-0.5 hover:bg-[#232A34] max-sm:inline-flex max-sm:min-h-10 max-sm:items-center">
             Slowest: {spanName(bySpanId.get(slowest.spanId)!)} · {formatDuration(slowest.latencyMs)}
+          </button>
+        ) : null}
+        {outsideMs ? (
+          <button type="button" onClick={() => onView("timeline")} title="No recorded step was running. This is your agent's own code, or a call Uncoil does not record. Click to see where on the timeline." className="rounded bg-[#1A1F27] px-1.5 py-0.5 hover:bg-[#232A34] max-sm:inline-flex max-sm:min-h-10 max-sm:items-center">
+            {formatDuration(outsideMs)} outside steps
           </button>
         ) : null}
         {whatIf.rows.length && !runBroke ? (
@@ -876,7 +882,7 @@ function MessageImage({ image, attachments }: { image: { ref: number } | { url: 
 function Payload({ title, reply, value, attachments, raw, hideEmpty, notRecorded, previousValue, malformed, projectId }: { title: string; reply?: boolean; value?: string; attachments?: string; raw: boolean; hideEmpty?: boolean; notRecorded?: boolean; previousValue?: string; malformed?: boolean; projectId?: string }) {
   const [copied, setCopied] = useState(false);
   const [unfolded, setUnfolded] = useState(false);
-  const parsedFull = parsePayload(value);
+  const parsedFull = title === "Input" && !raw ? callInput(parsePayload(value)) : parsePayload(value);
   const pruned = hideEmpty && !raw && typeof parsedFull === "object" && parsedFull !== null ? pruneEmpty(parsedFull) : parsedFull;
   const parsed = pruned === undefined ? {} : pruned;
   const messages = raw ? null : chatMessages(parsed, { reply });

@@ -315,7 +315,7 @@ export function downloadFile(name: string, body: string, type: string) {
 /** One-line preview of a JSON or text payload: the last user/assistant message text when it is a chat. */
 export function previewText(raw: string | null | undefined) {
   if (!raw) return "";
-  const parsed = parsePayload(raw);
+  const parsed = callInput(parsePayload(raw));
   const messages = chatMessages(parsed);
   const text = messages ? messages[messages.length - 1]?.content ?? "" : typeof parsed === "string" ? parsed : JSON.stringify(parsed);
   return text.replace(/\s+/g, " ").trim().slice(0, 160);
@@ -400,6 +400,17 @@ export function parsePayload(raw: string | null | undefined): unknown {
   } catch {
     return raw;
   }
+}
+
+/**
+ * A step's input as a reader expects it. The Python SDK records a function call as the list of its arguments, or as
+ * { args, kwargs } when some were named: a lone value comes out of its brackets, and named arguments stand on their own.
+ */
+export function callInput(value: unknown): unknown {
+  if (Array.isArray(value)) return value.length === 1 && typeof value[0] !== "object" ? value[0] : value;
+  if (!value || typeof value !== "object" || Object.keys(value).sort().join() !== "args,kwargs") return value;
+  const { args, kwargs } = value as { args: unknown; kwargs: unknown };
+  return Array.isArray(args) && !args.length && kwargs && typeof kwargs === "object" ? kwargs : value;
 }
 
 /** True when text looks like a JSON object or array but does not parse, e.g. truncated tool-call arguments. */

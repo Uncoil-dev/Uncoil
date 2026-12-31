@@ -14,6 +14,9 @@ Copy one file into your project, install its packages, set your keys, and run it
 | `langgraph-agent.ts` | A small LangGraph graph | `npm install "@uncoil.dev/sdk" "@langchain/langgraph" "@langchain/core"` | `UNCOIL_API_KEY` |
 | `openai-agents.ts` | An OpenAI Agents SDK agent, traced with the tracing processor | `npm install "@uncoil.dev/sdk" "@openai/agents"` | `UNCOIL_API_KEY`, `OPENAI_API_KEY` |
 | `private-by-default.ts` | Sampling and redaction turned on | `npm install "@uncoil.dev/sdk"` | `UNCOIL_API_KEY` |
+| `mcp-tools.ts` | See a returned MCP error and a successful call in the terminal (Node 24.24+ on 24.x) | `npm install --ignore-scripts "@uncoil.dev/sdk" "@modelcontextprotocol/client@2.6.0" "@primitivesystemsdev/first-worker@0.82.0"` | None |
+
+For `mcp-tools.ts`, skip the key and setup checks. From the project root, run `npx tsx mcp-tools.ts`. The local planner needs arrival times in order. Expect a failed tool step, a successful one and a minimum of two workers. The example sends no traces and starts no jobs.
 
 ## 1. Set your Uncoil key
 

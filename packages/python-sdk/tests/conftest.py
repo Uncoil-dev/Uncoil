@@ -23,6 +23,6 @@ def drop_unsent_spans():
     import uncoil
 
     for live in uncoil._live_clients():
-        if live._outage_tries:
+        if live._outage_tries or live._held:
             live._plan_used_up_until = float("inf")
             live._end_outage_pause()

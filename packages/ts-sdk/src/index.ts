@@ -524,6 +524,11 @@ const MAX_FAILURES_WHILE_UP = 5;
 const OUTAGE_EXIT_WAIT_MS = 3_000;
 /** After this much outage a flush no longer waits for the next try, whatever its timeout. */
 const OUTAGE_FLUSH_WAIT_MS = 60_000;
+/** A flush of up to this long waits for the tries under way in an outage, not for the next one, so a web request that flushes stays quick. */
+const DEFAULT_FLUSH_MS = 10_000;
+/** After a request that got no answer in time, how long all clients leave the process without one, so a finished script can end. */
+const QUIET_AFTER_TIMEOUT_MS = 5_000;
+const TIMEOUT_RECHECK_MS = 1_000;
 /** Most tags, and longest tag, the ingest route accepts on one span. */
 const MAX_TAGS = 20;
 const MAX_TAG_LENGTH = 64;
@@ -575,19 +580,19 @@ function isRetryableError(error: unknown, retryableErrors: string[]): boolean {
 }
 
 /** A span that waits for its turn to be sent. `done` is called once, when Uncoil took it or it was given up on. */
-type WaitingSpan = { body: string; spanId: string; runId: string; name: string; refusals: number; queuedAt: number; failuresWhileUp: number; acceptedAtFailure?: number; accepted?: boolean; done: (accepted: boolean) => void };
+type WaitingSpan = { body: string; spanId: string; runId: string; name: string; refusals: number; queuedAt: number; failuresWhileUp: number; acceptedAtStart: number; acceptedAtFailure?: number; failures: number; notBefore: number; accepted?: boolean; done: (accepted: boolean) => void };
 
 const pendingSends = new Set<Promise<unknown>>();
 /** Counts flush() calls, so a streamed answer can tell that its route sends its spans before it returns. */
 let flushCalls = 0;
 /** How long the end of such an answer may wait for the run's last spans. */
 const STREAM_END_WAIT_MS = 2_000;
-/** For each span send, the time before which its client sends nothing because Uncoil asked for a pause (0 when it is sending). */
-const heldUntil = new WeakMap<Promise<unknown>, () => number>();
+/** For each span send, the time before which its client sends nothing because of a pause (0 when it is sending, Infinity when a caller that does not want to wait for the next try in an outage should go on). */
+const heldUntil = new WeakMap<Promise<unknown>, (waitsForNextTry: boolean) => number>();
 /** Waiting flushes, called when a client starts such a pause. */
 const pauseListeners = new Set<() => void>();
 
-async function waitFor(sends: Set<Promise<unknown>>, timeoutMs: number): Promise<boolean> {
+async function waitFor(sends: Set<Promise<unknown>>, timeoutMs: number, waitsForNextTry = timeoutMs > DEFAULT_FLUSH_MS): Promise<boolean> {
   if (sends.size === 0) return true;
   const deadline = Date.now() + timeoutMs;
   let onPause = () => {};
@@ -603,7 +608,7 @@ async function waitFor(sends: Set<Promise<unknown>>, timeoutMs: number): Promise
     })();
     // When nothing more can be sent before the deadline, waiting for it would only hold up the app.
     const held = new Promise<false>((resolve) => {
-      onPause = () => { if (sends.size > 0 && [...sends].every((send) => (heldUntil.get(send)?.() ?? 0) >= deadline)) resolve(false); };
+      onPause = () => { if (sends.size > 0 && [...sends].every((send) => (heldUntil.get(send)?.(waitsForNextTry) ?? 0) >= deadline)) resolve(false); };
     });
     pauseListeners.add(onPause);
     onPause();
@@ -617,7 +622,7 @@ async function waitFor(sends: Set<Promise<unknown>>, timeoutMs: number): Promise
 /**
  * Wait until every span sent by any Uncoil client so far has finished sending.
  * Call it before a short script or serverless request handler returns.
- * Resolves to false if sends are still in flight after `timeoutMs`, or at once when Uncoil asked for a longer pause than that or has been unreachable for a minute.
+ * Resolves to false if sends are still in flight after `timeoutMs`, or at once when Uncoil asked for a longer pause than that. While Uncoil is unreachable, only a timeout over 10 seconds waits for the next try, for up to a minute.
  */
 export function flush(timeoutMs = 10_000): Promise<boolean> {
   flushCalls++;
@@ -627,6 +632,10 @@ export function flush(timeoutMs = 10_000): Promise<boolean> {
 let exitFlushInstalled = false;
 /** When the script first ran out of work. */
 let finishedAt: number | undefined;
+/** Over all clients: requests under way, and when the last one ran out of time and the last one was accepted. */
+let openInProcess = 0;
+let lastTimeoutAt = 0;
+let lastAcceptedAt = 0;
 
 // Node.js emits beforeExit when the event loop empties, so a short script finishes its sends before it ends.
 // process.exit() and uncaught errors skip beforeExit and only emit exit, where nothing asynchronous runs any more.
@@ -635,7 +644,7 @@ function installExitFlush() {
   const proc = (globalThis as { process?: { on?: (event: string, listener: () => void) => unknown } }).process;
   if (typeof proc?.on !== "function") return;
   exitFlushInstalled = true;
-  proc.on("beforeExit", () => { finishedAt ??= Date.now(); return flush(); });
+  proc.on("beforeExit", () => { finishedAt ??= Date.now(); return waitFor(pendingSends, DEFAULT_FLUSH_MS, true); });
   proc.on("exit", () => sendUnsentSpans());
 }
 
@@ -884,7 +893,9 @@ export class UncoilClient {
   private wakeTimer: ReturnType<typeof setTimeout> | undefined;
   /** Tries in a row that found Uncoil unreachable; 0 while it answers. */
   private outageTries = 0;
-  private outageSince = 0;
+  /** When Uncoil was first unreachable since it last answered, and for which span last. */
+  private failingSince: number | undefined;
+  private lastFailed: WaitingSpan | undefined;
   /** The last request that failed got no answer in time, so another one could take as long. */
   private hangs = false;
   private acceptedSpans = 0;
@@ -1018,7 +1029,7 @@ export class UncoilClient {
     let body: string;
     try { body = JSON.stringify(span, safeReplacer(true)); } catch { return; } // telemetry must never throw into the app
     this.spool?.write(span.spanId, body);
-    if (this.pending.size >= MAX_IN_FLIGHT_SPANS || (this.outageTries > 0 && this.pendingChars + body.length > MAX_OUTAGE_CHARS)) {
+    if (this.pending.size >= MAX_IN_FLIGHT_SPANS || (this.failingSince !== undefined && this.pendingChars + body.length > MAX_OUTAGE_CHARS)) {
       this.log(`dropped span "${span.toolName ?? span.spanType}": ${this.pending.size} sends already in flight`);
       this.report(new UncoilError("queue_full", `${this.pending.size} spans are still waiting to be sent to Uncoil.`, `Uncoil is slow or unreachable. Your app keeps running; until sends finish, ${this.unsentFate("new spans")}`));
       return;
@@ -1033,9 +1044,9 @@ export class UncoilClient {
     this.pendingChars += body.length;
     this.pendingAll.add(send);
     pendingSends.add(send);
-    heldUntil.set(send, () => this.sendsHeldUntil());
+    heldUntil.set(send, (waitsForNextTry) => this.sendsHeldUntil(waitsForNextTry));
     this.waiting.push({
-      body, spanId: span.spanId, runId: span.runId ?? "", name: String(span.toolName ?? span.spanType), refusals: 0, queuedAt: Date.now(), failuresWhileUp: 0,
+      body, spanId: span.spanId, runId: span.runId ?? "", name: String(span.toolName ?? span.spanType), refusals: 0, queuedAt: Date.now(), failuresWhileUp: 0, acceptedAtStart: 0, failures: 0, notBefore: 0,
       done: (accepted) => {
         settle(accepted);
         unsentSpans.delete(unsent);
@@ -1050,19 +1061,40 @@ export class UncoilClient {
     this.sendWaiting();
   }
 
-  private sendsHeldUntil() {
+  private sendsHeldUntil(waitsForNextTry: boolean) {
     if (this.waiting.length === 0 || this.openRequests > 0) return 0;
     const now = Date.now();
-    // A finished script does not stay for the next try when that is too far off or could hang again, and flush(Infinity) does not hang on a blocked network.
-    if (this.outageTries > 0 && this.pausedUntil > now && ((finishedAt !== undefined && (this.hangs || this.pausedUntil > finishedAt + OUTAGE_EXIT_WAIT_MS)) || now - this.outageSince > OUTAGE_FLUSH_WAIT_MS)) return Infinity;
-    return this.pausedUntil;
+    const nextTry = Math.max(this.pausedUntil, Math.min(...this.waiting.map((span) => span.notBefore)));
+    if (this.mayHangAgain(now) && (finishedAt !== undefined || !waitsForNextTry)) return Infinity;
+    // A pause Uncoil asked for ends at a known time, and what waits is then taken.
+    if (nextTry <= now || (this.outageTries === 0 && this.pausedUntil > now)) return nextTry;
+    // Uncoil was unreachable for these. A finished script does not stay for a try that is far off or could hang again, and
+    // flush(Infinity) does not hang on a blocked network.
+    if (!waitsForNextTry || now - (this.failingSince ?? now) > OUTAGE_FLUSH_WAIT_MS) return Infinity;
+    if (finishedAt !== undefined && (this.hangs || nextTry > finishedAt + OUTAGE_EXIT_WAIT_MS)) return Infinity;
+    return nextTry;
+  }
+
+  /** While requests run out of time, a new one starts only when no other is open and after a quiet moment. Otherwise they would overlap and keep a finished script running. */
+  private mayHangAgain(now: number) {
+    return this.hangs && lastAcceptedAt <= lastTimeoutAt && (openInProcess > 0 || now < lastTimeoutAt + QUIET_AFTER_TIMEOUT_MS);
+  }
+
+  private wakeAt(time: number) {
+    clearTimeout(this.wakeTimer);
+    this.wakeTimer = setTimeout(() => this.sendWaiting(), time - Date.now());
+    // The timer alone does not keep a finished script running for up to a minute.
+    (this.wakeTimer as { unref?: () => void }).unref?.();
   }
 
   /** Uncoil could not be reached: hold all sends back for a while, longer each time. Requests that failed together count once. */
-  private pauseForOutage(retryAfter: number) {
+  private pauseForOutage(span: WaitingSpan, retryAfter: number, mayBeTheSpan: boolean) {
     const now = Date.now();
-    if (now < this.pausedUntil) return;
-    if (this.outageTries === 0) this.outageSince = now;
+    this.failingSince ??= now;
+    const another = this.lastFailed !== undefined && this.lastFailed !== span;
+    this.lastFailed = span;
+    // When others got through meanwhile, or none but this one failed yet, it may be about this span, so only that one is held back.
+    if (now < this.pausedUntil || this.acceptedSpans > span.acceptedAtStart || (mayBeTheSpan && !another && this.outageTries === 0)) return;
     const pause = Math.min(FIRST_OUTAGE_PAUSE_MS * 2 ** this.outageTries++, MAX_OUTAGE_PAUSE_MS);
     // The random part keeps many apps from coming back at the same moment.
     this.pausedUntil = now + Math.max(pause * (1 + Math.random() / 4), retryAfter);
@@ -1072,6 +1104,7 @@ export class UncoilClient {
   private keepForOutage(span: WaitingSpan): boolean {
     if (span.acceptedAtFailure !== undefined && this.acceptedSpans > span.acceptedAtFailure) span.failuresWhileUp++;
     span.acceptedAtFailure = this.acceptedSpans;
+    if (this.outageTries === 0) span.notBefore = Date.now() + Math.min(FIRST_OUTAGE_PAUSE_MS * 2 ** span.failures++, MAX_OUTAGE_PAUSE_MS);
     const oldest = Date.now() - MAX_OUTAGE_WAIT_MS;
     const tooOld = this.waiting.filter((other) => other.queuedAt < oldest);
     if (tooOld.length > 0) this.waiting = this.waiting.filter((other) => other.queuedAt >= oldest);
@@ -1090,10 +1123,12 @@ export class UncoilClient {
     }
     if (now < this.pausedUntil) {
       if (this.openRequests === 0) for (const listener of [...pauseListeners]) listener();
-      clearTimeout(this.wakeTimer);
-      this.wakeTimer = setTimeout(() => this.sendWaiting(), this.pausedUntil - now);
-      // The timer alone does not keep a finished script running for up to a minute.
-      (this.wakeTimer as { unref?: () => void }).unref?.();
+      this.wakeAt(this.pausedUntil);
+      return;
+    }
+    if (this.waiting.length > 0 && this.mayHangAgain(now)) {
+      if (this.openRequests === 0) for (const listener of [...pauseListeners]) listener();
+      this.wakeAt(now + TIMEOUT_RECHECK_MS);
       return;
     }
     // Waits for the last answers of the try before, so a finished script is not kept running by one slow request after another.
@@ -1101,20 +1136,29 @@ export class UncoilClient {
     const maxOpen = this.outageTries > 0 ? Math.min(this.maxOpen, MAX_OPEN_REQUESTS_IN_OUTAGE) : this.maxOpen;
     for (let i = 0; i < this.waiting.length && this.openRequests < maxOpen;) {
       const open = this.openRequestsByRun.get(this.waiting[i].runId) ?? 0;
-      if (open >= MAX_OPEN_REQUESTS_PER_RUN) { i++; continue; }
+      if (open >= MAX_OPEN_REQUESTS_PER_RUN || this.waiting[i].notBefore > now) { i++; continue; }
       const [span] = this.waiting.splice(i, 1);
       this.openRequests++;
+      openInProcess++;
+      span.acceptedAtStart = this.acceptedSpans;
       this.openRequestsByRun.set(span.runId, open + 1);
       void this.post(span).catch(() => "done" as const).then((result) => {
         this.openRequests--;
+        openInProcess--;
         const left = (this.openRequestsByRun.get(span.runId) ?? 1) - 1;
         if (left > 0) this.openRequestsByRun.set(span.runId, left);
         else this.openRequestsByRun.delete(span.runId);
         const again = result === "refused" ? ++span.refusals <= MAX_RATE_LIMIT_RETRIES : result === "unreachable" && this.keepForOutage(span);
-        if (again) this.waiting.unshift(span);
+        // One that found Uncoil unreachable goes to the back, so a few that always fail do not take every try.
+        if (again && result === "refused") this.waiting.unshift(span);
+        else if (again) this.waiting.push(span);
         else span.done(span.accepted === true);
         this.sendWaiting();
       });
+    }
+    if (this.openRequests === 0 && this.waiting.length > 0) {
+      this.wakeAt(Math.min(...this.waiting.map((span) => span.notBefore)));
+      for (const listener of [...pauseListeners]) listener();
     }
   }
 
@@ -1148,14 +1192,21 @@ export class UncoilClient {
       span.accepted = response.ok;
       if (isOutageStatus(response.status)) {
         this.hangs = false;
-        this.pauseForOutage(retryAfterMs(response.headers.get("Retry-After")));
-      } else if (this.outageTries > 0) this.outageTries = this.pausedUntil = 0;
-      if (response.ok) this.acceptedSpans++;
+        this.pauseForOutage(span, retryAfterMs(response.headers.get("Retry-After")), true);
+      } else {
+        if (this.outageTries > 0) this.outageTries = this.pausedUntil = 0;
+        this.failingSince = this.lastFailed = undefined;
+      }
+      if (response.ok) {
+        this.acceptedSpans++;
+        lastAcceptedAt = Date.now();
+      }
       const refused = await this.checkIngestResponse(response);
       return isOutageStatus(response.status) ? "unreachable" : refused ? "refused" : "done";
     } catch (err) {
       this.hangs = (err as Error)?.name === "TimeoutError";
-      this.pauseForOutage(0);
+      if (this.hangs) lastTimeoutAt = Date.now();
+      this.pauseForOutage(span, 0, this.hangs);
       this.report(new UncoilError("network", `Could not reach Uncoil (${(err as Error)?.message ?? err}).`, `Check your internet connection and the host setting. Your app keeps running. ${this.outageFate()}`));
       return "unreachable";
     }
@@ -1163,7 +1214,7 @@ export class UncoilClient {
 
   /**
    * Wait until the spans this client has sent have finished sending.
-   * Resolves to false if sends are still in flight after `timeoutMs`, or at once when Uncoil asked for a longer pause than that or has been unreachable for a minute.
+   * Resolves to false if sends are still in flight after `timeoutMs`, or at once when Uncoil asked for a longer pause than that. While Uncoil is unreachable, only a timeout over 10 seconds waits for the next try, for up to a minute.
    */
   flush(timeoutMs = 10_000): Promise<boolean> {
     flushCalls++;
@@ -1258,7 +1309,7 @@ export class UncoilClient {
     this.pendingAll.add(work);
     pendingSends.add(work);
     // A score waits for its spans, so a pause that holds them back holds it back too.
-    heldUntil.set(work, () => (sending ? 0 : this.sendsHeldUntil()));
+    heldUntil.set(work, (waitsForNextTry) => (sending ? 0 : this.sendsHeldUntil(waitsForNextTry)));
     const cleanup = () => {
       this.pendingAll.delete(work);
       pendingSends.delete(work);

@@ -212,8 +212,8 @@ describe("clear errors", () => {
     await client.flush(5_000);
     expect(seen[0].code).toBe("network");
     mockFetch();
-    expect(await client.flush()).toBe(true);
-  }, 15_000);
+    expect(await client.flush(18_000)).toBe(true); // over ten seconds, so it waits for the next try
+  }, 20_000);
   it("gives up on a hung request and reports it as a network problem", async () => {
     vi.spyOn(AbortSignal, "timeout").mockImplementation(() => AbortSignal.abort(new DOMException("timed out", "TimeoutError")));
     vi.stubGlobal("fetch", vi.fn((_url: string, init: RequestInit) => new Promise((_resolve, reject) => {
@@ -226,8 +226,8 @@ describe("clear errors", () => {
     await flush();
     expect(seen[0]?.code).toBe("network");
     mockFetch();
-    expect(await client.flush()).toBe(true);
-  }, 15_000);
+    expect(await client.flush(18_000)).toBe(true); // over ten seconds, so it waits for the next try
+  }, 20_000);
 });
 
 describe("while Uncoil is unreachable", () => {
@@ -291,6 +291,25 @@ describe("while Uncoil is unreachable", () => {
     await vi.advanceTimersByTimeAsync(40_000);
     expect(state.stored.size).toBe(60);
     expect(await client.flush(0)).toBe(true);
+  });
+
+  it("sends good steps on time when one in ten always fails", async () => {
+    const { state, step } = outage(503);
+    state.up = true;
+    for (let i = 0; i < 200; i++) { await step(i % 10 === 7 ? "broken" : `s${i}`); await vi.advanceTimersByTimeAsync(50); }
+    expect(state.stored.size).toBeGreaterThan(170);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(state.stored.size).toBe(180);
+  });
+
+  it("does not hold up a web request that flushes until the next try", async () => {
+    const { client, step } = outage("refused");
+    for (let i = 0; i < 3; i++) {
+      await step(`s${i}`);
+      const flushed = client.flush();
+      await vi.advanceTimersByTimeAsync(i ? 0 : 1_100); // the first one is tried twice, a second apart
+      expect(await Promise.race([flushed, "waiting"])).toBe(false);
+    }
   });
 
   it("keeps a limited amount of text in memory", async () => {
@@ -869,6 +888,12 @@ describe("a process that ends early", () => {
   it("keeps steps on disk when Uncoil asks to try again later", async () => {
     expect(await runScript("process.exit(3)", { status: 503 })).toMatchObject({ code: 3, onDisk: 2 });
   }, 15_000);
+
+  it("ends a script soon after its last request ran out of time, also with several agents", async () => {
+    const result = await runScript("(async () => { for (let i = 0; i < 4; i++) { await new Promise((r) => setTimeout(r, 1_700)); await agent().catch(() => {}); } })();", { status: 0 });
+    expect(result.code).toBe(0);
+    expect(result.tookMs).toBeLessThan(25_000); // 7 seconds of work, 10 for the last request and 2 at exit
+  }, 60_000);
 
   it("holds a script that runs out of work for a few seconds at most while Uncoil is down", async () => {
     const result = await runScript("", { status: 503 });

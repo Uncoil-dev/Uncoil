@@ -1142,7 +1142,7 @@ def test_an_outage_that_lasts_too_long_is_given_up_on(outage, monkeypatch):
     down = outage(wait=1.0)
     for i in range(50):
         down.step(f"old{i}")
-    assert down.client.flush(10)
+    assert down.client.flush(20)
     assert [e.code for e in down.errors] == ["server_error", "outage"]
     monkeypatch.setattr(UncoilClient, "OUTAGE_FLUSH_WAIT_SECONDS", 0.2)
     down.step("old")
@@ -1151,7 +1151,7 @@ def test_an_outage_that_lasts_too_long_is_given_up_on(outage, monkeypatch):
     down.up = True
     down.step("new")
     monkeypatch.setattr(UncoilClient, "OUTAGE_FLUSH_WAIT_SECONDS", 60.0)
-    assert down.client.flush(10)
+    assert down.client.flush(20)
     assert "new" in down.stored and not any(name[3:].isdigit() for name in down.stored)
 
 
@@ -1162,14 +1162,41 @@ def test_one_step_that_always_fails_does_not_hold_back_the_others(outage):
     for i in range(100):
         down.step(f"s{i}")
         time.sleep(0.02)
-    assert down.client.flush(10)
+    assert down.client.flush(20)
     assert len(down.stored) == 100
+
+
+def test_good_steps_arrive_on_time_when_one_in_ten_always_fails(outage, monkeypatch):
+    down = outage()
+    monkeypatch.setattr(UncoilClient, "FIRST_OUTAGE_PAUSE_SECONDS", 20.0)
+    monkeypatch.setattr(UncoilClient, "MAX_OUTAGE_PAUSE_SECONDS", 20.0)
+    down.up = True
+    for i in range(200):
+        down.step("broken" if i % 10 == 7 else f"s{i}")
+        time.sleep(0.01)
+    deadline = time.monotonic() + 5
+    while len(down.stored) < 180 and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert len(down.stored) == 180
+
+
+def test_a_web_request_that_flushes_does_not_wait_for_the_next_try(outage, monkeypatch):
+    down = outage()
+    monkeypatch.setattr(UncoilClient, "FIRST_OUTAGE_PAUSE_SECONDS", 3.0)
+    for i in range(3):
+        down.step(f"s{i}")
+        started = time.monotonic()
+        assert not down.client.flush()
+        assert time.monotonic() - started < 1
+    down.up = True
+    assert down.client.flush(20) and len(down.stored) == 3
 
 
 def test_an_outage_keeps_a_limited_amount_of_text_in_memory(outage, monkeypatch):
     monkeypatch.setattr(UncoilClient, "MAX_OUTAGE_CHARS", 100_000)
     down = outage()
     down.step("first")
+    down.step("second")
     while not down.client._outage_tries:
         time.sleep(0.01)
     for i in range(50):
@@ -1187,6 +1214,7 @@ def test_the_exit_tries_once_more_and_does_not_wait_out_an_outage(outage, monkey
     monkeypatch.setattr(UncoilClient, "MAX_OUTAGE_PAUSE_SECONDS", 20.0)
     monkeypatch.setattr(uncoil, "_live_clients", lambda: [down.client])
     down.step("s1")
+    down.step("second")
     while not down.client._outage_tries:
         time.sleep(0.01)
     started = time.monotonic()
@@ -1195,4 +1223,4 @@ def test_the_exit_tries_once_more_and_does_not_wait_out_an_outage(outage, monkey
     assert down.errors[-1].code == "unsent_at_exit"
     down.up = True
     uncoil._flush_at_exit()
-    assert down.stored == {"s1"}
+    assert down.stored == {"s1", "second"}

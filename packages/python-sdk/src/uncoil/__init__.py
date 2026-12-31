@@ -591,6 +591,8 @@ def _reset_clients_after_fork() -> None:
         if live._outage_tries:
             live._outage_tries, live._paused_until = 0, 0.0
         live._unsent_chars = 0
+        live._held = collections.deque()
+        live._failing_since = live._last_failed = None
         live._gate = threading.Condition()
         live._line = collections.deque()
         live._set_aside.clear()
@@ -648,6 +650,18 @@ SPANS_TAKEN_PER_EXTRA_REQUEST = 100
 SMALL_LIMIT_PER_MINUTE = 1_000
 
 
+class _Waiting:
+    """A span that waits for its turn to be sent."""
+    __slots__ = ("span", "key", "ticket", "queued_at", "size", "refusals", "failures_while_up", "accepted_at_failure", "failures", "not_before")
+
+    def __init__(self, span: Dict[str, Any], key: "_signals.Scope", ticket: "Future[bool]", size: int):
+        self.span, self.key, self.ticket, self.size = span, key, ticket, size
+        self.queued_at = time.monotonic()
+        self.refusals = self.failures_while_up = self.failures = 0
+        self.accepted_at_failure: Optional[int] = None
+        self.not_before = 0.0
+
+
 def _is_outage_status(status: int) -> bool:
     """Statuses of a gateway in front of Uncoil that gets no answer (502, 504, Cloudflare's 52x), and of a route whose storage is briefly unavailable (503)."""
     return 502 <= status <= 504 or 520 <= status <= 530
@@ -658,6 +672,10 @@ def _is_connection_error(error: Exception) -> bool:
     if isinstance(error, _requests_fallback.exceptions.InvalidJSONError):
         return False
     return isinstance(error, OSError) or (_HAS_HTTPX and isinstance(error, httpx.TransportError))
+
+
+def _is_timeout(error: Exception) -> bool:
+    return isinstance(error, (TimeoutError, _requests_fallback.exceptions.Timeout)) or (_HAS_HTTPX and isinstance(error, httpx.TimeoutException))
 
 
 def _text_size(value: Any) -> int:
@@ -800,13 +818,17 @@ class UncoilClient:
         self._own_spend: Dict[str, float] = {}
         self._own_spend_lock = threading.RLock()  # the garbage collector can end a step while this thread holds it
         self._prompt_cache: Dict[str, Any] = {}
-        self._queue: "queue.Queue[tuple[Dict[str, Any], _signals.Scope, Future[bool], float, int]]" = queue.Queue(maxsize=self.MAX_QUEUED_SPANS)
+        self._queue: "queue.Queue[_Waiting]" = queue.Queue(maxsize=self.MAX_QUEUED_SPANS)
         self._senders: "set[threading.Thread]" = set()
         self._paused_until = 0.0  # monotonic time before which the senders hold back after a 429, or while Uncoil is unreachable
         self._outage_tries = 0  # tries in a row that found Uncoil unreachable; 0 while it answers
         self._too_old_before = 0.0  # spans queued before this monotonic time were given up on in an outage
         self._unsent_chars = 0
-        self._outage_since = 0.0
+        # When Uncoil was first unreachable since it last answered, and the id of the span that found out last.
+        self._failing_since: Optional[float] = None
+        self._last_failed: Optional[int] = None
+        self._held: "collections.deque[_Waiting]" = collections.deque()  # spans that found Uncoil unreachable, for another try
+        self._held_turn = False
         # Requests open at once. A 429 for a small per-minute limit brings it down to one, and it grows again while spans are
         # taken, so several busy programs with one key get few refusals. A Free key with many refusals is paused.
         self._gate = threading.Condition()
@@ -1046,13 +1068,13 @@ class UncoilClient:
                     self._senders.add(sender)
             if not startup_failed:
                 with self._all_sent:
-                    too_much = self._outage_tries > 0 and self._unsent_chars + size > self.MAX_OUTAGE_CHARS
+                    too_much = self._failing_since is not None and self._unsent_chars + size > self.MAX_OUTAGE_CHARS
                     self._unsent += 1
                     self._unsent_chars += size
                 try:
-                    if too_much:
+                    if too_much or self._queue.qsize() + len(self._held) >= self._queue.maxsize:
                         raise queue.Full
-                    self._queue.put_nowait((span, key, ticket, time.monotonic(), size))
+                    self._queue.put_nowait(_Waiting(span, key, ticket, size))
                     self._queued += 1
                     return None
                 except queue.Full:
@@ -1060,73 +1082,110 @@ class UncoilClient:
         _signals.settle(key, ticket, False)
         if startup_failed:
             return UncoilError("sender_failed", "Could not start the Uncoil sender.", "Check the process thread limits. This span was not sent.")
-        self._log(f"dropped span {span.get('toolName') or span.get('spanType')!r}: {self._queue.qsize()} spans already waiting")
+        self._log(f"dropped span {span.get('toolName') or span.get('spanType')!r}: {self._queue.qsize() + len(self._held)} spans already waiting")
         return UncoilError("queue_full", "Too many spans are waiting to be sent to Uncoil.", f"Check your network and the host setting, or lower the volume with sample_rate. For now, {self._unsent_fate('new spans')}")
+
+    def _take_held(self) -> Optional[_Waiting]:
+        with self._all_sent:
+            now = time.monotonic()
+            for item in self._held:
+                if item.not_before <= now:
+                    self._held.remove(item)
+                    return item
+        return None
+
+    def _next_waiting(self) -> _Waiting:
+        """New spans and those for another try take turns, so a few that always fail do not take every try. Raises queue.Empty after a while."""
+        self._held_turn = not self._held_turn
+        item = self._take_held() if self._held_turn else None
+        if item is None:
+            try:
+                item = self._queue.get_nowait()
+            except queue.Empty:
+                item = self._take_held()
+        # A held span can come due while this waits, so with some of them the wait is short.
+        return item or self._queue.get(timeout=0.25 if self._held else self.SENDER_IDLE_SECONDS)
 
     def _send_queued(self):
         # A sender stops after a few idle seconds, so clients that are no longer used do not keep a thread.
         while True:
             try:
-                span, key, ticket, queued_at, size = self._queue.get(timeout=self.SENDER_IDLE_SECONDS)
+                item = self._next_waiting()
             except queue.Empty:
                 self._send_set_aside()
                 with self._sender_lock:
-                    if self._queue.empty():
+                    if self._queue.empty() and not self._held:
                         self._senders.discard(threading.current_thread())
                         return
                 continue
             accepted = False
             try:
-                accepted = self._send_until_answered(span, queued_at)
+                answer = self._send_until_answered(item)
+                if answer is _UNREACHABLE:
+                    with self._all_sent:
+                        self._held.append(item)
+                        self._all_sent.notify_all()  # a flush may not want to wait for the next try
+                    continue
+                accepted = answer is True
             except BaseException:
                 pass  # a failure while reporting (for example a closed stdout) or an exit request must not stop the sender and strand queued spans
-            finally:
-                _signals.settle(key, ticket, accepted)
-                # One at a time, so exactly one sender sees that it finished the last span.
-                with self._finish_lock:
-                    self._accepted += accepted
-                    try:
-                        if self._spool and self._unsent == 1:
-                            self._spool.compact()
-                    finally:
-                        self._span_done(size)
+            _signals.settle(item.key, item.ticket, accepted)
+            # One at a time, so exactly one sender sees that it finished the last span.
+            with self._finish_lock:
+                self._accepted += accepted
+                try:
+                    if self._spool and self._unsent == 1:
+                        self._spool.compact()
+                finally:
+                    self._span_done(item.size)
 
-    def _send_until_answered(self, span: Dict[str, Any], queued_at: float) -> bool:
-        """Send a span again while Uncoil gets spans too fast or is unreachable. False when it was refused or given up on."""
-        refusals = failures_while_up = 0
-        while queued_at >= self._too_old_before:
-            accepted_before = self._accepted
-            answer = self._post_span(span)  # waits out a pause first
-            if answer is _SEND_AGAIN:
-                refusals += 1
-                if refusals > self.MAX_RATE_LIMIT_RETRIES:
-                    return False
-            elif answer is _UNREACHABLE:
-                failures_while_up += self._accepted > accepted_before
-                if failures_while_up >= self.MAX_FAILURES_WHILE_UP:
-                    return False
-                oldest = time.monotonic() - self.MAX_OUTAGE_WAIT_SECONDS
-                if queued_at < oldest:
-                    self._too_old_before = oldest
-                    self._report(UncoilError("outage", f"Uncoil could not be reached for {self.MAX_OUTAGE_WAIT_SECONDS / 60:g} minutes.", f"Your app keeps running, and new spans are still tried. {self._unsent_fate('Older ones')}"))
-            else:
-                return answer is True
-        return False
+    def _send_until_answered(self, item: _Waiting) -> Any:
+        """Send a span, again while Uncoil gets spans too fast. ``_UNREACHABLE`` when it is kept for a later try, False when it was refused or given up on."""
+        if item.queued_at < self._too_old_before:
+            return False
+        answer = self._post_span(item.span)  # waits out a pause first
+        while answer is _SEND_AGAIN:
+            item.refusals += 1
+            if item.refusals > self.MAX_RATE_LIMIT_RETRIES:
+                return False
+            answer = self._post_span(item.span)
+        if answer is not _UNREACHABLE:
+            return answer
+        now, accepted = time.monotonic(), self._accepted
+        if item.accepted_at_failure is not None and accepted > item.accepted_at_failure:
+            item.failures_while_up += 1
+        item.accepted_at_failure = accepted
+        if not self._outage_tries:  # others get through, so only this span is held back
+            item.not_before = now + min(self.FIRST_OUTAGE_PAUSE_SECONDS * 2 ** min(item.failures, 10), self.MAX_OUTAGE_PAUSE_SECONDS)
+            item.failures += 1
+        oldest = now - self.MAX_OUTAGE_WAIT_SECONDS
+        if item.queued_at < oldest:
+            self._too_old_before = oldest
+            self._report(UncoilError("outage", f"Uncoil could not be reached for {self.MAX_OUTAGE_WAIT_SECONDS / 60:g} minutes.", f"Your app keeps running, and new spans are still tried. {self._unsent_fate('Older ones')}"))
+            return False
+        return _UNREACHABLE if item.failures_while_up < self.MAX_FAILURES_WHILE_UP else False
 
-    def _pause_for_outage(self, retry_after: float = 0.0) -> None:
+    def _pause_for_outage(self, span: Dict[str, Any], accepted_at_start: int, may_be_the_span: bool, retry_after: float = 0.0) -> None:
         """Uncoil could not be reached: hold all sends back for a while, longer each time. Requests that failed together count once."""
         with self._gate:
             now = time.monotonic()
-            if now < self._paused_until:
+            if self._failing_since is None:
+                self._failing_since = now
+            another = self._last_failed not in (None, id(span))
+            self._last_failed = id(span)
+            # When others got through meanwhile, or none but this one failed yet, it may be about this span, so only that one is held back.
+            if now < self._paused_until or self._accepted > accepted_at_start or (may_be_the_span and not another and not self._outage_tries):
                 return
             pause = min(self.FIRST_OUTAGE_PAUSE_SECONDS * 2 ** min(self._outage_tries, 10), self.MAX_OUTAGE_PAUSE_SECONDS)
-            if not self._outage_tries:
-                self._outage_since = now
             self._outage_tries += 1
             # The random part keeps many apps from coming back at the same moment.
             self._paused_until = now + max(pause * (1 + random.random() / 4), retry_after)
 
     def _end_outage_pause(self, answered: bool = False) -> None:
+        if not answered:
+            with self._all_sent:
+                for item in self._held:
+                    item.not_before = 0.0
         with self._gate:
             if self._outage_tries:
                 self._paused_until = 0.0
@@ -1162,26 +1221,41 @@ class UncoilClient:
         waiting = self._queued
         return lambda: self._queued - self._unsent >= waiting
 
-    def _held_until(self, moment: float) -> bool:
+    def _held_until(self, moment: float, waits_for_next_try: bool = True) -> bool:
         """True when nothing can be sent before ``moment``: Uncoil asked for a pause or is unreachable, and no request is under way.
-        In a longer outage also when the next try comes sooner, so ``flush(timeout=None)`` does not hang on a blocked network."""
+        While it is unreachable also for a caller that does not want to wait for the next try, and after a minute for everyone,
+        so ``flush(timeout=None)`` does not hang on a blocked network."""
         now = time.monotonic()
-        if self._outage_tries and now - self._outage_since > self.OUTAGE_FLUSH_WAIT_SECONDS:
-            moment = now
-        return self._paused_until > moment and not self._posting
+        if self._posting:
+            return False
+        if self._paused_until > now and not self._outage_tries:
+            return self._paused_until > moment
+        next_try = self._paused_until
+        if next_try <= now:
+            if not self._held or len(self._held) < self._unsent:
+                return False  # some are on their way
+            next_try = min((item.not_before for item in list(self._held)), default=0.0)
+            if next_try <= now:
+                return False
+        if not waits_for_next_try or now - (self._failing_since or now) > self.OUTAGE_FLUSH_WAIT_SECONDS:
+            return True
+        return next_try > moment
 
     def flush(self, timeout: Optional[float] = 10) -> bool:
         """Wait for send attempts and spool cleanup. Returns False on timeout, or at once when Uncoil asked for a pause that is
-        longer than ``timeout`` or has been unreachable for a minute; ``None`` otherwise waits until every span was sent or given up on."""
+        longer than ``timeout``; ``None`` waits until every span was sent or given up on. While Uncoil is unreachable, only a timeout over
+        10 seconds waits for the next try, for up to a minute."""
         note_flush(self)
         if in_collection():
             return False  # the interrupted code may hold a lock that sending needs, so the spans go out right after
         deadline = time.monotonic() + (math.inf if timeout is None else timeout)
+        # In an outage a flush of up to the usual 10 seconds waits for the tries under way, not for the next one, so a web request that flushes stays quick.
+        waits_for_next_try = timeout is None or timeout > 10
         self._send_set_aside()
         with self._all_sent:
             while self._unsent or self._moving:
                 remaining = deadline - time.monotonic()
-                if remaining <= 0 or self._held_until(deadline):
+                if remaining <= 0 or self._held_until(deadline, waits_for_next_try):
                     return False
                 self._all_sent.wait(min(remaining, 0.25))
         with self._signal_lock:
@@ -1208,6 +1282,7 @@ class UncoilClient:
                 return False  # Uncoil refuses every span until the plan resets; with ``spool`` on this one stays on disk for a later start
             if self._start_request():
                 break
+        accepted_at_start = self._accepted
         try:
             headers = {
                 "Authorization": f"Bearer {self.api_key}",
@@ -1229,11 +1304,12 @@ class UncoilClient:
             if self._spool and status < 500 and status not in (408, 429):
                 self._spool.done(span.get("spanId", ""))
             if _is_outage_status(status):
-                self._pause_for_outage(_retry_after_seconds(response))
+                self._pause_for_outage(span, accepted_at_start, True, _retry_after_seconds(response))
                 self._check_response(status, response)
                 return _UNREACHABLE
             if self._outage_tries:
                 self._end_outage_pause(answered=True)
+            self._failing_since = self._last_failed = None
             if status == 429:
                 if self._report_plan_limit(response):
                     self._plan_used_up_until = time.monotonic() + _retry_after_seconds(response, 3600.0)
@@ -1253,7 +1329,7 @@ class UncoilClient:
         except Exception as e:
             unreachable = _is_connection_error(e)
             if unreachable:
-                self._pause_for_outage()
+                self._pause_for_outage(span, accepted_at_start, _is_timeout(e))
             fate = self._outage_fate() if unreachable else self._unsent_fate("These spans")
             self._report(UncoilError("network", f"Could not reach Uncoil ({e}).", f"Check your internet connection and the host setting. Your app keeps running. {fate}"))
             return _UNREACHABLE if unreachable else False

@@ -15,6 +15,11 @@ function pretendWriterDied(dir: string) {
   for (const name of readdirSync(dir)) renameSync(join(dir, name), join(dir, name.replace(`.${process.pid}.`, ".999999999.")));
 }
 
+/** A client keeps trying to send after an outage, so without this it would go on during the next tests. */
+function dropUnsent(client: UncoilClient) {
+  Object.assign(client, { planUsedUpUntil: Infinity });
+}
+
 describe("crash-safe spool", () => {
   it("sends spans that never reached Uncoil when the next client starts", async () => {
     const dir = mkdtempSync(join(tmpdir(), "uncoil-spool-"));
@@ -121,6 +126,7 @@ describe("crash-safe spool", () => {
     const client = new UncoilClient({ apiKey: KEY, spool, onError: (error) => { errors.push(error.message); } });
     await client.ingest({ spanId: "x", spanType: "tool_call" });
     await client.flush(5_000);
+    dropUnsent(client);
     vi.unstubAllEnvs();
     expect(readdirSync(dir)).toHaveLength(files);
     expect(errors.join()).toContain(files ? "sent at the next start" : "are dropped");
@@ -136,6 +142,7 @@ describe("crash-safe spool", () => {
     const client = new UncoilClient({ apiKey: KEY, spool: join(file, "spool"), onError: (error) => { errors.push(error.message); } });
     await client.ingest({ spanId: "x", spanType: "tool_call" });
     await client.flush(5_000);
+    dropUnsent(client);
     expect(errors.join()).toContain("are dropped");
   }, 10_000);
 

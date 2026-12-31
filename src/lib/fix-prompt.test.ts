@@ -830,6 +830,30 @@ describe("long recorded results", () => {
     expect(prompt).toContain("output: (the same as the output of get_order above)");
   });
 
+  it("never calls two results the same when only a hidden or cut part differs", () => {
+    const sent = (email: string, total: number) => JSON.stringify({ user: { email }, rows: "word ".repeat(1500), total });
+    for (const other of [sent("bob@example.com", 111), sent("alice@example.com", 999)]) {
+      const steps = failedRefund(order);
+      steps[1] = { ...steps[1], output: sent("alice@example.com", 111) };
+      steps[2] = { ...steps[2], output: other };
+      expect(buildFixPrompt(steps)!).not.toContain("the same as");
+    }
+  });
+
+  it("keeps the fields of JSON that a tool returned as text", () => {
+    const asText = { content: [{ type: "text", text: JSON.stringify(order) }] };
+    expect(buildFixPrompt(failedRefund(asText))!).toContain('"amount":129');
+  });
+
+  it("still fits in the Grok Build link when the steps are full of JSON", () => {
+    const records = Array.from({ length: 12 }, (_, i) => ({ id: i, sku: `S-${i}`, q: 2, p: { a: 10, c: "EUR" }, t: ["x", "y"], ok: true, n: null }));
+    const steps = Array.from({ length: 4 }, (_, i) => span({ spanId: `g${i}`, spanType: "tool_call", toolName: `get_${i}`, input: `{"page":${i}}`, output: JSON.stringify(Object.fromEntries(records.map((record) => [`r${i}_${record.id}`, record]))), createdAt: `2026-01-01T00:00:01.00${i}Z` }));
+    const failed = failedRefund(order, "ServiceError: 422\n    at call (file:///app/src/services.ts:18:27)");
+    const prompt = buildFixPrompt([failed[0], ...steps, { ...failed[3], input: JSON.stringify(records) }])!;
+    const text = fixPromptText(prompt, { runId: "4a1f0c52-8f0e-4b8e-9d55-0a1b2c3d4e5f", url: "https://www.uncoil.dev/dashboard/j57abcdefghijklmnopqrstuvwxyz012/tracing/4a1f0c52-8f0e-4b8e-9d55-0a1b2c3d4e5f?step=4a1f0c52-8f0e-4b8e-9d55-0a1b2c3d4e5f" });
+    expect(toolLink(findTool("grok-build")!, text).cut).toBe(false);
+  });
+
   it("still hides a secret in a text that gets shortened, and in a wide object", () => {
     const wide = Object.fromEntries(Array.from({ length: 90 }, (_, i) => [`field_${i}`, i]));
     const prompt = buildFixPrompt(failedRefund({ ...order, log: `${"x ".repeat(30)}${FAKE_KEY}${" y".repeat(400)}`, auth: { apiKey: "SECRETshort99" }, wide }))!;

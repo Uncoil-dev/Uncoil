@@ -7,6 +7,7 @@ import { exitCodeText, explainFailure } from "./explain-failure.ts";
 import { actionableFailures, recoveredFailures } from "./step-fix.ts";
 import { requestOf, stepsBefore, toolNames } from "./fix-prompt-steps";
 import { hideSecrets } from "./hide-secrets.ts";
+import { LONE_SURROGATE } from "./open-in-tool.ts";
 import { ownCodeFile } from "./own-code-file.ts";
 import { sanitizePromptLabel, sanitizePromptText, UNTRUSTED_TRACE_NOTICE } from "./prompt-sanitize";
 import { redactCredentials } from "./redaction.ts";
@@ -17,8 +18,12 @@ import type { SpanRow } from "./tinybird";
 export type FixPromptSpan = Pick<SpanRow, "spanId" | "spanType" | "input" | "output" | "modelId" | "toolName" | "parentSpanId" | "errorType" | "errorMessage" | "createdAt"> &
   Partial<Pick<SpanRow, "timedOut" | "traceName" | "stackTrace" | "latencyMs">>;
 
-/** Longest prompt we produce. The Claude app cuts the text of a link at about 14,000 characters, and Grok Build takes 10,000 after encoding, which adds about half. */
+/** Longest prompt we produce. The Claude app cuts the text of a link at about 14,000 characters. */
 export const FIX_PROMPT_MAX_CHARS = 5600;
+// Grok Build takes a link of 10,000 characters after encoding, and the section about the run needs part of that.
+// JSON grows the most when encoded, so a prompt full of it is built again at a shorter length.
+const MAX_ENCODED_CHARS = 8200;
+const SHORTER_MAX_CHARS = [FIX_PROMPT_MAX_CHARS, 5000, 4600, 4200];
 // Room kept for the steps before the failure when the other sections are long.
 const STEPS_MIN_CHARS = 2600;
 const FIELD_MAX_CHARS = 1200;
@@ -49,6 +54,9 @@ const ownFrames = (stack: string) => {
   const own = lines.filter((line) => !/^\s*at .*(?:node_modules|\bnode:)/.test(line));
   return own.some((line) => /^\s*at /.test(line)) ? own.join("\n") : stack;
 };
+
+/** How long the text is inside a link. Half an emoji can't be encoded, so it is left out. */
+const encodedLength = (text: string) => encodeURIComponent(text.replace(LONE_SURROGATE, "")).length;
 
 type Section = { text: string; data?: boolean };
 const SEPARATOR = "\n\n";
@@ -164,7 +172,7 @@ export function buildFixPrompt(spans: FixPromptSpan[], selectedStepId?: string):
     : fix ? clean(`${fix.cause} ${fix.fix}`) : "";
   // A rule's check is about the error itself, so it only fits when the cause is not in an earlier step.
   const check = howToCheck(failing, Boolean(whatBroke && /looped on|times with the same input/.test(whatBroke)), cause ? undefined : fix?.check);
-  const least = stepsBefore(ordered, failing, request, STEPS_MIN_CHARS);
+  const stepsWithin = stepsBefore(ordered, failing, request);
   const sections = (hasSteps: boolean): Section[] => [
     { text: `One run of my AI agent failed. Please find the cause and fix it.\n${UNTRUSTED_TRACE_NOTICE}` },
     { text: [whatBroke ? `What broke: ${label(whatBroke)}` : "", runShows ? `What the run shows: ${runShows}` : ""].filter(Boolean).join("\n"), data: true },
@@ -193,13 +201,22 @@ export function buildFixPrompt(spans: FixPromptSpan[], selectedStepId?: string):
     { text: `## Tools used\n${label(tools.join(", ")) || "none recorded"}`, data: true },
   ].filter((section) => section.text);
 
-  if (!least) return fitSections(sections(false), FIX_PROMPT_MAX_CHARS);
-  // The other sections give way until the steps have their minimum; the steps then use whatever is left.
-  const rest = fitSections(sections(true), FIX_PROMPT_MAX_CHARS - least.length - SEPARATOR.length);
-  const steps = stepsBefore(ordered, failing, request, FIX_PROMPT_MAX_CHARS - rest.length - SEPARATOR.length);
-  if (!steps) return fitSections(sections(false), FIX_PROMPT_MAX_CHARS);
-  const at = rest.indexOf(`${SEPARATOR}## Models used\n`);
-  return `${rest.slice(0, at)}${SEPARATOR}${steps}${rest.slice(at)}`;
+  const least = stepsWithin(STEPS_MIN_CHARS);
+  const within = (max: number) => {
+    if (!least) return fitSections(sections(false), max);
+    // The other sections give way until the steps have their minimum; the steps then use whatever is left.
+    const rest = fitSections(sections(true), max - least.length - SEPARATOR.length);
+    const steps = stepsWithin(max - rest.length - SEPARATOR.length);
+    if (!steps) return fitSections(sections(false), max);
+    const at = rest.indexOf(`${SEPARATOR}## Models used\n`);
+    return `${rest.slice(0, at)}${SEPARATOR}${steps}${rest.slice(at)}`;
+  };
+  let prompt = "";
+  for (const max of SHORTER_MAX_CHARS) {
+    prompt = within(max);
+    if (encodedLength(prompt) <= MAX_ENCODED_CHARS) break;
+  }
+  return prompt;
 }
 
 /**

@@ -101,9 +101,9 @@ describe("buildAgentPrompt", () => {
 
   it.each(["python", "typescript", "both"] as const)("goes on by itself after the %s sign-in and asks only about tools with side effects", (lang) => {
     const prompt = buildAgentPrompt({ lang, region: "eu", projectId: "p1" });
-    expect(prompt).toContain("check every few seconds until the command ends by itself, then go on without a message from me");
-    expect(prompt).toContain("Ask me first only if a tool could send a message, buy something or change live data.");
-    expect(prompt).not.toContain("spend money");
+    expect(prompt).toContain("Go on without a message from me only if it says it connected to a project. If I cancelled, stop and ask me. If the code ran out, run it again.");
+    expect(prompt).toContain("Ask me first if a tool, or starting the app, could send a message, change live data or spend money beyond that");
+    expect(prompt).toContain("then stop the one you started");
   });
 
   it("signs in to the US region when the dashboard runs there", () => {

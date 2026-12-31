@@ -1,12 +1,12 @@
 import { createHash } from "node:crypto";
 import { gunzipSync } from "node:zlib";
 import { recordKeyUse } from "@/lib/api-key-last-used";
-import { keyAccessError, pausedKeyResponse } from "@/lib/api-key-auth";
+import { keyAccessError, pausedKeyResponse, tryAgainResponse } from "@/lib/api-key-auth";
 import { withRequestId } from "@/lib/request-id";
 import { after, type NextRequest } from "next/server";
 import { reportHandledError } from "@/lib/crash-report";
 import { MAX_SPANS_PER_WRITE, persistSpans, progressKeyOf, type SpanEvent } from "@/lib/span-pipeline";
-import { followUpEventData } from "@/lib/span-follow-up";
+import { queueFollowUp } from "@/lib/queue-follow-up";
 import { api } from "convex/_generated/api";
 import type { FunctionReturnType } from "convex/server";
 import type { Id } from "convex/_generated/dataModel";
@@ -14,7 +14,6 @@ import type { Id } from "convex/_generated/dataModel";
 import { cacheTokensFrom, isOneModelCall, resolveCost, withCostSource } from "convex/modelPricing";
 import { currentListPrices, withLivePrice } from "@/lib/live-prices";
 import { getConvexClient } from "@/lib/convex";
-import { inngest } from "@/lib/inngest";
 import { getWrongRegionApiKeyResponse, hashApiKey, isUncoilApiKey } from "@/lib/api-keys";
 import { DEFAULT_REDACTION_RULES, encodedLimit, redactErrorText, redactPayload, redactRecord } from "@/lib/redaction";
 import { apiKeyProjectCache, cachedProjectForKey, noEvaluatorsCache } from "@/lib/ingest-cache";
@@ -591,9 +590,15 @@ async function handlePost(request: NextRequest) {
   const convex = getConvexClient();
   const apiKeyHash = hashApiKey(apiKey);
   // Valid keys are remembered for 30 seconds, so a deleted key can keep working for up to 30 seconds.
-  const project = await cachedProjectForKey<FunctionReturnType<typeof api.projects.getProjectByApiKey>>(apiKeyProjectCache, apiKeyHash, () =>
-    convex.query(api.projects.getProjectByApiKey, { apiKeyHash }),
-  );
+  let project: FunctionReturnType<typeof api.projects.getProjectByApiKey>;
+  try {
+    project = await cachedProjectForKey<FunctionReturnType<typeof api.projects.getProjectByApiKey>>(apiKeyProjectCache, apiKeyHash, () =>
+      convex.query(api.projects.getProjectByApiKey, { apiKeyHash }),
+    );
+  } catch (error) {
+    await reportHandledError("POST /api/otel key lookup", error);
+    return tryAgainResponse("Uncoil could not check the API key right now. Retry this export.");
+  }
 
   if (!project) {
     const paused = await pausedKeyResponse(apiKeyHash);
@@ -622,7 +627,7 @@ async function handlePost(request: NextRequest) {
       ? { allowed: true, remaining: 0, retryAfterSeconds: 0 }
       : await consumeBatchLimit(`ingest:${project._id}`, sentSpanCount, ingestLimit, 60);
   } catch {
-    return Response.json({ error: "Ingestion quota service unavailable" }, { status: 503 });
+    return tryAgainResponse("Ingestion quota service unavailable. Retry this export.");
   }
   if (!quota.allowed) {
     await recordRateLimitStrike(project, hashApiKey(apiKey));
@@ -939,9 +944,7 @@ async function handlePost(request: NextRequest) {
       let failed = 0;
       let lastError: unknown;
       for (let start = 0; start < followUps.length; start += QUEUE_SEND_CONCURRENCY) {
-        const results = await Promise.allSettled(followUps.slice(start, start + QUEUE_SEND_CONCURRENCY).map((span) =>
-          inngest.send({ name: "uncoil/span.received", data: followUpEventData(span) }),
-        ));
+        const results = await Promise.allSettled(followUps.slice(start, start + QUEUE_SEND_CONCURRENCY).map(queueFollowUp));
         for (const result of results) if (result.status === "rejected") { failed++; lastError = result.reason; }
       }
       if (failed > 0) await reportHandledError(`POST /api/otel follow-up queue (${failed} of ${followUps.length} spans)`, lastError);

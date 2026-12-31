@@ -14,6 +14,8 @@ const stubs: Record<string, string> = {
     export const getConvexClient = () => ({
       mutation: async (name, args) => {
         globalThis.__calls.push(["mutation", name, args]);
+        await globalThis.__gate;
+        if (globalThis.__badStep && (args.steps ?? [args]).some((step) => step.spanId === globalThis.__badStep)) throw new Error("[Request ID: 1] Server Error");
         if (globalThis.__hangAt && name.startsWith(globalThis.__hangAt)) await new Promise(() => {});
         const failSession = name.startsWith("sessions.") && globalThis.__failSession > 0;
         if (globalThis.__conflicts > 0 || failSession) {
@@ -38,13 +40,15 @@ const hooks = `
     if (specifier in stubs) {
       return { url: "data:text/javascript," + encodeURIComponent(stubs[specifier]), shortCircuit: true };
     }
+    if (specifier === "@/lib/span-pipeline") return next(${JSON.stringify(new URL("./span-pipeline.ts", import.meta.url).href)}, context);
     if (specifier === "@/lib/ingest-payload") return next(${JSON.stringify(new URL("./ingest-payload.ts", import.meta.url).href)}, context);
     return next(specifier, context);
   }`;
 register("data:text/javascript," + encodeURIComponent(hooks));
 
-const g = globalThis as unknown as { __calls: unknown[][]; __created: boolean; __conflicts: number; __failSession: number; __failRow: boolean; __hangAt: string };
+const g = globalThis as unknown as { __calls: unknown[][]; __created: boolean; __conflicts: number; __failSession: number; __failRow: boolean; __hangAt: string; __gate?: Promise<void>; __badStep?: string };
 const { persistSpan, persistSpans } = await import("./span-pipeline.ts");
+const { MAX_TURN_MS, MAX_WAITING_SPANS, MAX_WAIT_MS, persistSpanInTurn } = await import("./span-groups.ts");
 type Span = Parameters<typeof persistSpan>[0];
 
 function makeSpan(overrides: Partial<Span> = {}): Span {
@@ -65,6 +69,8 @@ beforeEach(() => {
   g.__conflicts = 0;
   g.__failSession = 0;
   g.__failRow = false;
+  g.__gate = undefined;
+  g.__badStep = undefined;
 });
 
 test("persistSpan retries a run or session write that lost a race with a parallel span", async () => {
@@ -271,4 +277,64 @@ test("a group whose server stopped is continued where it was, without a second r
   g.__hangAt = "";
   await persistSpans([span]);
   assert.deepEqual(written().map(([write]) => write), ["rows", "agentRuns", "agentRuns", "sessions", "sessions"]);
+});
+
+const runWrites = () => g.__calls.filter((c) => c[0] === "mutation" && String(c[1]).startsWith("agentRuns.")).map((c) => (c[2] as { steps?: unknown[] }).steps?.length ?? 1);
+
+test("persistSpans leaves the session alone for a note about an open step, unless the note opened the run", async () => {
+  g.__created = false;
+  await persistSpans([makeSpan({ spanId: "open:unfinished", spanType: "unfinished", sessionId: "sess" }), makeSpan({ spanId: "real", sessionId: "sess" })]);
+  const sessions = g.__calls.filter((c) => c[1] === "sessions.upsertFromSpans").map((c) => (c[2] as { steps: { spanId: string }[] }).steps.map((step) => step.spanId));
+  assert.deepEqual(sessions, [["real"]]);
+});
+
+test("spans of one project that arrive during a write go together in the next one, and another project does not wait", async () => {
+  let open = () => {};
+  g.__gate = new Promise((resolve) => { open = resolve; });
+  const saves = Array.from({ length: 120 }, (_, i) => persistSpanInTurn(makeSpan({ spanId: `turn-${i}`, runId: `r${i % 7}` })));
+  const other = persistSpanInTurn(makeSpan({ spanId: "other", projectDocId: "doc2" }));
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  assert.deepEqual(runWrites(), [1, 1]);
+  open();
+  await Promise.all([...saves, other]);
+  assert.deepEqual(runWrites(), [1, 1, 50, 50, 19]);
+});
+
+test("a span that cannot be saved fails alone, and the others sent at the same moment are saved once", async () => {
+  g.__badStep = "bad";
+  const ids = ["lone", "with-bad-1", "bad", "with-bad-2"];
+  const results = await Promise.allSettled(ids.map((spanId) => persistSpanInTurn(makeSpan({ spanId }))));
+  assert.deepEqual(results.map((result) => result.status), ["fulfilled", "fulfilled", "rejected", "fulfilled"]);
+  const rows = g.__calls.filter((c) => c[0] === "ingest").flatMap((c) => c[1] as { spanId: string }[]).map((row) => row.spanId);
+  assert.deepEqual(rows.sort(), [...ids].sort());
+});
+
+test("a write that hangs does not hold back the project's next spans for longer than a sender waits", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  g.__gate = new Promise(() => {});
+  void persistSpanInTurn(makeSpan({ spanId: "hangs", projectDocId: "doc3" }));
+  const next = persistSpanInTurn(makeSpan({ spanId: "next", projectDocId: "doc3" }));
+  await new Promise((resolve) => setImmediate(resolve));
+  g.__gate = undefined;
+  t.mock.timers.tick(MAX_TURN_MS);
+  await next;
+});
+
+test("a group that lost to an outage or a collision is given back whole, not written again one by one", async () => {
+  g.__conflicts = 1_000;
+  const results = await Promise.allSettled(["c0", "c1", "c2", "c3"].map((spanId) => persistSpanInTurn(makeSpan({ spanId, projectDocId: "doc4" }))));
+  assert.ok(results.every((result) => result.status === "rejected"));
+  assert.deepEqual(runWrites(), [1, 1, 1, 1, ...Array(10).fill(3)]);
+});
+
+test("the line of waiting spans has an end, and a span that waited too long is given back without being stored", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  g.__gate = new Promise(() => {});
+  const send = (spanId: string) => persistSpanInTurn(makeSpan({ spanId, projectDocId: "doc5" })).then(() => "stored", (error: Error) => error.message);
+  void send("hangs");
+  const waiting = Array.from({ length: MAX_WAITING_SPANS }, (_, i) => send(`late-${i}`));
+  assert.match(await send("one too many"), /Too many spans/);
+  t.mock.timers.tick(MAX_WAIT_MS + 1);
+  assert.ok((await Promise.all(waiting)).every((answer) => /waited too long/.test(answer)));
+  assert.equal(g.__calls.filter((c) => c[0] === "ingest").length, 1);
 });

@@ -1,6 +1,7 @@
 import { wasAborted } from './aborted';
 import { AsyncLocalStorage } from "node:async_hooks";
 import { extractImages, hideImageData, IMAGE_NOTE, withoutImage, withoutImageData } from "./images";
+import { causeStepId, nextMoment } from "./cause";
 import { addText, cutText, withRule } from "./cut";
 import { mapToolArguments, maskFeedbackContent, resolveCaptureAllText, resolveCaptureContent, resolveCaptureImages, resolveEnabled, stripFeedbackContent, withErrorCode, stripSpanContent } from "./privacy";
 import { regionOfHost } from "./region";
@@ -1598,6 +1599,7 @@ export async function span<T>(name: string, fn: (step: Step) => T | Promise<T>, 
   // A step outside any run gets a run of its own, which has to end with it.
   const ownRunRoot = !options.root && inheritedRun === "unknown" ? createId() : undefined;
   const started = Date.now();
+  const startedAt = nextMoment();
   const outer = !options.root && parent?.runId === runId ? parent : undefined;
   const isAgent = options.root || options.nested;
   const context: StepContext = { runId, spanId: step.id, traceName: options.root || ownRunRoot ? name : outer?.traceName, client: options.client ?? parent?.client, brokenStream: isAgent ? {} : outer?.brokenStream, chainId: currentChainId() };
@@ -1636,6 +1638,7 @@ export async function span<T>(name: string, fn: (step: Step) => T | Promise<T>, 
     if (failed && options.root) client.announceFailedRun(runId, failedStepName(error) ?? name);
     else if (failed) markFailedStep(error, name);
     else if (options.root) client.announceFinishedRun(runId);
+    const causeId = failed ? causeStepId(error, step.id, startedAt) : undefined;
     const sent: SpanData = {
       spanId: step.id,
       runId,
@@ -1648,7 +1651,7 @@ export async function span<T>(name: string, fn: (step: Step) => T | Promise<T>, 
       latencyMs: Date.now() - started,
       costUsd: 0,
       createdAt: new Date(started).toISOString(),
-      metadata: withErrorCode(endsRun ? { ...step.metadata, stepType: step.type } : step.metadata, failed ? error : undefined),
+      metadata: withErrorCode({ ...step.metadata, ...(endsRun ? { stepType: step.type } : {}), ...(causeId ? { causeStepId: causeId } : {}) }, failed ? error : undefined),
       ...step.fields,
       ...(failed ? {
         errorType: error instanceof Error ? error.name : 'Error',

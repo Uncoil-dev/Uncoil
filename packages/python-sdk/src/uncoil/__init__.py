@@ -53,6 +53,7 @@ from .images import extract_images, hide_image_data, without_images, without_ima
 from ._rerun import note as note_for_rerun, running as rerun_running
 from .cut import cut_text, with_rule
 from .privacy import resolve_capture_all_text, resolve_capture_content, resolve_capture_images, resolve_enabled, mask_feedback_content, strip_feedback_content, strip_span_content, turns_content_off, with_error_code
+from .cause import cause_step_id, next_moment
 from .stack import MAX_STACK_TRACE_CHARS, stack_trace
 
 # Seconds to wait on each span sent to ingest, with or without httpx installed.
@@ -1920,6 +1921,7 @@ def span(name: str, type: str = "span", input: Any = None, metadata: Optional[Di
     place = Place(lambda: _current_span.get() == current.id, values)
     ended_after: Optional[int] = None
     started = time.time()
+    started_at = next_moment()
     error: Optional[BaseException] = None
 
     def finish(error: Optional[BaseException]) -> None:
@@ -1957,6 +1959,8 @@ def span(name: str, type: str = "span", input: Any = None, metadata: Optional[Di
             payload["errorMessage"] = _clean_text(message)
             payload["stackTrace"] = stack_trace(error, current.all_text)
             payload["metadata"] = with_error_code(payload["metadata"], error)
+            cause_id = cause_step_id(error, current.id, started_at)
+            if cause_id: payload["metadata"]["causeStepId"] = cause_id
             if root:
                 _client(client)._announce_failed_run(current_run_id(), getattr(error, _FAILED_STEP, None) or name)
             else:

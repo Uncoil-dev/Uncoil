@@ -24,6 +24,19 @@ describe("classifyRun", () => {
     expect(result).toMatchObject({ type: "looped", stepId: "c", evidence: "search_orders returned the same result 3 times for the same input" });
   });
 
+  it("calls a run Timed out at the step that used up its time limit", () => {
+    const at = "2026-12-31T10:00:00.000Z";
+    const spans = [
+      { spanId: "root", spanType: "error", toolName: "agent", errorType: "TimeoutError", createdAt: at, latencyMs: 1500 },
+      { spanId: "slow", parentSpanId: "root", spanType: "tool", toolName: "slow_export", errorType: "CancelledError", createdAt: at, latencyMs: 1499 },
+    ];
+    expect(classifyRun(spans, { status: "failed" })).toMatchObject({ type: "timed_out", stepId: "slow" });
+  });
+
+  it("counts a framework's own step limit as stopped by a limit", () => {
+    expect(classifyRun([{ spanId: "root", spanType: "error", toolName: "graph", errorType: "GraphRecursionError", errorMessage: "Recursion limit of 8 reached" }], { status: "failed" })).toMatchObject({ type: "stopped_by_limit" });
+  });
+
   it("needs five identical calls to call a run without errors Looped", () => {
     const calls = (n: number) => Array.from({ length: n }, (_, i) => tool(`r${i}`, "read_file"));
     expect(classifyRun(calls(4), { status: "completed" })).toBeNull();

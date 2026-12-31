@@ -21,6 +21,12 @@ describe("failureLine", () => {
     expect(line(steps("refund", order, fails("refund", { id: "o1" }, "amount is required", "ValidationError")))).toMatch(/^`refund` got no `amount`/);
   });
 
+  it("says which step used up the time limit of the run", () => {
+    const spans = steps("export", { toolName: "slow_export", errorType: "CancelledError", errorMessage: "CancelledError", latencyMs: 7990 });
+    Object.assign(spans[0], { errorType: "TimeoutError", errorMessage: "TimeoutError" });
+    expect(line(spans)).toBe("`slow_export` was still running when the time limit was hit | It took most of the run's time. It may still have gone through. Check that before you run it again.");
+  });
+
   it("falls back to the exit code, then to the error's own words", () => {
     expect(line(steps("x", fails("sync", {}, "3", "SystemExit")))).toBe("`sync` failed and the run ended there | The program stopped itself with exit code 3.");
     expect(line(steps("x", fails("charge_card", {}, "card_2 was declined by the bank.\nmore")), "unknown")).toBe("`charge_card` failed | “card_2 was declined by the bank”. A coding tool can look for the reason in your agent's code.");

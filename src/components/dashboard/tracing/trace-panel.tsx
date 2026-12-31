@@ -144,6 +144,9 @@ export function keepSpans(current: Span[] | null, next: Span[]) {
   return current && sameSpans(current, next) ? current : next;
 }
 
+/** A run may read the same thing a few times on purpose. The Failures page counts from the same number. */
+const REPEATS_WITHOUT_ERROR = 5;
+
 /**
  * The header chip for repeated calls. It follows the shared classifier: only identical calls with known equal
  * inputs and outputs count, and a group the classifier reads as possible polling is left out.
@@ -464,9 +467,10 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
     return firstProblemSpan(normalized.filter((span) => !recoveredIds.has(span.spanId) && !failures.has(span.spanId) && !isFailed(span)));
   }, [shownSpans, failures]);
   // A run opens on the step the banner names. When every failure was retried past, it opens on the first of them.
-  // A killed run opens on the innermost step that never finished.
+  // A killed run opens on the innermost step that never finished, and one without errors that kept repeating a call on that call.
   const hungStep = useMemo(() => hungStepId(shownSpans.map((span) => ({ ...span, createdAt: toIso(span.createdAt) })), summary), [summary, shownSpans]);
-  const openingFailure = problem?.reason === "error" ? problem.spanId : earliestFailure ?? hungStep;
+  const loop = useMemo(() => repeatedCallChip(spans ?? []), [spans]);
+  const openingFailure = problem?.reason === "error" ? problem.spanId : earliestFailure ?? hungStep ?? (loop && loop.count >= REPEATS_WITHOUT_ERROR ? loop.spanIds[0] : undefined);
   const selectedId = visibleStepId(requestedId, bySpanId, openingFailure);
   const selected = selectedId ? bySpanId.get(selectedId) : undefined;
   const previousLlmInput = useMemo(() => {
@@ -479,7 +483,6 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
     spanId: span.spanId, parentSpanId: span.parentSpanId, spanType: span.spanType, createdAt: toIso(span.createdAt),
     name: spanName(span), input: span.input, errorType: span.errorType,
   }))), [spans]);
-  const loop = useMemo(() => repeatedCallChip(spans ?? []), [spans]);
   const saidDone = useMemo(() => findSaidDoneDidNothing((spans ?? []).map((span) => ({
     spanId: span.spanId, spanType: span.spanType, createdAt: toIso(span.createdAt), output: span.output,
     failed: isFailed(span), contentRecorded: !contentNotRecorded(span.metadata),

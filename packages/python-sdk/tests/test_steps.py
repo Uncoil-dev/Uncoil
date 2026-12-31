@@ -1048,6 +1048,61 @@ def test_failed_when_never_breaks_the_agent():
     assert codes == ["bad_failed_when", "bad_failed_when", "failed_when_stream"]
 
 
+def _wrapping_agent(client, handler):
+    """An agent whose tool fails; `handler` then raises the agent's own error over the tool's."""
+    @uncoil.observe(type="tool", client=client)
+    def charge_card(): raise ConnectionError("gateway unreachable")
+
+    @uncoil.trace_agent(client=client)
+    def book():
+        try: charge_card()
+        except ConnectionError as error: handler(error)
+    with pytest.raises(Exception): book()
+    tool, root = client.sent
+    return tool["spanId"], (root.get("metadata") or {}).get("causeStepId")
+
+
+def test_own_error_over_a_steps_error_records_that_step():
+    def with_from(error): raise RuntimeError("no booking") from error
+    def without_from(error): raise RuntimeError("no booking")
+    def through_a_library(error):
+        try: raise OSError("pool closed") from error
+        except OSError as other: raise RuntimeError("no booking") from other
+    for handler in (with_from, without_from, through_a_library):
+        step_id, cause = _wrapping_agent(Recorder(), handler)
+        assert cause == step_id
+
+
+def test_no_cause_step_without_evidence():
+    def bug_in_the_handler(error): return {}["price"]
+    def cut_off(error): raise RuntimeError("no booking") from None
+    def passes_through(error): raise error
+    for handler in (bug_in_the_handler, cut_off, passes_through):
+        assert _wrapping_agent(Recorder(), handler)[1] is None
+
+
+def test_shared_error_object_names_the_step_that_raised_it_last():
+    client, shared = Recorder(), LookupError("not found")
+
+    @uncoil.observe(type="tool", client=client)
+    def lookup(): raise shared
+
+    @uncoil.observe(client=client)
+    def around(): lookup()
+
+    @uncoil.trace_agent(client=client)
+    def agent():
+        try: lookup()
+        except LookupError: pass
+        try: around()
+        except LookupError as error: raise RuntimeError("gave up") from error
+    for _ in range(2):  # the second run must not point into the first
+        client.sent.clear()
+        with pytest.raises(RuntimeError): agent()
+        first, second, _around, root = client.sent
+        assert root["metadata"]["causeStepId"] == second["spanId"]
+
+
 def test_the_users_own_rules_run_on_the_start_of_a_long_text_alone_and_nothing_after_it_is_sent():
     lengths = []
 

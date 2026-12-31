@@ -1,5 +1,6 @@
 import { causeFromSteps, type SentencePart } from "./cause-from-steps";
 import { isTimeoutEvidence } from "./delivery-uncertainty.ts";
+import { usedUpTime } from "./ending-failure.ts";
 import { failsByItself, shortStepFix, type ShortFix } from "./error-group-fix.ts";
 import { exitCodeText } from "./explain-failure.ts";
 import type { PromptStep } from "./fix-prompt-steps";
@@ -72,6 +73,9 @@ export function failureLine(ordered: FailedStep[], failing: FailedStep, after: A
     return withCause({ title: rest === undefined ? [known.title] : [before, step, rest].filter(Boolean), line: known.line ? [known.line] : ownWords });
   };
 
+  if (ordered.some((root) => !root.parentSpanId && usedUpTime(ordered, root) === failing)) {
+    return withCause({ title: [step, " was still running when the time limit was hit"], line: ["It took most of the run's time. It may still have gone through. Check that before you run it again."] });
+  }
   const known = shortStepFix(failing);
   if (known && (failsByItself(failing) || isTimeoutEvidence(failing))) return fromRule(known);
   const cause = causeFromSteps(ordered, failing.spanId);

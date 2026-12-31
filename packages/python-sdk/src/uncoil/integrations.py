@@ -15,6 +15,7 @@ from ._streams import elapsed_ms
 from .cut import add_text
 from .guard import GuardStep, GuardStopError, _current as _current_guard
 from .privacy import ALL_PARTS, hold_back, with_error_code
+from .cause import cause_step_id, next_moment
 from .stack import stack_trace
 from ._unfinished import step_closed, step_opened
 
@@ -30,6 +31,7 @@ class Observation:
         self.options = options
         self.client = _client(options.get("client"))
         self.started = time.time()
+        self.started_at = next_moment()
         self.ended = False
         self.reported = False  # A tracing processor records this call and reads what it needs from here, so nothing is sent.
         self.error = None
@@ -208,6 +210,8 @@ class Observation:
             self.data["errorMessage"] = _clean_text("Stream cancelled before completion" if cancelled else str(error) or error.__class__.__name__)
             if error is not None:
                 self.data["metadata"] = with_error_code(self.data["metadata"], error)
+                cause_id = cause_step_id(error, self.data["spanId"], self.started_at)
+                if cause_id: self.data["metadata"]["causeStepId"] = cause_id
                 self.data["stackTrace"] = stack_trace(error, self.all_text)
         if self.guard and self.report_only and error is None and not cancelled: self.guard.note_outran(*([self.how_to_stop] if self.how_to_stop else []))
         self.count(result, error if error is not None else RuntimeError("cancelled") if cancelled else None, vague_error)

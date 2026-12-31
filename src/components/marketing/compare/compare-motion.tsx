@@ -143,7 +143,7 @@ export function TraceRun({ name }: { name?: string }) {
           <span aria-hidden="true" className="pointer-events-none absolute -inset-4 border border-dashed border-[#eceae3]/15 md:-inset-6" />
           <div className="relative border-2 border-[#eceae3]/25 shadow-[10px_10px_0_0_#f4d44d]">
             <div className="relative" style={{ aspectRatio: `${RUN.w} / ${RUN.h}` }}>
-              <Image src={RUN.src} alt="A failed run in Uncoil: the order-status agent's five steps in a tree, the lookup_order tool call marked as failed with a ValidationError, and the error with its suggested fix open on the right." width={RUN.w} height={RUN.h} unoptimized className="absolute inset-0 size-full" />
+              <Image src={RUN.src} alt="A failed run in Uncoil: the order-status agent's five steps in a tree, the lookup_order tool call marked as failed with a ValidationError, and its error and input open on the right." width={RUN.w} height={RUN.h} unoptimized className="absolute inset-0 size-full" />
               <span
                 aria-hidden="true"
                 className="absolute border-[3px] border-[#f4d44d] transition-all duration-500 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none"

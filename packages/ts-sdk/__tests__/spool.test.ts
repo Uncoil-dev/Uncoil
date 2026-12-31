@@ -61,7 +61,7 @@ describe("crash-safe spool", () => {
     expect(bodies.map((body) => JSON.parse(body).inputTokens)).toEqual([7, 7]);
     expect(bodies.join()).not.toMatch(/SECRETIMAGE|bob@example/); // pictures are off and emails are masked by default
     for (const body of bodies) expect(body.includes("SECRETTEXT")).toBe(sendsText);
-    if (sendsText) expect(JSON.parse(bodies[0]).output).toMatch(/y… \[truncated 50 chars\]$/); // cut once, not again
+    if (sendsText) expect(JSON.parse(bodies[0]).output).toMatch(/^y+… \[truncated \d+ chars\] …y+$/); // cut once, not again
   }, 10_000);
 
   it("leaves nothing on disk once Uncoil has every span, and skips other keys and live writers", async () => {

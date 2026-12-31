@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import { cutText } from "../../packages/ts-sdk/src/cut";
+import { redactString } from "./redaction";
 import { askedOf, requestOf, stepsBefore, type PromptStep } from "./fix-prompt-steps";
 
 const step = (extra: Partial<PromptStep>): PromptStep => ({ spanId: "s", parentSpanId: "root", spanType: "llm_call", input: "", output: "", modelId: "", toolName: "", errorType: "", errorMessage: "", createdAt: "2026-01-01T00:00:00Z", ...extra });
@@ -7,6 +9,41 @@ const model = (input: unknown, extra: Partial<PromptStep> = {}) => step({ spanId
 const user = (content: unknown) => ({ role: "user", content });
 const fromModel = (input: unknown) => askedOf([root(), model(input)]);
 const printed = (text: string, more = "") => `content='${text}' additional_kwargs={} response_metadata={}${more}`;
+
+/** Input as the SDK sends it when it is too long. */
+const sentShort = (input: unknown) => cutText(JSON.stringify(input), 10_000);
+const LONG = `Be nice. ${"rule ".repeat(8_000)}`;
+
+describe("a prompt the SDK shortened", () => {
+  it.each([
+    ["a message list", [{ role: "system", content: LONG }, user("Where is A1?")]],
+    ["a list with an older turn", [{ role: "system", content: LONG }, user("Hi"), { role: "assistant", content: LONG }, user("Where is A1?")]],
+    ["instructions next to the input", { instructions: LONG, input: "Where is A1?" }],
+    ["Gemini contents", { config: { systemInstruction: LONG }, contents: [{ role: "user", parts: [{ text: "Where is A1?" }] }] }],
+    ["printed LangChain messages", [[printed(LONG), printed("Where is A1?")]]],
+  ])("still says what was asked in %s", (_, input) => {
+    expect(fromModel(sentShort(input))).toEqual({ stepId: "m1", from: "model", text: "Where is A1?" });
+  });
+
+  it("still names the newest question when only tool work came after it", () => {
+    const work = Array.from({ length: 50 }, (_, i) => ({ role: i % 2 ? "tool" : "assistant", content: `step ${i} ${"d ".repeat(400)}` }));
+    expect(fromModel(sentShort([{ role: "system", content: LONG }, user("Hi"), { role: "assistant", content: "Hello" }, user("Where is A1?"), ...work]))).toMatchObject({ text: "Where is A1?" });
+  });
+
+  it("gives the fix text the question and says that the instructions were cut", () => {
+    const input = sentShort([{ role: "system", content: LONG }, user("Where is A1?")]);
+    const failing = step({ spanId: "t1", spanType: "tool", toolName: "find_order", input: '{"id":"A1"}', errorType: "TypeError", errorMessage: "no such order", createdAt: "2026-01-01T00:00:02Z" });
+    const steps = [root(), model(input, { modelId: "gpt-x", output: "Let me look" }), failing];
+    expect(requestOf(steps)).toBe("Where is A1?");
+    expect(stepsBefore(steps, failing, "Where is A1?")(4_000)).toMatch(/instructions: Be nice\.[\s\S]*output: Let me look/);
+  });
+
+  it("is still cleaned and read as JSON on the server", () => {
+    const text = redactString(sentShort([{ role: "system", content: LONG }, user('My password: "hunter2hunter2" fails')]));
+    expect(text).not.toContain("hunter2");
+    expect(JSON.parse(text)).toHaveLength(2);
+  });
+});
 
 describe("askedOf", () => {
   it.each([

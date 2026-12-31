@@ -1,0 +1,37 @@
+name: Public site is up
+
+# Opens the main public pages from outside and fails so GitHub emails the owner.
+# GitHub skips most scheduled runs: expect one every 3 to 10 hours, not every 15 minutes. This is a slow backup.
+# The site's own error report cannot cover this: a site that is down cannot send one.
+# Each page gets five tries over one to two minutes, so a restart during an update does not raise an alarm.
+on:
+  schedule:
+    - cron: "3,18,33,48 * * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: public-site-up
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: Open the public pages
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      ORIGIN: https://www.uncoil.dev
+    steps:
+      - name: Open each page
+        run: |
+          failed=0
+          for path in / /pricing /docs /blog; do
+            if curl -fsSL --retry 4 --retry-delay 15 --retry-all-errors --max-time 10 -o page.html "$ORIGIN$path" && grep -q '<title>[^<]*Uncoil' page.html; then
+              echo "ok $path"
+            else
+              echo "::error::$ORIGIN$path did not open"
+              failed=1
+            fi
+          done
+          exit "$failed"

@@ -210,6 +210,7 @@ export function observation(
           cancelled
             ? "Stream cancelled before completion"
             : (errorField(error, "message") ?? String(error)),
+          { cut: false },
         );
       }
       const causeId = causeStepId(error, data.spanId!, startMoment);

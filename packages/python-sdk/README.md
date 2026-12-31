@@ -110,8 +110,9 @@ def answer(question):
 `type` is one of `agent`, `llm`, `tool`, `retrieval` or `span`. Errors are recorded with their type and
 message. Concurrent runs (threads or asyncio tasks) stay in separate traces; for threads inside one run, see
 [Tools that run in parallel](#tools-that-run-in-parallel). Inputs and outputs have obvious
-secrets (bearer tokens, API keys, JWTs, `password=` values) removed and are capped at 10,000 characters;
-avoid sending anything else you would not want stored.
+secrets (bearer tokens, API keys, JWTs, `password=` values) removed and are capped at 10,000 characters.
+A longer text keeps its start and its end, with a note in between that says how much was left out. A long prompt keeps its first
+message and its newest ones. Avoid sending anything else you would not want stored.
 
 ### Agents that stream
 
@@ -334,7 +335,7 @@ cap that applies to the call, so put the caps in the policy.
 - **Granular Spans:** Manually record LLMs, tools, and custom decisions.
 - **Cost Tracking:** Monitor your infrastructure spend in real-time.
 - **Asynchronous & Synchronous Support:** Works with `async/await` or standard functions.
-- **Session context:** Attach `session_id`, `end_user_id`, `environment`, `release`, and `tags` to connect related traces. A span accepts up to 20 tags of up to 64 characters each; the SDK keeps the first 20, cuts longer tags to 64 characters and warns once (`bad_tags`), so spans are still sent. Pass `metadata` to the client (for example `metadata={"service": "checkout", "customer_tier": "pro"}`) to add the same keys to every span; metadata on a span wins for the same key. A metadata value (string, dict or list) longer than 10,000 characters is cut to 10,000 and marked `… [truncated N chars]`, as in the TypeScript SDK, so one large value cannot get the span rejected.
+- **Session context:** Attach `session_id`, `end_user_id`, `environment`, `release`, and `tags` to connect related traces. A span accepts up to 20 tags of up to 64 characters each; the SDK keeps the first 20, cuts longer tags to 64 characters and warns once (`bad_tags`), so spans are still sent. Pass `metadata` to the client (for example `metadata={"service": "checkout", "customer_tier": "pro"}`) to add the same keys to every span; metadata on a span wins for the same key. A metadata value (string, dict or list) longer than 10,000 characters is cut the same way, so one large value cannot get the span rejected.
 - **Environment default:** When `environment` is not set, spans use `UNCOIL_ENVIRONMENT`.
 - **Automatic release:** When `release` is not set, the client uses `UNCOIL_RELEASE`, then the commit variable of the deploy platform (Vercel, Railway, Render, Netlify, Cloudflare Pages, GitHub Actions, GitLab CI), then the short commit of the local git checkout. The local lookup runs once, times out quickly and is skipped when git is missing.
 
@@ -557,6 +558,8 @@ client = uncoil.UncoilClient(
 ```
 
 If no API key is set, the client prints one warning and records nothing; decorated functions still run and return as usual.
+
+With patterns or a function of your own, a text over 10,000 characters keeps only its start, not its newest messages. A value across a cut could otherwise escape your rule, and a slow pattern could hold up your app.
 
 Spans that report an error are kept even when their run was not sampled (`keep_errors=False` turns that off). Common secrets such as bearer tokens, API keys of the big providers and `password=` values are removed, and emails, phone numbers and card numbers are masked before steps, feedback and scores leave your app. To send them as they are, pass `redact={"pii": False}`. Metadata you attach yourself and files you send with `import` are not masked.
 

@@ -261,7 +261,57 @@ describe("error message size", () => {
     const message: string = sent[0].errorMessage;
     expect(message).not.toContain("jane.doe@example.com");
     expect(message.length).toBeLessThan(10_100);
-    expect(message).toMatch(/\[truncated \d+ chars\]$/);
+    expect(message).toMatch(/e… \[truncated \d+ chars\] …e+$/);
+  });
+
+  it("applies the redact option before the cut, so no part of a hidden value is left beside it", async () => {
+    mockFetch();
+    const client = new UncoilClient({ apiKey: KEY, redact: { pii: false, patterns: ["CUSTOMER-abcdefghijklmnop"] } });
+    const hidden = "CUSTOMER-abcdefghijklmnop ";
+    for (let shift = 0; shift < hidden.length; shift++) {
+      const text = "x".repeat(shift) + hidden.repeat(1_000);
+      await client.ingest({ spanType: "tool", runId: "r", input: text, output: [{ role: "user", content: text }], errorMessage: text });
+    }
+    await flush();
+    expect(sent).toHaveLength(hidden.length);
+    for (const span of sent) expect(span.input + span.output + span.errorMessage).not.toMatch(/CUST|mnop/);
+  });
+
+  it("runs the caller's own rules on the start of a long text alone, and sends nothing after it", async () => {
+    mockFetch();
+    const seen: string[] = [];
+    const fn = (text: string) => { seen.push(text); return text.replace(/<private>[\s\S]*?<\/private>/g, "."); };
+    const client = new UncoilClient({ apiKey: KEY, redact: { pii: false, fn } });
+    const block = `<private>${"hidden ".repeat(200)}</private>`;
+    for (let shift = 0; shift < 1_500; shift += 50) {
+      const text = "word ".repeat(1_550) + "x".repeat(shift) + block + " word".repeat(5_000) + block + "newest";
+      await client.ingest({ spanType: "tool", runId: "r", input: [{ role: "system", content: text }, { role: "user", content: text }], output: text });
+    }
+    await flush();
+    expect(sent).toHaveLength(30);
+    expect(Math.max(...seen.map((text) => text.length))).toBe(10_000);
+    for (const span of sent) {
+      expect(span.output).toMatch(/… \[truncated \d+ chars\]$/);
+      expect(span.input + span.output).not.toContain("newest");
+    }
+    const words = "word ".repeat(80_000);
+    await client.ingest({ spanType: "tool", runId: "r", input: words });
+    await flush();
+    const [, kept, count] = /^([^…]*)… \[truncated (\d+) chars\]$/.exec(sent.at(-1).input)!;
+    expect(kept).toBe(words.slice(0, 9_500));
+    expect(Number(count)).toBe(390_500);
+  });
+
+  it("leaves no half of a short hidden value at the end of that start", async () => {
+    mockFetch();
+    const client = new UncoilClient({ apiKey: KEY, redact: { pii: false, patterns: [/CUSTOMER-[a-p]{16}/, /z{9,}/] } });
+    for (let shift = 0; shift < 85; shift++) {
+      const text = "x".repeat(shift) + `CUSTOMER-abcdefghijklmnop${"z".repeat(60)}`.repeat(400);
+      await client.ingest({ spanType: "tool", runId: "r", input: [{ role: "user", content: text }], output: text, errorMessage: text });
+    }
+    await flush();
+    expect(sent).toHaveLength(85);
+    for (const span of sent) expect(span.input + span.output + span.errorMessage).not.toMatch(/CUST|mnop/);
   });
 });
 
@@ -681,8 +731,8 @@ describe("unserialisable metadata", () => {
     await client.ingest({ spanType: "tool_call", runId: "r-big", metadata: { page: "x".repeat(2_000_000), rows: Array.from({ length: 50_000 }, (_, i) => i), small: "ok" } });
     await flush();
     expect(sent).toHaveLength(1);
-    expect(sent[0].metadata.page).toMatch(/\[truncated 1990000 chars\]$/);
-    expect(typeof sent[0].metadata.rows).toBe("string");
+    expect(sent[0].metadata.page).toMatch(/^x+… \[truncated 199\d{4} chars\] …x+$/);
+    expect(JSON.parse(sent[0].metadata.rows)).toEqual(expect.arrayContaining([0, 49_999]));
     expect(sent[0].metadata.small).toBe("ok");
     expect(JSON.stringify(sent[0]).length).toBeLessThan(100_000);
   });

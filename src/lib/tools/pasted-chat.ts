@@ -89,6 +89,13 @@ export function prettyPrinted(text: string): { messages: Obj[]; rest: string } |
   return { messages, rest: crash >= 0 ? text.slice(crash) : "" };
 }
 
+/** Whether the first line of a tool's answer is a short error message. The same words inside a sentence of a document are not one. */
+export function saysItFailed(text: string): boolean {
+  const line = text.trim().split("\n", 1)[0].slice(0, 200);
+  return /^(?:invalid|unauthori[sz]ed|forbidden|(?:permission|access) denied|rate limit|too many requests|not found|(?:request |connection )?timed? ?out|cannot |could not |unable to )/i.test(line)
+    || /\b(?:not found|timed out|limit exceeded|denied|unauthori[sz]ed|does not exist|no such file or directory)(?: in file)?\W*$/i.test(line);
+}
+
 /** A coding agent's screen, copied from the terminal: "● Bash(npm test)" with its result under "⎿". */
 export function copiedScreen(text: string): Obj[] | undefined {
   if (!/^\s*[●⏺] /m.test(text) || !/^\s*⎿/m.test(text)) return undefined;
@@ -109,7 +116,7 @@ export function copiedScreen(text: string): Obj[] | undefined {
       messages.push(into);
     } else if (line.startsWith("⎿")) {
       const said = line.slice(1).trim();
-      into = { role: "tool", tool_call_id: `call_${calls}`, content: said, is_error: /^(?:Error\b|API Error\b|Interrupted|\(?timeout)/i.test(said) };
+      into = { role: "tool", tool_call_id: `call_${calls}`, content: said, is_error: /^(?:Error\b|API Error\b|Failed to\b|Exit code [1-9]|Interrupted|\(?timeout)/i.test(said) || saysItFailed(said) };
       messages.push(into);
     } else if (into && line) into.content += `\n${line}`;
   }

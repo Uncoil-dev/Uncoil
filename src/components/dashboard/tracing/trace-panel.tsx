@@ -206,13 +206,34 @@ function FindSimilarButton({ projectId, runId, className, onFilter }: { projectI
   );
 }
 
+const INSIDE_NOTE = "What the steps inside this one cost together, and their share of this run's cost";
+
+/**
+ * What the steps below each step cost together, such as every model call in one try of a check. Only for steps with no cost
+ * of their own, and not for a root that holds the whole run, since the run's total is already in the header.
+ */
+function costsInside(roots: SpanTreeNode[], spans: Map<string, Span>, runCost: number) {
+  const order = [...roots];
+  for (let i = 0; i < order.length; i++) for (const child of order[i].children) order.push(child);
+  const unpriced = new Map<string, number>(), result = new Map<string, string>();
+  for (const node of order.reverse()) {
+    const span = spans.get(node.id), below = node.children.reduce((sum, child) => sum + unpriced.get(child.id)!, 0);
+    unpriced.set(node.id, below + (span && unknownCostStep(span) ? 1 : 0));
+    const usd = node.totalCost ?? 0;
+    if (!usd || !node.children.length || Number(span?.costUsd) || (!node.depth && usd >= runCost * 0.999)) continue;
+    const share = below ? "" : costShareLabel(usd, runCost);
+    result.set(node.id, `${costText(usd, below)} inside${share ? ` · ${share}` : ""}`);
+  }
+  return result;
+}
+
 /**
  * One row of the step tree. Memoised so picking a step re-renders only the two rows whose selection changed,
  * which keeps clicks fast on traces with hundreds of steps.
  */
-const StepRow = memo(function StepRow({ node, span, failed, depth, toggleable, collapsed, failedInside, retryOf, selected, runCost, onToggle, onSelect, position, total }: {
+const StepRow = memo(function StepRow({ node, span, failed, depth, toggleable, collapsed, failedInside, retryOf, selected, runCost, costInside, onToggle, onSelect, position, total }: {
   position: number; total: number; node: SpanTreeNode; span: Span; failed: boolean; depth: number; toggleable: boolean; collapsed: boolean; failedInside: boolean; retryOf?: number;
-  selected: boolean; runCost: number; onToggle: (id: string) => void; onSelect: (id: string) => void;
+  selected: boolean; runCost: number; costInside?: string; onToggle: (id: string) => void; onSelect: (id: string) => void;
 }) {
   const tokenCount = Number(span.inputTokens) + Number(span.outputTokens);
   const share = costShareLabel(Number(span.costUsd), runCost);
@@ -229,7 +250,7 @@ const StepRow = memo(function StepRow({ node, span, failed, depth, toggleable, c
         <button type="button" onClick={() => onSelect(node.id)} aria-label={[
           node.name, (span.spanType || "span").toLowerCase(), failed ? "failed" : "", formatDuration(span.latencyMs),
           retryOf ? `Retry of step ${retryOf}` : "", collapsed && failedInside ? "Contains a failed step" : "",
-          Number(span.costUsd) ? formatCost(Number(span.costUsd)) : "", tokenCount ? `${compactNumber(tokenCount)} tok` : "",
+          Number(span.costUsd) ? formatCost(Number(span.costUsd)) : costInside ?? "", tokenCount ? `${compactNumber(tokenCount)} tok` : "",
           failed && span.errorType ? span.errorType : "", ...spoken.map((line) => `${line.who}: ${line.text}`),
         ].filter(Boolean).join(", ")} aria-current={selected ? "true" : undefined} className="flex min-w-0 flex-1 flex-col py-1 pl-1 text-left max-sm:min-h-10 max-sm:justify-center">
           <span className="flex min-w-0 items-center gap-1.5">
@@ -241,7 +262,7 @@ const StepRow = memo(function StepRow({ node, span, failed, depth, toggleable, c
           </span>
           <span className="mt-0.5 flex min-w-0 items-center gap-2 max-sm:flex-wrap pl-[19px] font-mono text-[11px] text-[#8B93A1]">
             <span>{formatDuration(span.latencyMs)}</span>
-            {Number(span.costUsd) ? <span>{formatCost(Number(span.costUsd))}{listPriced(span.metadata) ? <span title={LIST_PRICE_NOTE}> list price</span> : null}{share ? <span title="Share of this run's cost"> · {share}</span> : null}</span> : unknownCostStep(span) ? <span title={NO_PRICE_NOTE}>{NO_PRICE.toLowerCase()}</span> : sentNoTokens(span) ? <span title={NO_TOKENS_NOTE}>$0 · {NO_TOKENS}</span> : null}
+            {Number(span.costUsd) ? <span>{formatCost(Number(span.costUsd))}{listPriced(span.metadata) ? <span title={LIST_PRICE_NOTE}> list price</span> : null}{share ? <span title="Share of this run's cost"> · {share}</span> : null}</span> : unknownCostStep(span) ? <span title={NO_PRICE_NOTE}>{NO_PRICE.toLowerCase()}</span> : sentNoTokens(span) ? <span title={NO_TOKENS_NOTE}>$0 · {NO_TOKENS}</span> : costInside ? <span title={INSIDE_NOTE}>{costInside}</span> : null}
             {tokenCount ? <span>{compactNumber(tokenCount)} tok</span> : null}
             {failed && span.errorType ? <span className="truncate text-[#FF8A8A]">{span.errorType}</span> : null}
             {oneLine && spoken.length ? <span className="min-w-0 flex-1 basis-0 truncate font-sans text-[#C9CED6]">{spoken.map((line) => `${line.who}: ${line.text}`).join(" · ")}</span> : null}
@@ -542,6 +563,7 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
   const cost = summary?.totalCostUsd ?? (spans ?? []).reduce((sum, span) => sum + Number(span.costUsd ?? 0), 0);
   const unknownCostSteps = summary?.unknownCostSteps ?? (spans ?? []).filter(unknownCostStep).length;
   const noTokens = summary ? runSentNoTokens(summary, runFailed) : !tokens && !cost && (spans ?? []).some(sentNoTokens);
+  const insideCosts = useMemo(() => costsInside(tree.roots, bySpanId, cost), [tree, bySpanId, cost]);
   const runSplit = useMemo(() => runTokenSplit(spans ?? []), [spans]);
   const whatIf = useMemo(() => modelWhatIf((spans ?? []).map((span) => ({ ...span, metadata: parsePayload(span.metadata) }))), [spans]);
   const firstWithUser = spans?.find((span) => span.endUserId);
@@ -756,7 +778,7 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
                     return (
                       <StepRow key={node.id} position={stepWindow.start + offset + 1} total={visibleRows.length} node={node} span={span} failed={isFailed(span)} depth={filtering ? 0 : node.depth} toggleable={Boolean(node.children.length) && !filtering}
                         collapsed={collapsed.has(node.id)} failedInside={failedInside.has(node.id)} retryOf={retries.get(node.id)?.ofStep} selected={selectedId === node.id}
-                        runCost={cost} onToggle={toggle} onSelect={setSelectedId} />
+                        runCost={cost} costInside={insideCosts.get(node.id)} onToggle={toggle} onSelect={setSelectedId} />
                     );
                   })}
                 </ol>
@@ -773,7 +795,7 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
             {side === "ask" ? (
               <div className="min-h-0 flex-1 overflow-hidden"><AskAiPanel projectId={projectId} runId={runId} spans={spans} initialQuestion={askQuestion} onSelectStep={(id) => { setCollapsed(new Set()); setStepFilter("all"); setStepSearch(""); setSelectedId(id); setReveal({ id }); }} /></div>
             ) : (
-              <div className="min-h-0 flex-1 overflow-auto p-4 max-sm:pb-20">{investigation("mb-4")}{selected ? <StepDetail span={selected} projectId={projectId} drift={drift.get(selected.spanId)} previousInput={previousLlmInput} recovered={recovered.has(selected.spanId)} laterSuccess={retryEvidence.laterSuccess.has(selected.spanId)} inStrip={runBroke && !!firstError && (selected.spanId === problemId || passesOnError(selected, firstError, bySpanId))}
+              <div className="min-h-0 flex-1 overflow-auto p-4 max-sm:pb-20">{investigation("mb-4")}{selected ? <StepDetail span={selected} costInside={insideCosts.get(selected.spanId)} projectId={projectId} drift={drift.get(selected.spanId)} previousInput={previousLlmInput} recovered={recovered.has(selected.spanId)} laterSuccess={retryEvidence.laterSuccess.has(selected.spanId)} inStrip={runBroke && !!firstError && (selected.spanId === problemId || passesOnError(selected, firstError, bySpanId))}
                 likelyCause={aiAnswers && !isDemo && isFailed(selected) && selected.spanId === problemId ? <LikelyCause key={selected.spanId} projectId={projectId} runId={runId} stepId={selected.spanId} onOpenStep={jumpToStep} /> : undefined} /> : null}</div>
             )}
           </div>
@@ -819,7 +841,7 @@ function RunThumbs({ projectId, runId }: { projectId: string; runId: string }) {
   );
 }
 
-function StepDetail({ span, projectId, drift, previousInput, recovered = false, laterSuccess = false, inStrip = false, likelyCause }: { span: Span; projectId: string; drift?: ArgKeyDrift; previousInput?: string; recovered?: boolean; laterSuccess?: boolean; inStrip?: boolean; likelyCause?: ReactNode }) {
+function StepDetail({ span, costInside, projectId, drift, previousInput, recovered = false, laterSuccess = false, inStrip = false, likelyCause }: { span: Span; costInside?: string; projectId: string; drift?: ArgKeyDrift; previousInput?: string; recovered?: boolean; laterSuccess?: boolean; inStrip?: boolean; likelyCause?: ReactNode }) {
   const [raw, setRaw] = useState(false);
   const [hideEmpty, setHideEmpty] = useState(false);
   const failed = isFailed(span);
@@ -842,7 +864,7 @@ function StepDetail({ span, projectId, drift, previousInput, recovered = false, 
     ["Input tokens", span.inputTokens ? String(span.inputTokens) : ""],
     ["Fresh input", cached ? num(split.fresh) : ""], ["Cache read", split.cacheRead ? num(split.cacheRead) : ""], ["Cache write", split.cacheWrite ? num(split.cacheWrite) : ""],
     ["Cache hit", cached && split.cacheHitPct !== null ? `${split.cacheHitPct}% of input` : ""], ["Context used", contextLabel], ["Output tokens", span.outputTokens ? String(span.outputTokens) : ""], ["Throughput", tps === null ? "" : `${tps.toFixed(1)} tokens/s`],
-    ["Cost", Number(span.costUsd) ? `${formatCost(Number(span.costUsd))}${listPriced(span.metadata) ? " (list price)" : ""}` : unknownCostStep(span) ? NO_PRICE : sentNoTokens(span) ? `$0 (${NO_TOKENS})` : ""], ["Retries", span.retryCount ? String(span.retryCount) : ""],
+    ["Cost", Number(span.costUsd) ? `${formatCost(Number(span.costUsd))}${listPriced(span.metadata) ? " (list price)" : ""}` : unknownCostStep(span) ? NO_PRICE : sentNoTokens(span) ? `$0 (${NO_TOKENS})` : costInside ?? ""], ["Retries", span.retryCount ? String(span.retryCount) : ""],
     ["Prompt version", span.promptVersionId ?? ""], ["Environment", span.environment ?? ""], ["Release", span.release ?? ""], ["Span id", span.spanId],
   ].filter(([, value]) => value) as Array<[string, string]>;
   return (

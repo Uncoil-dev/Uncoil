@@ -139,7 +139,7 @@ describe("buildAgentPrompt", () => {
   it("keeps init() next to a callback or trace processor, which SDK 0.9.0 no longer counts twice", () => {
     const python = buildAgentPrompt({ lang: "python", region: "eu", projectId: "p1" });
     const typescript = buildAgentPrompt({ lang: "typescript", region: "eu", projectId: "p1" });
-    expect(python).toContain("- LangGraph, or create_agent from LangChain: uncoil.init() already groups the run. Change nothing.");
+    expect(python).toContain("- LangGraph, or create_agent from LangChain: uncoil.init() already groups the run. To name it, pass config=");
     expect(python).toMatch(/- LangChain in my own loop: put @uncoil\.trace_agent.*no span on tools made with @tool/);
     expect(typescript).toMatch(/- LangChain or LangGraph: .*In my own loop, .*also use traceAgent\./);
     for (const prompt of [python, typescript]) {

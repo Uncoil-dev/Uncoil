@@ -47,14 +47,14 @@ export function buildAgentPrompt({ lang, ...options }: { lang: QuickstartLang | 
     ? [
         '- My own loop with openai or Anthropic: put @uncoil.trace_agent(name="my-agent") on the function that runs the agent, and run each tool inside: with uncoil.span("tool_name", type="tool", input=args) as step: and call step.set_output(result) in it. Model calls inside join that run.',
         "- Gemini (google-genai): wrap the client once, client = uncoil.wrap_google_genai(genai.Client()), then do as for my own loop. Only client.models calls are recorded. For client.chats or the older google-generativeai, keep the client as it is and put each send_message or generate_content call in an llm span, as below. If the library runs the tools itself, the reply has only the last model call's tokens: tell me the cost shows too low.",
-        "- LangGraph, or create_agent from LangChain: uncoil.init() already groups the run. Change nothing.",
+        '- LangGraph, or create_agent from LangChain: uncoil.init() already groups the run. To name it, pass config={"callbacks": [uncoil.langgraph_callback(name="my-agent")]} when you invoke it.',
         '- LangChain in my own loop: put @uncoil.trace_agent(name="my-agent") on the function that runs the agent. Put no span on tools made with @tool: init() records them.',
         "- OpenAI Agents SDK: also call add_trace_processor(uncoil.openai_agents_processor()) once at startup.",
       ]
     : [
         '- My own loop with openai or Anthropic: wrap the function that runs the agent with traceAgent(fn, { name: "my-agent" }), which returns a new function, and run each tool with await span("tool_name", () => tool(args), { type: "tool", input: args }). Both come from @uncoil.dev/sdk. Model calls inside join that run. If it streams, wrap the async function* that yields the answer.',
         "- Gemini (@google/genai): wrap the client once with wrapGoogleGenAI(client) from @uncoil.dev/sdk, then do as for my own loop. ai.chats is not recorded: use llm spans, as below.",
-        "- Vercel AI SDK: wrap the model with wrapLanguageModel({ model, middleware: uncoilMiddleware() }), the tools with traceTools(tools), the agent function with traceAgent. If that function returns the result of streamText, the run ends before the answer does and hides a failure: wrap an async function* that yields the chunks instead.",
+        "- Vercel AI SDK: wrap the model with wrapLanguageModel({ model, middleware: uncoilMiddleware() }), the tools with traceTools(tools), the agent function with traceAgent. If that function returns the result of streamText, the run ends before the answer does and hides a failure: wrap an async function* that yields the chunks instead, and adjust its callers. A returned web Response is fine as it is.",
         "- LangChain or LangGraph: pass callbacks: [new UncoilLangGraphHandler({ name: \"my-agent\" })] when you invoke it. In my own loop, pass it to each model and tool call and also use traceAgent.",
         "- OpenAI Agents SDK: also call addTraceProcessor(new UncoilTracingProcessor()) once at startup.",
       ];

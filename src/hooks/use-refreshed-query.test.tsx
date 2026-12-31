@@ -6,10 +6,11 @@ import { getFunctionName, type FunctionReference } from "convex/server";
 import { expect, it, vi } from "vitest";
 
 const live: string[] = [];
+const followed: string[] = [];
 
 vi.mock("convex/react", () => ({
   useQuery: (fn: FunctionReference<"query">, args: unknown) => { if (args !== "skip") live.push(getFunctionName(fn)); return undefined; },
-  useQueries: () => ({}),
+  useQueries: (queries: Record<string, unknown>) => { followed.push(...Object.keys(queries)); return {}; },
   useMutation: () => async () => null,
   useAction: () => async () => null,
   useConvex: () => ({ query: async () => null }),
@@ -47,6 +48,13 @@ it.each<[string, ReactNode]>([
   live.length = 0;
   renderToStaticMarkup(page);
   expect(live.filter((name) => READS_MANY_RUNS.includes(name))).toEqual([]);
+});
+
+it("month totals over many runs do not reload whenever a step arrives, and the plan page does not read runs at all", () => {
+  live.length = followed.length = 0;
+  renderToStaticMarkup(<><ProjectReport projectId="p1" /><DailyUsageChart projectId="p1" /><BillingPlan projectId="p1" /></>);
+  expect(followed).toEqual([]);
+  expect(live).toContain("projects:getProject");
 });
 
 it("the monthly usage follows the project's plan, so an upgrade clears a paused notice while no data comes in", () => {

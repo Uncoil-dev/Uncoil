@@ -8,7 +8,7 @@ import { getFunctionName, type FunctionReference } from "convex/server";
 type Access = { canChange: boolean; canAdmin: boolean; canPay: boolean };
 const state = vi.hoisted(() => ({ access: undefined as Access | null | undefined, usage: undefined as { spans: number; planTier: string; projects: number; trialAvailable: boolean } | undefined }));
 const answers: Record<string, unknown> = {
-  "projects:getProjectManagementSummary": { project: { planTier: "free" }, totals: { totalCostUsd: 0, totalRuns: 0, totalSpans: 0, failedRuns: 0 } },
+  "projects:getProject": { planTier: "free" },
   "projects:getProjectById": { name: "Bot", planTier: "free" },
   "billing:getMyPlan": { hasCustomer: true, hasSubscription: false },
   "aiChecks:hostedAi": { on: false, canChange: true, ownCompany: "Mistral" },

@@ -20,7 +20,6 @@ import { RoleNote, useProjectAccess } from "@/components/dashboard/project-acces
 import { openBillingPortal } from "./billing-portal";
 import { BillingPortalButton } from "./billing-portal-button";
 import { ChangePlanDialog, type PickablePlan } from "./change-plan-dialog";
-import { useRefreshedQuery } from "@/hooks/use-refreshed-query";
 import { useMonthlyUsage } from "@/hooks/use-monthly-usage";
 
 type PlanCardData = {
@@ -98,18 +97,15 @@ export function BillingPlan({ projectId, title = "Your plan", children }: { proj
   // The plan and its Stripe customer belong to the signed-in person's account, not to this project.
   const account = useQuery(api.billing.getMyPlan, {});
 
-  // A changed plan reloads the summary at once.
-  const { data: summary } = useRefreshedQuery(api.projects.getProjectManagementSummary, projectId ? {
-    projectId: projectId as Id<"projects">,
-  } : "skip", [projectId], account);
+  const project = useQuery(api.projects.getProject, projectId ? { projectId: projectId as Id<"projects"> } : "skip");
 
   const usage = useMonthlyUsage(projectId);
   const { canAdmin, canPay, known } = useProjectAccess(projectId);
 
-  if (summary === undefined) return <><SettingsLoading />{children}</>;
-  if (!summary) return <SettingsBlock title={title}><SettingsRow name="Project not found or access denied." /></SettingsBlock>;
+  if (project === undefined) return <><SettingsLoading />{children}</>;
+  if (!project) return <SettingsBlock title={title}><SettingsRow name="Project not found or access denied." /></SettingsBlock>;
 
-  const currentPlan = summary.project.planTier ?? "free";
+  const currentPlan = project.planTier ?? "free";
   if (currentPlan === SELF_HOSTED_TIER) {
     return (
       <>
@@ -122,7 +118,7 @@ export function BillingPlan({ projectId, title = "Your plan", children }: { proj
   }
   const planName = currentPlan === "enterprise" ? "Enterprise" : planById(currentPlan).name;
   // On a workspace owner's plan there is nothing for anyone else to buy or change here.
-  const payer = summary.project.workspacePlanOwnerId;
+  const payer = project.workspacePlanOwnerId;
   const paidByOwner = payer !== null && account !== undefined && payer !== account?.ownerId;
   const status = paidByOwner ? "Paid by the workspace owner" : planLine(currentPlan, account, canPay);
 

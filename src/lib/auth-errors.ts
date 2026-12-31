@@ -20,9 +20,9 @@ export const GENERIC_AUTH_ERROR = "Something went wrong on our side. Try again i
 const OFFLINE = "We could not reach Uncoil. Check your connection and try again.";
 const TOO_MANY = "Too many tries. Wait a minute, then try again.";
 
-/** True for messages meant for developers: Convex request traces, stack lines, raw codes or JSON. */
+/** True for messages meant for developers: Convex request traces, stack lines, raw codes or JSON, and notices from the hosting provider. */
 export function isRawServerMessage(message: string): boolean {
-  return /\[CONVEX|Request ID|Server Error|Uncaught|ConvexError|\n\s+at |^[A-Z0-9_]+$|^\s*[{[]/.test(message);
+  return /\[CONVEX|Request ID|Server Error|Uncaught|ConvexError|\n\s+at |^[A-Z0-9_]+$|^\s*[{[]|plan limits/.test(message);
 }
 
 /** Turns a Better Auth error (or a thrown error) into one sentence a person can act on. */

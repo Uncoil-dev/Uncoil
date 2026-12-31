@@ -8,7 +8,7 @@ import { useCalm } from "../use-calm";
 import { Shot } from "./shot";
 import { DarkField } from "./dark-field";
 
-const TRACE = "/images/product-screens/trace-3.webp";
+const TRACE = "/images/product-screens/trace-4.webp";
 const COSTS = "/images/product-screens/costs-3.webp";
 const ALERTS = "/images/product-screens/alerts-3.webp";
 
@@ -18,9 +18,9 @@ const ALERTS = "/images/product-screens/alerts-3.webp";
  */
 const VIEWS: readonly ReactNode[] = [
   <div key="run" className="relative">
-    <Shot src={TRACE} w={2000} h={958} crop={{ x: 0, y: 0, w: 1070, h: 800 }} mark={{ x: 360, y: 82, w: 108, h: 40 }} alt="A run in the trace view: its total cost in the header and the cost of each model call under its step." className="border-2 border-[#eceae3]/25" />
+    <Shot src={TRACE} w={2000} h={958} crop={{ x: 0, y: 0, w: 1070, h: 800 }} mark={{ x: 354, y: 72, w: 112, h: 40 }} alt="A run in the trace view: its total cost in the header and the cost of each model call under its step." className="border-2 border-[#eceae3]/25" />
     <div className="absolute -bottom-8 -right-3 w-[68%] border-2 border-[#090909] shadow-[8px_8px_0_0_#f4d44d] md:-right-8">
-      <Shot src={TRACE} w={2000} h={958} crop={{ x: 40, y: 462, w: 520, h: 320 }} mark={{ x: 170, y: 734, w: 108, h: 40 }} alt="Two model calls with their cost: $0.00023 for claude-haiku-5-5 and $0.00970 for gpt-6.2-sol." />
+      <Shot src={TRACE} w={2000} h={958} crop={{ x: 40, y: 462, w: 520, h: 320 }} mark={{ x: 164, y: 722, w: 108, h: 40 }} alt="Two model calls with their cost: $0.00023 for claude-haiku-5-5 and $0.00970 for gpt-6.2-sol." />
     </div>
   </div>,
   <div key="agents" className="relative">

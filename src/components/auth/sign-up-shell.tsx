@@ -12,7 +12,7 @@ import { AuthFrame } from "./auth-frame";
 type Box = { x: number; y: number; w: number; h: number };
 
 // The real trace screen shown beside the form, and the part of it each step points at (its own pixels).
-const PICTURE = { src: "/images/product-screens/trace-3.webp", w: 2000, h: 958 };
+const PICTURE = { src: "/images/product-screens/trace-4.webp", w: 2000, h: 958 };
 /** The top of the screen: the run header, the failed step and the first steps of the tree. */
 export const SIGN_UP_CROP = { x: 0, y: 0, w: 2000, h: 700 };
 
@@ -22,21 +22,21 @@ export const SIGN_UP_STEPS: readonly { title: string; note: string; at: string; 
     note: "Your coding agent installs the SDK and adds your key.",
     at: "0:00",
     icon: ["............", "############", "#..........#", "#.#........#", "#..#.......#", "#...#......#", "#..#.......#", "#.#..yyyy..#", "#..........#", "############", "............", "............"],
-    mark: { x: 8, y: 80, w: 1246, h: 50 },
+    mark: { x: 8, y: 68, w: 1226, h: 48 },
   },
   {
     title: "Run your agent once",
     note: "Every model call, tool and cost lands as one run.",
     at: "2 min",
     icon: ["............", "..#.........", "..##........", "..#y#.......", "..#yy#......", "..#yyy#.....", "..#yyy#.....", "..#yy#......", "..#y#.......", "..##........", "..#.........", "............"],
-    mark: { x: 8, y: 400, w: 1058, h: 298 },
+    mark: { x: 8, y: 400, w: 1058, h: 292 },
   },
   {
     title: "See the step that broke",
     note: "Open it with its input and the error, ready to fix.",
     at: "5 min",
     icon: ["............", ".....##.....", ".....##.....", "....#..#....", "....#yy#....", "...#.yy.#...", "...#.yy.#...", "..#..yy..#..", "..#......#..", ".#...yy...#.", ".##########.", "............"],
-    mark: { x: 8, y: 138, w: 1984, h: 62 },
+    mark: { x: 8, y: 122, w: 1984, h: 104 },
   },
 ];
 

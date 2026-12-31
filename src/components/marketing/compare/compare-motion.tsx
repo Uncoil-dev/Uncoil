@@ -81,11 +81,11 @@ export function CompareTop({ title, lede, meta, actions, children }: { title: st
 }
 
 /** The real failed run, in the picture's own pixels. Each note moves the yellow frame to its part. */
-const RUN = { src: "/images/product-screens/trace-3.webp", w: 2000, h: 958 };
+const RUN = { src: "/images/product-screens/trace-4.webp", w: 2000, h: 958 };
 const NOTES = [
-  { title: "Time and cost per step", text: "Every model call shows its time, cost and tokens. The run adds them up along the top.", mark: { x: 14, y: 82, w: 692, h: 46 } },
-  { title: "The error, in full", text: "Open a step to read the error, the line it came from and what to change.", mark: { x: 1096, y: 364, w: 878, h: 486 } },
-  { title: "The step that broke", text: "The failed tool call is marked in the tree, in order, between the model calls around it.", mark: { x: 4, y: 618, w: 1066, h: 80 } },
+  { title: "Time and cost per step", text: "Every model call shows its time, cost and tokens. The run adds them up along the top.", mark: { x: 12, y: 70, w: 680, h: 44 } },
+  { title: "The error, in full", text: "Open a step to read the error, its stack trace and the input the step got.", mark: { x: 1086, y: 371, w: 898, h: 386 } },
+  { title: "The step that broke", text: "The failed tool call is marked in the tree, in order, between the model calls around it.", mark: { x: 4, y: 616, w: 1066, h: 76 } },
 ] as const;
 
 const pct = (v: number, of: number) => `${(v / of) * 100}%`;

@@ -1393,13 +1393,16 @@ const PROMPT_ID = `lower(hex(cityHash64(trimBoth(replaceRegexpAll(replaceRegexpA
   '[0-9]+', '<n>'),
   '[[:space:]]+', ' ')))))`;
 
-/** One row per run: its agent, when it started, and the prompts its model steps were given. */
+/**
+ * One row per run: its agent, when it started, and the prompts its model steps were given. A prompt the SDK shortened is left out:
+ * how much of it was kept depends on the messages after it, so the same prompt can look different in every call.
+ */
 function promptRunsSql(scope: string) {
   return `SELECT runId, ${RUN_NAME} AS agent, min(createdAt) AS startedAt,
       groupUniqArrayIf(tuple(promptId, stepName, preview), promptId != '') AS prompts
     FROM (
       SELECT runId, traceName, spanId, parentSpanId, createdAt, ${STEP_NAME} AS stepName, promptRaw, ${PROMPT_TEXT} AS promptText,
-        if(trimBoth(promptText) = '', '', ${PROMPT_ID}) AS promptId, substring(promptText, 1, 240) AS preview
+        if(trimBoth(promptText) = '' OR position(promptText, '… [truncated ') > 0, '', ${PROMPT_ID}) AS promptId, substring(promptText, 1, 240) AS preview
       FROM (SELECT *, if(position(input, '"role"') > 0 OR position(input, '"instructions"') > 0 OR position(input, '"system"') > 0, ${PROMPT_RAW}, '') AS promptRaw FROM spans WHERE ${scope})
     ) GROUP BY runId`;
 }

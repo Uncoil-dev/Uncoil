@@ -51,7 +51,8 @@ describe("collapsible payload helpers", () => {
   it("reads the cut size from the SDK truncation marker", () => {
     expect(truncatedChars(`${"x".repeat(10_000)}… [truncated 2500 chars]`)).toBe(2500);
     expect(truncatedChars("plain text")).toBeNull();
-    expect(truncatedChars("… [truncated 5 chars] and more")).toBeNull();
+    expect(truncatedChars("start… [truncated 2500 chars] …end")).toBe(2500);
+    expect(truncatedChars('["… [truncated 40 chars] … 3 items left out","a… [truncated 2 chars] …b"]')).toBe(42);
   });
 
   it("prunes null, empty strings, arrays and objects recursively but keeps 0 and false", () => {

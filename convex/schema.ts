@@ -689,6 +689,12 @@ export default defineSchema({
     month: v.string(),
   }).index("by_ownerId", ["ownerId"]),
 
+  // The last warning about the backend's own database traffic: month (UTC, "2026-11") and percent level. One row in total.
+  databaseNotices: defineTable({
+    month: v.string(),
+    level: v.number(),
+  }),
+
   // One weekly email (and optional Slack post) per project, sent Monday morning UTC.
   weeklySummaries: defineTable({
     projectId: v.id("projects"),

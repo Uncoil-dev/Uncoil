@@ -584,7 +584,9 @@ type ProblemInput = { parentSpanId?: string; spanId: string; spanType: string; c
 
 /** True for a result that is itself an error, such as {"error":"not found"}, "Error: denied" or a proxy's error page. */
 function isErrorResult(output: string): boolean {
-  if (/^<[^]*<title>\s*[45]\d\d (?:[A-Z][\w-]* ?)+<\/title>/.test(output)) return true;
+  // Error pages are titled like "502 Bad Gateway". An article titled "404 ways to cook" is not one.
+  const title = output.startsWith("<") ? /<title>\s*[45]\d\d ([\w -]{1,60})<\/title>/.exec(output)?.[1] : undefined;
+  if (title?.trim().split(/ +/).every((word) => /^[A-Z]/.test(word))) return true;
   if (/^(?:\w*Error|Exception|Traceback \(most recent call last\)): ?\S?/.test(output)) return true;
   const value = output.startsWith("{") ? parsePayload(output) : null;
   if (!value || typeof value !== "object") return false;

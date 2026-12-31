@@ -32,6 +32,13 @@ describe("findRepeatedToolCalls", () => {
     expect(findRepeatedToolCalls(spans)).toEqual([]);
   });
 
+  it("does not call it a loop when the same call gives a new result in the end", () => {
+    const poll = (spanId: string, output: string, extra = {}) => ({ spanId, spanType: "tool", toolName: "job_status", input: '{"job":9}', output, ...extra });
+    const waiting = ["a", "b", "c", "d", "e"].map((id) => poll(id, "pending"));
+    expect(findRepeatedToolCalls([...waiting, poll("f", "done")])).toEqual([]);
+    expect(findRepeatedToolCalls([...waiting, poll("f", "", { errorType: "TimeoutError" })])).toHaveLength(1);
+  });
+
   it("ignores calls recorded without any text, which may have been different calls", () => {
     expect(findRepeatedToolCalls(["a", "b", "c"].map((id) => call(id, "read", "", "")))).toEqual([]);
   });

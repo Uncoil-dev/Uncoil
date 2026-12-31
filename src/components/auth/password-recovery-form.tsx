@@ -5,6 +5,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { type FormEvent, useEffect, useState } from "react";
 import { ArrowLeft, ArrowRight, Eye, EyeOff } from "lucide-react";
 import { authClient, preloadBotCheck } from "@/lib/auth-client";
+import { friendlyAuthError } from "@/lib/auth-errors";
 import { MIN_PASSWORD_LENGTH } from "@/lib/password-rule";
 import { safeRelativePath, parseEntryIntent } from "@/lib/navigation-context";
 import type { RecoveryStage } from "./recovery-steps";
@@ -46,7 +47,7 @@ export function PasswordRecoveryForm({ stage, sentTo, onSent }: Props) {
       if (intent) resetPath.searchParams.set("intent", intent);
       const result = await authClient.requestPasswordReset({ email: email.trim(), redirectTo: resetPath.toString() });
       setPending(false);
-      if (result.error) return setError(result.error.message || "We could not send the reset email.");
+      if (result.error) return setError(friendlyAuthError(result.error, "We could not send the reset email."));
       onSent(email.trim());
       return;
     }
@@ -61,7 +62,7 @@ export function PasswordRecoveryForm({ stage, sentTo, onSent }: Props) {
     }
     const result = await authClient.resetPassword({ newPassword: password, token });
     setPending(false);
-    if (result.error) return setError(result.error.message || "We could not reset your password.");
+    if (result.error) return setError(friendlyAuthError(result.error, "We could not reset your password."));
     const signIn = new URL("/sign-in", window.location.origin);
     signIn.searchParams.set("reset", "success");
     signIn.searchParams.set("redirect_url", returnPath);

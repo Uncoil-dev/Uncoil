@@ -43,6 +43,14 @@ describe("small auth pages in the shared frame", () => {
     expect(html).toContain("No account changes were made");
   });
 
+  it("tells someone whose Google or GitHub email already has an account to sign in the first way", () => {
+    address.query = "error=account_not_linked";
+    const html = renderToStaticMarkup(<AuthErrorPage />);
+    address.query = "code=BCDF-GHJK";
+    expect(html).toContain("You already have an account");
+    expect(html).not.toContain("Start again and it usually works");
+  });
+
   it("states the same code lifetime on the terminal page as the device login uses", () => {
     const minutes = DEVICE_LOGIN_TTL_MS / 60_000;
     expect(TERMINAL_SAFETY.map((row) => row.text).join(" ")).toContain(`after ${minutes} minutes`);

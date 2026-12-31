@@ -7,6 +7,7 @@ import { safeRelativePath } from "@/lib/navigation-context";
 import { WorkspaceCheckScreen } from "@/components/brand/workspace-check-screen";
 import { ConvexAuthState } from "@/components/auth/convex-auth-state";
 import { useConvexAuthReadiness } from "@/hooks/use-convex-auth-readiness";
+import { signInAfterCallback } from "@/lib/auth-errors";
 import { getAuthCallbackAction } from "@/lib/auth-callback-state";
 
 function safeRedirect(value: string | null) {
@@ -19,6 +20,7 @@ export default function AuthCallbackPage() {
   const { data: session, isPending } = authClient.useSession();
   const convexAuth = useConvexAuthReadiness();
   const redirectPath = safeRedirect(searchParams.get("redirect_url"));
+  const linkError = searchParams.get("error");
   const [timedOut, setTimedOut] = useState(false);
 
   useEffect(() => {
@@ -38,7 +40,7 @@ export default function AuthCallbackPage() {
     // Redirecting on that transient state sends a valid session back through
     // sign-in and creates the loop this page is meant to prevent.
     if (action === "sign-in") {
-      router.replace(`/sign-in?redirect_url=${encodeURIComponent(redirectPath)}`);
+      router.replace(signInAfterCallback(redirectPath, linkError));
       return;
     }
 
@@ -53,7 +55,7 @@ export default function AuthCallbackPage() {
       } catch { /* storage can be blocked; the server still sends at most once */ }
       router.replace(redirectPath);
     }
-  }, [convexAuth.status, isPending, redirectPath, router, session]);
+  }, [convexAuth.status, isPending, linkError, redirectPath, router, session]);
 
   if (timedOut || convexAuth.status === "error") {
     return (

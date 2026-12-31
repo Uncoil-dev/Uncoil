@@ -1,8 +1,9 @@
+import { failedStepIds } from "./failed-steps.ts";
 import { actionableFailures, failedOrTimedOut, recoveredFailures } from "./step-fix.ts";
 
 type StepLike = {
   spanId: string; parentSpanId?: string; spanType: string; createdAt: string;
-  toolName?: string; input?: string | null; errorType?: string; errorMessage?: string; timedOut?: boolean;
+  toolName?: string; input?: string | null; errorType?: string; errorMessage?: string; timedOut?: boolean; latencyMs?: number;
 };
 
 const byTime = (a: StepLike, b: StepLike) => a.createdAt.localeCompare(b.createdAt);
@@ -18,10 +19,33 @@ function sameError(step: StepLike, root: StepLike) {
 const saysNothing = (step: StepLike) =>
   !step.timedOut && ["", "otel_error"].includes(step.errorType ?? "") && ["", "error"].includes(step.errorMessage?.trim() ?? "");
 
+/** Errors that code raises by accident. The agent's own code crashed, whatever its steps did before. */
+const OWN_CRASH = /^(?:Type|Key|Attribute|Name|Reference|Index|UnboundLocal|Range|Syntax|JSONDecode|Assertion|ZeroDivision|Recursion)Error$/;
+const CANCELLED = /cancel|abort/i;
+/** The run ended on a time limit or a cancel of its own, which cuts off whatever step was busy. */
+const cutOff = (root: StepLike) => root.timedOut || /timeout/i.test(root.errorType ?? "") || CANCELLED.test(root.errorType ?? "");
+
+/**
+ * The step behind a run's error that has other words than any step's, such as "gave up after 3 tries". Agents wrap a
+ * tool's error in their own, so it is the step that failed last, with nothing started after it. Among steps that ran
+ * side by side it is the one that failed first. An error that the agent went on from is not the one that ended the run.
+ */
+function wrappedFailure<T extends StepLike>(spans: T[], root: T, recovered: Set<string>): T | undefined {
+  if (!root.errorMessage?.trim() || OWN_CRASH.test(root.errorType ?? "") || cutOff(root)) return undefined;
+  const start = (span: T) => Date.parse(span.createdAt.replace(" ", "T"));
+  const end = (span: T) => start(span) + (Number(span.latencyMs) || 0);
+  const origins = failedStepIds(spans, failedOrTimedOut);
+  const failed = spans.filter((span) => origins.has(span.spanId) && span !== root && !recovered.has(span.spanId) && !CANCELLED.test(span.errorType ?? ""));
+  const wentOnAt = Math.max(...spans.filter((span) => !failedOrTimedOut(span)).map(start));
+  const last = failed.filter((span) => wentOnAt <= end(span)).sort((a, b) => start(a) - start(b)).at(-1);
+  return last && failed.filter((span) => span === last || end(span) > start(last)).sort((a, b) => end(a) - end(b))[0];
+}
+
 /**
  * The step whose error ended the run. An agent can catch one error and die on another, so the error on the failed
- * root decides: the step that raised it, or the root itself when the agent's own code did. Without a failed root
- * (not sent, or not stored yet), or when the root does not say why it failed, it is the first failure that no retry got past, and `endedRun` is false.
+ * root decides: the step that raised it, the step whose error the agent wrapped in its own, or the root itself when the
+ * agent's own code did. Without a failed root (not sent, or not stored yet), or when the root does not say why it
+ * failed, it is the first failure that no retry got past, and `endedRun` is false.
  * Times must share one format, because they are compared as text.
  */
 export function endingFailure<T extends StepLike>(spans: T[]): { step: T; endedRun: boolean } | undefined {
@@ -43,7 +67,7 @@ export function endingFailure<T extends StepLike>(spans: T[]): { step: T; endedR
   const lengthOf = (span: T) => span.errorMessage?.trim().length ?? 0;
   const shared = (span: T) => Math.min(lengthOf(span), lengthOf(root));
   const parents = new Set(raised.map((span) => span.parentSpanId));
-  return { step: raised.filter((span) => !parents.has(span.spanId)).sort((a, b) => shared(a) - shared(b) || byTime(a, b)).at(-1) ?? root, endedRun };
+  return { step: raised.filter((span) => !parents.has(span.spanId)).sort((a, b) => shared(a) - shared(b) || byTime(a, b)).at(-1) ?? wrappedFailure(spans, root, recovered) ?? root, endedRun };
 }
 
 /** True when `step` only repeats the error of `problem`, a step somewhere inside it. Advice about the error then belongs to `problem`. */

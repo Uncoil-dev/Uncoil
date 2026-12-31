@@ -75,7 +75,7 @@ describe("the fix text next to the Asked line", () => {
   it("keeps what a later model call was given when its input is a prompt", () => {
     const later = model({ prompt: "Order 1003 has status null. Decide." }, { spanId: "m2", output: "refund", createdAt: "2026-01-01T00:00:01Z" });
     const failing = step({ spanId: "t1", spanType: "tool", toolName: "refund", errorType: "Error", createdAt: "2026-01-01T00:00:02Z" });
-    expect(stepsBefore([root(), model([user("Refund 1003")]), later, failing], failing, "Refund 1003", 4000)).toContain("Order 1003 has status null. Decide.");
+    expect(stepsBefore([root(), model([user("Refund 1003")]), later, failing], failing, "Refund 1003")(4000)).toContain("Order 1003 has status null. Decide.");
   });
 
   it("keeps the whole run input when a prompt stands next to the question", () => {

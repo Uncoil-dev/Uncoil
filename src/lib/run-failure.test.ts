@@ -40,6 +40,21 @@ describe("summarizeFailure", () => {
     expect(summarizeFailure([span("root", "run_end", at(0)), busy, again])).toMatchObject({ stepId: "busy" });
   });
 
+  it("names the step behind an error that the agent wrapped in its own words", () => {
+    const at = (ms: number) => ({ createdAt: `2026-12-31 01:00:00.${String(ms).padStart(3, "0")}` });
+    const root = (errorType: string, errorMessage: string) => span("root", "error", { toolName: "agent", errorType, errorMessage, ...at(0) });
+    const step = (id: string, ms: number, latencyMs: number, errorType = "") => ({ ...span(id, "tool", { parentSpanId: "root", toolName: id, errorType, errorMessage: errorType && `${id} broke`, ...at(ms) }), latencyMs });
+    const gaveUp = root("AgentError", "Could not finish the task");
+    // The first error was caught: another step ran after it.
+    expect(summarizeFailure([gaveUp, step("profile", 10, 50, "IOError"), step("order", 100, 50), step("invoice", 200, 50, "PermissionError")])).toMatchObject({ stepId: "invoice" });
+    // Parallel steps: the one that failed first ended the run and the others were cancelled.
+    expect(summarizeFailure([gaveUp, step("a", 100, 700, "CancelledError"), step("b", 100, 300, "IOError"), step("c", 100, 500, "IOError")])).toMatchObject({ stepId: "b" });
+    // The agent went on after the failure, crashed in its own code, or was cancelled as a whole: no step is to blame.
+    expect(summarizeFailure([gaveUp, step("profile", 10, 50, "IOError"), step("order", 100, 50)])).toMatchObject({ stepId: "root" });
+    expect(summarizeFailure([root("KeyError", "'name'"), step("notify", 10, 50, "IOError")])).toMatchObject({ stepId: "root" });
+    expect(summarizeFailure([root("TimeoutError", "agent took too long"), step("slow", 10, 800, "CancelledError")])).toMatchObject({ stepId: "root" });
+  });
+
   it("trims and redacts the message and survives a parent cycle", () => {
     const spans = [
       span("a", "tool", { parentSpanId: "b", toolName: "a" }),

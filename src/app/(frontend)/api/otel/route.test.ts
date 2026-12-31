@@ -10,11 +10,11 @@ const stubs: Record<string, string> = {
   "next/server": `
     export const after = (task) => { globalThis.__after.push(Promise.resolve().then(task)); };`,
   "convex/_generated/api": `
-    export const api = { projects: { getProjectByApiKey: "getProjectByApiKey", isApiKeyPaused: "isApiKeyPaused", markApiKeyUsed: "markApiKeyUsed" } };`,
+    export const api = { projects: { getProjectByApiKey: "getProjectByApiKey", isApiKeyPaused: "isApiKeyPaused", markApiKeyUsed: "markApiKeyUsed" }, alerts: { createFromServer: "createFromServer" } };`,
   "@/lib/convex": `
     export const getConvexClient = () => ({
-      query: async () => ({ _id: "project_1", planTier: "pro", modelPrices: [{ pattern: "gpt-4o", inputPerM: 2.5, outputPerM: 10 }], apiKeyLastUsedAt: Date.now(), ...globalThis.__project }),
-      mutation: async () => null,
+      query: async () => { if (globalThis.__lookupDown) throw new Error("Convex is down"); return { _id: "project_1", planTier: "pro", modelPrices: [{ pattern: "gpt-4o", inputPerM: 2.5, outputPerM: 10 }], apiKeyLastUsedAt: Date.now(), ...globalThis.__project }; },
+      mutation: async (name, args) => { if (name === "createFromServer") globalThis.__alerts.push(args); return null; },
     });`,
   "@/lib/inngest": `
     export const inngest = {
@@ -77,7 +77,7 @@ type Event = { name?: string; data: Record<string, unknown> };
 const g = globalThis as unknown as {
   __sent: Event[]; __queued: Event[]; __after: Promise<unknown>[]; __reported: string[]; __claims: Set<string>;
   __project: Record<string, unknown>; __queueDown: boolean; __inFlight: number; __maxInFlight: number; __refunded: number[]; __counted: number[]; __groups: number[];
-  __strings: Map<string, string>; __cacheDown: boolean; __stored?: string[];
+  __strings: Map<string, string>; __cacheDown: boolean; __stored?: string[]; __lookupDown?: boolean; __alerts: Record<string, unknown>[];
 };
 const { POST } = await import("./route.ts");
 const { classifyRun } = await import("../../../../lib/failure-types.ts");
@@ -106,6 +106,7 @@ async function exportSpans(spans: Record<string, unknown>[], apiKey = "uncoil_sk
 beforeEach(() => {
   g.__sent = [];
   g.__queued = [];
+  g.__alerts = [];
   g.__after = [];
   g.__reported = [];
   g.__claims = new Set();
@@ -158,6 +159,16 @@ test("with the background queue down, the spans are still stored and the export 
   await Promise.all(g.__after);
   assert.equal(g.__queued.length, 0);
   assert.match(g.__reported.join(), /follow-up queue \(2 of 2 spans\)/);
+  // Nothing sends the alert of the failed run later, so it is recorded without the queue.
+  assert.deepEqual(g.__alerts.map(({ runId, type, message }) => [runId, type, message]), [["otel_trace1", "run_failed", "otel_error: boom"]]);
+});
+
+test("when the key cannot be looked up the export gets a 503, because exporters drop it after a 500", async () => {
+  g.__lookupDown = true;
+  const response = await exportSpans([span()], "uncoil_sk_live_eu_lookup_down").finally(() => { g.__lookupDown = false; });
+  assert.equal(response.status, 503);
+  assert.equal(response.headers.get("retry-after"), "5");
+  assert.equal((await exportSpans([span()], "uncoil_sk_live_eu_lookup_down")).status, 202);
 });
 
 test("when storage fails the export gets a 503 so the exporter retries, and the retry skips spans already stored", async () => {

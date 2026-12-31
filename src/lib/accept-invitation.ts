@@ -1,5 +1,21 @@
 // Accepts a workspace invitation, makes that workspace active and opens the dashboard.
-type Result<T> = { data?: T | null; error?: { message?: string } | null };
+import { friendlyAuthError } from "./auth-errors";
+
+type Result<T> = { data?: T | null; error?: { message?: string; code?: string } | null };
+
+export const WRONG_ACCOUNT = "This invitation belongs to a different account. Sign out and use the invited email address.";
+export const NOT_OPEN = "This invitation is no longer open. It was already accepted, taken back, or older than 7 days. If you accepted it, the workspace is in your dashboard. If not, ask for a new one.";
+
+/** Why an invitation cannot be opened by the person who is signed in, in plain words. */
+export function invitationProblem(error: { message?: string; code?: string }): string {
+  switch (error.code) {
+    case "YOU_ARE_NOT_THE_RECIPIENT_OF_THE_INVITATION": return WRONG_ACCOUNT;
+    case "INVITATION_NOT_FOUND": return NOT_OPEN;
+    case "INVITER_IS_NO_LONGER_A_MEMBER_OF_THE_ORGANIZATION": return "The person who invited you has left this workspace. Ask someone else there for a new invitation.";
+    case "EMAIL_VERIFICATION_REQUIRED_FOR_INVITATION": return "Confirm your email first, then open this invitation again.";
+    default: return friendlyAuthError(error, "We could not open this invitation just now. Try again in a minute.");
+  }
+}
 
 export type InvitationClient = {
   getInvitation: (args: { query: { id: string } }) => Promise<Result<{ organizationId?: string }>>;
@@ -12,7 +28,7 @@ export function invitationErrorMessage(raw: string | undefined, fallback: string
   const lower = (raw || "").toLowerCase();
   if (lower.includes("expired")) return "This invitation has expired.";
   if (lower.includes("already")) return "This invitation has already been accepted.";
-  if (lower.includes("email") || lower.includes("member")) return "This invitation belongs to a different account. Sign out and use the invited email address.";
+  if (lower.includes("email") || lower.includes("member")) return WRONG_ACCOUNT;
   return raw || fallback;
 }
 
@@ -23,10 +39,7 @@ export function invitationErrorMessage(raw: string | undefined, fallback: string
  */
 export async function acceptInvitationAndOpen(client: InvitationClient, invitationId: string, open: (path: string) => void): Promise<string | null> {
   const invitation = await client.getInvitation({ query: { id: invitationId } });
-  if (invitation.error) {
-    const raw = invitation.error.message || "";
-    return raw.toLowerCase().includes("expired") ? "This invitation has expired." : "This invitation is missing or no longer available.";
-  }
+  if (invitation.error) return invitationProblem(invitation.error);
   const result = await client.acceptInvitation({ invitationId });
   if (result.error) return invitationErrorMessage(result.error.message, "Could not accept invitation.");
   const organizationId = invitation.data?.organizationId;

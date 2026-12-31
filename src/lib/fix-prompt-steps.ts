@@ -28,7 +28,7 @@ const asRecord = (value: unknown) => (value && typeof value === "object" && !Arr
 /** The conversation in a model call's input: a message list, or an object holding one next to its instructions. */
 function conversation(value: unknown): ChatMessage[] | null {
   const holder = asRecord(value);
-  const list = holder ? holder.messages ?? holder.contents ?? holder.input ?? holder.prompt : value;
+  const list = holder ? holder.messages ?? holder.contents ?? holder.input : value;
   const system = [holder?.instructions, holder?.system].filter((text): text is string => typeof text === "string" && !!text.trim()).map((content) => ({ role: "system", content }));
   if (holder && typeof list === "string") return [...system, { role: "user", content: list }];
   if (!Array.isArray(list)) return null;
@@ -174,7 +174,7 @@ export function requestOf(ordered: PromptStep[]): string {
     if (pruneEmpty(value) !== undefined && input.trim()) return input;
   }
   for (const step of ordered) {
-    const text = isModel(step) ? userText(step.input) || newestQuestion(readPayload(step.input)) : "";
+    const text = isModel(step) ? userText(step.input) : "";
     if (text.trim()) return text;
   }
   return "";
@@ -189,7 +189,9 @@ const holdsText = (step: PromptStep) => !LEFT_OUT.test(step.input.trim()) && pru
 /** The newest message in a model call's input, or "" when that message has no text or the recording was cut. An older message is never used in its place. */
 function newestQuestion(value: unknown): string {
   if (typeof value === "string") return /^\s*[[{]/.test(value) ? "" : value;
-  const messages = conversation(value);
+  // Some SDKs name the message or the message list "prompt".
+  const prompt = asRecord(value)?.prompt;
+  const messages = conversation(value) ?? (typeof prompt === "string" ? [{ role: "user", content: prompt }] : conversation(prompt));
   if (messages) return messages.filter((message) => message.role === "user" && !isToolResult(message.content)).at(-1)?.content ?? "";
   // LangChain wraps the printed messages of one call in a list of its own.
   const printed = printedList(Array.isArray(value) && value.length === 1 && Array.isArray(value[0]) ? value[0] : value);
@@ -209,7 +211,7 @@ function ownInput(value: unknown): string {
 /**
  * What the agent was asked, for the run's page: the run's own input when it was sent, else the newest user message in its
  * first model step, else the input of the first agent step inside it. Side calls, such as writing a chat title, are passed
- * over. Null when the run is a single tool call.
+ * over unless nothing else holds a question. Null when the run is a single tool call.
  */
 export function askedOf(ordered: PromptStep[]): Asked | null {
   const root = ordered.find((step) => !step.parentSpanId);
@@ -220,6 +222,9 @@ export function askedOf(ordered: PromptStep[]): Asked | null {
   if (model && holdsText(model)) return { stepId: model.spanId, from: "model", text: newestQuestion(readPayload(model.input)).trim() };
   const agent = ordered.find((step) => step !== root && stepKind(step.spanType) === "agent" && holdsText(step));
   if (agent) return { stepId: agent.spanId, from: "agent", text: ownInput(readPayload(agent.input)).trim() };
+  // A lone call can look like a side call and still be the question, unless the app marked it as one.
+  const lone = model ? undefined : ordered.find((step) => isModel(step) && holdsText(step) && !isInternalCall({ metadata: typeof step.metadata === "string" ? step.metadata : undefined }));
+  if (lone) return { stepId: lone.spanId, from: "model", text: newestQuestion(readPayload(lone.input)).trim() };
   const off = [root, model].some((step) => step && (LEFT_OUT.test(step.input.trim()) || contentNotRecorded(step.metadata as string | object | undefined)));
   return { stepId: null, why: off ? "off" : "missing" };
 }

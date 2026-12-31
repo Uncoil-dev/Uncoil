@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { askedOf, requestOf, type PromptStep } from "./fix-prompt-steps";
+import { askedOf, requestOf, stepsBefore, type PromptStep } from "./fix-prompt-steps";
 
 const step = (extra: Partial<PromptStep>): PromptStep => ({ spanId: "s", parentSpanId: "root", spanType: "llm_call", input: "", output: "", modelId: "", toolName: "", errorType: "", errorMessage: "", createdAt: "2026-01-01T00:00:00Z", ...extra });
 const root = (input: unknown = "", extra: Partial<PromptStep> = {}) => step({ spanId: "root", parentSpanId: "", spanType: "run_end", input: typeof input === "string" ? input : JSON.stringify(input), ...extra });
@@ -42,7 +42,11 @@ describe("askedOf", () => {
   it("passes over the call that writes the chat title", () => {
     const title = step({ spanId: "title", input: "Generate a short title for this chat" });
     expect(askedOf([root(), title, model([user("Where is A1?")])])).toMatchObject({ stepId: "m1" });
-    expect(askedOf([root(), title])).toEqual({ stepId: null, why: "missing" });
+    expect(askedOf([root(), { ...title, metadata: '{"internal":true}' }])).toEqual({ stepId: null, why: "missing" });
+  });
+
+  it("shows a lone question that only sounds like a title call", () => {
+    expect(askedOf([root(), model([user("Write a title for my blog post about bikes")])])).toEqual({ stepId: "m1", from: "model", text: "Write a title for my blog post about bikes" });
   });
 
   it("tells text that was left out from text that was never sent", () => {
@@ -67,7 +71,18 @@ describe("askedOf", () => {
   });
 });
 
-it("gives the fix text the question from the same recorded shapes", () => {
-  expect(requestOf([root(), model({ system: "Be nice", prompt: "Where is A1?" })])).toBe("Where is A1?");
-  expect(requestOf([root(), model([[printed("Where is A1?")]])])).toBe("Where is A1?");
+describe("the fix text next to the Asked line", () => {
+  it("keeps what a later model call was given when its input is a prompt", () => {
+    const later = model({ prompt: "Order 1003 has status null. Decide." }, { spanId: "m2", output: "refund", createdAt: "2026-01-01T00:00:01Z" });
+    const failing = step({ spanId: "t1", spanType: "tool", toolName: "refund", errorType: "Error", createdAt: "2026-01-01T00:00:02Z" });
+    expect(stepsBefore([root(), model([user("Refund 1003")]), later, failing], failing, "Refund 1003", 4000)).toContain("Order 1003 has status null. Decide.");
+  });
+
+  it("keeps the whole run input when a prompt stands next to the question", () => {
+    expect(requestOf([root({ prompt: "You are a planner", question: "Where is A1?" })])).toContain("Where is A1?");
+  });
+
+  it("does not offer the last line of a printed chat as the request to run again", () => {
+    expect(requestOf([root(), model([[printed("Refund 1003"), printed("Sure?"), printed("yes")]])])).toBe("");
+  });
 });

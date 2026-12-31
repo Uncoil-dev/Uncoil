@@ -114,6 +114,23 @@ describe("names and stored reports", () => {
     expect(maskReport(clean)).toEqual(clean);
   });
 
+  it("masks a stored error title whose numbers were already replaced", () => {
+    const clean = buildHealthReport(sampleSpans());
+    const secrets = [`ghp_${"QwErTyUi12OpAsDfGhJk34LzXcVbNmQwErTyUi"}`, key, "ana12.smith@example.com"];
+    for (const secret of secrets) {
+      const errorMessage = `Login failed for ${secret} today`;
+      const label = errorLabel({ errorType: "AuthError", errorMessage });
+      const opened = maskReport({
+        ...clean,
+        errors: [{ ...clean.errors[0], label, example: errorMessage }],
+        findings: [{ severity: "high", title: "Runs end in an error", detail: `The most common error is "${label}" in login.`, fix: "Start with login." }],
+      });
+      expect(opened.errors[0].label).toMatch(/^AuthError: Login failed for \[REDACTED_\w+\] today$/);
+      expect(opened.findings[0].detail).toContain(`"${opened.errors[0].label}"`);
+      expect(opened.findings[0].detail).not.toContain(label);
+    }
+  });
+
   it("reads an error made of millions of digits", () => {
     const { spans } = parseSpans(JSON.stringify([row(1, { errorMessage: "7".repeat(6_000_000) })]));
     expect(buildHealthReport(spans).errors).toHaveLength(1);

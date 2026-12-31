@@ -90,9 +90,16 @@ function errorText(value: unknown, limit: EncodedLimit) {
 const maskName = (value: string) => redactString(value.slice(0, MASKED_CHARACTERS), ["email", "api_key"]);
 const maskError = (value: string) => redactString(value.slice(0, MASKED_CHARACTERS));
 
+/** A label has its numbers replaced, which hides the shape of a key, so it is built again from the masked example. */
+function maskLabel({ label, example }: HealthReport["errors"][number]) {
+  const split = label.indexOf(": ");
+  if (split < 0 || example === label) return maskError(label);
+  return errorLabel({ errorType: maskError(label.slice(0, split)), errorMessage: maskError(example) });
+}
+
 /** Masks every text a report shows. It runs on the finished report, so two names that look alike once masked are never counted as one. */
 export function maskReport(report: HealthReport): HealthReport {
-  const errors = report.errors.map((e) => ({ ...e, label: maskError(e.label), step: maskName(e.step), example: maskError(e.example) }));
+  const errors = report.errors.map((e) => ({ ...e, label: maskLabel(e), step: maskName(e.step), example: maskError(e.example) }));
   const maskFinding = (value: string) => maskName(report.errors.reduce((all, e, i) => all.replaceAll(e.label, () => errors[i].label), value));
   return {
     ...report,
@@ -195,7 +202,7 @@ const stepName = (span: ReportSpan) => span.toolName ?? span.modelId ?? span.spa
 const stepKind = (span: ReportSpan) => (span.toolName ? "tool" : span.modelId ? "model" : span.spanType);
 
 /** Turns "Timeout after 30012ms on order 8841" and "... 29977ms on order 9120" into one group. */
-export function errorLabel(span: ReportSpan) {
+export function errorLabel(span: Pick<ReportSpan, "errorType" | "errorMessage" | "timedOut">) {
   const type = span.errorType ?? (span.timedOut ? "Timeout" : "Error");
   const message = (span.errorMessage ?? "").replace(/[0-9a-f]{8}-[0-9a-f-]{27}/gi, "<id>").replace(/\d+(?:[.,:]\d+)*/g, "<n>").replace(/\s+/g, " ").slice(0, 90);
   return message ? `${type}: ${message}` : type;

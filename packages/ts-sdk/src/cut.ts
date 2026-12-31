@@ -15,7 +15,8 @@ const MIN_PIECE_CHARS = 80;
 const MAX_MOVE_CHARS = 500;
 const BOUNDARY = /\n|\\n|,\s?\\*"|\{/g;
 const BIG_NUMBER = /[:,[\s]-?\d{16}/;
-const JSON_STRING = /"[^"\\]*(?:\\.[^"\\]*)*"/g;
+/** Also matches a string that never ends. Otherwise every quote in it would start a new search to the end of the text. */
+const JSON_STRING = /"[^"\\]*(?:\\[\s\S][^"\\]*)*(?:"|\\?$)/g;
 
 const cutNote = (chars: number) => `… [truncated ${chars} chars] …`;
 const sizeOf = (value: unknown) => JSON.stringify(value).length;

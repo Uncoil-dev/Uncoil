@@ -170,6 +170,12 @@ describe("integrationPayload", () => {
     expect(integrationPayload([{ role: "user", content: text }])).not.toContain("kkkk");
   });
 
+  it("stays fast on a long unfinished JSON string next to a long number", () => {
+    const start = performance.now();
+    expect(integrationPayload(`[12345678901234567890,"${'\\"\\a'.repeat(50_000)}`)!.length).toBeLessThanOrEqual(10_000);
+    expect(performance.now() - start).toBeLessThan(2_000);
+  });
+
   it("keeps readable JSON for circular references and BigInt values", () => {
     const loop: Record<string, unknown> = { name: "a" };
     loop.self = loop;

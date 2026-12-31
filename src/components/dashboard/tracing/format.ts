@@ -591,7 +591,7 @@ function isErrorResult(output: string): boolean {
   const value = output.startsWith("{") ? parsePayload(output) : null;
   if (!value || typeof value !== "object") return false;
   const { error, status } = value as Record<string, unknown>;
-  return (typeof error === "string" && error.trim() !== "") || (!!error && typeof error === "object" && Object.keys(error).length > 0) || (typeof status === "string" && status.toLowerCase() === "error");
+  return (typeof error === "string" && !/^(?:none|no errors?|ok|null|false)?$/i.test(error.trim())) || (!!error && typeof error === "object" && Object.keys(error).length > 0) || (typeof status === "string" && status.toLowerCase() === "error");
 }
 
 function problemReason(span: ProblemInput): ProblemReason | null {

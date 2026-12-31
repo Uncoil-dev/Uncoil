@@ -528,7 +528,7 @@ test("firstProblemSpan: finds the earliest step with an error or an error-shaped
   // A tool that hands its error back as a normal result, but not a result that is about errors.
   for (const output of ['{"error":"order not found","id":7}', '{"status":"error","message":"card declined"}', "Error: permission denied", "<html><head><title>502 Bad Gateway</title></head></html>"])
     assert.deepEqual(firstProblemSpan([span("x", "2026-01-01 10:00:00", { output })]), { spanId: "x", reason: "error-result" }, output);
-  for (const output of ['{"error":null,"balance":120}', '{"error":false}', '[{"level":"error","message":"Error: refused"}]', '{"status":"ok","last_error":"timeout"}', '{"job":9,"status":"failed"}', "Errors found: 0", "<html><head><title>502 ways to cook</title></head></html>", `<<title>400 ${"A".repeat(40)}`])
+  for (const output of ['{"error":null,"balance":120}', '{"error":"none"}', '{"error":"No error"}', '{"error":false}', '[{"level":"error","message":"Error: refused"}]', '{"status":"ok","last_error":"timeout"}', '{"job":9,"status":"failed"}', "Errors found: 0", "<html><head><title>502 ways to cook</title></head></html>", `<<title>400 ${"A".repeat(40)}`])
     assert.equal(firstProblemSpan([span("y", "2026-01-01 10:00:00", { output })]), null, output);
 });
 

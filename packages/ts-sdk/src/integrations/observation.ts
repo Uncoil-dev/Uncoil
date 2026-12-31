@@ -6,7 +6,7 @@ import {
   integrationPayload,
   type SpanData,
 } from "../index";
-import { causeStepId } from "../cause";
+import { causeStepId, nextMoment } from "../cause";
 import type { GuardStep } from "../guard";
 import { stepOpened } from "../unfinished";
 import { holdBack, mapToolArguments, withErrorCode, type SpanPart } from "../privacy";
@@ -93,6 +93,7 @@ export function observation(
     if (!scope?.reportOnly) throw stop;
   }
   const start = scope?.startedAt ?? Date.now();
+  const startMoment = nextMoment();
   let ended = false;
   const data: SpanData = {
     runId,
@@ -211,7 +212,7 @@ export function observation(
             : (errorField(error, "message") ?? String(error)),
         );
       }
-      const causeId = causeStepId(error, data.spanId!);
+      const causeId = causeStepId(error, data.spanId!, startMoment);
       data.metadata = { ...withErrorCode(data.metadata, error), cancelled, ...(causeId ? { causeStepId: causeId } : {}) };
       if (options.captureOutput === false && Array.isArray(data.metadata.toolCalls)) data.metadata.toolCalls = mapToolArguments(data.metadata.toolCalls, () => undefined);
       if (facts.input !== undefined) guardStep.input = facts.input;

@@ -992,3 +992,25 @@ def test_no_cause_step_without_evidence():
     def passes_through(error): raise error
     for handler in (bug_in_the_handler, cut_off, passes_through):
         assert _wrapping_agent(Recorder(), handler)[1] is None
+
+
+def test_shared_error_object_names_the_step_that_raised_it_last():
+    client, shared = Recorder(), LookupError("not found")
+
+    @uncoil.observe(type="tool", client=client)
+    def lookup(): raise shared
+
+    @uncoil.observe(client=client)
+    def around(): lookup()
+
+    @uncoil.trace_agent(client=client)
+    def agent():
+        try: lookup()
+        except LookupError: pass
+        try: around()
+        except LookupError as error: raise RuntimeError("gave up") from error
+    for _ in range(2):  # the second run must not point into the first
+        client.sent.clear()
+        with pytest.raises(RuntimeError): agent()
+        first, second, _around, root = client.sent
+        assert root["metadata"]["causeStepId"] == second["spanId"]

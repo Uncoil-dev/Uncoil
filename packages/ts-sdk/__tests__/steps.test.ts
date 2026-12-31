@@ -69,6 +69,21 @@ describe("steps", () => {
     expect(spans.reader.metadata.causeStepId).toBe(spans.load.spanId);
   });
 
+  it("names the step that threw a shared error object last", async () => {
+    const sent: Array<Record<string, any>> = [], shared = new Error("not found");
+    vi.stubGlobal("fetch", async (_url: string, init: { body: string }) => { sent.push(JSON.parse(init.body)); return new Response("{}"); });
+    onTestFinished(() => { vi.unstubAllGlobals(); });
+    const fails = (name: string) => span(name, async () => { throw shared; }, { type: "tool" });
+    const agent = traceAgent(async () => {
+      await fails("first").catch(() => {});
+      try { await span("around", () => fails("second")); } catch (cause) { throw new Error("gave up", { cause }); }
+    }, { name: "agent", apiKey: "uncoil_sk_live_eu_test" });
+    await expect(agent()).rejects.toThrow("gave up");
+    await vi.waitFor(() => expect(sent).toHaveLength(4));
+    const spans = byName(sent);
+    expect(spans.agent.metadata.causeStepId).toBe(spans.second.spanId);
+  });
+
   it("links nested steps to their parent and root", async () => {
     const client = new Recorder();
     const answer = traceAgent(async (question: string) => {

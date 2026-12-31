@@ -1,7 +1,7 @@
 import { wasAborted } from './aborted';
 import { AsyncLocalStorage } from "node:async_hooks";
 import { extractImages, hideImageData, IMAGE_NOTE, withoutImage, withoutImageData } from "./images";
-import { causeStepId } from "./cause";
+import { causeStepId, nextMoment } from "./cause";
 import { mapToolArguments, maskFeedbackContent, resolveCaptureAllText, resolveCaptureContent, resolveCaptureImages, resolveEnabled, stripFeedbackContent, withErrorCode, stripSpanContent } from "./privacy";
 import { regionOfHost } from "./region";
 import { resolveRelease } from "./release";
@@ -1583,6 +1583,7 @@ export async function span<T>(name: string, fn: (step: Step) => T | Promise<T>, 
   // A step outside any run gets a run of its own, which has to end with it.
   const ownRunRoot = !options.root && inheritedRun === "unknown" ? createId() : undefined;
   const started = Date.now();
+  const startedAt = nextMoment();
   const outer = !options.root && parent?.runId === runId ? parent : undefined;
   const isAgent = options.root || options.nested;
   const context: StepContext = { runId, spanId: step.id, traceName: options.root || ownRunRoot ? name : outer?.traceName, client: options.client ?? parent?.client, brokenStream: isAgent ? {} : outer?.brokenStream, chainId: currentChainId() };
@@ -1621,7 +1622,7 @@ export async function span<T>(name: string, fn: (step: Step) => T | Promise<T>, 
     if (failed && options.root) client.announceFailedRun(runId, failedStepName(error) ?? name);
     else if (failed) markFailedStep(error, name);
     else if (options.root) client.announceFinishedRun(runId);
-    const causeId = failed ? causeStepId(error, step.id) : undefined;
+    const causeId = failed ? causeStepId(error, step.id, startedAt) : undefined;
     const sent: SpanData = {
       spanId: step.id,
       runId,

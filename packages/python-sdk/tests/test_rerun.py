@@ -70,6 +70,14 @@ def test_names_the_other_step_when_the_run_fails_somewhere_else():
     assert verdict["status"] == "other_failure" and "issue_refund works now" in verdict["message"] and "send_email failed" in verdict["message"]
 
 
+def test_does_not_pass_when_the_agent_returned_a_failure_that_failed_when_recorded():
+    refund, root = step("issue_refund", 0), {"parentSpanId": None}
+    verdict = judge_rerun("issue_refund", [refund, {**step("support", 0, "no answer"), **root}])
+    assert verdict["status"] == "other_failure" and "support failed" in verdict["message"] and "no answer" in verdict["message"]
+    loose = {**step("chat", 5, "busy"), **root, "metadata": {"implicitRoot": True}}
+    assert judge_rerun("issue_refund", [refund, {**step("support", 0), **root}, loose])["status"] == "passed"
+
+
 def test_reads_a_recorded_call_back_as_its_arguments():
     assert arguments_from('["ord_1", {"args": 1}]') == (["ord_1", {"args": 1}], {})
     assert arguments_from('{"args": ["ord_1"], "kwargs": {"currency": "EUR"}}') == (["ord_1"], {"currency": "EUR"})

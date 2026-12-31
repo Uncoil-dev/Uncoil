@@ -1,6 +1,7 @@
 """`uncoil init`: look at a Python project (read-only) and print the setup line to add."""
 import json
 import re
+import sys
 from pathlib import Path
 from typing import Dict, List, Optional
 
@@ -120,7 +121,8 @@ def format_report(project: Dict) -> List[str]:
     if "fastapi" in project["frameworks"] or "flask" in project["frameworks"]:
         lines.append("   Web app: call init() at module import, not inside a request handler.")
     key_hint = "or put it in .env.local" if project["envIgnored"] else "keep it out of git: add .env.local to .gitignore before saving it in a file"
-    lines += ["", "Next:", "   export UNCOIL_API_KEY=uncoil_sk_live_...   # " + key_hint,
+    set_key = '$env:UNCOIL_API_KEY="uncoil_sk_live_..."' if sys.platform == "win32" else "export UNCOIL_API_KEY=uncoil_sk_live_..."
+    lines += ["", "Next:", "   " + set_key + "   # " + key_hint,
               "   python -m uncoil doctor    # sends a test trace and checks the key", "   uncoil init changes nothing; it only prints this."]
     return lines
 

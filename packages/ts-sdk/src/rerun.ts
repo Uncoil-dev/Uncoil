@@ -30,7 +30,7 @@ export interface RerunSetOptions extends AgentOptions {
   set: string;
 }
 
-export interface RecordedStep { runId?: string; parentSpanId?: string | null; spanType: string; input?: unknown; toolName?: string | null; modelId?: string | null; errorType?: string | null; errorMessage?: string | null; createdAt?: string; latencyMs?: number }
+export interface RecordedStep { runId?: string; parentSpanId?: string | null; spanType: string; input?: unknown; toolName?: string | null; modelId?: string | null; errorType?: string | null; errorMessage?: string | null; createdAt?: string; latencyMs?: number; metadata?: Record<string, unknown> | null }
 export interface RerunVerdict { status: "passed" | "still_failing" | "other_failure" | "not_reached" | "other_input" | "no_evidence" | "nothing_recorded" | "failed" | "other_answer" | "not_run"; message: string }
 export interface RerunSetResult { set: string; passed: number; rows: (RerunVerdict & { input: string; runId: string | null })[] }
 interface FailedRun { run: { status: string; name?: string }; failure: { stepId?: string; stepName: string } | null }
@@ -89,7 +89,10 @@ function unrecovered(steps: RecordedStep[]) {
  * With `wanted`, the input of the call that failed, only a call with that input is proof: the same tool can act on something else.
  */
 export function judgeRerun(before: string | undefined, steps: RecordedStep[], thrown?: unknown, wanted?: string): RerunVerdict {
-  const crash = thrown === undefined ? "" : thrown instanceof Error ? `${thrown.name}: ${thrown.message}` : String(thrown);
+  // The agent itself is the last step without a parent. With `failedWhen` it can fail without throwing.
+  const root = steps.filter((step) => !step.parentSpanId && !step.metadata?.implicitRoot).pop();
+  const returned = thrown === undefined && root && failed(root) ? root : undefined;
+  const crash = returned ? errorOf(returned) : thrown === undefined ? "" : thrown instanceof Error ? `${thrown.name}: ${thrown.message}` : String(thrown);
   if (!steps.length) return { status: "nothing_recorded", message: `Not checked: the agent ran, but recorded no steps${crash ? ` and stopped with ${crash}` : ""}.` };
   const open = unrecovered(steps);
   if (before === undefined) {
@@ -103,7 +106,7 @@ export function judgeRerun(before: string | undefined, steps: RecordedStep[], th
   const given = steps.filter((step) => nameOf(step) === before && !failed(step)).map(inputOf).filter(readable);
   const proven = reached && (wanted === undefined || (readable(wanted) && given.some((input) => sameInput(input, wanted))));
   if (crash) {
-    const other = open.find((step) => step.parentSpanId) ?? open[0];
+    const other = returned ?? open.find((step) => step.parentSpanId) ?? open[0];
     const where = other ? `${nameOf(other)} failed. ${errorOf(other)}` : crash;
     return { status: "other_failure", message: `${proven ? `${before} works now, but the run failed at another step` : "The run failed at another step"}: ${where}` };
   }
@@ -130,7 +133,7 @@ async function loadAgent({ file, name, path }: ReturnType<typeof findAgent>) {
   catch (error) {
     const code = (error as { code?: string }).code ?? "";
     const typescript = /\.[cm]?tsx?$/.test(path) && (/^ERR_(UNKNOWN_FILE_EXTENSION|UNSUPPORTED|MODULE_NOT_FOUND|INVALID_TYPESCRIPT)/.test(code) || error instanceof SyntaxError);
-    throw new Error(`Could not load ${file}: ${(error as Error).message}${typescript ? "\nNode cannot run this TypeScript file by itself. Add tsx: NODE_OPTIONS=\"--import tsx\" npx @uncoil.dev/sdk rerun ..." : ""}`);
+    throw new Error(`Could not load ${file}: ${(error as Error).message}${typescript ? "\nNode cannot run this TypeScript file by itself. Install tsx, set the environment variable NODE_OPTIONS to --import=tsx, and run the same command again." : ""}`);
   }
   // A CommonJS file has all its exports under `default` too.
   const inner = loaded.default as Record<string, unknown> | undefined;
@@ -153,7 +156,7 @@ async function finish(result: unknown): Promise<unknown> {
 function connect(options: AgentOptions) {
   const env = options.env ?? process.env;
   const apiKey = (options.apiKey || env.UNCOIL_API_KEY || "").trim();
-  if (!apiKey) throw new Error("No API key was found. Set UNCOIL_API_KEY, run `npx @uncoil.dev/sdk login`, or pass --key.");
+  if (!apiKey) throw new Error("No API key was found. Set UNCOIL_API_KEY, run `npx \"@uncoil.dev/sdk\" login`, or pass --key.");
   const region: UncoilRegion = options.region ?? (/^uncoil_sk_live_us_/.test(apiKey) ? "us" : env.UNCOIL_REGION?.toLowerCase() === "us" ? "us" : "eu");
   const host = (options.host || env.UNCOIL_HOST || UNCOIL_REGION_HOSTS[region]).replace(/\/+$/, "");
   /** Reads one path. `missing` is the error for a 404, or null to get null back. */

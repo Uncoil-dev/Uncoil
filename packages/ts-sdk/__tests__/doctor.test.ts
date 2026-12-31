@@ -203,7 +203,7 @@ describe("setup checker", () => {
     mockFetch();
     const missing = (await runDoctor({})).checks.find((c) => c.id === "key");
     expect(missing?.status).toBe("fail");
-    expect(missing?.hint).toMatch(/^Run `npx @uncoil\.dev\/sdk login`.*UNCOIL_API_KEY.*--key/);
+    expect(missing?.hint).toMatch(/^Run `npx "@uncoil\.dev\/sdk" login`.*UNCOIL_API_KEY.*--key/);
     const odd = await runDoctor({ apiKey: "sk-openai-1234567890123" });
     expect(odd.checks.find((c) => c.id === "key")?.hint).toContain("API keys page");
     expect(calls).toHaveLength(0);

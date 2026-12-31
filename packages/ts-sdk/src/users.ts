@@ -61,7 +61,7 @@ export async function fetchUserCosts(options: UserCostsOptions & { csv: true }):
 export async function fetchUserCosts(options: UserCostsOptions): Promise<UserCosts>;
 export async function fetchUserCosts(options: UserCostsOptions): Promise<UserCosts | string> {
   const apiKey = (options.apiKey || process.env.UNCOIL_API_KEY || "").trim();
-  if (!apiKey) throw new Error("No API key was found. Set UNCOIL_API_KEY, run `npx @uncoil.dev/sdk login`, or pass --key.");
+  if (!apiKey) throw new Error("No API key was found. Set UNCOIL_API_KEY, run `npx \"@uncoil.dev/sdk\" login`, or pass --key.");
   if (options.month && (options.from || options.to)) throw new Error("Use either --month or --from and --to, not both.");
   if (!options.from !== !options.to) throw new Error("--from and --to go together, both as YYYY-MM-DD.");
   const query = new URLSearchParams();

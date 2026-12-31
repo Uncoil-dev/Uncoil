@@ -143,14 +143,14 @@ async function fromRunsList(host: string, apiKey: string, timeoutMs: number, run
  */
 function agentCheck({ agentRun: run, otherRun }: WhoAmI, libraries: string[], agent?: string, silent = false, now = Date.now()): DoctorCheck {
   const fail = (message: string, hint: string): DoctorCheck => ({ id: "agent", title: "Your agent", status: "fail", message, hint });
-  if (run === undefined) return fail("Couldn't confirm it: this server could not say whether a run from it has arrived.", "Run your agent once, then `npx @uncoil.dev/sdk runs --since 30m --json`: it should list that run once, with its model and tool calls counted in spanCount. A send-only key cannot read runs: look at the Tracing page instead. If you host Uncoil yourself, your server may be too old for this check; update it.");
+  if (run === undefined) return fail("Couldn't confirm it: this server could not say whether a run from it has arrived.", "Run your agent once, then `npx \"@uncoil.dev/sdk\" runs --since 30m --json`: it should list that run once, with its model and tool calls counted in spanCount. A send-only key cannot read runs: look at the Tracing page instead. If you host Uncoil yourself, your server may be too old for this check; update it.");
   const vercel = libraries.includes("ai") ? "You have the Vercel AI SDK installed, and init() does not see its calls: wrap the model with uncoilMiddleware(), the tools with traceTools() and the agent function with traceAgent(). " : "";
-  if (run === null && silent) return fail("Couldn't confirm it: the SDK started in this folder and has recorded no run since.", `Run your agent once, then run this check again. ${vercel}If it still finds nothing, the SDK does not see your agent's model calls: ${GUIDE_URL}. If the run was made in another process, name it: \`npx @uncoil.dev/sdk doctor --agent "my-agent"\`.`);
+  if (run === null && silent) return fail("Couldn't confirm it: the SDK started in this folder and has recorded no run since.", `Run your agent once, then run this check again. ${vercel}If it still finds nothing, the SDK does not see your agent's model calls: ${GUIDE_URL}. If the run was made in another process, name it: \`npx "@uncoil.dev/sdk" doctor --agent "my-agent"\`.`);
   if (run === null && otherRun) {
     const other = `${otherRun.name ? `"${otherRun.name}"` : "a run"}, ${ago(now - Date.parse(otherRun.startedAt))}`;
     return agent
       ? fail(`Couldn't confirm it: no run named "${agent}" has arrived in the last 7 days. The newest run in this project is ${other}.`, "Run your agent once, then run this check again with the name its run has on the Tracing page.")
-      : fail(`Couldn't confirm it: no run made from this folder has arrived in the last 7 days. The newest run in this project is ${other}, and it may be from another agent.`, 'Run your agent once from this folder, then run this check again. If your agent runs in a container, on a server, in another folder, with UNCOIL_SPOOL=off or on Node.js before 20.16, name its run: `npx @uncoil.dev/sdk doctor --agent "my-agent"`.');
+      : fail(`Couldn't confirm it: no run made from this folder has arrived in the last 7 days. The newest run in this project is ${other}, and it may be from another agent.`, 'Run your agent once from this folder, then run this check again. If your agent runs in a container, on a server, in another folder, with UNCOIL_SPOOL=off or on Node.js before 20.16, name its run: `npx "@uncoil.dev/sdk" doctor --agent "my-agent"`.');
   }
   if (run === null) {
     return fail("Couldn't confirm it: no run from it has arrived in the last 7 days. The test trace does not count.", `Run your agent once, then run this check again. ${vercel}If it still finds nothing: the agent never calls the SDK or exits before it flushes, it runs with a different UNCOIL_API_KEY, tracing is switched off, or the library you call needs its own setup (${GUIDE_URL}).`);
@@ -246,7 +246,7 @@ export async function runDoctor(options: DoctorOptions = {}): Promise<DoctorRepo
     : { id: "libraries", title: "Model libraries", status: "warn", message: `None found (looked for ${MODEL_LIBRARIES.join(", ")}).`, hint: "Run the check from your project folder, or install the library your agent calls (for example `npm install openai`)." });
 
   if (!apiKey) {
-    add({ id: "key", title: "API key", status: "fail", message: "No API key was found.", hint: `Run \`npx @uncoil.dev/sdk login\` in this folder to save your key, or set the UNCOIL_API_KEY environment variable, or run with --key. Create a key on the API keys page of your dashboard.${whereEnvWasLookedFor(process.cwd())}` });
+    add({ id: "key", title: "API key", status: "fail", message: "No API key was found.", hint: `Run \`npx "@uncoil.dev/sdk" login\` in this folder to save your key, or set the UNCOIL_API_KEY environment variable, or run with --key. Create a key on the API keys page of your dashboard.${whereEnvWasLookedFor(process.cwd())}` });
     return report();
   }
   if (!/^uncoil_sk_/.test(apiKey)) {
@@ -303,7 +303,7 @@ export async function runDoctor(options: DoctorOptions = {}): Promise<DoctorRepo
     who = data ?? {};
     if (data?.projectId) {
       if (expectedProject && expectedProject !== data.projectId) {
-        add({ id: "project", title: "Project", status: "fail", message: `UNCOIL_PROJECT_ID points at a different project than this key ("${data.projectName ?? data.projectId}").`, hint: "Run `npx @uncoil.dev/sdk login` in this folder again so the key and project are saved together." });
+        add({ id: "project", title: "Project", status: "fail", message: `UNCOIL_PROJECT_ID points at a different project than this key ("${data.projectName ?? data.projectId}").`, hint: "Run `npx \"@uncoil.dev/sdk\" login` in this folder again so the key and project are saved together." });
         return report();
       }
       projectId = data.projectId;
@@ -378,7 +378,7 @@ export function formatReport(report: DoctorReport) {
   const failed = report.checks.filter((check) => check.status === "fail").map((check) => check.id);
   const connected = failed.length === 1 && failed[0] === "agent";
   const unread = report.checks.some((check) => check.id === "agent" && check.status === "warn");
-  lines.push("", report.ok && unread ? "Your agent's run arrived. Its steps are not checked yet; see the Fix line above." : report.ok ? 'Confirmed for the run named above, and only for that run. If your agent has another name, check it with `npx @uncoil.dev/sdk doctor --agent "my-agent"`.' : connected ? "Not confirmed yet. The key and connection work, but this check couldn't confirm your agent; see the Fix line above." : "Something needs fixing; see the Fix lines above.");
+  lines.push("", report.ok && unread ? "Your agent's run arrived. Its steps are not checked yet; see the Fix line above." : report.ok ? 'Confirmed for the run named above, and only for that run. If your agent has another name, check it with `npx "@uncoil.dev/sdk" doctor --agent "my-agent"`.' : connected ? "Not confirmed yet. The key and connection work, but this check couldn't confirm your agent; see the Fix line above." : "Something needs fixing; see the Fix lines above.");
   lines.push("", `Not seeing your traces? Work through the checklist: ${TROUBLESHOOTING_URL}`);
   return lines.join("\n");
 }

@@ -101,7 +101,10 @@ def _unrecovered(steps: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
 def judge_rerun(before: Optional[str], steps: List[Dict[str, Any]], thrown: Optional[BaseException] = None, wanted: Optional[str] = None) -> Dict[str, str]:
     """Compares the steps of the new run with the step that failed before. Without such a step, any error that no retry made up for counts.
     With `wanted`, the input of the call that failed, only a call with that input is proof: the same tool can act on something else."""
-    crash = f"{type(thrown).__name__}: {thrown}" if thrown is not None else ""
+    # The agent itself is the last step without a parent. With `failed_when` it can fail without raising.
+    root = next((step for step in reversed(steps) if not step.get("parentSpanId") and not (step.get("metadata") or {}).get("implicitRoot")), None)
+    returned = root if thrown is None and root and _failed(root) else None
+    crash = f"{type(thrown).__name__}: {thrown}" if thrown is not None else _error(returned) if returned else ""
     if not steps:
         stopped = f" and stopped with {crash}" if crash else ""
         return {"status": "nothing_recorded", "message": f"Not checked: the agent ran, but recorded no steps{stopped}."}
@@ -123,7 +126,7 @@ def judge_rerun(before: Optional[str], steps: List[Dict[str, Any]], thrown: Opti
     known = wanted is None or _readable(wanted)
     proven = reached and known and (wanted is None or any(_same_input(text, wanted) for text in given))
     if crash:
-        other = next((step for step in still if step.get("parentSpanId")), still[0] if still else None)
+        other = returned or next((step for step in still if step.get("parentSpanId")), still[0] if still else None)
         where = f"{_name(other)} failed. {_error(other)}" if other else crash
         lead = f"{before} works now, but the run failed at another step" if proven else "The run failed at another step"
         return {"status": "other_failure", "message": f"{lead}: {where}"}

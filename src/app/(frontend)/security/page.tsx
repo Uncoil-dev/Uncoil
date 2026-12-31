@@ -21,7 +21,7 @@ const faqs = [
   { q: "How are API keys protected?", a: "Project keys are shown once at creation and only a hash is stored on our side. When you sign in from a terminal, the new key is also held for that terminal, encrypted so only it can open it, until it is collected. Requests that expire are deleted every hour." },
   { q: "Can one project see another project's traces?", a: "No. Telemetry is scoped to the project derived from the authenticated key. A key for one project cannot read another project's traces." },
   { q: "Is data encrypted?", a: "Everything you send to Uncoil travels over TLS. Account data (Convex) and backups (Cloudflare R2) are encrypted at rest by those providers. API keys are hashed before storage, and a plaintext project key is shown once." },
-  { q: "Will Uncoil slow down or break my production agent?", a: "Runtime policies are observe-first and cost ceilings fail open, so monitoring does not silently change or block production traffic." },
+  { q: "Will Uncoil slow down or break my production agent?", a: "Tracing sends in the background, and your agent keeps running if Uncoil cannot be reached. Two optional features do depend on us: with the remote kill switch on, a run stops when the switch cannot be checked, and calls you send through the AI gateway need Uncoil to be up." },
 ] as const;
 
 /** The questions a security review asks first. Only "yes" for what ships today; everything else says "not yet". */

@@ -53,7 +53,7 @@ capture → diagnose → assign → fix → verify → prevent
 - Alerts when a run fails, slows down or costs too much.
 - Evals: datasets, scores and experiments to test a fix before you ship it.
 - Prompt versions and labels, linked to the traces that used them.
-- SDKs that fail safe. If Uncoil is down, your agent keeps running.
+- SDKs that fail safe. If Uncoil is down, your agent keeps running. The one exception is the optional remote kill switch, which stops a run it cannot check.
 
 ## Quickstart
 
@@ -169,9 +169,10 @@ All guides: [uncoil.dev/integrations](https://www.uncoil.dev/integrations). Runn
 ## How it works
 
 ```text
-SDK / OpenTelemetry → /api/ingest → background queue
-                    → ClickHouse   raw spans and analytics
-                    → Convex       projects, run summaries, alerts, evals
+SDK / OpenTelemetry → /api/ingest
+                    → ClickHouse         raw spans and analytics
+                    → Convex             projects, run summaries, alerts, evals
+                    → background queue   checks and alerts
                     → dashboard
 ```
 

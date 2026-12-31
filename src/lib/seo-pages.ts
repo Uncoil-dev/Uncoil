@@ -94,7 +94,7 @@ export const comparisons: readonly Comparison[] = [
       "Create an Uncoil project and copy its API key.",
       "Point your OpenTelemetry exporter at Uncoil's OTLP endpoint. Langfuse also takes OTLP over HTTP, so most setups only change the URL and the key.",
       "Run both for a week on the same traffic and compare cost and latency numbers.",
-      "Export what you need from Langfuse before you turn it off, since history does not move across.",
+      "To bring old runs along, export your Langfuse observations and import them with the Uncoil SDK. Prompts, datasets and scores do not move across.",
     ],
     asOf: "22 December 2026",
     sources: [

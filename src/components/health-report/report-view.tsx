@@ -178,7 +178,7 @@ export function ReportView({ report, sample = false }: { report: HealthReport; s
         </section>
 
         <p className="mt-12 max-w-2xl text-xs leading-5 text-black/55">
-          How we built this: we read your steps once, added up cost, time and errors, and kept only the totals shown here. Prompts, answers and customer data are never stored. A run counts as failed when its last step errored. Savings are rough estimates based on this period only{report.skippedRows ? `. ${report.skippedRows} rows could not be read and were skipped` : ""}.
+          How we built this: we read your steps once, added up cost, time and errors, and kept only what this page shows. Prompts and answers are never stored. Emails, phone and card numbers and API keys in error messages are masked. A run counts as failed when its last step errored. Savings are rough estimates based on this period only{report.skippedRows ? `. ${report.skippedRows} rows could not be read and were skipped` : ""}.
         </p>
       </div>
     </article>

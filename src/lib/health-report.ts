@@ -4,6 +4,8 @@
  * Input is the same span shape the SDKs send to /api/ingest.
  */
 
+import { encodedLimit, redactString, type EncodedLimit } from "./redaction.ts";
+
 export type ReportSpan = {
   spanId: string;
   runId: string;
@@ -75,7 +77,13 @@ const ALIASES: Record<string, string> = {
   promptTokens: "inputTokens", completionTokens: "outputTokens", retries: "retryCount", error: "errorMessage",
 };
 
-function normalize(raw: unknown): ReportSpan | undefined {
+/** Error text is the only free text a report keeps, so it is masked with the same rules as a trace. */
+function errorText(value: unknown, limit: EncodedLimit) {
+  const message = text(value);
+  return message && redactString(message, undefined, limit);
+}
+
+function normalize(raw: unknown, limit: EncodedLimit): ReportSpan | undefined {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
   const row: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
@@ -85,7 +93,6 @@ function normalize(raw: unknown): ReportSpan | undefined {
   const runId = text(row.runId);
   const createdAt = text(row.createdAt);
   if (!runId || !createdAt || Number.isNaN(Date.parse(createdAt))) return undefined;
-  const errorMessage = text(row.errorMessage);
   return {
     spanId: text(row.spanId) ?? `${runId}:${createdAt}`,
     runId,
@@ -99,8 +106,8 @@ function normalize(raw: unknown): ReportSpan | undefined {
     inputTokens: num(row.inputTokens),
     outputTokens: num(row.outputTokens),
     retryCount: num(row.retryCount),
-    errorType: text(row.errorType),
-    errorMessage,
+    errorType: errorText(row.errorType, limit),
+    errorMessage: errorText(row.errorMessage, limit),
     timedOut: row.timedOut === true || row.timedOut === "true" || row.timedOut === "1",
   };
 }
@@ -146,8 +153,9 @@ export function parseSpans(input: string): { spans: ReportSpan[]; skipped: numbe
   }
   const spans: ReportSpan[] = [];
   let skipped = 0;
+  const limit = encodedLimit();
   for (const row of rows.slice(0, MAX_REPORT_SPANS)) {
-    const span = normalize(row);
+    const span = normalize(row, limit);
     if (span) spans.push(span); else skipped++;
   }
   return { spans, skipped: skipped + Math.max(0, rows.length - MAX_REPORT_SPANS) };

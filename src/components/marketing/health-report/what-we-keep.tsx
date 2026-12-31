@@ -49,7 +49,7 @@ const NONE = [
 const FACTS = [
   { icon: EYE, big: "Read once", title: "We read, once", items: KEPT.read },
   { icon: STACK, big: "Totals", title: "We store, so the link keeps working", items: KEPT.kept },
-  { icon: NONE, big: "No text", title: "Never stored", items: KEPT.never },
+  { icon: NONE, big: "No prompts", title: "Never stored", items: KEPT.never },
 ] as const;
 
 function Icon({ icon }: { icon: readonly string[] }) {
@@ -69,8 +69,8 @@ export function WhatWeKeep() {
     <section className="relative border-b-[6px] border-[#f4d44d] bg-[#090909] text-[#eceae3]" style={DASHES} aria-labelledby="hr-keep">
       <div className="mx-auto grid w-full max-w-[1360px] lg:grid-cols-[minmax(0,4fr)_minmax(0,9fr)] md:px-10">
         <div className="px-7 py-10 md:px-9 md:py-14 lg:border-r lg:border-[#eceae3]/20">
-          <h2 id="hr-keep" className="font-pixel text-[clamp(2.2rem,3.6vw,3.5rem)] normal-case leading-[0.9] tracking-[-0.07em] text-balance">We keep the totals. Never the text.</h2>
-          <p className="mt-5 max-w-[32ch] text-base leading-7 text-[#eceae3]/70">Your file is read once to build the report. Only the numbers on the page are kept.</p>
+          <h2 id="hr-keep" className="font-pixel text-[clamp(2.2rem,3.6vw,3.5rem)] normal-case leading-[0.9] tracking-[-0.07em] text-balance">We keep the totals. Never your prompts.</h2>
+          <p className="mt-5 max-w-[32ch] text-base leading-7 text-[#eceae3]/70">Your file is read once to build the report. Only what the report shows is kept.</p>
         </div>
         <ul className="grid sm:grid-cols-3">
           {FACTS.map((f, i) => (

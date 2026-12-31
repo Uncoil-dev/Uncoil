@@ -19,6 +19,17 @@ describe("parseSpans", () => {
   });
 });
 
+describe("error text", () => {
+  it("masks personal details and keys before they reach the report", () => {
+    const row = { runId: "r1", createdAt: "2026-11-01T10:00:00Z", latencyMs: 5, toolName: "charge" };
+    const errorMessage = `No match for ana@example.com, card 4242 4242 4242 4242, key ${"sk-live-"}9f2a7c1d, password=hunter22`;
+    const { spans } = parseSpans(JSON.stringify([{ ...row, errorType: "LookupError", errorMessage }]));
+    const report = JSON.stringify(buildHealthReport(spans));
+    for (const secret of ["ana@example.com", "4242 4242", "9f2a7c1d", "hunter22"]) expect(report).not.toContain(secret);
+    expect(report).toContain("No match for [REDACTED_EMAIL]");
+  });
+});
+
 describe("helpers", () => {
   it("takes percentiles", () => {
     expect(percentile([1, 2, 3, 4, 5, 6, 7, 8, 9, 10], 50)).toBe(5);

@@ -154,7 +154,7 @@ describe.skipIf(!url)("sessions and users against ClickHouse", () => {
       { run: "a4", session: "", user: "anna", cost: 0, at: 5 },
       { run: "a5", session: "s3", user: "cy", cost: 0, at: 5 },
     ], project);
-    const ids = async (kind: "session" | "endUser", values: string[]) => {
+    const ids = async (kind: "session" | "endUser" | "run", values: string[]) => {
       const found = await findSubjectRuns(project, { kind, values });
       return { runs: found.runs.map((r) => `${r.runId}:${r.steps}:${r.subjects.sort().join("+")}`), recent: found.runs.map((r) => r.recent), empty: found.sessionIds.sort(), shared: found.sharedSessions };
     };
@@ -165,6 +165,7 @@ describe.skipIf(!url)("sessions and users against ClickHouse", () => {
       shared: [{ sessionId: "s1", endUserId: "bo", traceName: "Booking", tags: ["b"], traceCount: 1, spanCount: 1, totalCostUsd: 0.25 }],
     });
     expect((await ids("endUser", ["anna", "cy"])).runs).toEqual(["a1:2:anna", "a3:1:anna", "a4:1:anna", "a5:1:cy"]);
+    expect(await ids("run", ["a1"])).toMatchObject({ runs: ["a1:2:a1"], empty: [], shared: [{ sessionId: "s1", endUserId: "bo", spanCount: 1 }] });
     expect(await ids("session", ["nobody"])).toEqual({ runs: [], recent: [], empty: [], shared: [] });
 
     const errors = await findSubjectErrorGroups(project, { kind: "endUser", values: ["anna"] });

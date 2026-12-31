@@ -46,6 +46,7 @@ import { escapeSearch } from "./search-escape";
 import { ShareTraceButton } from "../share-trace-button";
 import { RunRecoveredBadge } from "../run-recovered-badge";
 import { KeepRunButton } from "../keep-run-button";
+import { DeleteRunButton } from "../delete-run-button";
 import { AddToTestSetButton, runInputForTestSet, suggestedRequest } from "../add-to-test-set-button";
 import { DEMO_PROJECT_ID } from "@/lib/demo/demo-config";
 import { toggleStarred, useStarred } from "./starred";
@@ -641,6 +642,7 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
             <button type="button" onClick={downloadJson} disabled={!spans?.length} className={menuItem}>Download JSON</button>
             <button type="button" onClick={downloadJsonl} disabled={!spans?.length} className={menuItem}>Download JSONL</button>
             <button type="button" onClick={() => void copyWithFlag(traceJson(runId, summary, spans ?? []), setJsonCopied)} disabled={!spans?.length} className={menuItem}>{jsonCopied ? "Copied" : "Copy JSON"}</button>
+            {isDemo ? null : <DeleteRunButton key={`delete:${runId}`} projectId={projectId} runId={runId} className={menuItem} />}
           </div>
         </div>
         <span aria-hidden="true" className="mx-1 h-4 w-px bg-[#262C35] max-sm:hidden" />

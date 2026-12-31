@@ -151,3 +151,20 @@ test("a failed last step says the runs are gone and gives the reference, since a
   assert.equal(res.status, 500);
   assert.match(String(res.body.error), /The runs are deleted, but .* with reference [0-9a-f]{16}\./);
 });
+
+test("one run is deleted by its exact id, and what the dashboard keeps of it goes even when its steps are gone already", async () => {
+  const one = { kind: "run", values: [" r1"], confirmValue: " r1", confirmationWord: "DELETE" };
+  for (const bad of [{ values: [" r1", "r2"] }, { values: [""] }, { confirmValue: "r1" }, { confirmationWord: undefined }]) assert.equal((await post({ ...one, ...bad })).status, 400, JSON.stringify(bad));
+  g.__erase.denied = true;
+  assert.equal((await post(one)).status, 403);
+  assert.deepEqual(g.__erase.log, []);
+  g.__erase.denied = false;
+  g.__erase.found = { runs: [{ runId: " r1", steps: 3, subjects: [" r1"] }], sessionIds: [], sharedSessions: [{ sessionId: "s2" }] };
+  assert.equal((await post(one)).status, 200);
+  assert.deepEqual(logged("storage"), [[" r1"], [" r1"]]);
+  assert.deepEqual(logged("eraseRuns")[0], { projectId: "p1", runIds: [" r1"], sessionIds: [], sharedSessions: [{ sessionId: "s2" }] });
+  assert.deepEqual(logged("recordErasure").map((entry) => [entry.kind, entry.runs, entry.steps, entry.started]), [["run", 1, 3, true], ["run", 1, 3, undefined]]);
+  g.__erase = { ...g.__erase, log: [], found: { runs: [], sessionIds: [], sharedSessions: [] } };
+  assert.equal((await post(one)).status, 200);
+  assert.deepEqual(logged("eraseRuns")[0].runIds, [" r1"]);
+});

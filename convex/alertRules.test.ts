@@ -227,6 +227,47 @@ test("quiet hours hold back a new alert and the resolved message too", async () 
   expect(history?.items[0].resolvedAt).toBeTypeOf("number");
 });
 
+test.each(["quiet hours", "a snooze"])("a problem that is still there when %s ends is sent once, with the runs behind it", async (pause) => {
+  const { t, projectId, owner } = await setup();
+  const ruleId = await owner.mutation(api.alertRules.create, { projectId, ...rule });
+  const minute = new Date().getUTCHours() * 60 + new Date().getUTCMinutes();
+  const quiet = { projectId, startMinute: (minute + 1439) % 1440, endMinute: (minute + 1438) % 1440, timezone: "UTC" };
+  const hold = (on: boolean) => pause === "a snooze"
+    ? owner.mutation(api.alertRules.snooze, { ruleId, minutes: on ? 60 : null })
+    : owner.mutation(api.alertRules.setQuietHours, { ...quiet, enabled: on });
+  const opens = async () => (await t.query(internal.alertRules.measure, { projectId, ruleIds: [ruleId] })).readings[0].opens;
+  await hold(true);
+  await addRuns(t, projectId as never, "failed", 3);
+  expect(await check(t, ruleId)).toMatchObject({ fired: true, silenced: expect.any(String) });
+  expect(await check(t, ruleId)).toEqual({ fired: false });
+  expect(await opens()).toBe(false);
+
+  await hold(false);
+  await addRuns(t, projectId as never, "failed", 1);
+  expect(await opens()).toBe(true);
+  const sent = await check(t, ruleId);
+  expect(sent).toMatchObject({ fired: true, value: 4, emailTo: ["me@example.com"] });
+  expect(sent.fired && sent.silenced).toBeUndefined();
+  expect(sent.fired && sent.runs).toHaveLength(3);
+  expect(await opens()).toBe(false);
+  expect(await check(t, ruleId)).toEqual({ fired: false });
+  const alerts = await t.run((ctx) => ctx.db.query("alerts").collect());
+  expect(alerts).toHaveLength(1);
+  expect(alerts[0]).toMatchObject({ state: "active", message: sent.fired && sent.message });
+  expect(alerts[0].silencedBy).toBeUndefined();
+});
+
+test("a held back alert that someone muted is not sent later", async () => {
+  const { t, projectId, owner } = await setup();
+  const ruleId = await owner.mutation(api.alertRules.create, { projectId, ...rule });
+  await owner.mutation(api.alertRules.snooze, { ruleId, minutes: 60 });
+  await addRuns(t, projectId as never, "failed", 3);
+  await check(t, ruleId);
+  await t.run(async (ctx) => { for (const alert of await ctx.db.query("alerts").collect()) await ctx.db.patch(alert._id, { state: "muted" }); });
+  await owner.mutation(api.alertRules.snooze, { ruleId, minutes: null });
+  expect(await check(t, ruleId)).toEqual({ fired: false });
+});
+
 test("only people on the project can snooze or change quiet hours", async () => {
   const { projectId, owner, outsider } = await setup();
   const ruleId = await owner.mutation(api.alertRules.create, { projectId, ...rule });

@@ -12,7 +12,6 @@ import { useConvexAuthReadiness } from "@/hooks/use-convex-auth-readiness";
 import { siteHref } from "@/lib/app-links";
 import type { KeptRun } from "@/lib/kept-run";
 import { dropKeptRun, heldKeptRun, holdKeptRun, KEEP_ARRIVING, KEEP_PATH, receiveKeptRun } from "@/lib/kept-run-handoff";
-import { setOneTimeApiKey } from "@/lib/onboarding-client-state";
 import { projectCreateError, projectNameError } from "@/lib/project-errors";
 
 const NEW_PROJECT = "new";
@@ -47,6 +46,7 @@ export function KeepRunStep() {
     return () => { window.clearTimeout(timer); stop(); };
   }, []);
 
+  // The new project's key is not kept here: connecting an agent later makes its own.
   const selected = choice ?? (projects?.length ? String(projects[0]._id) : NEW_PROJECT);
 
   async function save(event: FormEvent) {
@@ -56,17 +56,16 @@ export function KeepRunStep() {
     if (problem) return setError(problem);
     setSaving(true);
     setError("");
-    let projectId = selected;
+    let projectId: string = projects?.find((project) => project._id === selected)?._id ?? "";
     try {
       if (selected === NEW_PROJECT) {
         const created = await createProject({ name: name.trim() });
         projectId = created.projectId;
-        // Setup can carry on from here later, with the key of this project.
-        setOneTimeApiKey(created.plaintextApiKey);
-        window.sessionStorage.setItem("uncoil.onboarding.projectId", projectId);
-        window.sessionStorage.setItem("uncoil.onboarding.projectName", created.name);
         // When saving fails after this, the next try goes to the project that now exists.
         setChoice(projectId);
+      } else if (!projectId) {
+        setError("Pick a project first.");
+        return setSaving(false);
       }
     } catch (reason) {
       setError(projectCreateError(reason).message);

@@ -5,7 +5,10 @@ import re
 from typing import Any, Dict, List
 
 # Text kept while a streamed answer arrives. It is cut to the cap when the step is sent.
-MAX_STREAM_CHARS = 200_000
+_MAX_STREAM_CHARS = 200_000
+_STREAM_END = f"… [truncated after {_MAX_STREAM_CHARS} chars]"
+# JSON nested deeper than this is cut as plain text. Every level is measured again, so a very deep one would hold up the app.
+_MAX_DEPTH = 50
 # Share of a text that is kept from its start. The rest is kept from its end.
 _START_SHARE = 0.4
 # Most of the room that the first message, the newest question and the last message can each count on.
@@ -23,6 +26,20 @@ _TOOL_RESULT = re.compile(r'"(?:tool_result|functionResponse|function_response)"
 
 def _note(chars: int) -> str:
     return f"… [truncated {chars} chars] …"
+
+
+def add_text(text: str, piece: str) -> str:
+    """Add a piece to a streamed text. A text that gets too long ends before the line or word it stopped in, which may be half a secret."""
+    joined, start = text + piece, _MAX_STREAM_CHARS - _MAX_MOVE_CHARS
+    if len(joined) <= start:
+        return joined
+    if text.endswith(_STREAM_END):
+        return text
+    if len(joined) <= _MAX_STREAM_CHARS:
+        return joined
+    end = joined[start:_MAX_STREAM_CHARS]
+    last = [end.rfind("\n")] if "\n" in end else [match.start() for match in _SPACE.finditer(end)]
+    return joined[:start + (last[-1] if last else 0)] + _STREAM_END
 
 
 def _cut_middle(text: str, limit: int) -> str:
@@ -155,6 +172,12 @@ class _Shrinker:
         return result
 
 
+def _is_deep(value: Any, left: int = _MAX_DEPTH) -> bool:
+    if not isinstance(value, (dict, list)):
+        return False
+    return left == 0 or any(_is_deep(item, left - 1) for item in (value.values() if isinstance(value, dict) else value))
+
+
 def cut_text(text: str, limit: int) -> str:
     """The text within ``limit`` characters. A JSON object or list stays valid JSON, so a long prompt can still be read as messages."""
     if len(text) <= limit:
@@ -162,11 +185,13 @@ def cut_text(text: str, limit: int) -> str:
     if text.lstrip()[:1] in ("{", "["):
         try:
             shrinker, value, room = _Shrinker(text.isascii()), json.loads(text), limit
+            deep = _is_deep(value)
             # Many small pieces with a note each can come out a little too long, so it tries again with less room.
-            while room > limit / 2:
+            while room > limit / 2 and not deep:
                 short = shrinker.dumps(shrinker.shrink(value, room))
                 if len(short) <= limit:
-                    return short
+                    # Reading JSON can turn an escape into half of a character pair, which cannot be sent.
+                    return short.encode("utf-8", "replace").decode("utf-8")
                 room = int(room * 0.9)
         except (ValueError, RecursionError):  # not JSON, or nested too deep to walk
             pass

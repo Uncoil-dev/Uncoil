@@ -2,7 +2,10 @@
 // and ends with its newest message. Mask secrets first: half a secret is not recognised by any rule.
 
 /** Text kept while a streamed answer arrives. It is cut to the cap when the step is sent. */
-export const MAX_STREAM_CHARS = 200_000;
+const MAX_STREAM_CHARS = 200_000;
+const STREAM_END = `… [truncated after ${MAX_STREAM_CHARS} chars]`;
+/** JSON nested deeper than this is cut as plain text. Every level is measured again, so a very deep one would hold up the app. */
+const MAX_DEPTH = 50;
 /** Share of a text that is kept from its start. The rest is kept from its end. */
 const START_SHARE = 0.4;
 /** Most of the room that the first message, the newest question and the last message can each count on. */
@@ -18,6 +21,18 @@ const BIG_NUMBER = /[:,[\s]-?\d{16}/;
 
 const cutNote = (chars: number) => `… [truncated ${chars} chars] …`;
 const sizeOf = (value: unknown) => JSON.stringify(value).length;
+
+/** Adds a piece to a streamed text. A text that gets too long ends before the line or word it stopped in, which may be half a secret. */
+export function addText(text: string, piece: string): string {
+  const all = text + piece;
+  if (all.length <= MAX_STREAM_CHARS - MAX_MOVE_CHARS) return all;
+  if (text.endsWith(STREAM_END)) return text;
+  if (all.length <= MAX_STREAM_CHARS) return all;
+  const start = MAX_STREAM_CHARS - MAX_MOVE_CHARS;
+  const end = all.slice(start, MAX_STREAM_CHARS);
+  const line = end.lastIndexOf("\n");
+  return all.slice(0, start + Math.max(0, line < 0 ? end.search(/\s\S*$/) : line)) + STREAM_END;
+}
 
 /**
  * Leaves the middle out of a text. Both cuts move to a new line or field where one is near, so neither part holds half a value, or
@@ -131,14 +146,18 @@ function shrink(value: unknown, max: number): unknown {
   return value && typeof value === "object" ? shrinkFields(value, max) : value;
 }
 
+const isDeep = (value: unknown, left = MAX_DEPTH): boolean =>
+  !!value && typeof value === "object" && (left === 0 || Object.values(value).some((item) => isDeep(item, left - 1)));
+
 /** The text within `max` characters. A JSON object or list stays valid JSON, so a long prompt can still be read as messages. */
 export function cutText(text: string, max: number): string {
   if (text.length <= max) return text;
   if (/^\s*[{[]/.test(text)) {
     try {
       const value: unknown = hasBigNumber(text) ? undefined : JSON.parse(text);
+      const deep = isDeep(value);
       // Many small pieces with a note each can come out a little too long, so it tries again with less room.
-      for (let room = max; value !== undefined && room > max / 2; room = Math.floor(room * 0.9)) {
+      for (let room = max; value !== undefined && !deep && room > max / 2; room = Math.floor(room * 0.9)) {
         const short = JSON.stringify(shrink(value, room));
         if (short.length <= max) return short;
       }

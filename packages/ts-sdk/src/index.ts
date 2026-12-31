@@ -1,7 +1,7 @@
 import { wasAborted } from './aborted';
 import { AsyncLocalStorage } from "node:async_hooks";
 import { extractImages, hideImageData, IMAGE_NOTE, withoutImage, withoutImageData } from "./images";
-import { cutText, MAX_STREAM_CHARS } from "./cut";
+import { addText, cutText } from "./cut";
 import { mapToolArguments, maskFeedbackContent, resolveCaptureAllText, resolveCaptureContent, resolveCaptureImages, resolveEnabled, stripFeedbackContent, withErrorCode, stripSpanContent } from "./privacy";
 import { regionOfHost } from "./region";
 import { resolveRelease } from "./release";
@@ -1912,7 +1912,7 @@ function traceResponse(response: Response, step: Step, args: unknown[], finished
     if (!(chunk instanceof Uint8Array)) return;
     bytes += chunk.byteLength;
     // Cut to size when the step is sent. A very long answer is not kept in memory.
-    if (isText && text.length < MAX_STREAM_CHARS) text += decoder.decode(chunk, { stream: true });
+    if (isText) text = addText(text, decoder.decode(chunk, { stream: true }));
   };
 
   const body = new ReadableStream<Uint8Array>({

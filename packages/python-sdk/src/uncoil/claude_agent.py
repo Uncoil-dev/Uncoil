@@ -9,7 +9,7 @@ except ImportError as error:
     raise ImportError("Install uncoil-sdk[claude-agent] to use Claude Agent SDK tracing") from error
 from .guard import GuardStep, GuardStopError, _current as _current_guard
 from ._unfinished import step_closed
-from .cut import MAX_STREAM_CHARS
+from .cut import add_text
 from .integrations import Observation
 
 
@@ -182,7 +182,7 @@ class UncoilClaudeAgent:
     def _call(self, block, step):
         call = dict(id=block.id, name=block.name)
         # The hooks record what each tool is called with. Without them older versions sent none of it.
-        if (self.hooked or step.all_text) and self.options.get("capture_input") is not False: call["arguments"] = json.dumps(block.input, default=str)[:MAX_STREAM_CHARS]
+        if (self.hooked or step.all_text) and self.options.get("capture_input") is not False: call["arguments"] = add_text("", json.dumps(block.input, default=str))
         return call
 
     def _partial(self, message):

@@ -5,10 +5,12 @@ import json
 import re
 import sys
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 import pytest
 import uncoil
 from uncoil import UncoilClient
+from uncoil.cut import add_text
 
 
 class Recorder(UncoilClient):
@@ -184,6 +186,28 @@ def test_a_private_key_is_masked_whole_so_a_cut_cannot_leave_its_last_lines():
     body = "\n".join(f"Line{i}" + "k" * 58 for i in range(25))
     text = "x" * 20_000 + f"\n{'-----BEGIN '}PRIVATE KEY-----\n{body}\n-----END PRIVATE KEY-----\n" + "y" * 5_000
     assert "kkkk" not in uncoil._payload(text) and "kkkk" not in uncoil._payload([{"role": "user", "content": text}])
+
+
+def test_a_cut_text_can_always_be_sent():
+    text = uncoil._payload('{"a": "\u00e9", "b": "\\ud83d' + "x" * 20_000 + '"}')
+    assert len(text.encode("utf-8")) < 10_100 and json.loads(text)["a"] == "\u00e9"
+
+
+def test_very_deep_json_is_cut_quickly():
+    start = time.perf_counter()
+    text = uncoil._payload("[" * 900 + json.dumps("x " * 100_000) + "]" * 900)
+    assert len(text) <= 10_000 and "chars] …" in text
+    assert time.perf_counter() - start < 1.5
+
+
+def test_a_very_long_stream_ends_before_the_word_it_stopped_in():
+    key = "-".join(["sk", "proj", "QzXwAbCdEfGhIjKlMnOpQrSt"])
+    for before in ("word " * 39_998, "word\n" * 39_998, "x" * 199_980 + '"'):
+        text = ""
+        for part in (before, key[:12], key[12:], " and more text"):
+            text = add_text(text, part)
+        assert text.endswith("… [truncated after 200000 chars]") and len(text) < 200_100
+        assert not re.search("sk-proj|QzXw|and more", uncoil._payload(text))
 
 
 def test_the_redact_option_runs_before_the_cut():

@@ -1,4 +1,4 @@
-import { MAX_STREAM_CHARS } from "../cut";
+import { addText } from "../cut";
 import { UncoilError, defaultClient } from "../index";
 import { observation, type Observation, type IntegrationOptions } from "./observation";
 
@@ -21,7 +21,7 @@ function record(obs: Observation, response: Value) {
   const calls = parts(response).filter((part) => part?.functionCall).map((part) => ({
     id: part.functionCall.id,
     name: part.functionCall.name,
-    arguments: JSON.stringify(part.functionCall.args ?? {}).slice(0, MAX_STREAM_CHARS),
+    arguments: addText("", JSON.stringify(part.functionCall.args ?? {})),
   }));
   const finishReason = response?.candidates?.[0]?.finishReason;
   const metadata: Value = { ...obs.data.metadata };
@@ -66,7 +66,7 @@ async function generateStream(call: (params: Value) => Promise<AsyncIterable<Val
     try {
       for await (const chunk of stream) {
         const delta = textOf(chunk);
-        if (delta) { obs.token(); text = (text + delta).slice(0, MAX_STREAM_CHARS); }
+        if (delta) { obs.token(); text = addText(text, delta); }
         record(obs, chunk);
         yield chunk;
       }

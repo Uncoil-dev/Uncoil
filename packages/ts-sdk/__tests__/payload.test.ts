@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { addText } from "../src/cut";
 import { integrationPayload, MAX_PAYLOAD_CHARS } from "../src/index";
 
 describe("integrationPayload", () => {
@@ -174,6 +175,26 @@ describe("integrationPayload", () => {
     const start = performance.now();
     expect(integrationPayload(`[12345678901234567890,"${'\\"\\a'.repeat(50_000)}`)!.length).toBeLessThanOrEqual(10_000);
     expect(performance.now() - start).toBeLessThan(2_000);
+  });
+
+  it("stays fast on a long text inside very deep JSON", () => {
+    const start = performance.now();
+    const text = integrationPayload("[".repeat(3_000) + JSON.stringify("x ".repeat(100_000)) + "]".repeat(3_000))!;
+    expect(text.length).toBeLessThanOrEqual(10_000);
+    expect(text).toContain("chars] …");
+    expect(performance.now() - start).toBeLessThan(1_000);
+  });
+
+  it("ends a very long stream before the word it stopped in, so half a key is not kept", () => {
+    const key = ["sk", "proj", "QzXwAbCdEfGhIjKlMnOpQrSt"].join("-");
+    for (const before of ["word ".repeat(39_998), "word\n".repeat(39_998), "x".repeat(199_980) + '"']) {
+      let text = "";
+      for (const part of [before, key.slice(0, 12), key.slice(12), " and more text"]) text = addText(text, part);
+      expect(text).toMatch(/… \[truncated after 200000 chars\]$/);
+      expect(text.length).toBeLessThan(200_100);
+      expect(integrationPayload(text)).not.toMatch(/sk-proj|QzXw|and more/);
+    }
+    expect(addText("a", "b")).toBe("ab");
   });
 
   it("keeps readable JSON for circular references and BigInt values", () => {

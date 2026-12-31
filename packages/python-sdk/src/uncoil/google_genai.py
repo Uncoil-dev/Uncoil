@@ -5,7 +5,7 @@ import json
 import time
 import warnings
 from typing import Any
-from .cut import MAX_STREAM_CHARS
+from .cut import add_text
 from .integrations import Observation, _dict, _stands_in_for
 
 _PROVIDER = "google"
@@ -35,7 +35,7 @@ def _record(obs, value):
     for part in _parts(response):
         call = _dict(part.get("function_call"))
         if call:
-            metadata.setdefault("toolCalls", []).append(dict(id=call.get("id"), name=call.get("name"), arguments=json.dumps(call.get("args") or {}, default=str)[:MAX_STREAM_CHARS]))
+            metadata.setdefault("toolCalls", []).append(dict(id=call.get("id"), name=call.get("name"), arguments=add_text("", json.dumps(call.get("args") or {}, default=str))))
     candidates = response.get("candidates") or []
     reason = _dict(candidates[0]).get("finish_reason") if candidates else None
     if reason:
@@ -114,7 +114,7 @@ def _stream_sync(raw, obs):
             delta = _text(_dict(chunk))
             if delta:
                 obs.data.setdefault("ttftMs", int((time.time() - obs.started) * 1000))
-                text = (text + delta)[:MAX_STREAM_CHARS]
+                text = add_text(text, delta)
             _record(obs, chunk)
             yield chunk
         complete = True
@@ -132,7 +132,7 @@ async def _stream_async(raw, obs):
             delta = _text(_dict(chunk))
             if delta:
                 obs.data.setdefault("ttftMs", int((time.time() - obs.started) * 1000))
-                text = (text + delta)[:MAX_STREAM_CHARS]
+                text = add_text(text, delta)
             _record(obs, chunk)
             yield chunk
         complete = True

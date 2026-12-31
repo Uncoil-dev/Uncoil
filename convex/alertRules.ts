@@ -431,6 +431,20 @@ export const enabledRuleIds = internalQuery({
 });
 
 
+/** Why a rule must not message anyone right now, if it must not. */
+async function silencedNow(ctx: QueryCtx, rule: Doc<"alertRules">, now: number) {
+  if (rule.snoozedUntil !== undefined && rule.snoozedUntil > now) return "snoozed" as const;
+  const quiet = await ctx.db.query("alertQuietHours").withIndex("by_projectId", (q) => q.eq("projectId", rule.projectId)).unique();
+  return inQuietHours(quiet, now) ? ("quiet_hours" as const) : undefined;
+}
+
+/** The open alert of a firing rule that nobody was told about, unless someone muted or closed it. */
+async function heldBackAlert(ctx: QueryCtx, rule: Doc<"alertRules">) {
+  if (rule.state !== "firing") return null;
+  const latest = await ctx.db.query("alerts").withIndex("by_ruleId", (q) => q.eq("ruleId", rule._id)).order("desc").first();
+  return latest?.silencedBy && (latest.state ?? "active") === "active" ? latest : null;
+}
+
 const RULES_PER_READ = 25;
 /** Metrics that only go up as more of the window is read. */
 const TOTAL_METRICS = new Set<Doc<"alertRules">["metric"]>(["failed_runs", "failed_steps", "flagged_runs", "cost_usd", "max_steps_per_run"]);
@@ -448,17 +462,19 @@ export const measure = internalQuery({
     const stats = await statsFor(ctx, projectId, rules, now, rules.length > 1 ? { maxRows: MAX_CHECK_ROWS } : {});
     const { minutes } = stats;
     const unread: Id<"alertRules">[] = [];
-    const readings = rules.flatMap((rule) => {
+    const readings: Reading[] = [];
+    for (const rule of rules) {
       const value = metricAt(minutes, rule.metric, rule.windowMinutes, now, rule.environment);
       const over = value > rule.threshold && meetsRunFloor(minutes, rule.minRuns, rule.windowMinutes, now, rule.environment);
       // With part of the window missing, only a total that is over its limit already says something for certain.
       const partial = completeFor(stats, rule.metric) > now - lookbackMs(rule.metric, rule.windowMinutes);
       if (partial && !(over && TOTAL_METRICS.has(rule.metric))) {
         unread.push(rule._id);
-        return [];
+        continue;
       }
-      return [{ ruleId: rule._id, value, over, opens: over && rule.state === "ok" }];
-    });
+      const opens = over && (rule.state === "ok" || ((await heldBackAlert(ctx, rule)) !== null && !(await silencedNow(ctx, rule, now))));
+      readings.push({ ruleId: rule._id, value, over, opens });
+    }
     return { readings, unread };
   },
 });
@@ -475,7 +491,7 @@ export const runsBehind = internalQuery({
   },
 });
 
-/** Acts on one measured rule. Opens an alert when it first goes over its limit and closes it when it recovers. */
+/** Acts on one measured rule. Opens an alert when it first goes over its limit, sends one that was held back, and closes it when it recovers. */
 export const evaluate = internalMutation({
   args: { ruleId: v.id("alertRules"), value: v.number(), over: v.boolean(), runs: v.array(v.object({ runId: v.string(), costUsd: v.number(), unknownCostSteps: v.optional(v.number()), status: v.string(), error: v.optional(v.string()) })) },
   handler: async (ctx, { ruleId, value, over, runs }): Promise<{ fired: true; silenced?: "snoozed" | "quiet_hours"; message: string; emailTo: string[]; slackUrl?: string; webhookUrl?: string; webhookSecret?: string; name: string; metric: string; value: number; threshold: number; projectId: string; projectName: string; environment?: string; runs: SpikeRun[] } | { fired: false; resolved?: { silent?: boolean; message: string; slackUrl?: string; webhookUrl?: string; webhookSecret?: string; name: string; metric: string; value: number; threshold: number; projectId: string; projectName: string } }> => {
@@ -484,14 +500,16 @@ export const evaluate = internalMutation({
     const projectName = (await ctx.db.get(rule.projectId))?.name ?? "";
     const now = Date.now();
     await ctx.db.patch(ruleId, { lastValue: value, lastCheckedAt: now });
-    const quiet = await ctx.db.query("alertQuietHours").withIndex("by_projectId", (q) => q.eq("projectId", rule.projectId)).unique();
-    const silenced = rule.snoozedUntil !== undefined && rule.snoozedUntil > now ? ("snoozed" as const) : inQuietHours(quiet, now) ? ("quiet_hours" as const) : undefined;
+    const silenced = await silencedNow(ctx, rule, now);
     // A rule that keeps crossing its limit and recovering opens one alert per cooldown, not one per crossing.
     const coolingDown = rule.lastFiredAt !== undefined && now - rule.lastFiredAt < ALERT_COOLDOWN_MS;
-    if (over && rule.state === "ok" && !coolingDown) {
+    // A problem that outlasts the snooze or quiet hours it started in is sent once they end.
+    const held = over && !silenced ? await heldBackAlert(ctx, rule) : null;
+    if (held || (over && rule.state === "ok" && !coolingDown)) {
       const message = describeBreach(rule, value);
       await ctx.db.patch(ruleId, { state: "firing", lastFiredAt: now });
-      await ctx.db.insert("alerts", { projectId: rule.projectId, ruleId, runId: `rule:${ruleId}:${now}`, type: rule.metric, message, triggeredAt: new Date(now).toISOString(), state: "active", silencedBy: silenced });
+      if (held) await ctx.db.patch(held._id, { message, silencedBy: undefined });
+      else await ctx.db.insert("alerts", { projectId: rule.projectId, ruleId, runId: `rule:${ruleId}:${now}`, type: rule.metric, message, triggeredAt: new Date(now).toISOString(), state: "active", silencedBy: silenced });
       return { fired: true, silenced, message, emailTo: rule.emailTo, slackUrl: rule.slackUrl, webhookUrl: rule.webhookUrl, webhookSecret: rule.webhookSecret, name: rule.name, metric: rule.metric, value, threshold: rule.threshold, projectId: rule.projectId, projectName, environment: rule.environment, runs: rule.includeError ? runs : runs.map((run) => ({ ...run, error: undefined })) };
     }
     if (!over && rule.state === "firing") {

@@ -16,13 +16,14 @@ export function langChainMessages(list: unknown[]): Obj[] | undefined {
     // LangChain's own serializer puts the class name in a path and the message under kwargs.
     const path = Array.isArray(o.id) ? o.id : undefined;
     const body: Obj = path && isObj(o.kwargs) ? o.kwargs : isObj(o.data) ? o.data : o;
-    const role = ROLES[String(path ? path[path.length - 1] : o.type).toLowerCase()];
+    const type = String(path ? path[path.length - 1] : o.type).toLowerCase();
+    const role = Object.hasOwn(ROLES, type) ? ROLES[type] : undefined;
     if (!role || body.content === undefined) return undefined;
     const calls = Array.isArray(body.tool_calls) ? body.tool_calls.filter(isObj).map((c) => ({ id: c.id, name: c.name, arguments: c.args })) : undefined;
     const failed = body.status === "error" ? true : undefined;
     return { ...body, role, name: role === "assistant" ? undefined : body.name, tool_calls: calls, usage: body.usage_metadata, is_error: failed } as Obj;
   });
-  return messages.length > 0 && messages.every((m) => m !== undefined) ? (messages as Obj[]) : undefined;
+  return messages.some((m) => m?.role === "assistant") && messages.every((m) => m !== undefined) ? (messages as Obj[]) : undefined;
 }
 
 /** A list printed by Python has single quotes and None, True and False. Text that is not one comes back unchanged. */

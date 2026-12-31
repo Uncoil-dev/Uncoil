@@ -188,7 +188,7 @@ def test_spans_left_on_disk_by_a_crashed_process_are_sent_on_the_next_start(inge
         dead_host = f"http://127.0.0.1:{probe.getsockname()[1]}"
     offline = UncoilClient(api_key=KEY, host=dead_host, spool=str(tmp_path), on_error=lambda e: None)
     offline.ingest(spanType="tool_call", toolName="get_weather", runId="run-1", input={"city": "Oslo"}, output={"tempC": 4}, latencyMs=30, costUsd=0)
-    assert offline.flush(10)
+    assert not offline.flush(0.5)
     files = os.listdir(tmp_path)
     assert len(files) == 1
     assert "get_weather" in (tmp_path / files[0]).read_text()
@@ -243,9 +243,9 @@ def test_spans_go_to_disk_only_when_the_app_asks_for_it(tmp_path, monkeypatch, e
     errors = []
     client = UncoilClient(api_key=KEY, host=dead_host, spool=spool, on_error=errors.append)
     uncoil.tool_call("get_weather", {"city": "Oslo"}, {"tempC": 4}, 30, client=client)
-    assert client.flush(10)
+    assert not client.flush(0.5)
     assert len(os.listdir(tmp_path)) == files
-    assert ("sent at the next start" if files else "these spans are dropped") in str(errors[0])
+    assert ("sent at the next start" if files else "are dropped") in str(errors[0])
     assert ("set UNCOIL_SPOOL=on" in str(errors[0])) == (spool is None and env is None)  # only when the app has not decided itself
 
 

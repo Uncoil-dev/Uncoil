@@ -1,9 +1,11 @@
 import asyncio
 import codecs
+import json
 import os
 import subprocess
 import sys
 import threading
+import time
 import tracemalloc
 import httpx
 import pytest
@@ -1074,3 +1076,151 @@ def test_the_user_name_and_password_in_an_address_are_masked():
     assert uncoil._payload({"db": f"postgres://{login}@db.example.com:5432/x"}) == '{"db": "postgres://[redacted]@db.example.com:5432/x"}'
     for text in ("http://localhost:3000/a", "https://example.com:8080/@user", "https://example.com/a:b@c"):
         assert uncoil._payload(text) == text
+
+
+class _Outage:
+    """A local Uncoil that answers 503 until ``up`` is set, and always for the span named ``broken``."""
+
+    def __init__(self, monkeypatch, wait=30.0):
+        import http.server
+        outage = self
+        self.up, self.requests, self.stored, self.errors = False, 0, set(), []
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_POST(self):
+                name = json.loads(self.rfile.read(int(self.headers["Content-Length"]))).get("toolName")
+                outage.requests += 1
+                taken = outage.up and name != "broken"
+                if taken:
+                    outage.stored.add(name)
+                self.send_response(202 if taken else 503)
+                self.send_header("Retry-After", "0")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+
+            def log_message(self, *args):
+                pass
+
+        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        monkeypatch.setattr(UncoilClient, "FIRST_OUTAGE_PAUSE_SECONDS", 0.1)
+        monkeypatch.setattr(UncoilClient, "MAX_OUTAGE_PAUSE_SECONDS", 0.4)
+        monkeypatch.setattr(UncoilClient, "MAX_OUTAGE_WAIT_SECONDS", wait)
+        self.client = UncoilClient(api_key=KEY, host=f"http://127.0.0.1:{self.server.server_port}", on_error=self.errors.append, spool=False)
+
+    def step(self, name, **fields):
+        self.client.ingest(spanType="tool_call", runId="r1", toolName=name, **fields)
+
+
+@pytest.fixture
+def outage(monkeypatch):
+    made = []
+
+    def make(**options):
+        made.append(_Outage(monkeypatch, **options))
+        return made[-1]
+
+    yield make
+    for one in made:
+        one.server.shutdown()
+        one.server.server_close()
+
+
+def test_steps_are_kept_through_an_outage_with_few_requests(outage):
+    down = outage()
+    for i in range(200):
+        down.step(f"s{i}")
+        time.sleep(0.01)
+    assert down.stored == set() and down.requests < 100
+    down.up = True
+    assert down.client.flush(20)
+    assert len(down.stored) == 200
+    assert [e.code for e in down.errors] == ["server_error"] and "tried again" in down.errors[0].hint
+
+
+def test_an_outage_that_lasts_too_long_is_given_up_on(outage, monkeypatch):
+    down = outage(wait=1.0)
+    for i in range(50):
+        down.step(f"old{i}")
+    assert down.client.flush(20)
+    assert [e.code for e in down.errors] == ["server_error", "outage"]
+    monkeypatch.setattr(UncoilClient, "OUTAGE_FLUSH_WAIT_SECONDS", 0.2)
+    down.step("old")
+    started = time.monotonic()
+    assert not down.client.flush(None) and time.monotonic() - started < 1  # it does not wait out a long outage
+    down.up = True
+    down.step("new")
+    monkeypatch.setattr(UncoilClient, "OUTAGE_FLUSH_WAIT_SECONDS", 60.0)
+    assert down.client.flush(20)
+    assert "new" in down.stored and not any(name[3:].isdigit() for name in down.stored)
+
+
+def test_one_step_that_always_fails_does_not_hold_back_the_others(outage):
+    down = outage()
+    down.up = True
+    down.step("broken")
+    for i in range(100):
+        down.step(f"s{i}")
+        time.sleep(0.02)
+    assert down.client.flush(20)
+    assert len(down.stored) == 100
+
+
+def test_good_steps_arrive_on_time_when_one_in_ten_always_fails(outage, monkeypatch):
+    down = outage()
+    monkeypatch.setattr(UncoilClient, "FIRST_OUTAGE_PAUSE_SECONDS", 20.0)
+    monkeypatch.setattr(UncoilClient, "MAX_OUTAGE_PAUSE_SECONDS", 20.0)
+    down.up = True
+    for i in range(200):
+        down.step("broken" if i % 10 == 7 else f"s{i}")
+        time.sleep(0.01)
+    deadline = time.monotonic() + 5
+    while len(down.stored) < 180 and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert len(down.stored) == 180
+
+
+def test_a_web_request_that_flushes_does_not_wait_for_the_next_try(outage, monkeypatch):
+    down = outage()
+    monkeypatch.setattr(UncoilClient, "FIRST_OUTAGE_PAUSE_SECONDS", 3.0)
+    for i in range(3):
+        down.step(f"s{i}")
+        started = time.monotonic()
+        assert not down.client.flush()
+        assert time.monotonic() - started < 1
+    down.up = True
+    assert down.client.flush(20) and len(down.stored) == 3
+
+
+def test_an_outage_keeps_a_limited_amount_of_text_in_memory(outage, monkeypatch):
+    monkeypatch.setattr(UncoilClient, "MAX_OUTAGE_CHARS", 100_000)
+    down = outage()
+    down.step("first")
+    down.step("second")
+    while not down.client._outage_tries:
+        time.sleep(0.01)
+    for i in range(50):
+        down.step(f"s{i}", input="x" * 9_000)
+    assert down.client._unsent_chars <= 100_000
+    assert "queue_full" in [e.code for e in down.errors]
+    down.up = True
+    assert down.client.flush(20) and len(down.stored) >= 10
+    assert down.client._unsent_chars == 0
+
+
+def test_the_exit_tries_once_more_and_does_not_wait_out_an_outage(outage, monkeypatch):
+    down = outage()
+    monkeypatch.setattr(UncoilClient, "FIRST_OUTAGE_PAUSE_SECONDS", 20.0)
+    monkeypatch.setattr(UncoilClient, "MAX_OUTAGE_PAUSE_SECONDS", 20.0)
+    monkeypatch.setattr(uncoil, "_live_clients", lambda: [down.client])
+    down.step("s1")
+    down.step("second")
+    while not down.client._outage_tries:
+        time.sleep(0.01)
+    started = time.monotonic()
+    uncoil._flush_at_exit()
+    assert time.monotonic() - started < 2 and down.stored == set()
+    assert down.errors[-1].code == "unsent_at_exit"
+    down.up = True
+    uncoil._flush_at_exit()
+    assert down.stored == {"s1", "second"}

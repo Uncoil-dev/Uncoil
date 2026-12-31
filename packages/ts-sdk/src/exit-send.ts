@@ -24,10 +24,11 @@ export function isFinalStatus(status: number) {
 }
 
 // Runs in the worker thread. slots[0] becomes 1 when it is finished, slots[i + 1] is the HTTP status for jobs[i].
-// It stops at a 429, because every refused request counts toward pausing the key.
+// It stops at a 429, because every refused request counts toward pausing the key, and after a few failures when Uncoil is down.
 const WORKER_SOURCE = `
 const { jobs, slots, waitMs } = require("node:worker_threads").workerData;
 let next = 0;
+let failures = 0;
 async function lane() {
   while (next < jobs.length) {
     const i = next++;
@@ -35,9 +36,9 @@ async function lane() {
     try {
       const response = await fetch(url, { method: "POST", signal: AbortSignal.timeout(waitMs), headers: { Authorization: "Bearer " + apiKey, "Content-Type": "application/json" }, body });
       Atomics.store(slots, i + 1, response.status);
-      if (response.status === 429) next = jobs.length;
+      if (response.status === 429 || (response.status >= 500 && ++failures > 16)) next = jobs.length;
       await response.arrayBuffer();
-    } catch {}
+    } catch { if (++failures > 16) next = jobs.length; }
   }
 }
 Promise.all(Array.from({ length: 8 }, lane)).finally(() => { Atomics.store(slots, 0, 1); Atomics.notify(slots, 0); });

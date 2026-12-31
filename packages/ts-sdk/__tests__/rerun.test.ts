@@ -51,6 +51,14 @@ describe("judgeRerun", () => {
     expect(verdict.status).toBe("other_failure");
     expect(verdict.message).toContain("issue_refund works now, but the run failed at another step: send_email failed.");
   });
+
+  it("does not pass when the agent returned a failure that failedWhen recorded", () => {
+    const refund = step("issue_refund", 0);
+    const root = (error?: string) => ({ ...step("support", 0, error), parentSpanId: undefined });
+    expect(judgeRerun("issue_refund", [refund, root("no answer")])).toMatchObject({ status: "other_failure", message: expect.stringContaining("support failed. Error: no answer") });
+    const loose = { ...step("chat", 5, "busy"), parentSpanId: undefined, metadata: { implicitRoot: true } };
+    expect(judgeRerun("issue_refund", [refund, root(), loose]).status).toBe("passed");
+  });
 });
 
 it("reads a recorded call back as its arguments", () => {

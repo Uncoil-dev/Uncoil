@@ -151,9 +151,11 @@ describe("traceAgent failedWhen", () => {
     const stream = traceAgent(async function* () { yield 1; }, { apiKey, onError, failedWhen: () => true });
     const items: number[] = [];
     for await (const item of stream()) items.push(item);
-    expect(items).toEqual([1]);
-    expect(sent.map((s) => s.spanType)).toEqual(["run_end", "run_end", "run_end"]);
-    expect(codes).toEqual(["bad_failed_when", "bad_failed_when", "failed_when_stream"]);
+    const returned = await traceAgent(async () => (async function* () { yield 2; })(), { apiKey, onError, failedWhen: () => true })();
+    for await (const item of returned) items.push(item);
+    expect(items).toEqual([1, 2]);
+    expect(sent.map((s) => s.spanType)).toEqual(["run_end", "run_end", "run_end", "run_end"]);
+    expect(codes).toEqual(["bad_failed_when", "bad_failed_when", "failed_when_stream", "failed_when_stream"]);
   });
 });
 

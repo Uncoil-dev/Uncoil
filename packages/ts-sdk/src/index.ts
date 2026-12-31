@@ -733,7 +733,7 @@ export class UncoilClient {
     this.ingestUrl = `${this.host}/api/ingest`;
     this.checkCostUrl = `${this.host}/api/orchestration/check-cost`;
     this.spool = Spool.create(this.apiKey, config.spool);
-    this.canTurnOnSpool = !this.spool && config.spool === undefined && nodeModules() !== null;
+    this.canTurnOnSpool = !this.spool && config.spool === undefined && !readEnv("UNCOIL_SPOOL")?.trim() && nodeModules() !== null;
     this.notesRuns = !!this.apiKey && !notesAreOff(config.spool);
     if (this.notesRuns) noteStart();
     if (this.spool) {
@@ -2006,7 +2006,8 @@ export function traceAgent<T extends (...args: any[]) => Promise<any> | AsyncGen
       const run: Promise<unknown> = record<unknown>(args, async (step) => {
         const result = await func.apply(this, args);
         if (!isStreamedResponse(result)) {
-          if (config.failedWhen) step.failure = reportedFailure(config.failedWhen, result, client);
+          if (config.failedWhen && (typeof result?.[Symbol.asyncIterator] === 'function' || typeof result?.getReader === 'function')) streamNotChecked();
+          else if (config.failedWhen) step.failure = reportedFailure(config.failedWhen, result, client);
           return result;
         }
         if (config.failedWhen) streamNotChecked();

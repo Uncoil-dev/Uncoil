@@ -785,7 +785,7 @@ class UncoilClient:
             _LIVE_CLIENTS.add(self)
         # With ``spool`` on, spans wait in a file on disk until Uncoil answers, and the next start sends what a crash left behind.
         self._spool = Spool.create(self.api_key, spool) if self.api_key else None
-        self._can_turn_on_spool = self._spool is None and spool is None
+        self._can_turn_on_spool = self._spool is None and spool is None and not (os.environ.get("UNCOIL_SPOOL") or "").strip()
         self._notes_runs = bool(self.api_key) and not notes_are_off(spool)
         if self._notes_runs:
             note_start()

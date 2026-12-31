@@ -12,6 +12,7 @@ import { ConsentBanner } from "@/components/privacy/consent-banner-lazy";
 import { ReferralCapture } from "@/components/marketing/referral-capture";
 import { CloudPrewarm } from "@/components/marketing/cloud-prewarm";
 import { UpdatePrompt } from "@/components/update-prompt";
+import { VisitCounter } from "@/components/analytics/visit-counter";
 import { GoogleTagManager } from "@/components/analytics/google-tag-manager";
 
 const geistSans = Geist({ variable: "--font-geist-sans", subsets: ["latin"] });
@@ -69,6 +70,7 @@ export async function SiteRoot({ lang = "en", children }: Readonly<{ lang?: stri
         {isCloudDeployment ? null : <CloudPrewarm />}
         <ReferralCapture />
         {isCloudDeployment ? <UpdatePrompt /> : null}
+        <VisitCounter />
         <GoogleTagManager />
       </body>
     </html>

@@ -248,6 +248,25 @@ export async function peekRateLimit(key: string, limit: number) {
   };
 }
 
+/** Adds one to `field` of a day's hash. Past `maxFields` different fields a new one is added to `overflow` instead. */
+export async function addDailyCount(key: string, field: string, overflow: string, maxFields: number, ttlSeconds: number) {
+  const client = await connectRedis();
+  if (!client) throw new Error("REDIS_URL is not set");
+  await client.eval(
+    `local field = ARGV[1]
+     if redis.call('HEXISTS', KEYS[1], field) == 0 and redis.call('HLEN', KEYS[1]) >= tonumber(ARGV[3]) then field = ARGV[2] end
+     redis.call('HINCRBY', KEYS[1], field, 1)
+     redis.call('EXPIRE', KEYS[1], ARGV[4])`,
+    { keys: [key], arguments: [field, overflow, String(maxFields), String(ttlSeconds)] },
+  );
+}
+
+export async function readDailyCounts(keys: string[]): Promise<Record<string, string>[]> {
+  const client = await connectRedis();
+  if (!client) throw new Error("REDIS_URL is not set");
+  return Promise.all(keys.map((key) => client.hGetAll(key)));
+}
+
 export async function getJsonCache<T extends CachedPayload>(
   key: string,
 ): Promise<T | null> {

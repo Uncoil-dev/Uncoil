@@ -54,7 +54,7 @@ export const dataLocations: readonly DataLocation[] = [
     where: "Our own Redis",
     place: OUR_SERVER,
     eu: "own",
-    note: "Short-lived counters and cached chart data.",
+    note: "Short-lived counters, cached chart data and daily totals of page visits, without IP addresses or ids.",
   },
   {
     what: "Encrypted backups",

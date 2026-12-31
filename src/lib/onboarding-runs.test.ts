@@ -6,6 +6,7 @@ describe("isSetupCheckRun", () => {
     ["onboarding-3f2a9c1e-8b7d-4e21-9a0f-1c2d3e4f5a6b", true],
     ["doctor_9f8e7d6c5b4a3210", true],
     ["test_trace_9f8e7d6c5b4a3210", true],
+    ["kept_3f2a9c1e-8b7d-4e21-9a0f-1c2d3e4f5a6b", true],
     ["run_9f8e7d6c5b4a3210", false],
     ["support-agent-42", false],
     ["my-doctor_run", false],

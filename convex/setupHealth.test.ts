@@ -1,4 +1,7 @@
+import { convexTest } from "convex-test";
 import { expect, test } from "vitest";
+import { internal } from "./_generated/api";
+import schema from "./schema";
 import { findSetupProblems, withoutStaleSilence, SILENT_AFTER_MS, EVALUATOR_OFF_WINDOW_MS } from "./setupHealth";
 
 const now = Date.UTC(2026, 11, 9, 12);
@@ -36,4 +39,19 @@ test("hides a stored silence notice once a recent run exists", () => {
   expect(withoutStaleSilence(notices, now - 14_000, now)).toEqual([{ kind: "export_failed" }]);
   expect(withoutStaleSilence(notices, now - SILENT_AFTER_MS, now)).toEqual(notices);
   expect(withoutStaleSilence(notices, undefined, now)).toEqual(notices);
+});
+
+test("a project that only holds an uploaded log never sent data, so it has not gone quiet", async () => {
+  const t = convexTest(schema, import.meta.glob("./**/*.ts"));
+  const mk = async (name: string, runId: string) => {
+    const projectId = await t.run((ctx) => ctx.db.insert("projects", { name, ownerId: `o-${name}`, createdAt: now - 3 * SILENT_AFTER_MS }));
+    const at = new Date(now - 2 * SILENT_AFTER_MS).toISOString();
+    await t.run((ctx) => ctx.db.insert("agentRuns", { runId, status: "completed", spanCount: 1, totalCostUsd: 0, startedAt: at, createdAt: at, projectId }));
+    return projectId;
+  };
+  await mk("uploaded", "kept_1");
+  const agent = await mk("agent", "run_1");
+  await t.mutation(internal.setupHealth.syncPage, { cursor: null, now });
+  const notices = await t.run((ctx) => ctx.db.query("setupNotices").collect());
+  expect(notices.map(({ projectId, kind }) => [projectId, kind])).toEqual([[agent, "no_data"]]);
 });

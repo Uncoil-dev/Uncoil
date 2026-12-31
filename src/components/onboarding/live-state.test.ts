@@ -32,6 +32,12 @@ describe("liveState while waiting", () => {
     expect(texts({ runs, now: openedAt + 70_000 }).slice(1)).toEqual(["Connected", "Waiting for the first run"]);
   });
 
+  it("does not take a run kept from the log checker as a connected agent", () => {
+    const runs = [run("failed", "kept_1")];
+    expect(shownRun(runs)).toBeNull();
+    expect(texts({ runs }).slice(1)).toEqual(["Waiting for your agent", "First run"]);
+  });
+
   it.each(["agent", "hand"] as const)("offers help only after the wait for the %s tab, counted from the last copy", (tab) => {
     const at = (ms: number, copiedAt: number | null = null) => liveState(facts({ tab, copiedAt, now: openedAt + ms }));
     expect(at(QUIET_AFTER_MS[tab] - 1000).body.kind).toBe("waiting");

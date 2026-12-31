@@ -190,3 +190,204 @@ test("reads a reply written over many lines quickly", () => {
   assert.equal(analyzeLog(jsonLines(Array(20_000).fill(line))).steps.length, 1);
   assert.ok(performance.now() - started < 3_000);
 });
+
+const crash = `Traceback (most recent call last):
+  File "/app/agent.py", line 84, in <module>
+    main()
+  File "/app/agent.py", line 48, in run_agent
+    args = json.loads(call.function.arguments)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.12/json/decoder.py", line 337, in decode
+    obj, end = self.raw_decode(s, idx=_w(s, 0).end())
+json.decoder.JSONDecodeError: Unterminated string starting at: line 1 column 15 (char 14)`;
+
+test("reads a Python crash as one step, with its last line and the place in the person's own code", () => {
+  const a = analyzeLog(crash);
+  assert.equal(a.steps.length, 1);
+  assert.equal(a.firstFailure?.name, "run_agent, agent.py line 48");
+  assert.match(a.firstFailure?.error ?? "", /^json\.decoder\.JSONDecodeError: Unterminated/);
+
+  const logged = analyzeLog(`2026-12-30 14:02:13 INFO calling tool lookup_order\n2026-12-30 14:02:43 ERROR tool lookup_order failed\n${crash}\n\nThe above exception was the direct cause of the following exception:\n\nTraceback (most recent call last):\n  File "/app/tools.py", line 22, in lookup_order\n    raise ToolError("bad arguments") from exc\nToolError: bad arguments\n2026-12-30 14:02:44 INFO run finished`);
+  assert.deepEqual(logged.steps.map((s) => s.status), ["ok", "error", "ok"]);
+  assert.equal(logged.firstFailure?.name, "lookup_order");
+  assert.match(logged.firstFailure?.error ?? "", /^ToolError: bad arguments \(first error: json\.decoder/);
+
+  const group = analyzeLog(`  + Exception Group Traceback (most recent call last):\n  |   File "/app/mcp.py", line 30, in <module>\n  |     asyncio.run(main())\n  | ExceptionGroup: unhandled errors in a TaskGroup (1 sub-exception)\n  +-+---------------- 1 ----------------\n    | Traceback (most recent call last):\n    |   File "/app/mcp.py", line 22, in main\n    |     await session.initialize()\n    | mcp.shared.exceptions.McpError: Connection closed\n    +------------------------------------`);
+  assert.equal(group.steps.length, 1);
+  assert.equal(group.firstFailure?.error, "mcp.shared.exceptions.McpError: Connection closed");
+});
+
+test("reads a Node crash as one step", () => {
+  const a = analyzeLog(`calling tool: searchDocs\nfile:///app/node_modules/ai/dist/index.mjs:300\n      throw new InvalidToolArgumentsError({\n            ^\n\nAI_InvalidToolArgumentsError: Invalid arguments for tool createTicket: Type validation failed\nError message: body is required\n    at executeTools (file:///app/node_modules/ai/dist/index.mjs:4012:13)\n    at async main (file:///app/agent.mjs:9:3) {\n  toolName: 'createTicket'\n}\n\nNode.js v22.11.0`);
+  assert.deepEqual(a.steps.map((s) => [s.name, s.status]), [["searchDocs", "ok"], ["createTicket", "error"]]);
+});
+
+test("names the failed step inside nested runs, not the run around it", () => {
+  const nested = { name: "agent", run_type: "chain", error: "run failed", child_runs: [{ name: "tools", run_type: "chain", error: null, child_runs: [{ name: "run_sql", run_type: "tool", error: "relation churn does not exist", child_runs: [] }] }] };
+  const a = analyzeLog(JSON.stringify(nested));
+  assert.equal(a.firstFailure?.name, "run_sql");
+  assert.equal(a.totals.errors, 2);
+  const flat = [{ span_id: "a", name: "agent", status: "error", error: "refund failed" }, { span_id: "b", parent_id: "a", name: "refund", type: "tool", error: "HTTP 500" }];
+  assert.equal(analyzeLog(JSON.stringify(flat)).firstFailure?.name, "refund");
+});
+
+test("reads LangGraph messages, saved or printed", () => {
+  const saved = [{ type: "human", content: "Who churned?" }, { type: "ai", content: "", tool_calls: [{ name: "run_sql", args: { q: 1 }, id: "c1" }] }, { type: "tool", name: "run_sql", tool_call_id: "c1", status: "error", content: "no such table" }];
+  assert.equal(analyzeLog(JSON.stringify({ messages: saved })).firstFailure?.error, "no such table");
+
+  const block = (id: string) => `================================== Ai Message ==================================\nTool Calls:\n  run_sql (${id})\n Call ID: ${id}\n  Args:\n    query: SELECT 1\n================================= Tool Message =================================\nName: run_sql\n\nError: no such table\n`;
+  const printed = analyzeLog(`${block("c1")}${block("c2")}Traceback (most recent call last):\n  File "/app/graph.py", line 40, in <module>\n    graph.invoke(inputs)\nlanggraph.errors.GraphRecursionError: Recursion limit of 25 reached`);
+  assert.deepEqual(printed.steps.filter((s) => s.kind === "tool").map((s) => [s.name, s.status, s.inputKey]), [["run_sql", "error", "query: SELECT 1"], ["run_sql", "error", "query: SELECT 1"]]);
+  assert.equal(classifyError(printed.steps.at(-1)?.error)?.id, "steps");
+});
+
+test("reads a copied coding agent screen", () => {
+  const a = analyzeLog(`● I'll run the tests.\n\n● Bash(npm test)\n  ⎿  Error: Exit code 1\n     TypeError: price is undefined\n\n● Read(src/cart.ts)\n  ⎿  Read 84 lines of error handling`);
+  assert.deepEqual(a.steps.map((s) => [s.name, s.status]), [["assistant reply", "ok"], ["Bash", "error"], ["Read", "ok"]]);
+});
+
+test("reads single OpenAI replies, error bodies and message lists printed by Python", () => {
+  const cut = { choices: [{ message: { role: "assistant", content: "The" }, finish_reason: "length" }], model: "gpt-4o" };
+  assert.equal(classifyError(analyzeLog(JSON.stringify(cut)).firstFailure?.error)?.id, "cut");
+  assert.equal(classifyError(analyzeLog('{"error":{"message":"maximum context length is 128000 tokens"}}').firstFailure?.error)?.id, "context");
+  const printed = analyzeLog(`[{'role': 'assistant', 'content': None, 'tool_calls': [{'id': 'c1', 'function': {'name': 'refund', 'arguments': '{"id": 1}'}}]}, {'role': 'tool', 'tool_call_id': 'c1', 'content': "{'error': 'can\\'t refund'}"}]`);
+  assert.equal(printed.firstFailure?.name, "refund");
+});
+
+test("does not call settings, row counts and empty error fields failures", () => {
+  const calm = analyzeLog(`INFO agent started, timeout=30s max_retries=3\nINFO tool read_errors ok: 502 rows\nINFO answer sent: "There were 3 failed payments"\nINFO tool search returned 500 results`);
+  assert.equal(calm.totals.errors, 0);
+  const messages = [{ role: "assistant", tool_calls: [{ id: "c", function: { name: "lookup", arguments: "{}" } }] }, { role: "tool", tool_call_id: "c", content: '{"error": null, "rows": 3}' }];
+  assert.equal(analyzeLog(JSON.stringify(messages)).totals.errors, 0);
+  assert.equal(analyzeLog('INFO:httpx:HTTP Request: POST /v1 "HTTP/1.1 500 Internal Server Error"').totals.errors, 1);
+  assert.equal(analyzeLog("ValueError: amount must be greater than 0\ndone").totals.errors, 1);
+});
+
+test("gives advice that fits the error", () => {
+  assert.equal(classifyError("Error code: 429 - insufficient_quota")?.id, "quota");
+  assert.equal(classifyError("tool failed: connection refused")?.id, "connection");
+  assert.equal(classifyError("'tool_calls' must be followed by tool messages")?.id, "history");
+});
+
+/** The failed steps of a log, as name and error. */
+const failures = (log: string) => analyzeLog(log).steps.filter((s) => s.status === "error").map((s) => `${s.name} <- ${s.error}`);
+
+test("reads a crash through what other programs print around each line", () => {
+  const crashed = ["starting agent", "Traceback (most recent call last):", '  File "/app/agent.py", line 12, in plan', "    raise KeyError(name)", "KeyError: 'city'", "done"];
+  const around: Array<[string, (line: string) => string]> = [
+    ["docker compose", (l) => `agent-1  | ${l}`],
+    ["container time", (l) => `2026-03-01T10:00:00.123456789Z ${l}`],
+    ["journald", (l) => `Mar 01 10:00:00 box agent[412]: ${l}`],
+    ["process of a server", (l) => `(EngineCore pid=88) ERROR 03-01 10:00:00 [core.py:140] ${l}`],
+    ["pod and container", (l) => `agent-7f9c-x2 agent ${l}`],
+    ["time and tab", (l) => `2026-03-01T10:00:00.123Z\t${l}`],
+    ["colours", (l) => `\u001b[31m${l}\u001b[0m`],
+  ];
+  for (const [name, wrap] of around) {
+    const a = analyzeLog(crashed.map(wrap).join("\n"));
+    const crash = a.steps.find((s) => s.name === "plan, agent.py line 12");
+    assert.equal(crash?.error, "KeyError: 'city'", name);
+  }
+  const build = analyzeLog("run\ttest\t2026-03-01T10:00:00.1Z \u001b[36;1mif [ failed ]; then echo error; fi\u001b[0m\nrun\ttest\t2026-03-01T10:00:01.1Z all steps finished");
+  assert.equal(build.totals.errors, 0);
+});
+
+test("keeps the parts of one error together", () => {
+  const one: Record<string, [string, RegExp]> = {
+    notebook: [`---------------------------------------------------------------------------\nValueError                                Traceback (most recent call last)\nCell In[4], line 7\n----> 7 agent.run("x")\n\nValueError: no city given`, /^notebook cell 4, line 7 <- ValueError: no city given$/],
+    "message above the crash": [`2026-03-01 10:00:00 ERROR Error in callback\nhandle: <Handle done()>\nTraceback (most recent call last):\n  File "/app/a.py", line 3, in go\n    run()\nTimeoutError: took 10 s`, /TimeoutError: took 10 s$/],
+    "head of the crash missing": [`ERROR [agent] The model did not answer\n  File "/app/a.py", line 3, in go\n    run()\nRuntimeError: Error code: 400`, /RuntimeError: Error code: 400$/],
+    "blank line under the message": [`Error: While importing 'app', an error was raised:\n\nTraceback (most recent call last):\n  File "/app/a.py", line 3, in go\n    import b\nImportError: cannot import name 'b' from 'c'`, /cannot import name 'b'/],
+    "end of a longer crash": [`The above exception was the direct cause of the following exception:\n\nTraceback (most recent call last):\n  File "/app/a.py", line 3, in go\n    run()\nRuntimeError: step plan failed`, /^go, a.py line 3 <- RuntimeError: step plan failed$/],
+    java: [`java.lang.IllegalStateException: tool call failed\n    at com.shop.Agent.run(Agent.java:20)\nCaused by: java.net.ConnectException: Connection refused\n    ... 12 more`, /cause: java\.net\.ConnectException: Connection refused/],
+    ".net": [`Unhandled exception. System.InvalidOperationException: bad tool type\n   at Shop.Agent.Run() in C:\\src\\Agent.cs:line 9\n--- End of stack trace from previous location ---\n   at Program.Main()`, /bad tool type$/],
+    "brackets over lines": [`openai.BadRequestError: Error code: 400 - {'error': {'message':\n'{"error":{"type":"invalid_request_error",\n"message":"messages must not be empty"}}'}}`, /messages must not be empty/],
+    "advice to retry": ["Ran into this error: Server error: Internal Server Error.\nPlease retry if you think this error is temporary.", /Internal Server Error/],
+  };
+  for (const [name, [log, expected]] of Object.entries(one)) {
+    const found = failures(log);
+    assert.equal(found.length, 1, `${name}: ${found.join(" || ")}`);
+    assert.match(found[0], expected, name);
+  }
+});
+
+test("names the failed tool in logs of agent frameworks", () => {
+  assert.equal(analyzeLog(`[tool/error] [1:chain:AgentExecutor > 3:tool:find_order] [12ms] Tool run errored with error: "no such order"`).firstFailure?.name, "find_order");
+  assert.equal(analyzeLog(`---------- ToolCallExecutionEvent (helper) ----------\n[FunctionExecutionResult(content='Error: no such city', name='get_weather', call_id='1', is_error=True)]`).firstFailure?.name, "get_weather");
+  const thoughts = analyzeLog("Thought: my last search failed, so I look it up\nAction: find_order\nAction Input: 12\nObservation: Error: no such order\nThought: The tool failed again");
+  assert.deepEqual(thoughts.steps.filter((s) => s.status === "error").map((s) => [s.name, s.error]), [["find_order", "Observation: Error: no such order"]]);
+  assert.deepEqual(failures("● /model local\n  ⎿  Failed to switch model: 400"), ["tool result <- Failed to switch model: 400"]);
+});
+
+test("reads the error out of JSON that other tools write", () => {
+  const n8n = { errorMessage: "Bad request", errorDescription: "city is missing", n8nDetails: { nodeName: "Get weather" } };
+  assert.deepEqual(failures(JSON.stringify(n8n)), ["Get weather <- Bad request: city is missing"]);
+  const event = { name: "exception", attributes: { "exception.type": "ValueError", "exception.message": "no city given" } };
+  assert.match(failures(JSON.stringify(event))[0], /no city given/);
+  assert.equal(failures(jsonLines([{ level: 30, msg: "started" }, { level: 50, msg: "search stopped" }]))[0], "search stopped <- search stopped");
+  assert.equal(failures(jsonLines([{ level: 40, msg: "slow reply" }, { level: 40, msg: "Server error for model a" }])).length, 1);
+  assert.equal(failures(jsonLines([{ tool: "bash", exit_code: 0 }, { tool: "bash", exit_code: 2, stderr: "no space left" }]))[0], "bash <- no space left");
+});
+
+test("picks the failure that says why over the line that only says something failed", () => {
+  assert.match(analyzeLog("Status: Failed\nretrying\nRuntimeError: Error code: 401 - bad key").firstFailure?.error ?? "", /401/);
+  assert.match(analyzeLog("ERROR tool find_order failed: no such order\nRuntimeError: agent gave up").firstFailure?.name ?? "", /find_order/);
+});
+
+test("does not call words about errors failures", () => {
+  const calm = [
+    `INFO reply: "the payment failed twice"`,
+    "INFO     [agent] Memory: I tried the list but it failed. I will scroll down.",
+    "LiteLLM.Info: If you need to debug this error, use `litellm._turn_on_debug()'.",
+    "/app/lib/history.py:24: RuntimeWarning: Failed to trim messages, keeping all of them",
+    "$ npm test | grep error",
+    "## What the error means",
+    "GET http://localhost:500/health ok",
+  ];
+  for (const line of calm) assert.equal(analyzeLog(`${line}\nrun finished`).totals.errors, 0, line);
+  assert.equal(analyzeLog(`INFO reply: {"error": "not allowed"}\nrun finished`).totals.errors, 1);
+  assert.equal(analyzeLog("npm ERR! missing script: agent\nrun finished").totals.errors, 1);
+  assert.equal(analyzeLog("INFO     [agent] Eval: Failed - the button did not open the list\nrun finished").totals.errors, 1);
+});
+
+test("gives advice that fits errors people paste often", () => {
+  const cases: Array<[string, string | undefined]> = [
+    ["ModuleNotFoundError: No module named 'agents'", "install"],
+    ["PermissionError: [Errno 13] Permission denied: '/data'", "file-access"],
+    ["Tool find_city not found", "tool-missing"],
+    ["Exceeded 8 tool roundtrips", "steps"],
+    ["length of prompt_tokens (900) must be less than max_seq_len (800)", "context"],
+    ["stream disconnected before completion", "connection"],
+    ["Invalid value: 'image'. Supported values are: 'text' and 'refusal'.", "schema"],
+    ["cannot open settings.json", undefined],
+    ["score 0.403", undefined],
+  ];
+  for (const [error, id] of cases) assert.equal(classifyError(error)?.id, id, error);
+});
+
+test("reads very long lines and many crashes quickly", () => {
+  const started = performance.now();
+  for (const text of ["timeout".repeat(100_000), `INFO "${"a".repeat(500_000)}`, "error: {[\n".repeat(30_000), 'Traceback (most recent call last):\n  File "a.py", line 1, in x\nValueError: y\n\n'.repeat(10_000)]) analyzeLog(text);
+  assert.ok(performance.now() - started < 3_000);
+});
+
+/** A chat in which one tool gave this answer. */
+const toolSaid = (content: string) => analyzeLog(JSON.stringify([{ role: "assistant", tool_calls: [{ id: "c", function: { name: "pay", arguments: "{}" } }] }, { role: "tool", tool_call_id: "c", content }]));
+
+test("reads a short error a tool gave back, but not a failure inside the data it looked up", () => {
+  for (const said of ["403 Forbidden", "File not found: a.txt", "The request timed out after 30s", "quota exceeded", "You are unauthorized to do this", "<html>404 Not Found</html>", '{"result":"timeout"}', '{"msg":"rate limit"}', '{"errors":[{"message":"no such field"}],"data":null}', "Request failed with status code 503"]) assert.equal(toolSaid(said).firstFailure?.name, "pay", said);
+  for (const said of ['{"payments":[{"id":1,"status":"failed"},{"id":2,"status":"paid"}]}', "Lint finished: no errors found.", "src/not-found.ts", '{"errors":[],"data":{}}']) assert.equal(toolSaid(said).totals.errors, 0, said);
+});
+
+test("finds failures on calm log lines", () => {
+  for (const said of ['tool pay result {"status":"error","msg":"declined"}', 'tool pay response: "401 Unauthorized"', 'tool pay -> "request timed out"', 'message="tool failed"', "tool pay returned 'TimeoutError: 30s'", "fatal: not a git repo", "provider overloaded", "response 429", "token limit: 8192 exceeded", "rate_limit: 429"]) assert.equal(analyzeLog(`INFO start\nINFO ${said}\nINFO done`).totals.errors, 1, said);
+});
+
+test("says so when a step only mentions a failure", () => {
+  for (const log of ["INFO start\nINFO pay 500\nINFO done", 'INFO start\nINFO user wrote: "my payment failed twice"\nINFO done']) {
+    const a = analyzeLog(log);
+    assert.equal(a.firstFailure, undefined);
+    assert.deepEqual(a.findings.filter((f) => f.severity !== "tip").map((f) => [f.id, f.stepIndexes]), [["mentioned-failure", [1]]]);
+  }
+  assert.ok(!analyzeLog("INFO start, timeout=30s\nINFO tool rows ok: 502 rows\nINFO done").findings.some((f) => f.id === "mentioned-failure"));
+});

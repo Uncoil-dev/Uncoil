@@ -20,7 +20,7 @@ const STAGES = [
 const TRACING = "/images/product-screens/tracing-3.webp";
 const GROUPS = "/images/product-screens/error-groups-3.webp";
 const ALERTS = "/images/product-screens/alerts-3.webp";
-const ASK = "/images/product-screens/ask-cause-3.webp";
+const ASK = "/images/product-screens/ask-cause-4.webp";
 
 /** A Slack message in the words the product sends, laid over the real alerts page. */
 function Slack({ clear = false }: { clear?: boolean }) {
@@ -62,7 +62,7 @@ const VIEWS: readonly { at: string; title: string; text: string; body: ReactNode
     at: "02:20",
     title: "You open the run, it opens on the failed step",
     text: "The step is marked, with its error and input beside it. Ask AI answers questions about the run.",
-    body: <Shot src={ASK} w={2000} h={813} crop={{ x: 0, y: 0, w: 2000, h: 813 }} mark={{ x: 1098, y: 376, w: 874, h: 347 }} alt="A failed run: the search_kb step is marked and Ask AI says it was the first thing to fail." />,
+    body: <Shot src={ASK} w={2000} h={813} crop={{ x: 0, y: 0, w: 2000, h: 813 }} mark={{ x: 1090, y: 382, w: 890, h: 286 }} alt="A failed run: the search_kb step is marked and Ask AI says it was the first thing to fail." />,
   },
   {
     at: "02:41",

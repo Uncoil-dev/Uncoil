@@ -34,6 +34,7 @@ import type * as costCounters from "../costCounters.js";
 import type * as crons from "../crons.js";
 import type * as dashboardWidgetConfig from "../dashboardWidgetConfig.js";
 import type * as dashboards from "../dashboards.js";
+import type * as databaseNotices from "../databaseNotices.js";
 import type * as datasets from "../datasets.js";
 import type * as deviceLogins from "../deviceLogins.js";
 import type * as discordAlert from "../discordAlert.js";
@@ -133,6 +134,7 @@ declare const fullApi: ApiFromModules<{
   crons: typeof crons;
   dashboardWidgetConfig: typeof dashboardWidgetConfig;
   dashboards: typeof dashboards;
+  databaseNotices: typeof databaseNotices;
   datasets: typeof datasets;
   deviceLogins: typeof deviceLogins;
   discordAlert: typeof discordAlert;

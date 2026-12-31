@@ -245,7 +245,7 @@ export default defineSchema({
     sessionId: v.optional(v.string()),
     environment: v.optional(v.string()),
     release: v.optional(v.string()),
-    // Most recent span ids counted into this run, so a span delivered twice is counted once.
+    // Fingerprints (spanIds.ts) of the most recent span ids counted into this run, so a span delivered twice is counted once.
     recentSpanIds: v.optional(v.array(v.string())),
     // True for runs sent by the SDK `test-trace` command; they stay listed but are left out of usage and totals.
     testTrace: v.optional(v.boolean()),
@@ -271,7 +271,6 @@ export default defineSchema({
     keepUntil: v.optional(v.number()),
   })
     .index("by_projectId", ["projectId"])
-    .index("by_runId", ["runId"])
     .index("by_projectId_and_runId", ["projectId", "runId"])
     .index("by_projectId_createdAt", ["projectId", "createdAt"])
     .index("by_projectId_status", ["projectId", "status"])
@@ -280,7 +279,7 @@ export default defineSchema({
     .index("by_projectId_keepUntil_createdAt", ["projectId", "keepUntil", "createdAt"]),
 
   // Spans saved per project in one UTC month (test traces left out), so usage meters never read run documents.
-  // Written by countSpan on every span; `complete` is false while the first count of the month is built from stored runs.
+  // Written by countSpans for every span; `complete` is false while the first count of the month is built from stored runs.
   monthlySpans: defineTable({
     projectId: v.id("projects"),
     monthStart: v.string(),
@@ -386,7 +385,7 @@ export default defineSchema({
       v.literal("failed"),
       v.literal("cancelled"),
     ),
-    // Most recent span ids counted into this session, so a span delivered twice is counted once.
+    // Fingerprints (spanIds.ts) of the most recent span ids counted into this session, so a span delivered twice is counted once.
     recentSpanIds: v.optional(v.array(v.string())),
   })
     .index("by_projectId_and_sessionId", ["projectId", "sessionId"])
@@ -689,6 +688,12 @@ export default defineSchema({
     ownerId: v.string(),
     month: v.string(),
   }).index("by_ownerId", ["ownerId"]),
+
+  // The last warning about the backend's own database traffic: month (UTC, "2026-11") and percent level. One row in total.
+  databaseNotices: defineTable({
+    month: v.string(),
+    level: v.number(),
+  }),
 
   // One weekly email (and optional Slack post) per project, sent Monday morning UTC.
   weeklySummaries: defineTable({

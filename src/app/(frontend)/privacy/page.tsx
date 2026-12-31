@@ -17,8 +17,8 @@ const sections = [
 
 /** Where a span goes, stop by stop. */
 const stops = [
-  { icon: "code", label: "Stop 1 of 3", title: "Your app", body: "The SDK sends spans: tool calls, model calls and logs. Obvious secrets in inputs and outputs are removed before they leave." },
-  { icon: "split", label: "Stop 2 of 3", title: "Event queue", body: "Spans wait in a queue on our server in France. Span input and output are redacted first." },
+  { icon: "code", label: "Stop 1 of 3", title: "Your app", body: "The SDK sends spans: tool calls, model calls and logs. The SDK hides emails, card numbers and common phone and API-key formats in inputs and outputs before they leave." },
+  { icon: "split", label: "Stop 2 of 3", title: "Event queue", body: "Checks and alerts for a span wait in a queue on our server in France, with its ids and a short error text." },
   { icon: "dataset", label: "Stop 3 of 3", title: "Uncoil EU", body: `${traceStorageSentence()} It reaches us over an encrypted connection.` },
 ] as const;
 

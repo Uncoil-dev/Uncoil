@@ -12,6 +12,7 @@ type Loaded<T> = { key: string; value?: T; error?: unknown };
 /**
  * Reads a summary query once, then again at most about once a minute while new data reaches the given
  * projects. Use it instead of `useQuery` for queries that add up many runs, which do not need to be live.
+ * With no projects given it reads again every ten minutes, which suits totals over a whole month.
  *
  * `watch` is any small value that should reload the summary at once when it changes (undefined while loading). The returned `refresh`
  * does the same after the viewer changes something themselves. Returns undefined until the first answer.

@@ -25,14 +25,14 @@ const src = (slug: ProductFeatureSlug) => `/images/product-screens/feature-${slu
 
 export const SHOTS: Record<ProductFeatureSlug, FeatureShot> = {
   "trace-viewer": {
-    src: src("trace-viewer"),
+    src: "/images/product-screens/feature-trace-viewer-3.webp",
     alt: "A failed run of a refund agent in Uncoil's trace viewer: the steps on a timeline, the failed refund call marked, and its error beside it.",
     ...TRACE,
     line: "One failed run of a sample refund agent, as the trace viewer shows it.",
     notes: [
-      ["Every step on a clock", "Each model and tool call in order, with how long it took and what it cost.", [{ x: 0, y: 288, w: 630, h: 221 }]],
-      ["The failure, marked", "The first failed step is flagged at the top and in the run, with a fix to hand to your coding agent.", [{ x: 5, y: 105, w: 1168, h: 37 }, { x: 0, y: 452, w: 630, h: 28 }]],
-      ["What went wrong", "The error and a way to fix it sit right beside the step. No log search.", [{ x: 647, y: 243, w: 516, h: 385 }]],
+      ["Every step on a clock", "Each model and tool call in order, with how long it took and what it cost.", [{ x: 0, y: 274, w: 630, h: 186 }]],
+      ["The failure, marked", "The first failed step is flagged at the top and in the run, with a fix to hand to your coding agent.", [{ x: 5, y: 72, w: 1168, h: 65 }, { x: 0, y: 409, w: 630, h: 26 }]],
+      ["What went wrong", "The error and the input that caused it sit right beside the step. No log search.", [{ x: 638, y: 222, w: 532, h: 270 }]],
     ],
   },
   "cost-dashboard": {

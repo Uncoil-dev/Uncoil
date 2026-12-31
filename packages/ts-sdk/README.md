@@ -616,7 +616,7 @@ export async function POST(request: Request) {
 
 The SDK does not write your spans to disk. Spans that Uncoil has not received when the process is killed, or while Uncoil cannot be reached, are lost. To keep them (Node.js 20.16 and later), set `UNCOIL_SPOOL=on` or pass `spool: true`: each span is then first written to a file under `~/.uncoil/spool`, and the next start of your app sends what was left. That file holds prompts and answers as plain text, readable only by the user your app runs as. It is deleted once Uncoil has every span. Files older than 7 days are deleted the next time an app with this setting on starts, and each file stops growing at 10 MB. `UNCOIL_SPOOL_DIR` picks another folder, and `spool: "/path"` turns it on in that folder. To stop, remove the setting and delete the folder. Where the disk is read-only, such as most serverless hosts, the SDK simply skips it.
 
-Your own patterns and function get at most 12,000 characters of a text at a time, so a slow pattern cannot hold up your app on a long prompt.
+With patterns or a function of your own, a text over 10,000 characters keeps only its start, not its newest messages. A value across a cut could otherwise escape your rule, and a slow pattern could hold up your app.
 
 Spans that report an error are kept even when their run was not sampled (`keepErrors: false` turns that off). Common secrets such as bearer tokens, API keys of the big providers and `password=` values are removed, and emails, phone numbers and card numbers are masked before steps, feedback and scores leave your app. To send them as they are, set `redact: { pii: false }`. Metadata you attach yourself and files you send with `import` are not masked.
 

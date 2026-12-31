@@ -559,7 +559,7 @@ client = uncoil.UncoilClient(
 
 If no API key is set, the client prints one warning and records nothing; decorated functions still run and return as usual.
 
-Your own patterns and function get at most 12,000 characters of a text at a time, so a slow pattern cannot hold up your app on a long prompt.
+With patterns or a function of your own, a text over 10,000 characters keeps only its start, not its newest messages. A value across a cut could otherwise escape your rule, and a slow pattern could hold up your app.
 
 Spans that report an error are kept even when their run was not sampled (`keep_errors=False` turns that off). Common secrets such as bearer tokens, API keys of the big providers and `password=` values are removed, and emails, phone numbers and card numbers are masked before steps, feedback and scores leave your app. To send them as they are, pass `redact={"pii": False}`. Metadata you attach yourself and files you send with `import` are not masked.
 

@@ -1,7 +1,7 @@
 import { wasAborted } from './aborted';
 import { AsyncLocalStorage } from "node:async_hooks";
 import { extractImages, hideImageData, IMAGE_NOTE, withoutImage, withoutImageData } from "./images";
-import { addText, cutText, MAX_RULE_CHARS, withRule } from "./cut";
+import { addText, cutText, withRule } from "./cut";
 import { mapToolArguments, maskFeedbackContent, resolveCaptureAllText, resolveCaptureContent, resolveCaptureImages, resolveEnabled, stripFeedbackContent, withErrorCode, stripSpanContent } from "./privacy";
 import { regionOfHost } from "./region";
 import { resolveRelease } from "./release";
@@ -453,7 +453,7 @@ export function buildRedactor(options?: RedactionOptions): ((text: string) => st
   return redactorFor(options, (text, rule) => rule(text));
 }
 
-function redactorFor(options: RedactionOptions | undefined, run: typeof withRule): ((text: string) => string) | undefined {
+function redactorFor(options: RedactionOptions | undefined, run: (text: string, rule: (text: string) => string) => string): ((text: string) => string) | undefined {
   const replacement = options?.replacement ?? "[redacted]";
   const patterns: RegExp[] = [];
   const maskPii = options?.pii !== false;
@@ -695,7 +695,7 @@ export class UncoilClient {
     }
     this.sampleRate = config.sampleRate ?? 1;
     this.keepErrors = config.keepErrors ?? true;
-    this.redactor = redactorFor(config.redact, withRule);
+    this.redactor = redactorFor(config.redact, (text, rule) => withRule(text, MAX_PAYLOAD_CHARS, rule));
     if (enabled && !this.apiKey) {
       this.report(new UncoilError("missing_key", "No Uncoil API key was found, so nothing will be recorded.", `Pass { apiKey } to the client, set the UNCOIL_API_KEY environment variable, or add it to .env or .env.local. You can create a key on the API keys page of your dashboard.${whereEnvWasLookedFor(cwd)}`));
     } else if (enabled && !/^uncoil_sk_live_/.test(this.apiKey)) {
@@ -767,7 +767,7 @@ export class UncoilClient {
   }
 
   /** Text cleaned of secrets, passed through the caller's own redaction and then cut to size, so no half of a secret is left at a cut. `cleaned` text only gets the redaction. */
-  private mask(value: unknown, cleaned = false): string {
+  private mask(value: unknown, cleaned = false, max = MAX_PAYLOAD_CHARS): string {
     const isSaved = cleaned && typeof value === 'string';
     const text = isSaved ? value : cleanText(value);
     const masked = this.redactor && text ? this.redactor(text) : text;
@@ -776,15 +776,7 @@ export class UncoilClient {
       Promise.resolve(masked).catch(() => {});
       throw new TypeError("redact did not return a string");
     }
-    return isSaved ? masked : cutText(masked, MAX_PAYLOAD_CHARS);
-  }
-
-  /** Like `mask`, but keeps only the start: the lines of a stack trace nearest to the failure come first. */
-  private maskStart(value: unknown, saved: boolean): string {
-    const text = saved && typeof value === 'string' ? value : cleanText(value);
-    const masked = this.mask(text.slice(0, MAX_RULE_CHARS), true);
-    // What is left of the last characters may be half of something a rule would have hidden.
-    return (text.length > MAX_RULE_CHARS ? masked.slice(0, -500) : masked).slice(0, MAX_PAYLOAD_CHARS);
+    return isSaved ? masked : cutText(masked, max);
   }
 
   private reportRedactFailed(error: unknown, what: "span" | "feedback") {
@@ -811,7 +803,8 @@ export class UncoilClient {
         input: mask(scan.value),
         output: mask(span.output),
         errorMessage: span.errorMessage === undefined ? undefined : mask(span.errorMessage),
-        stackTrace: span.stackTrace === undefined ? undefined : this.maskStart(span.stackTrace, saved),
+        // The lines nearest to the failure come first.
+        stackTrace: span.stackTrace === undefined ? undefined : this.mask(span.stackTrace, saved, Infinity).slice(0, MAX_PAYLOAD_CHARS),
       };
     } catch (error) {
       // A failing redaction hook must not break the caller's agent or let unredacted text through.

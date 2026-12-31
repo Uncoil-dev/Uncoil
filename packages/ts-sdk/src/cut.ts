@@ -6,8 +6,6 @@ const MAX_STREAM_CHARS = 200_000;
 const STREAM_END = `… [truncated after ${MAX_STREAM_CHARS} chars]`;
 /** JSON nested deeper than this is cut as plain text. Every level is measured again, so a very deep one would hold up the app. */
 const MAX_DEPTH = 50;
-/** Most text that a rule of the user gets. Such a rule can take time with the square of the length, on the thread of the app. */
-export const MAX_RULE_CHARS = 12_000;
 /** Share of a text that is kept from its start. The rest is kept from its end. */
 const START_SHARE = 0.4;
 /** Most of the room that the first message, the newest question and the last message can each count on. */
@@ -22,11 +20,6 @@ const BOUNDARY = /\n|\\n|,\s?\\*"|\{/g;
 const BIG_NUMBER = /[:,[\s]-?\d{16}/;
 
 const cutNote = (chars: number) => `… [truncated ${chars} chars] …`;
-/** A note in a text. A rule of the user may have changed its number, its dots or its case. */
-const NOTE = /(?:… )?\[truncated (?!after )(.{1,40}?) chars\](?: …)?/gi;
-const LEFT_OUT = /chars\] … (\d+) (?:messages|items) left out"/;
-/** Characters a text stands for, with what an earlier cut left out of it. */
-const charsIn = (text: string) => [...text.matchAll(NOTE)].reduce((sum, note) => sum + (Number(note[1]) || 0) - note[0].length, text.length);
 const sizeOf = (value: unknown) => JSON.stringify(value).length;
 
 /** Adds a piece to a streamed text. A text that gets too long ends before the line or word it stopped in, which may be half a secret. */
@@ -47,7 +40,7 @@ export function addText(text: string, piece: string): string {
  */
 function cutMiddle(text: string, max: number): string {
   if (text.length <= max) return text;
-  const room = Math.max(0, max - cutNote(charsIn(text)).length);
+  const room = Math.max(0, max - cutNote(text.length).length);
   let head = Math.floor(room * START_SHARE);
   let tail = text.length - (room - head);
   const move = Math.min(MAX_MOVE_CHARS, head >> 1);
@@ -60,7 +53,7 @@ function cutMiddle(text: string, max: number): string {
   // Never half of a character that JavaScript stores as two.
   if (/[\uD800-\uDBFF]/.test(text[head - 1] ?? "")) head--;
   if (/[\uDC00-\uDFFF]/.test(text[tail] ?? "")) tail++;
-  return text.slice(0, head) + cutNote(charsIn(text.slice(head, tail))) + text.slice(tail);
+  return text.slice(0, head) + cutNote(tail - head) + text.slice(tail);
 }
 
 /** Cuts a string inside JSON, where quotes and line breaks take more room than in the text itself. */
@@ -80,7 +73,7 @@ const TOOL_RESULT = /"(?:tool_result|functionResponse|function_response)"/;
 /** Leaves items out of the middle of a list. A chat keeps its first message, the newest question, and as many of the newest messages as fit. */
 function shrinkList(items: unknown[], max: number): unknown[] {
   const costs = items.map((item) => sizeOf(item) + 1);
-  if (items.length > 1 && max < 4 * NOTE_CHARS) return [`${cutNote(charsIn(JSON.stringify(items)))} ${items.length} items left out`];
+  if (items.length > 1 && max < 4 * NOTE_CHARS) return [`${cutNote(costs.reduce((sum, cost) => sum + cost, 0))} ${items.length} items left out`];
   const isChat = items.some((item) => typeof roleOf(item) === "string");
   let question = items.length - 1;
   while (question >= 0 && !(roleOf(items[question]) === "user" && !TOOL_RESULT.test(JSON.stringify(items[question])))) question--;
@@ -112,9 +105,8 @@ function shrinkList(items: unknown[], max: number): unknown[] {
   items.forEach((item, index) => {
     const budget = given.get(index);
     if (budget === undefined) {
-      const json = JSON.stringify(item);
-      left += Number(LEFT_OUT.exec(json)?.[1] ?? 1);
-      chars += charsIn(json) + 1;
+      left++;
+      chars += costs[index]!;
       if (given.get(index + 1) === undefined && index + 1 < items.length) return;
       const note = `${cutNote(chars)} ${left} ${isChat ? "messages" : "items"} left out`;
       // Shaped like a message, so the list can still be read as a chat.
@@ -138,7 +130,7 @@ function shrinkFields(value: object, max: number): object {
     else if (share >= MIN_PIECE_CHARS) kept.set(key, shrink(item, share));
     else {
       left++;
-      chars += charsIn(JSON.stringify(item)) + name;
+      chars += size + name;
       return;
     }
     room -= name + sizeOf(kept.get(key));
@@ -174,37 +166,13 @@ export function cutText(text: string, max: number): string {
   return cutMiddle(text, max);
 }
 
-/** Drops the text next to each note, where a cut may have left half of something that a rule would have hidden whole. */
-function dropEdges(text: string): string {
-  const parts = text.split(NOTE);
-  // Nothing was cut next to the note of a left-out message, item or field.
-  if (parts.length === 1 || (parts.length === 3 && !parts[0]!.trim() && /^.{1,45} left out$/i.test(parts[2]!))) return text;
-  let result = "", chars = 0;
-  for (let index = 0; index < parts.length; index += 2) {
-    const part = parts[index]!;
-    const from = index ? Math.min(MAX_MOVE_CHARS, part.length) : 0;
-    const to = index + 1 < parts.length ? Math.max(from, part.length - MAX_MOVE_CHARS) : part.length;
-    if (index) result += cutNote(chars + from);
-    result += part.slice(from, to);
-    chars = part.length - to + (Number(parts[index + 1]) || 0);
-  }
-  return result;
-}
-
-const notesIn = (text: string) => [...text.matchAll(NOTE)].length;
-
-/** Runs a rule of the user on a text of at most `MAX_RULE_CHARS`. What the rule returns still has to be cut to size. */
-export function withRule(text: string, rule: (text: string) => string): string {
-  const given = cutText(text, MAX_RULE_CHARS);
-  const result = rule(given);
-  if (given === text || typeof result !== "string") return result;
-  // The rule removed a note, so it is unknown where the text was cut. Its start alone has one cut, at the end.
-  if (notesIn(result) < notesIn(given)) {
-    const start = rule(text.slice(0, MAX_RULE_CHARS)).slice(0, -MAX_MOVE_CHARS);
-    return start && start + cutNote(text.length - MAX_RULE_CHARS + MAX_MOVE_CHARS);
-  }
-  if (/^\s*[{[]/.test(result) && !hasBigNumber(result)) {
-    try { return JSON.stringify(JSON.parse(result, (_key, value: unknown) => (typeof value === "string" ? dropEdges(value) : value))); } catch { /* Not JSON. */ }
-  }
-  return dropEdges(result);
+/**
+ * Runs a rule of the user. On a text longer than `max` it gets the start alone, and only that start is sent. On the whole text a rule
+ * can take time with the square of the length, and on several parts it can miss a value that lies across a cut.
+ */
+export function withRule(text: string, max: number, rule: (text: string) => string): string {
+  if (text.length <= max) return rule(text);
+  const start = rule(text.slice(0, max));
+  // The last characters may be half of a value that the rule would have hidden.
+  return start && typeof start === "string" ? `${start.slice(0, -MAX_MOVE_CHARS)}… [truncated ${text.length - max + MAX_MOVE_CHARS} chars]` : start;
 }

@@ -39,7 +39,8 @@ describe("quickstart instrument snippets", () => {
     expect(python.code).toMatch(/^# LangChain in your own loop: leave out uncoil\.init\(\), and observe on @tool functions,\n# or those steps count twice\.\n# Add trace_agent, [^\n]*\n#   config=\{"callbacks": \[uncoil\.langgraph_callback\(\)\]\}$/m);
     expect(typescript.code).toMatch(/^\/\/ Next\.js: move init\(\) to instrumentation\.ts and delete both lines with tracing\./m);
     expect(typescript.code).toMatch(/LangGraph[^:\n]*: use its handler alone\. Delete both lines with tracing/);
-    for (const { code } of [python, typescript]) expect(code).toContain("It must return its answer, not yield it");
+    expect(python.code).toContain("One that yields its answer works too");
+    expect(typescript.code).toContain("If it streams, use an async function* that yields");
   });
 
   it("shows an app with many customers how to say who each run is for", () => {

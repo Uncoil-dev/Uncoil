@@ -20,7 +20,7 @@ uncoil.init()  # once, at the top. Reads UNCOIL_API_KEY
 def search_orders(email):
     ...  # your code, as it is today
 
-# Above the function that runs your agent. It must return its answer, not yield it
+# Above the function that runs your agent. One that yields its answer works too
 @uncoil.trace_agent(name="my-agent")
 def run_agent(question):
     ...  # your code, as it is today
@@ -40,7 +40,7 @@ const searchOrders = observe(async function searchOrders(email: string) {
   // your code, as it is today
 }, { type: "tool" });
 
-// Around the function that runs your agent. It must return its answer, not yield it
+// Around the function that runs your agent. If it streams, use an async function* that yields
 const runAgent = traceAgent(async (question: string) => {
   await tracing.ready; // before the first model call
   // your code, as it is today
@@ -188,7 +188,7 @@ import uncoil
 
 ${FLUSH.python}
 
-# Above the function that runs your agent. It must return its answer, not yield it
+# Above the function that runs your agent. One that yields its answer works too
 @uncoil.trace_agent(name="my-agent")
 def run_agent(question):
     tracing = {"callbacks": [uncoil.langgraph_callback()]}

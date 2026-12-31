@@ -1,8 +1,9 @@
-import { chatMessages, parsePayload, stepKind, type ChatMessage } from "@/components/dashboard/tracing/format";
+import { callInput, chatMessages, contentNotRecorded, parsePayload, stepKind, type ChatMessage } from "@/components/dashboard/tracing/format";
 import { isEmptyToolResult, pruneEmpty } from "@/components/dashboard/collapsible-payload.helpers";
 import { isModelSpanType } from "./delivery-uncertainty.ts";
 import { sanitizePromptLabel, sanitizePromptText } from "./prompt-sanitize";
 import { hideSecrets } from "./hide-secrets.ts";
+import { isInternalCall } from "./internal-calls";
 import { isMaskedText } from "./masked-text.ts";
 import { stepName } from "./trace-diff";
 import type { SpanRow } from "./tinybird";
@@ -27,7 +28,7 @@ const asRecord = (value: unknown) => (value && typeof value === "object" && !Arr
 /** The conversation in a model call's input: a message list, or an object holding one next to its instructions. */
 function conversation(value: unknown): ChatMessage[] | null {
   const holder = asRecord(value);
-  const list = holder ? holder.messages ?? holder.contents ?? holder.input : value;
+  const list = holder ? holder.messages ?? holder.contents ?? holder.input ?? holder.prompt : value;
   const system = [holder?.instructions, holder?.system].filter((text): text is string => typeof text === "string" && !!text.trim()).map((content) => ({ role: "system", content }));
   if (holder && typeof list === "string") return [...system, { role: "user", content: list }];
   if (!Array.isArray(list)) return null;
@@ -173,10 +174,54 @@ export function requestOf(ordered: PromptStep[]): string {
     if (pruneEmpty(value) !== undefined && input.trim()) return input;
   }
   for (const step of ordered) {
-    const text = isModel(step) ? userText(step.input) : "";
+    const text = isModel(step) ? userText(step.input) || newestQuestion(readPayload(step.input)) : "";
     if (text.trim()) return text;
   }
   return "";
+}
+
+/** What a run's page says the agent was asked. `text` is empty when the step holds the question in a form that can't be shown as text. */
+export type Asked = { stepId: string; from: "run" | "model" | "agent"; text: string } | { stepId: null; why: "off" | "missing" };
+
+const LEFT_OUT = /^\[(?:content )?not (?:recorded|captured)\]$/i;
+const holdsText = (step: PromptStep) => !LEFT_OUT.test(step.input.trim()) && pruneEmpty(readPayload(step.input)) !== undefined;
+
+/** The newest message in a model call's input, or "" when that message has no text or the recording was cut. An older message is never used in its place. */
+function newestQuestion(value: unknown): string {
+  if (typeof value === "string") return /^\s*[[{]/.test(value) ? "" : value;
+  const messages = conversation(value);
+  if (messages) return messages.filter((message) => message.role === "user" && !isToolResult(message.content)).at(-1)?.content ?? "";
+  // LangChain wraps the printed messages of one call in a list of its own.
+  const printed = printedList(Array.isArray(value) && value.length === 1 && Array.isArray(value[0]) ? value[0] : value);
+  const said = printed?.filter((message) => !/ tool_calls=| tool_call_id=/.test(message)).at(-1);
+  return said ? printedText(said) : "";
+}
+
+/** What a run was given: its question, or its arguments as recorded. */
+function ownInput(value: unknown): string {
+  const input = callInput(value);
+  const fields = asRecord(input);
+  // A chat next to another text can be the history that came with a new question, so both are shown.
+  const besides = fields && Object.entries(fields).some(([name, item]) => typeof item === "string" && item.trim() && !/^(?:input|prompt|system|instructions|model)$/.test(name));
+  return (besides ? "" : newestQuestion(input)) || (typeof input === "string" ? input : JSON.stringify(input));
+}
+
+/**
+ * What the agent was asked, for the run's page: the run's own input when it was sent, else the newest user message in its
+ * first model step, else the input of the first agent step inside it. Side calls, such as writing a chat title, are passed
+ * over. Null when the run is a single tool call.
+ */
+export function askedOf(ordered: PromptStep[]): Asked | null {
+  const root = ordered.find((step) => !step.parentSpanId);
+  const model = ordered.find((step) => isModel(step) && !isInternalCall({ input: step.input, metadata: typeof step.metadata === "string" ? step.metadata : undefined }));
+  const rootIsModel = Boolean(root && isModel(root));
+  if (root && !rootIsModel && stepKind(root.spanType) === "tool" && !model) return null;
+  if (root && !rootIsModel && stepKind(root.spanType) !== "tool" && holdsText(root)) return { stepId: root.spanId, from: "run", text: ownInput(readPayload(root.input)).trim() };
+  if (model && holdsText(model)) return { stepId: model.spanId, from: "model", text: newestQuestion(readPayload(model.input)).trim() };
+  const agent = ordered.find((step) => step !== root && stepKind(step.spanType) === "agent" && holdsText(step));
+  if (agent) return { stepId: agent.spanId, from: "agent", text: ownInput(readPayload(agent.input)).trim() };
+  const off = [root, model].some((step) => step && (LEFT_OUT.test(step.input.trim()) || contentNotRecorded(step.metadata as string | object | undefined)));
+  return { stepId: null, why: off ? "off" : "missing" };
 }
 
 const USER_TURN = /\\?["'](?:role|type)\\?["']\s*:\s*\\?["'](?:user|human)\\?["']|\bHumanMessage\(/g;

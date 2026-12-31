@@ -41,6 +41,9 @@ const SAME_SITE = new Map(Object.entries({
   "com.reddit.frontpage": "reddit.com", "redd.it": "reddit.com", "t.co": "x.com", "twitter.com": "x.com", "lnkd.in": "linkedin.com",
 }));
 
+/** Second levels that people register names under, as in "bbc.co.uk". */
+const SHARED_LEVELS = ["co", "com", "org", "net", "gov", "ac", "edu"];
+
 /** "https://old.reddit.com/r/x?y" becomes "reddit.com". Subdomains go, because they can name a company or a person. */
 export function siteName(host: string): string {
   const name = host.toLowerCase().replace(/\.$/, "");
@@ -48,7 +51,7 @@ export function siteName(host: string): string {
   if (known) return known;
   if (name.length > 100 || !/^([a-z0-9-]+\.)+[a-z][a-z0-9-]+$/.test(name)) return "other";
   const labels = name.split(".");
-  const site = labels.slice(labels.length > 2 && labels.at(-2)!.length <= 3 && labels.at(-1)!.length === 2 ? -3 : -2).join(".");
+  const site = labels.slice(labels.length > 2 && SHARED_LEVELS.includes(labels.at(-2)!) && labels.at(-1)!.length === 2 ? -3 : -2).join(".");
   return SAME_SITE.get(site) ?? site;
 }
 
@@ -64,9 +67,11 @@ const BOT = /bot|crawl|spider|slurp|preview|headless|lighthouse|pagespeed|monito
 /** A missing browser name counts as a bot. */
 export const isBot = (userAgent: string | null) => !userAgent || BOT.test(userAgent);
 
+export const MAX_VISIT_LENGTH = 300;
+
 /** Checks what a browser sent. Anyone can post here, so only known pages and plain site names pass. */
 export function parseVisit(text: string): { page: VisitPage; source: string } | null {
-  if (text.length > 300) return null;
+  if (text.length > MAX_VISIT_LENGTH) return null;
   try {
     const { page, source } = JSON.parse(text) as { page?: unknown; source?: unknown };
     if (typeof source !== "string" || !VISIT_PAGES.includes(page as VisitPage)) return null;

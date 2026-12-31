@@ -16,6 +16,6 @@ export async function GET(request: Request) {
   const response = NextResponse.json({ days }, { headers: { "cache-control": "private, no-store" } });
   // Marks this browser as ours, so its own visits are left out of the totals from now on.
   const host = (request.headers.get("x-forwarded-host") ?? request.headers.get("host") ?? "").split(":")[0];
-  response.cookies.set(OWN_VISIT_COOKIE, "1", { domain: consentCookieDomain(host), path: "/", maxAge: 60 * 60 * 24 * 365, sameSite: "lax" });
+  response.cookies.set(OWN_VISIT_COOKIE, "1", { domain: consentCookieDomain(host), path: "/", maxAge: 60 * 60 * 24 * 365, sameSite: "lax", secure: true });
   return response;
 }

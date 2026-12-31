@@ -59,6 +59,8 @@ it.each([
 it.each([
   ["old.reddit.com", "reddit.com"], ["com.reddit.frontpage", "reddit.com"], ["t.co", "x.com"], ["acme-corp.slack.com", "slack.com"], ["www.google.co.uk", "google.co.uk"],
   ["news.ycombinator.com", "ycombinator.com"], ["localhost", "other"], ["192.168.1.4", "other"], ["a|b.com", "other"], ["constructor", "other"], ["<b>.com", "other"],
+  ["jane.abc.no", "abc.no"],
+  ["mail.vg.no", "vg.no"],
 ])("shortens %s to %s", (host, name) => expect(siteName(host)).toBe(name));
 
 it("uses a known campaign name when the app hides where the visitor came from, and ignores any other", () => {

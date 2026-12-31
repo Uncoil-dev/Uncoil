@@ -4,6 +4,7 @@ import { internalMutation, mutation, query } from "./functions";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx } from "./_generated/server";
 import { requireServer } from "./serverAuth";
+import { inQuietHours } from "./quietHours";
 import { internal } from "./_generated/api";
 import { FAILURE_ANNOUNCE_DELAY_MS } from "./agentRuns";
 import { isInternalProject } from "../src/lib/internal-test";
@@ -32,6 +33,7 @@ export function canAccessProject(
  */
 async function scheduleDelivery(
   ctx: MutationCtx,
+  alertId: Id<"alerts">,
   alert: { projectId: Id<"projects">; runId: string; type: string; message: string },
   failingStep?: string,
 ) {
@@ -39,6 +41,9 @@ async function scheduleDelivery(
   const { projectId, runId, type } = alert;
   const message = redactErrorText(alert.message);
   if (isInternalProject(project)) return;
+  // Quiet hours hold back every message of the project, not only those of alert rules. History says why nothing came.
+  const quiet = await ctx.db.query("alertQuietHours").withIndex("by_projectId", (q) => q.eq("projectId", projectId)).unique();
+  if (inQuietHours(quiet, Date.now())) return void (await ctx.db.patch(alertId, { silencedBy: "quiet_hours" }));
   if (project?.discordWebhookUrl) {
     await ctx.scheduler.runAfter(0, internal.discordAlerts.deliver, { projectId, runId, type, message, failingStep });
   }
@@ -74,7 +79,7 @@ export const deliverIfStillFailed = internalMutation({
       return false;
     }
     if (run && run.status !== "failed") return false;
-    await scheduleDelivery(ctx, alert, failingStep);
+    await scheduleDelivery(ctx, alertId, alert, failingStep);
     return true;
   },
 });
@@ -116,7 +121,7 @@ export async function recordAlert(
     const refailed =
       run?.status === "failed" && run.failureCheck !== undefined && run.failureCheck !== duplicate.failureCheck;
     if (!refailed || duplicate.state === "muted") return { alertId: duplicate._id, created: false };
-    await ctx.db.patch(duplicate._id, { state: "active", resolvedAt: undefined, failureCheck: run.failureCheck, triggeredAt: args.triggeredAt, message: args.message });
+    await ctx.db.patch(duplicate._id, { state: "active", silencedBy: undefined, resolvedAt: undefined, failureCheck: run.failureCheck, triggeredAt: args.triggeredAt, message: args.message });
     await scheduleFailedRunDelivery(ctx, duplicate._id, run.failureCheck, failingStep);
     return { alertId: duplicate._id, created: false };
   }
@@ -128,7 +133,7 @@ export async function recordAlert(
   if (args.type === "run_failed") {
     await scheduleFailedRunDelivery(ctx, alertId, failureCheck, failingStep);
   } else {
-    await scheduleDelivery(ctx, args, failingStep);
+    await scheduleDelivery(ctx, alertId, args, failingStep);
   }
   return { alertId, created: true };
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { GENERIC_AUTH_ERROR, friendlyAuthError } from "./auth-errors";
+import { GENERIC_AUTH_ERROR, arrivalNote, friendlyAuthError, signInAfterCallback } from "./auth-errors";
 
 describe("friendlyAuthError", () => {
   it("names the fix for known sign-in and sign-up codes", () => {
@@ -22,5 +22,22 @@ describe("friendlyAuthError", () => {
     expect(friendlyAuthError(new TypeError("Failed to fetch"))).toMatch(/connection/);
     expect(friendlyAuthError({ message: "Bot check failed. Reload the page." })).toBe("Bot check failed. Reload the page.");
     expect(friendlyAuthError(null, "Sign-in failed.")).toBe("Sign-in failed.");
+  });
+});
+
+describe("arriving at sign-in from an emailed link", () => {
+  const noteAt = (path: string) => arrivalNote(new URL(path, "https://uncoil.test").searchParams);
+
+  it("says why a refused confirmation link led here, and keeps the page the person wanted", () => {
+    const expired = signInAfterCallback("/accept-invitation?id=1", "TOKEN_EXPIRED");
+    expect(new URL(expired, "https://uncoil.test").searchParams.get("redirect_url")).toBe("/accept-invitation?id=1");
+    expect(noteAt(expired)).toMatch(/has run out/);
+    expect(noteAt(signInAfterCallback("/onboarding", "INVALID_TOKEN"))).toMatch(/did not work/);
+  });
+
+  it("confirms a changed password, and says nothing on an ordinary visit", () => {
+    expect(noteAt("/sign-in?reset=success")).toMatch(/password is changed/);
+    expect(noteAt(signInAfterCallback("/dashboard", null))).toBe("");
+    expect(noteAt("/sign-in?link=<b>hi</b>")).toBe("");
   });
 });

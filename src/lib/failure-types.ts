@@ -1,4 +1,5 @@
-import { findEmptySearchAnswer, findMadeUpReference, findMissingTool, findValueMismatch } from "./answer-grounding.ts";
+import { findEmptySearchAnswer, findMadeUpReference, findMissingTool, findValueMismatch, replyText } from "./answer-grounding.ts";
+import { endingFailure } from "./ending-failure.ts";
 import { failedStepIds } from "./failed-steps.ts";
 import { findDeliveryDateMismatch } from "./delivery-date.ts";
 import { falseDoneClaim, ruleFacets } from "./trace-facets.ts";
@@ -9,7 +10,7 @@ import { findRepeatedToolCalls } from "./trace-loops.ts";
  * so every failed run gets exactly one. `aiOnly` types can't be decided from trace data alone.
  */
 export const FAILURE_TYPES = [
-  { id: "stopped_by_limit", name: "Stopped by a limit", definition: "Spend Guard or a kill switch stopped the run.", aiOnly: false },
+  { id: "stopped_by_limit", name: "Stopped by a limit", definition: "Spend Guard, a step limit or a kill switch stopped the run.", aiOnly: false },
   { id: "looped", name: "Looped", definition: "The agent called the same tool with the same input and got the same result 3 or more times (5 in a run that raised no error).", aiOnly: false },
   { id: "timed_out", name: "Timed out", definition: "A step or the run ran out of time.", aiOnly: false },
   { id: "model_call_failed", name: "Model call failed", definition: "The request to the model failed: rate limit, overload, context too long, bad key or a server error.", aiOnly: false },
@@ -41,6 +42,7 @@ export type ClassifySpan = {
   errorMessage?: string;
   timedOut?: boolean;
   createdAt?: string;
+  latencyMs?: number;
 };
 
 export type ClassifyRun = { status?: string; guardStop?: string; errorCount?: number };
@@ -111,10 +113,12 @@ function label(type: FailureTypeId, recovered: boolean, stepId: string | null, e
  */
 export function classifyRun(spans: ClassifySpan[], run: ClassifyRun = {}): FailureLabel | null {
   const ordered = [...spans].sort((a, b) => timeMs(a.createdAt) - timeMs(b.createdAt));
-  // The SDKs also mark every step above a failed step (up to the run) as failed, so the type comes from the
-  // earliest step whose failure started there (error groups use the same rule for steps with an error).
+  // The SDKs also mark every step above a failed step (up to the run) as failed, so the type comes from a step whose
+  // failure started there: the one that ended the run, as on the run's page. Without that, or when no step has a
+  // parent and so none closes the run, it is the earliest.
   const origins = failedStepIds(ordered, failed);
-  const firstFailed = ordered.find((span) => origins.has(span.spanId));
+  const ending = run.status === "completed" || !ordered.some((span) => span.parentSpanId) ? undefined : endingFailure(ordered.map((span) => ({ ...span, createdAt: new Date(timeMs(span.createdAt)).toISOString() })))?.step.spanId;
+  const firstFailed = ordered.find((span) => span.spanId === ending) ?? ordered.find((span) => origins.has(span.spanId));
   const recovered = run.status === "completed" && Boolean(firstFailed);
 
   if (run.guardStop && GUARD_REASONS[run.guardStop]) {
@@ -134,6 +138,7 @@ export function classifyRun(spans: ClassifySpan[], run: ClassifyRun = {}): Failu
   const name = nameOf(firstFailed);
   const error = `${firstFailed.errorType ?? ""} ${firstFailed.errorMessage ?? ""}`;
   const because = firstFailed.errorType ? ` (${firstFailed.errorType})` : "";
+  if (firstFailed.errorType === "StepLimitError") return label("stopped_by_limit", recovered, firstFailed.spanId, "The run reached its step limit");
   if (firstFailed.timedOut || TIMEOUT.test(error)) {
     return label("timed_out", recovered, firstFailed.spanId, `${name} ran out of time`);
   }
@@ -146,6 +151,10 @@ export function classifyRun(spans: ClassifySpan[], run: ClassifyRun = {}): Failu
   if (BAD_FORMAT.test(error)) {
     return label("bad_output_format", recovered, firstFailed.spanId, `${name} couldn't read the output it was given${because}`);
   }
+  // The closing step of a run carries the agent's name. When it failed by itself, no tool did.
+  if (firstFailed.spanType === "error" && !firstFailed.parentSpanId && spans.length > 1) {
+    return label("other_error", recovered, firstFailed.spanId, `The agent's own code failed${firstFailed.errorType ? ` with ${firstFailed.errorType}` : ""}`);
+  }
   if (isTool(firstFailed)) {
     return label("tool_error", recovered, firstFailed.spanId, `${name} returned an error${because}`);
   }
@@ -153,7 +162,8 @@ export function classifyRun(spans: ClassifySpan[], run: ClassifyRun = {}): Failu
 }
 
 /** Types for runs that raised no error but still went wrong, judged from the final model answer. */
-function flaggedWithoutError(spans: ClassifySpan[]): FailureLabel | null {
+function flaggedWithoutError(recorded: ClassifySpan[]): FailureLabel | null {
+  const spans = recorded.map((s) => (isModel(s) && s.output ? { ...s, output: replyText(s.output) } : s));
   // A step sent without its content is not an empty answer, so the last model step with text recorded is judged first.
   const models = [...spans].reverse().filter(isModel);
   const answer = models.find((s) => Boolean(s.input || s.output)) ?? models[0];
@@ -202,7 +212,8 @@ function flaggedWithoutError(spans: ClassifySpan[]): FailureLabel | null {
     return { ...label("unsupported_reference", false, reference.answer.spanId, `Not confirmed: the final answer gives ${what} that is in nothing the model was given and no step returned`), certainty: "suspected" };
   }
   // An empty answer only counts when other steps recorded text, so runs with payload capture off are not flagged.
-  const captured = spans.some((s) => s !== answer && Boolean((s.output ?? s.input ?? "").trim()));
+  // A stored reply that holds an empty message shows by itself that text was recorded.
+  const captured = Boolean(recorded.find((s) => s.spanId === answer.spanId)?.output?.trim()) || spans.some((s) => s !== answer && Boolean((s.output ?? s.input ?? "").trim()));
   // The run's last model step must have an input recorded: one with neither input nor output was sent without its content.
   const endedEmpty = !text && captured && answer === models[0] && Boolean(answer.input);
   if (endedEmpty || REFUSAL.test(text)) {

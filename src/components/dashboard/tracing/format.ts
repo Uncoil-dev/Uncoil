@@ -578,9 +578,21 @@ export function stepKind(type: string) {
   return TYPE_ALIASES[lower] ?? lower;
 }
 
-export type ProblemReason = "error" | "empty-output" | "invalid-json";
+export type ProblemReason = "error" | "empty-output" | "invalid-json" | "error-result";
 
 type ProblemInput = { parentSpanId?: string; spanId: string; spanType: string; createdAt: string; errorType?: string; output?: string; metadata?: string };
+
+/** True for a result that is itself an error, such as {"error":"not found"}, "Error: denied" or a proxy's error page. */
+function isErrorResult(output: string): boolean {
+  // Error pages are titled like "502 Bad Gateway". An article titled "404 ways to cook" is not one.
+  const title = output.startsWith("<") ? /<title>\s*[45]\d\d ([\w -]{1,60})<\/title>/.exec(output)?.[1] : undefined;
+  if (title?.trim().split(/ +/).every((word) => /^[A-Z]/.test(word))) return true;
+  if (/^(?:\w*Error|Exception|Traceback \(most recent call last\)): ?\S?/.test(output)) return true;
+  const value = output.startsWith("{") ? parsePayload(output) : null;
+  if (!value || typeof value !== "object") return false;
+  const { error, status } = value as Record<string, unknown>;
+  return (typeof error === "string" && !/^(?:none|no errors?|ok|null|false)?$/i.test(error.trim())) || (!!error && typeof error === "object" && Object.keys(error).length > 0) || (typeof status === "string" && status.toLowerCase() === "error");
+}
 
 function problemReason(span: ProblemInput): ProblemReason | null {
   if (span.spanType === "error" || span.errorType) return "error";
@@ -592,7 +604,7 @@ function problemReason(span: ProblemInput): ProblemReason | null {
   if (output.startsWith("{") || output.startsWith("[")) {
     try { JSON.parse(output); } catch { return "invalid-json"; }
   }
-  return null;
+  return isErrorResult(output) ? "error-result" : null;
 }
 
 /** Earliest step that raised an error or returned an empty or malformed result, for runs that went wrong without a crash. */
@@ -750,6 +762,15 @@ export function runRunning(row: { running?: number | boolean | string }) {
 /** The trace row's unfinished flag: the run went quiet with a step still open, as when the agent hung and was killed. */
 export function runUnfinished(row: { unfinished?: number | boolean | string }) {
   return Number(row.unfinished) > 0 || row.unfinished === true;
+}
+
+/**
+ * The step a killed run was stuck in: the innermost one that never finished. A run opened by its link has no row to
+ * read the state from, so there it is any open step of a run that has not ended.
+ */
+export function hungStepId(spans: Array<{ spanId: string; spanType: string; createdAt: string }>, row?: { unfinished?: number | boolean | string } | null) {
+  if (row ? !runUnfinished(row) : spans.some((span) => span.spanType === "run_end")) return undefined;
+  return spans.filter((span) => span.spanType === "unfinished").sort((a, b) => a.createdAt.localeCompare(b.createdAt)).at(-1)?.spanId;
 }
 
 /** A run that ended failed: it has errors, is not still going and did not get past them. Runs without the flags count as failed. */

@@ -6,7 +6,7 @@ const state = vi.hoisted(() => ({
   afterResponse: [] as Array<() => unknown>,
   noEvaluators: new Map<string, true>(),
   markUsed: vi.fn(),
-  seen: new Set<string>(),
+  seen: new Map<string, string>(),
 }));
 
 // Outside a Next.js request there is no response to run after, so queue the work and run it by hand.
@@ -31,9 +31,10 @@ import { planLimitResponse, refundPlanUsage } from "@/lib/plan-limits-server";
 // Redis stand-in for the span de-duplication keys.
 vi.mock("@/lib/redis-cache", () => ({
   consumeRateLimit: vi.fn(async () => state.quota),
-  claimOnce: vi.fn(async (key: string) => (state.seen.has(key) ? false : (state.seen.add(key), true))),
+  claimOnce: vi.fn(async (key: string, _ttl: number, value = "1") => (state.seen.has(key) ? false : (state.seen.set(key, value), true))),
   releaseClaim: vi.fn(async (key: string) => { state.seen.delete(key); }),
-  extendClaim: vi.fn(async () => {}),
+  extendClaim: vi.fn(async (key: string) => { state.seen.set(key, "1"); }),
+  getStrings: vi.fn(async (keys: string[]) => keys.map((key) => state.seen.get(key) ?? null)),
   shareRunCost: vi.fn(),
 }));
 import { shareRunCost } from "@/lib/redis-cache";
@@ -43,7 +44,7 @@ vi.mock("@/lib/ingest-cache", () => ({
   noEvaluatorsCache: state.noEvaluators,
   cachedProjectForKey: vi.fn(async () => state.project),
 }));
-vi.mock("@/lib/span-pipeline", () => ({ persistSpan: vi.fn() }));
+vi.mock("@/lib/span-pipeline", () => ({ MAX_SPANS_PER_WRITE: 50, persistSpan: vi.fn(async () => {}), persistSpans: vi.fn(async () => new Map()) }));
 
 import { refreshLivePrices } from "@/lib/live-prices";
 import { persistSpan } from "@/lib/span-pipeline";
@@ -65,7 +66,7 @@ describe("POST /api/ingest rejections", () => {
     state.noEvaluators.clear();
     state.seen.clear();
     vi.mocked(inngest.send).mockReset();
-    vi.mocked(persistSpan).mockReset();
+    vi.mocked(persistSpan).mockReset().mockResolvedValue({ created: true } as never);
   });
 
   it("413 names the size limit and says to send fewer spans", async () => {
@@ -190,6 +191,38 @@ describe("POST /api/ingest rejections", () => {
     expect((await call(JSON.stringify(span))).status).toBe(202);
     expect(refundPlanUsage).toHaveBeenCalledTimes(1);
     expect(persistSpan).toHaveBeenCalledTimes(2);
+    vi.unstubAllEnvs();
+  });
+
+  it("does not call a span saved while an earlier request is still saving it, because that one can still fail", async () => {
+    let fail: (reason: Error) => void = () => {};
+    vi.mocked(persistSpan).mockImplementationOnce(() => new Promise((_, reject) => { fail = reject; }));
+    vi.stubEnv("NODE_ENV", "production");
+    const first = call(JSON.stringify(span));
+    await vi.waitFor(() => expect(persistSpan).toHaveBeenCalledTimes(1));
+    const again = await call(JSON.stringify(span));
+    expect(again.status).toBe(503);
+    expect(again.headers.get("Retry-After")).toBe("5");
+    fail(new Error("storage down"));
+    expect((await first).status).toBe(503);
+    expect((await call(JSON.stringify(span))).status).toBe(202);
+    expect(persistSpan).toHaveBeenCalledTimes(2);
+    vi.unstubAllEnvs();
+  });
+
+  it("asks for a retry when the key or the limit cannot be checked, since senders drop a span after a 500", async () => {
+    const { cachedProjectForKey } = await import("@/lib/ingest-cache");
+    const { consumeRateLimit } = await import("@/lib/redis-cache");
+    vi.stubEnv("NODE_ENV", "production");
+    vi.mocked(cachedProjectForKey).mockRejectedValueOnce(new Error("Convex is down"));
+    const noKey = await call(JSON.stringify(span));
+    vi.mocked(consumeRateLimit).mockRejectedValueOnce(new Error("Redis is down"));
+    const noLimit = await call(JSON.stringify(span));
+    for (const res of [noKey, noLimit]) {
+      expect(res.status).toBe(503);
+      expect(res.headers.get("Retry-After")).toBe("5");
+      expect((await res.json()).code).toBe("temporarily_unavailable");
+    }
     vi.unstubAllEnvs();
   });
 
@@ -428,7 +461,7 @@ describe("POST /api/ingest rejections", () => {
 
 it("masks the error text of a failed try from an older SDK and says that another try follows", async () => {
   state.seen.clear();
-  vi.mocked(persistSpan).mockReset();
+  vi.mocked(persistSpan).mockReset().mockResolvedValue({ created: true } as never);
   const failedTry = {
     ...span, spanType: "error", output: "no quota for ann@example.com",
     metadata: { orchestrationError: true, orchestrationModel: "a", orchestrationOriginalModel: "a", orchestrationPolicy: JSON.stringify({ enforcementMode: "observe", fallbackChain: ["b"] }) },
@@ -443,7 +476,7 @@ it("masks the error text of a failed try from an older SDK and says that another
 it("masks deeply nested metadata before persistence and honors disabled redaction", async () => {
   state.project = { _id: "p1", planTier: "pro", apiKeyLastUsedAt: Date.now() };
   state.seen.clear();
-  vi.mocked(persistSpan).mockReset();
+  vi.mocked(persistSpan).mockReset().mockResolvedValue({ created: true } as never);
   let metadata: unknown = { message: "fixture" + "@example.com", credential: "uncoil_sk_" + "eu_abcdefghijk" };
   for (let i = 0; i < 5; i++) metadata = { items: [metadata] };
   const body = JSON.stringify({ ...span, metadata });
@@ -465,7 +498,7 @@ it("hides a password in the error message and stack trace, unless the project tu
     state.project = { _id: "p1", planTier: "pro", apiKeyLastUsedAt: Date.now(), redactionEnabled };
     state.quota = { allowed: true, remaining: 5, retryAfterSeconds: 42 };
     state.seen.clear();
-    vi.mocked(persistSpan).mockReset();
+    vi.mocked(persistSpan).mockReset().mockResolvedValue({ created: true } as never);
     expect((await call(JSON.stringify(failed))).status).toBe(202);
     const event = vi.mocked(persistSpan).mock.calls[0][0];
     const stored = redactionEnabled ? "could not reach postgres://[REDACTED_USERINFO]@db:5432/app" : errorMessage;

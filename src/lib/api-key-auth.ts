@@ -31,6 +31,14 @@ export async function pausedKeyResponse(apiKeyHash: string): Promise<Response | 
   return Response.json({ error: "This API key is paused: it kept sending far more than the Free plan allows. Turn it back on, or make a new key, on the API keys page.", code: "key_paused" }, { status: 403 });
 }
 
+/**
+ * The answer when Uncoil itself cannot look a key up or check its limits. Senders try again after a 503, while the SDKs and
+ * OpenTelemetry exporters take a 500 as final and drop the data.
+ */
+export function tryAgainResponse(error: string) {
+  return Response.json({ error, code: "temporarily_unavailable" }, { status: 503, headers: { "Retry-After": "5" } });
+}
+
 const ACTION_WORDS: Record<ApiKeyAction, string> = { send: "send data", read: "read data", runtime: "make SDK calls", manage: "change project settings" };
 
 /**

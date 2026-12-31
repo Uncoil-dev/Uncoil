@@ -5,7 +5,7 @@ import { redactString } from "@/lib/redaction";
 import type { SpanRow } from "@/lib/tinybird";
 import { isFailed } from "./trace-diff";
 
-type FailureSpan = Pick<SpanRow, "spanId" | "parentSpanId" | "spanType" | "toolName" | "modelId" | "errorType" | "errorMessage" | "createdAt"> & Partial<Pick<SpanRow, "input" | "timedOut">>;
+type FailureSpan = Pick<SpanRow, "spanId" | "parentSpanId" | "spanType" | "toolName" | "modelId" | "errorType" | "errorMessage" | "createdAt"> & Partial<Pick<SpanRow, "input" | "timedOut" | "latencyMs">>;
 
 const MESSAGE_LIMIT = 500;
 

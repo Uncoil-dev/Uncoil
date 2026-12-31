@@ -70,6 +70,20 @@ describe("classifyRun", () => {
     expect(classifyRun([root, call], { status: "failed" })).toMatchObject({ type: "model_call_failed", stepId: "call" });
   });
 
+  it("names the step that ended the run, not an error the agent caught before it or a step cancelled because of it", () => {
+    const root = span("root", { spanType: "error", toolName: "agent", errorType: "DeclinedError", errorMessage: "card declined" });
+    const failing = (id: string, errorType: string, errorMessage: string) => tool(id, id, { parentSpanId: "root", errorType, errorMessage });
+    const spans = [root, failing("rates", "IOError", "rates are down"), failing("reviews", "CancelledError", ""), failing("charge", "DeclinedError", "card declined")];
+    expect(classifyRun(spans, { status: "failed" })).toMatchObject({ type: "tool_error", stepId: "charge" });
+  });
+
+  it("does not call a crash in the agent's own code, or a step limit, a Tool error", () => {
+    const root = (errorType: string) => span("root", { spanType: "error", toolName: "agent", errorType, errorMessage: "it broke" });
+    expect(classifyRun([root("TypeError"), tool("a", "search", { parentSpanId: "root" })], { status: "failed" })).toMatchObject({ type: "other_error", stepId: "root", evidence: "The agent's own code failed with TypeError" });
+    const limit = span("limit", { spanType: "error", toolName: "loop_aborted", parentSpanId: "root", errorType: "StepLimitError", errorMessage: "it broke" });
+    expect(classifyRun([root("StepLimitError"), limit], { status: "failed" })).toMatchObject({ type: "stopped_by_limit", stepId: "limit" });
+  });
+
   it("marks a run that completed after a tool error as recovered", () => {
     const result = classifyRun([tool("a", "search", { errorType: "HTTPError" }), tool("b", "search")], { status: "completed" });
     expect(result).toMatchObject({ type: "tool_error", recovered: true, stepId: "a" });
@@ -126,6 +140,17 @@ describe("classifyRun, types decided from the answer and the error text", () => 
   it("calls an empty final answer or a refusal Gave up", () => {
     expect(classifyRun([tool("a", "search"), llm("b", { input: "find it", output: "" })], { status: "completed" })?.type).toBe("gave_up");
     expect(classifyRun([llm("a", { output: "Sorry, I can't help with that." })], { status: "completed" })?.type).toBe("gave_up");
+  });
+
+  it("reads the answer inside a reply stored as the provider returned it", () => {
+    const choices = (message: object) => JSON.stringify([{ index: 0, finish_reason: "stop", message: { role: "assistant", ...message } }]);
+    const price = tool("p", "get_product", { output: '{"name":"Trail lamp","price":"$49.00"}' });
+    for (const output of [choices({ content: "The Trail lamp costs $39.00." }), '[{"type":"text","text":"The Trail lamp costs $39.00."}]', '[{"role":"assistant","content":"The Trail lamp costs $39.00.","tool_calls":null}]'])
+      expect(classifyRun([price, llm("a", { input: "What does it cost?", output })], { status: "completed" }), output).toMatchObject({ type: "possible_wrong_answer", stepId: "a" });
+    expect(classifyRun([price, llm("a", { input: "What does it cost?", output: choices({ content: "The Trail lamp costs $49.00." }) })], { status: "completed" })).toBeNull();
+    expect(classifyRun([llm("a", { input: "Hi", output: choices({ content: "" }) })], { status: "completed" })?.type).toBe("gave_up");
+    const asked = choices({ content: null, tool_calls: [{ type: "function", function: { name: "search", arguments: "{}" } }] });
+    expect(classifyRun([llm("a", { input: "Hi", output: asked }), tool("t", "search")], { status: "completed" })).toBeNull();
   });
 
   it("does not call a run Gave up when no step recorded any text", () => {

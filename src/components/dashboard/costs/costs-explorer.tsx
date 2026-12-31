@@ -185,8 +185,8 @@ export function CostsExplorer({ projectId, initialQuery }: { projectId: string; 
     if (!data) return;
     const total = data.totals.costUsd;
     downloadFile(`costs-by-${tab.id}-${new Date().toISOString().slice(0, 10)}.csv`, toCsv(
-      [tab.label, "Cost USD", "Share %", "Calls", "Traces", "Input tokens", "Output tokens", "Avg latency ms", UNKNOWN_STEPS_HEADER],
-      rows.map((row) => [row.key, costCell(row.costUsd, row.unknownCostSteps), data.totals.unknownCostSteps ? "" : total > 0 ? (row.costUsd / total) * 100 : 0, row.calls, row.traces, row.inputTokens, row.outputTokens, Math.round(row.avgLatencyMs), row.unknownCostSteps ?? 0]),
+      [tab.label, "Cost USD", "Share %", "Calls", "Traces", "Input tokens", "Output tokens", "Avg latency ms", UNKNOWN_STEPS_HEADER, ...(tab.id === "tool" ? ["Cost inside USD"] : [])],
+      rows.map((row) => [row.key, costCell(row.costUsd, row.unknownCostSteps), data.totals.unknownCostSteps ? "" : total > 0 ? (row.costUsd / total) * 100 : 0, row.calls, row.traces, row.inputTokens, row.outputTokens, Math.round(row.avgLatencyMs), row.unknownCostSteps ?? 0, ...(tab.id === "tool" ? [costCell(row.insideUsd ?? 0, row.insideUnknownSteps)] : [])]),
     ), "text/csv;charset=utf-8");
   }
 
@@ -402,9 +402,10 @@ function StackedBars({ series, hover, onHover }: { series: StackedSeries; hover:
   );
 }
 
-function Ledger({ rows, total, incomplete, label, one, onPick }: { rows: CostGroup[]; total: number; incomplete: boolean; label: string; one: string; onPick: (key: string) => void }) {
+export function Ledger({ rows, total, incomplete, label, one, onPick }: { rows: CostGroup[]; total: number; incomplete: boolean; label: string; one: string; onPick: (key: string) => void }) {
   if (!rows.length) return <p className="px-4 py-6 text-xs text-[#6B7380]">No {one} recorded on these traces.</p>;
-  const top = Math.max(...rows.map((row) => row.costUsd), 0);
+  const withInside = (row: CostGroup) => row.costUsd + (row.insideUsd ?? 0);
+  const top = Math.max(...rows.map(withInside), 0);
   const rest = ledgerRemainder(total, rows);
   return (
     <div className="overflow-x-auto">
@@ -418,20 +419,21 @@ function Ledger({ rows, total, incomplete, label, one, onPick }: { rows: CostGro
         </tr></thead>
         <tbody>
           {rows.map((row, index) => {
-            const share = total > 0 ? (row.costUsd / total) * 100 : 0;
+            const share = total > 0 ? (withInside(row) / total) * 100 : 0;
+            const unpriced = (row.unknownCostSteps ?? 0) + (row.insideUnknownSteps ?? 0);
             const rate = costPerThousandTokens(row.costUsd, row.inputTokens + row.outputTokens);
             return (
               <tr key={row.key} className="border-t border-[#1A1F27] hover:bg-[#0E1115]">
                 <td className="py-1.5 pl-4 text-[#6B7380]">{String(index + 1).padStart(2, "0")}</td>
                 <td className="max-w-[220px] truncate py-1.5"><button type="button" onClick={() => onPick(row.key)} title={`Only traces with ${row.key}`} className="max-w-full truncate text-left text-[#8AB4FF] hover:underline">{row.key}</button></td>
-                <td className="py-1.5 pl-3"><div className="flex items-center gap-2"><span aria-hidden="true" className="h-1.5 flex-1 bg-[#1A1F27]"><span className="block h-full bg-[#F4D44D]" style={{ width: `${top > 0 ? (row.costUsd / top) * 100 : 0}%` }} /></span><span className="w-10 text-right text-[#8B93A1]">{incomplete ? "–" : percent(share)}</span></div></td>
+                <td className="py-1.5 pl-3"><div className="flex items-center gap-2"><span aria-hidden="true" className="h-1.5 flex-1 bg-[#1A1F27]"><span className="block h-full bg-[#F4D44D]" style={{ width: `${top > 0 ? (withInside(row) / top) * 100 : 0}%` }} /></span><span className="w-10 text-right text-[#8B93A1]">{incomplete ? "–" : percent(share)}</span></div></td>
                 <td className="py-1.5 text-right text-[#C9CED6]">{compactNumber(row.calls)}</td>
                 <td className="py-1.5 text-right text-[#C9CED6]">{compactNumber(row.traces)}</td>
                 <td className="py-1.5 text-right text-[#C9CED6]">{compactNumber(row.inputTokens)}</td>
                 <td className="py-1.5 text-right text-[#C9CED6]">{compactNumber(row.outputTokens)}</td>
                 <td className="py-1.5 text-right text-[#C9CED6]">{formatDuration(row.avgLatencyMs)}</td>
                 <td className="py-1.5 text-right text-[#C9CED6]">{rate === null ? "–" : spent(rate, row.unknownCostSteps)}</td>
-                <td className="whitespace-nowrap py-1.5 pr-4 text-right text-[#E6E9EE]" title={costNote(row.unknownCostSteps)}>{spent(row.costUsd, row.unknownCostSteps)}</td>
+                <td className="whitespace-nowrap py-1.5 pr-4 text-right text-[#E6E9EE]" title={costNote(unpriced)}>{!row.insideUsd ? spent(row.costUsd, unpriced) : `${row.costUsd > 0 ? `${spent(row.costUsd, row.unknownCostSteps)} + ` : ""}${spent(row.insideUsd, row.insideUnknownSteps)} inside`}</td>
               </tr>
             );
           })}
@@ -444,6 +446,7 @@ function Ledger({ rows, total, incomplete, label, one, onPick }: { rows: CostGro
           ) : null}
         </tbody>
       </table>
+      {rows.some((row) => row.insideUsd) ? <p className="border-t border-[#1A1F27] px-4 py-2 text-xs text-[#8B93A1]">&ldquo;Inside&rdquo; is what the steps within a {one} cost, over all its calls. The total already has that money, so these rows can add up to more than the total.</p> : null}
     </div>
   );
 }

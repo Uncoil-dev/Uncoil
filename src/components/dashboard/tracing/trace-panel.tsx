@@ -214,7 +214,7 @@ const INSIDE_NOTE = "What the steps inside this one cost together, and their sha
  */
 function costsInside(roots: SpanTreeNode[], spans: Map<string, Span>, runCost: number) {
   const order = [...roots];
-  for (let i = 0; i < order.length; i++) order.push(...order[i].children);
+  for (let i = 0; i < order.length; i++) for (const child of order[i].children) order.push(child);
   const unpriced = new Map<string, number>(), result = new Map<string, string>();
   for (const node of order.reverse()) {
     const span = spans.get(node.id), below = node.children.reduce((sum, child) => sum + unpriced.get(child.id)!, 0);

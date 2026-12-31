@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { prewarmRules } from "./cloud-prewarm";
+import { afterLoad, LOAD_WAIT_MS } from "./home/after-load";
 import { loopWhileVisible } from "./landing/dither-ember";
 
 const SRC = new URL("../../", import.meta.url);
@@ -55,6 +56,48 @@ describe("page load budget", () => {
     const source = readFileSync(new URL("./landing/smooth-scroll.tsx", import.meta.url), "utf8");
     expect(source).not.toMatch(/^import .* from "lenis"/m);
     expect(source).toContain('import("lenis")');
+  });
+
+  describe("what waits for the page to load", () => {
+    function stubPage(readyState: string) {
+      vi.useFakeTimers();
+      const page = new EventTarget();
+      vi.stubGlobal("window", page);
+      vi.stubGlobal("document", { readyState });
+      return page;
+    }
+
+    afterEach(() => {
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+    });
+
+    it("starts at the load event, once", () => {
+      const page = stubPage("interactive");
+      const run = vi.fn();
+      afterLoad(run);
+      expect(run).not.toHaveBeenCalled();
+      page.dispatchEvent(new Event("load"));
+      vi.advanceTimersByTime(LOAD_WAIT_MS * 2);
+      expect(run).toHaveBeenCalledTimes(1);
+    });
+
+    it("starts anyway when a stuck file keeps the page from loading", () => {
+      stubPage("interactive");
+      const run = vi.fn();
+      afterLoad(run);
+      vi.advanceTimersByTime(LOAD_WAIT_MS);
+      expect(run).toHaveBeenCalledTimes(1);
+    });
+
+    it("never starts after it is cancelled", () => {
+      const page = stubPage("interactive");
+      const run = vi.fn();
+      afterLoad(run)();
+      page.dispatchEvent(new Event("load"));
+      vi.advanceTimersByTime(LOAD_WAIT_MS);
+      expect(run).not.toHaveBeenCalled();
+    });
   });
 
   describe("dither glow animation", () => {

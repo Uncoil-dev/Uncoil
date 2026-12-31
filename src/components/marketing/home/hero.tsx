@@ -6,6 +6,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { ArrowRight, ArrowUpRight } from "lucide-react";
 import { motion, useScroll, useTransform } from "framer-motion";
 import { UncoilMark } from "@/components/brand/uncoil-mark";
+import { afterLoad } from "./after-load";
 import { CopyPromptButton } from "./copy-prompt";
 import { useCase } from "./case-state";
 import { sparkTags, type SparkTag as Tag } from "./cases";
@@ -65,19 +66,17 @@ export function LiveDashboard({ tabs = TABS }: { tabs?: readonly (readonly [stri
     return () => window.removeEventListener("keydown", onKey);
   }, [open]);
   const src = appHref(tabs[tab][1]);
-  // The demo is a whole app (over 1 MB), so it waits until the page itself has loaded and a quarter
-  // of the frame is on screen. Unlocking it or picking a tab loads it at once, and it then stays.
+  // The demo is a whole app (over 1 MB), so it waits until the page itself has loaded (or 5 seconds)
+  // and a quarter of the frame is on screen. Unlocking it or picking a tab loads it at once, and it then stays.
   const frame = useRef<HTMLDivElement>(null);
   const [seen, setSeen] = useState(false);
   useEffect(() => {
     const el = frame.current;
     if (!el || seen) return;
     const io = new IntersectionObserver((entries) => entries.some((e) => e.isIntersecting) && setSeen(true), { threshold: 0.25 });
-    const watch = () => io.observe(el);
-    if (document.readyState === "complete") watch();
-    else window.addEventListener("load", watch, { once: true });
+    const cancel = afterLoad(() => io.observe(el));
     return () => {
-      window.removeEventListener("load", watch);
+      cancel();
       io.disconnect();
     };
   }, [seen]);

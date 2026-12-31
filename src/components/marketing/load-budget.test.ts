@@ -1,9 +1,41 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { prewarmRules } from "./cloud-prewarm";
 import { loopWhileVisible } from "./landing/dither-ember";
 
+const SRC = new URL("../../", import.meta.url);
+
+/** Every package a source file brings into the browser, through its own files' imports, lazy ones included. */
+function packagesBehind(file: string) {
+  const packages = new Set<string>();
+  const seen = new Set<string>();
+  const visit = (url: URL) => {
+    if (seen.has(url.href)) return;
+    seen.add(url.href);
+    const source = readFileSync(url, "utf8");
+    const names = [...source.matchAll(/^(?:import|export) (?!type)[^;]*?from "([^"]+)"/gm), ...source.matchAll(/import\("([^"]+)"\)/g)].map((m) => m[1]);
+    for (const name of names) {
+      if (!/^(@\/|\.)/.test(name)) {
+        packages.add(name);
+        continue;
+      }
+      const base = name.startsWith("@/") ? new URL(name.slice(2), SRC) : new URL(name, url);
+      const found = [base.href, `${base.href}.tsx`, `${base.href}.ts`].find((href) => /\.tsx?$/.test(href) && existsSync(fileURLToPath(href)));
+      if (found) visit(new URL(found));
+    }
+  };
+  visit(new URL(file, SRC));
+  return packages;
+}
+
 describe("page load budget", () => {
+  it("keeps the dashboard's graph library off the homepage", () => {
+    const packages = packagesBehind("components/marketing/home/home-page.tsx");
+    expect(packages).toContain("framer-motion");
+    expect(packages).not.toContain("@xyflow/react");
+  });
+
   it("does not prerender the cloud page during page load", () => {
     expect(prewarmRules.prerender.every((rule) => rule.eagerness !== "eager" && rule.eagerness !== "immediate")).toBe(true);
   });

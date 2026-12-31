@@ -98,7 +98,8 @@ export function explainFailure(spans: ExplainSpan[], run?: { totalCostUsd?: numb
 
   const isTool = kind(failed) === "tool";
   const isModel = kind(failed) === "llm";
-  const laterModel = ordered.slice(index + 1).some((s) => kind(s) === "llm");
+  // An agent starts before the steps inside it, so a later start alone does not mean a step came after the failure.
+  const laterModel = after.some((s) => kind(s) === "llm");
   const earlierModel = [...ordered.slice(0, index)].reverse().find((s) => kind(s) === "llm");
 
   let sentence1: string;

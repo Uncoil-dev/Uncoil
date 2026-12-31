@@ -12,7 +12,11 @@ export type PromptStep = Pick<SpanRow, "spanId" | "spanType" | "input" | "output
 
 const MAX_STEPS = 8;
 // Tried from the longest down until the section fits the room it has.
-const SIDE_LIMITS = [400, 260, 160, 90];
+const SIDE_LIMITS = [900, 600, 400, 260, 160, 90];
+// How a long JSON value is shortened, gentlest first: items kept of each list, characters kept of each text.
+const JSON_LIMITS = [[3, 160], [3, 60], [2, 60], [1, 60], [1, 30]];
+const MAX_FIELDS = 60;
+const REPEAT_MIN_CHARS = 120;
 // Values are cleaned at this length first and shortened afterwards, so a secret is never cut in half.
 const SCAN_CHARS = 6000;
 const CUT_SHORT = /"(?:finish_?reason|stop_?reason)"\s*:\s*"(?:length|max_tokens|MAX_TOKENS)"/i;
@@ -219,14 +223,48 @@ function squeeze(text: string, max: number): { text: string; cut: boolean } {
   return { text: `${chars.slice(0, head).join("")} … [${chars.length - max} characters cut] … ${chars.slice(-tail).join("")}`, cut: true };
 }
 
-type Side = { name: string; text: string };
+/**
+ * A JSON value with its long lists and texts shortened but every field name kept, because the name or value the code
+ * should have used is often in the middle. Texts are cleaned before they are cut, so a secret is never cut in half.
+ */
+function shortValue(value: unknown, items: number, chars: number): unknown {
+  if (typeof value === "string") {
+    const text = sanitizePromptText(value, SCAN_CHARS);
+    // The note about the cut takes room too, so a slightly longer text stays whole.
+    return text.length > chars + 40 ? squeeze(text, chars).text : text;
+  }
+  if (Array.isArray(value)) {
+    const kept = value.slice(0, items).map((item) => shortValue(item, items, chars));
+    return value.length > items ? [...kept, `… ${value.length - items} more`] : kept;
+  }
+  const record = asRecord(value);
+  if (!record) return value;
+  const fields = Object.entries(record);
+  const kept = fields.slice(0, MAX_FIELDS).map(([name, item]) => [name, shortValue(item, items, chars)]);
+  return Object.fromEntries(fields.length > MAX_FIELDS ? [...kept, ["…", `${fields.length - MAX_FIELDS} more fields`]] : kept);
+}
+
+/** One recorded value on one line, for a prompt. JSON held inside JSON loses its extra quoting, so it reads better. */
+const oneLine = (value: unknown) => sanitizePromptText((typeof value === "string" ? value : JSON.stringify(value) ?? "").replace(/(?<!\\)\\+"/g, '"'), SCAN_CHARS).replace(/\s+/g, " ");
+
+/** `short` keeps the shortened versions made so far, because several lengths are tried for the same value. */
+type Side = { name: string; text: string; value?: unknown; short: string[] };
+
+/** A side within `max` characters: whole, else with its JSON shortened, else cut in the middle. */
+function fitSide(side: Side, max: number): { text: string; cut: boolean } {
+  if (side.text.length <= max || !side.value || typeof side.value !== "object") return squeeze(side.text, max);
+  let text = side.text;
+  for (const [i, [items, chars]] of JSON_LIMITS.entries()) {
+    text = side.short[i] ??= oneLine(shortValue(side.value, items, chars));
+    if (text.length <= max) break;
+  }
+  return { text: squeeze(text, max).text, cut: true };
+}
 
 /** What a step recorded, cleaned once. A model call shows its instructions and its decision instead of the whole conversation. */
 function sidesOf(step: PromptStep, request: string): { instructions: string; sides: Side[]; partial: boolean } {
-  // JSON held inside JSON loses its extra quoting, so it reads better.
-  const clean = (value: unknown) => sanitizePromptText((typeof value === "string" ? value : JSON.stringify(value) ?? "").replace(/(?<!\\)\\+"/g, '"'), SCAN_CHARS).replace(/\s+/g, " ");
   const sides: Side[] = [];
-  const add = (name: string, value: unknown) => { const text = clean(value); if (text.trim()) sides.push({ name, text }); };
+  const add = (name: string, value: unknown) => { const text = oneLine(value); if (text.trim()) sides.push({ name, text, value, short: [] }); };
   const input = shortMessages(readPayload(step.input));
   const messages = isModel(step) ? conversation(input) : null;
   const printed = isModel(step) && Array.isArray(input) && Array.isArray(input[0]) ? input[0] : null;
@@ -240,7 +278,7 @@ function sidesOf(step: PromptStep, request: string): { instructions: string; sid
     const stopped = isModel(step) && CUT_SHORT.test(`${step.output} ${typeof step.metadata === "string" ? step.metadata : JSON.stringify(step.metadata ?? "")}`);
     add(stopped ? "output, stopped at the model's output limit" : "output", reply || output || "(nothing recorded)");
   }
-  const instructions = clean((messages ?? []).filter((message) => /^(?:system|developer)$/.test(message.role)).map((message) => message.content).join("\n"));
+  const instructions = oneLine((messages ?? []).filter((message) => /^(?:system|developer)$/.test(message.role)).map((message) => message.content).join("\n"));
   return { instructions, sides, partial: !!messages };
 }
 
@@ -265,10 +303,17 @@ export function stepsBefore(ordered: PromptStep[], failing: PromptStep, request:
     const steps = ranked.slice(0, count).sort((a, b) => before.indexOf(b.step) - before.indexOf(a.step));
     const left = before.length - steps.length;
     const seen = new Set<string>();
+    const shown = new Map<string, string>();
     const lines = steps.map(({ step, instructions, sides, partial }) => {
-      const fresh = instructions && !seen.has(instructions) ? [{ name: "instructions", text: instructions }] : [];
+      const fresh = instructions && !seen.has(instructions) ? [{ name: "instructions", text: instructions, short: [] }] : [];
       seen.add(instructions);
-      const short = [...fresh, ...sides].map((side) => ({ name: side.name, ...squeeze(side.text, limit) }));
+      const short = [...fresh, ...sides].map((side) => {
+        // Agents often read the same thing twice. The second copy would only take room from the other steps.
+        const earlier = side.text.length > REPEAT_MIN_CHARS && shown.get(side.text);
+        if (earlier) return { name: side.name, text: `(the same as the ${earlier} above)`, cut: false };
+        shown.set(side.text, `${side.name} of ${sanitizePromptLabel(stepName(step), 80)}`);
+        return { name: side.name, ...fitSide(side, limit) };
+      });
       // The id is only worth its length when there is more to read than what is shown here.
       const id = partial || short.some((side) => side.cut) ? `, step id ${sanitizePromptLabel(step.spanId, 80)}` : "";
       return [`- ${sanitizePromptLabel(stepName(step), 80)} (${isModel(step) ? "model call" : sanitizePromptLabel(step.spanType, 30)}${id})`, ...short.map((side) => `  ${side.name}: ${side.text}`)].join("\n");

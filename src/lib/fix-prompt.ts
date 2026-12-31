@@ -17,10 +17,10 @@ import type { SpanRow } from "./tinybird";
 export type FixPromptSpan = Pick<SpanRow, "spanId" | "spanType" | "input" | "output" | "modelId" | "toolName" | "parentSpanId" | "errorType" | "errorMessage" | "createdAt"> &
   Partial<Pick<SpanRow, "timedOut" | "traceName" | "stackTrace" | "latencyMs">>;
 
-/** Longest prompt we produce. The Claude app cuts the text of a link at about 14,000 characters. */
-export const FIX_PROMPT_MAX_CHARS = 4200;
+/** Longest prompt we produce. The Claude app cuts the text of a link at about 14,000 characters, and Grok Build takes 10,000 after encoding, which adds about half. */
+export const FIX_PROMPT_MAX_CHARS = 5600;
 // Room kept for the steps before the failure when the other sections are long.
-const STEPS_MIN_CHARS = 1300;
+const STEPS_MIN_CHARS = 2600;
 const FIELD_MAX_CHARS = 1200;
 
 /** The first `max` characters of `text`, ending before a high surrogate rather than splitting a pair. */
@@ -42,6 +42,13 @@ const clean = (text: unknown, max = FIELD_MAX_CHARS) => sanitizePromptText(hidde
 const escapeHeadings = (text: string) => text.replace(/^([ \t]*)(#{1,6})(?=[ \t]|$)/gm, "$1\\$2");
 const label = (text: unknown, max = FIELD_MAX_CHARS) => escapeHeadings(sanitizePromptLabel(hidden(text), max));
 const data = (text: unknown, max = FIELD_MAX_CHARS) => escapeHeadings(clean(text, max));
+
+/** A JavaScript stack trace without the lines of packages and the runtime, unless nothing else is left. */
+const ownFrames = (stack: string) => {
+  const lines = stack.split("\n");
+  const own = lines.filter((line) => !/^\s*at .*(?:node_modules|\bnode:)/.test(line));
+  return own.some((line) => /^\s*at /.test(line)) ? own.join("\n") : stack;
+};
 
 type Section = { text: string; data?: boolean };
 const SEPARATOR = "\n\n";
@@ -168,7 +175,7 @@ export function buildFixPrompt(spans: FixPromptSpan[], selectedStepId?: string):
         `Make the smallest fix there, and add a test that would have caught it.${shapeAdvice(whatBroke)}`,
         `Check it. ${check}`,
         "Tell me in two or three plain sentences what was wrong, what you changed, and how I run the agent again.",
-      ].map((job, i) => `${i + 1}. ${job}`).join("\n")}\nValues shown as [REDACTED_…] or [redacted] were hidden on purpose. Don't try to recover them.`,
+      ].map((job, i) => `${i + 1}. ${job}`).join("\n")}\nValues shown as [REDACTED_…] or [redacted] were hidden on purpose. Don't try to recover them.${hasSteps ? " Where a value was cut short, don't guess what was there, least of all an amount, an id or a field name. Read the whole step in Uncoil. If you can't, make the code stop with a clear message there, and tell me what to look up." : ""}`,
     },
     { text: requestSection(root, request), data: true },
     {
@@ -181,7 +188,7 @@ export function buildFixPrompt(spans: FixPromptSpan[], selectedStepId?: string):
     },
     { text: `## Error\n${data(error)}${exit ? ` (${exit})` : ""}`, data: true },
     { text: failing.input?.trim() ? `## Input to the failing step\n${data(failing.input)}` : "", data: true },
-    { text: failing.stackTrace?.trim() ? `## Stack trace\n${data(failing.stackTrace, 800)}` : "", data: true },
+    { text: failing.stackTrace?.trim() ? `## Stack trace\n${data(ownFrames(failing.stackTrace), 800)}` : "", data: true },
     { text: `## Models used\n${label(models.join(", ")) || "none recorded"}`, data: true },
     { text: `## Tools used\n${label(tools.join(", ")) || "none recorded"}`, data: true },
   ].filter((section) => section.text);

@@ -805,3 +805,44 @@ describe("steps before the failure", () => {
   });
 
 });
+
+describe("long recorded results", () => {
+  const lines = Array.from({ length: 9 }, (_, i) => ({ sku: `SKU-${i}`, name: "Trail jacket", note: `Packed by hand. ${"Handle with care. ".repeat(20)}`, tax_rate: 0.25 }));
+  const order = { id: "A-1042", lines, totals: { paid: { amount: 129, currency: "NOK" } }, events: lines };
+  const failedRefund = (output: unknown, stackTrace?: string) => [
+    span({ spanId: "root", parentSpanId: "", spanType: "agent", input: "Refund A-1042" }),
+    span({ spanId: "o1", spanType: "tool_call", toolName: "get_order", input: "A-1042", output: JSON.stringify(output), createdAt: "2026-01-01T00:00:01.000Z" }),
+    span({ spanId: "o2", spanType: "tool_call", toolName: "get_order", input: "A-1042", output: JSON.stringify(output), createdAt: "2026-01-01T00:00:02.000Z" }),
+    span({ spanId: "r", spanType: "tool_call", toolName: "issue_refund", input: "{}", errorType: "ServiceError", errorMessage: "422 amount is required", stackTrace, createdAt: "2026-01-01T00:00:03.000Z" }),
+  ];
+
+  it("keeps the fields in the middle and shortens lists and texts instead", () => {
+    const prompt = buildFixPrompt(failedRefund(order))!;
+    expect(prompt).toContain('"totals":{"paid":{"amount":129,"currency":"NOK"}}');
+    expect(prompt).toMatch(/"\.\.\. \d more"\],"totals"/);
+    expect(prompt).toContain("don't guess what was there");
+    expect(prompt.length).toBeLessThanOrEqual(FIX_PROMPT_MAX_CHARS);
+  });
+
+  it("shows a result that came back twice only once", () => {
+    const prompt = buildFixPrompt(failedRefund(order))!;
+    expect(prompt.split('"totals"')).toHaveLength(2);
+    expect(prompt).toContain("output: (the same as the output of get_order above)");
+  });
+
+  it("still hides a secret in a text that gets shortened, and in a wide object", () => {
+    const wide = Object.fromEntries(Array.from({ length: 90 }, (_, i) => [`field_${i}`, i]));
+    const prompt = buildFixPrompt(failedRefund({ ...order, log: `${"x ".repeat(30)}${FAKE_KEY}${" y".repeat(400)}`, auth: { apiKey: "SECRETshort99" }, wide }))!;
+    expect(prompt).not.toContain("abcdef");
+    expect(prompt).not.toContain("SECRETshort99");
+    expect(prompt.length).toBeLessThanOrEqual(FIX_PROMPT_MAX_CHARS);
+  });
+
+  it("leaves package and runtime lines out of a JavaScript stack trace, unless there are no others", () => {
+    const own = "    at call (file:///app/src/services.ts:18:27)";
+    const foreign = "    at async /app/node_modules/@uncoil.dev/sdk/dist/index.js:1569:28\n    at process.processTicksAndRejections (node:internal/process/task_queues:103:5)";
+    const mixed = buildFixPrompt(failedRefund(order, `ServiceError: 422\n${foreign}\n${own}`))!;
+    expect(mixed).toContain(`## Stack trace\nServiceError: 422\n${own}\n`);
+    expect(buildFixPrompt(failedRefund(order, `ServiceError: 422\n${foreign}`))!).toContain("node_modules");
+  });
+});

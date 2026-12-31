@@ -669,6 +669,24 @@ describe("steps written in groups", () => {
     }
   });
 
+  test("are counted by where the run stood before the group, also when a late step moves its start to last month", async () => {
+    vi.useFakeTimers({ now: new Date("2026-02-15T00:00:00.000Z") });
+    try {
+      const t = convexTest(schema, modules);
+      const projectId = await t.run((ctx) => ctx.db.insert("projects", { name: "Test", clerkOrgId: "org", clerkUserId: "owner" }));
+      // Runs stored long ago have no createdAt, so their start says which month they count for.
+      await t.run(async (ctx) => {
+        await ctx.db.insert("agentRuns", { projectId, runId: "old", status: "running", spanCount: 1, totalCostUsd: 0, startedAt: "2026-02-02T00:00:00.000Z" });
+        await ctx.db.insert("monthlySpans", { projectId, monthStart: "2026-02-01T00:00:00.000Z", spans: 1, complete: true });
+      });
+      const step = (spanId: string, createdAt: string) => ({ projectId, runId: "old", spanId, spanType: "llm", costUsd: 0, createdAt });
+      await t.mutation(api.agentRuns.upsertRunsFromSpans, { serverSecret, steps: [step("s1", "2026-02-03T00:00:00.000Z"), step("s2", "2026-01-31T00:00:00.000Z")] });
+      expect(await t.run((ctx) => ctx.db.query("monthlySpans").collect())).toMatchObject([{ spans: 3 }]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   test("sent again after a lost answer still say which step opened the run", async () => {
     const t = convexTest(schema, modules);
     const projectId = await t.run((ctx) => ctx.db.insert("projects", { name: "Test", clerkOrgId: "org", clerkUserId: "owner" }));

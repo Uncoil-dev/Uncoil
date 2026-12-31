@@ -106,7 +106,8 @@ async function patchRun(ctx: MutationCtx, run: Doc<"agentRuns">, patch: Partial<
 type Group = {
   runs: Map<string, Doc<"agentRuns">>;
   changed: Set<string>;
-  newSpans: Map<string, number>;
+  /** New steps per run, with the run's place in the month's count from before the group changed it. */
+  newSpans: Map<string, { spans: number; position: ReturnType<typeof countPosition> }>;
   active: Set<Id<"projects">>;
 };
 
@@ -119,9 +120,9 @@ async function saveGroup(ctx: MutationCtx, group: Group) {
     void _creationTime;
     await ctx.db.replace(_id, fields);
   }
-  for (const [key, spans] of group.newSpans) {
+  for (const [key, { spans, position }] of group.newSpans) {
     const run = group.runs.get(key)!;
-    await countSpans(ctx, run.projectId, countPosition(run), run.testTrace, spans);
+    await countSpans(ctx, run.projectId, position, run.testTrace, spans);
   }
 }
 
@@ -184,7 +185,11 @@ async function upsertRunSummary(
   if (existing && isNote) return { id: existing._id, created: false };
   if (!group?.active.has(args.projectId)) await touchProjectActivity(ctx, args.projectId);
   group?.active.add(args.projectId);
-  if (!isNote) group?.newSpans.set(key, (group.newSpans.get(key) ?? 0) + 1);
+  const position = existing ? countPosition(existing) : { createdAt: args.createdAt, creationTime: Number.MAX_SAFE_INTEGER };
+  if (!isNote && group) {
+    const counted = group.newSpans.get(key) ?? { spans: 0, position };
+    group.newSpans.set(key, { ...counted, spans: counted.spans + 1 });
+  }
   const recentSpanIds = args.spanId && !isNote
     ? rememberSpanId(existing?.recentSpanIds, args.spanId)
     : existing?.recentSpanIds;
@@ -216,7 +221,7 @@ async function upsertRunSummary(
       waitingForTry: nextTryExpected ? endsAt : undefined,
     });
     if (nextTryExpected) await checkNextTry(id);
-    if (!isNote && !group) await countSpans(ctx, args.projectId, { createdAt: args.createdAt, creationTime: Number.MAX_SAFE_INTEGER }, args.testTrace);
+    if (!isNote && !group) await countSpans(ctx, args.projectId, position, args.testTrace);
     const run = (await ctx.db.get(id))!;
     await countForAlerts(ctx, null, run, { at: Date.parse(endsAt), costUsd: args.costUsd, failedSteps: failedStepTotal(run), unknownCostSteps: args.costUnknown ? 1 : 0 });
     if (status === "failed") {
@@ -287,7 +292,7 @@ async function upsertRunSummary(
     await countForAlerts(ctx, existing, run, step);
   } else {
     await patchRun(ctx, existing, patch, step);
-    await countSpans(ctx, args.projectId, countPosition(existing), existing.testTrace);
+    await countSpans(ctx, args.projectId, position, existing.testTrace);
   }
   if (startsWait) await checkNextTry(existing._id);
   return { id: existing._id, created: false };

@@ -51,7 +51,7 @@ export async function runStatus(options: StatusOptions = {}): Promise<StatusRepo
   if (!apiKey) {
     try {
       const response = await doFetch(`${host}/api/health/region`, { signal: signal() });
-      return { ...base, ok: false, reachable: response.ok, keyAccepted: null, runsLast24h: null, message: "No API key was found. Set UNCOIL_API_KEY, run `npx @uncoil.dev/sdk login`, or pass --key." };
+      return { ...base, ok: false, reachable: response.ok, keyAccepted: null, runsLast24h: null, message: "No API key was found. Set UNCOIL_API_KEY, run `npx \"@uncoil.dev/sdk\" login`, or pass --key." };
     } catch { return unreachable; }
   }
   try {

@@ -88,7 +88,7 @@ export async function runReport(options: ReportOptions): Promise<string> {
   const env = options.env ?? process.env;
   const doFetch = options.fetch ?? fetch;
   const apiKey = (options.apiKey || env.UNCOIL_API_KEY || "").trim();
-  if (!apiKey) throw new Error("No API key was found. Set UNCOIL_API_KEY, run `npx @uncoil.dev/sdk login`, or pass --key.");
+  if (!apiKey) throw new Error("No API key was found. Set UNCOIL_API_KEY, run `npx \"@uncoil.dev/sdk\" login`, or pass --key.");
   const region: UncoilRegion = options.region ?? (/^uncoil_sk_live_us_/.test(apiKey) ? "us" : "eu");
   const host = (options.host || env.UNCOIL_HOST || UNCOIL_REGION_HOSTS[region]).replace(/\/+$/, "");
   const headers = { Authorization: `Bearer ${apiKey}` };

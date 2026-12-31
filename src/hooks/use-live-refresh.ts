@@ -40,3 +40,17 @@ export function useRefreshOnMark(mark: number | null | undefined, active: boolea
     return pollWhileVisible(() => refreshRef.current(), LIVE_FALLBACK_MS);
   }, [active]);
 }
+
+/** Calls `refresh` when a small live value changes. One that is only now arriving is not a change: the first read is already on its way. */
+export function useRefreshOnChange(value: string | undefined, refresh: () => void) {
+  const refreshRef = useRef(refresh);
+  const seen = useRef(value);
+
+  useEffect(() => { refreshRef.current = refresh; }, [refresh]);
+
+  useEffect(() => {
+    if (value === undefined) return;
+    if (seen.current !== undefined && seen.current !== value) refreshRef.current();
+    seen.current = value;
+  }, [value]);
+}

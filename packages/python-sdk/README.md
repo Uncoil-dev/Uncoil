@@ -190,6 +190,22 @@ finished run changes to failed. `asyncio.gather` and `asyncio.to_thread` need no
 A generator function, or a lambda that returns a coroutine, is not covered either: its code runs after the call has
 returned. Wrap a function that reads the generator to the end instead.
 
+### Mark a returned failure as failed
+
+A run counts as failed when an exception leaves the traced function. If your agent catches its errors and returns them, say
+what a failed result looks like with `failed_when`:
+
+```python
+@uncoil.trace_agent(failed_when=lambda result: result["status"] == "failed" and (result.get("error") or True))
+def refund_order(order_id):
+    ...
+```
+
+Return `True`, a reason or an exception for a failure, and anything falsy for a good result. An empty reason counts as good,
+which is why the example ends with `or True`. Your caller gets the same result as before, and the run shows both the result
+and the reason, with the error type `AgentFailed` when you gave no exception. Streamed answers are not checked: raise in the
+stream instead.
+
 ### Stop runaway loops
 
 Pass `max_steps` to `trace_agent` to cap how many steps one run may start (nested steps count). When the next

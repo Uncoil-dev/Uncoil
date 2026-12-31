@@ -1,6 +1,7 @@
-import { mkdtempSync, readFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { HELP, main, optionValue, parseCommand, sdkVersion } from "../src/cli";
 import { runTestTrace } from "../src/test-trace";
@@ -15,6 +16,14 @@ describe("package bin", () => {
     expect(pkg.bin[unscoped]).toBe("dist/cli.js");
     expect(pkg.bin).toMatchObject({ uncoil: "dist/cli.js", "uncoil-doctor": "dist/cli.js" });
   });
+});
+
+it("quotes the package name in every command it prints, because PowerShell reads a bare @name as a variable", () => {
+  const src = fileURLToPath(new URL("../src", import.meta.url));
+  const files = readdirSync(src, { recursive: true, encoding: "utf8" }).filter((file) => file.endsWith(".ts"));
+  const bare = files.flatMap((file) => readFileSync(join(src, file), "utf8").split("\n").filter((line) => /\b(npx|install|add) (-\S+ )*@/.test(line)).map((line) => `${file}: ${line.trim()}`));
+  expect(files.length).toBeGreaterThan(30);
+  expect(bare).toEqual([]);
 });
 
 describe("CLI command parsing", () => {

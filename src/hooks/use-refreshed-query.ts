@@ -1,10 +1,10 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useConvex, useConvexAuth, useQueries } from "convex/react";
 import { getFunctionName, makeFunctionReference, type FunctionArgs, type FunctionReference, type FunctionReturnType } from "convex/server";
 import { api } from "convex/_generated/api";
-import { useRefreshOnMark } from "@/hooks/use-live-refresh";
+import { useRefreshOnChange, useRefreshOnMark } from "@/hooks/use-live-refresh";
 import { latestMark } from "@/lib/poll-while-visible";
 
 type Loaded<T> = { key: string; value?: T; error?: unknown };
@@ -32,7 +32,6 @@ export function useRefreshedQuery<Query extends FunctionReference<"query">>(
   const key = args === "skip" ? null : JSON.stringify(args);
   const name = getFunctionName(query);
   const watched = watch === undefined ? undefined : JSON.stringify(watch);
-  const seen = useRef(watched);
 
   const ids = active ? projectIds.join() : "";
   const marks = useQueries(useMemo(() => Object.fromEntries(
@@ -40,12 +39,7 @@ export function useRefreshedQuery<Query extends FunctionReference<"query">>(
   ), [ids]));
   useRefreshOnMark(latestMark(Object.values(marks)), active, refresh);
 
-  // A watched value that is only now arriving is not a change: the first read is already on its way.
-  useEffect(() => {
-    if (watched === undefined) return;
-    if (seen.current !== undefined && seen.current !== watched) refresh();
-    seen.current = watched;
-  }, [watched, refresh]);
+  useRefreshOnChange(watched, refresh);
 
   useEffect(() => {
     if (!active || key === null) return;

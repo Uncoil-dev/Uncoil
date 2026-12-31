@@ -785,6 +785,7 @@ class UncoilClient:
             _LIVE_CLIENTS.add(self)
         # With ``spool`` on, spans wait in a file on disk until Uncoil answers, and the next start sends what a crash left behind.
         self._spool = Spool.create(self.api_key, spool) if self.api_key else None
+        self._can_turn_on_spool = self._spool is None and spool is None and not (os.environ.get("UNCOIL_SPOOL") or "").strip()
         self._notes_runs = bool(self.api_key) and not notes_are_off(spool)
         if self._notes_runs:
             note_start()
@@ -963,6 +964,16 @@ class UncoilClient:
         problem = self._put_in_queue(span)
         if problem: self._report(problem)
 
+    def _spool_hint(self) -> str:
+        """How to keep unsent spans, unless the app has decided about that itself."""
+        return " To keep unsent spans on this machine and send them at the next start, set UNCOIL_SPOOL=on. The files can hold prompts and answers." if self._can_turn_on_spool else ""
+
+    def _unsent_fate(self, which: str) -> str:
+        """What happens to spans that could not be sent."""
+        if self._spool and self._spool.keeps_spans:
+            return f"{which} are kept on disk and sent at the next start."
+        return f"{which} are dropped.{self._spool_hint()}"
+
     def _put_in_queue(self, span: Dict[str, Any]) -> "Optional[UncoilError]":
         """Returns what went wrong, for the caller to report: `on_error` is the app's own code, which may flush or wait."""
         if self._spool and isinstance(span.get("spanId"), str):
@@ -997,7 +1008,7 @@ class UncoilClient:
         if startup_failed:
             return UncoilError("sender_failed", "Could not start the Uncoil sender.", "Check the process thread limits. This span was not sent.")
         self._log(f"dropped span {span.get('toolName') or span.get('spanType')!r}: {self._queue.maxsize} spans already waiting")
-        return UncoilError("queue_full", "Too many spans are waiting to be sent to Uncoil, so new ones are dropped.", "Check your network and the host setting, or lower the volume with sample_rate.")
+        return UncoilError("queue_full", "Too many spans are waiting to be sent to Uncoil.", f"Check your network and the host setting, or lower the volume with sample_rate. For now, {self._unsent_fate('new spans')}")
 
     def _send_queued(self):
         # A sender stops after a few idle seconds, so clients that are no longer used do not keep a thread.
@@ -1044,7 +1055,7 @@ class UncoilClient:
         if not unsent:
             return
         kept = self._spool is not None and self._spool.keeps_spans
-        fate = "They are saved on this machine and are sent the next time a program here uses the same API key." if kept else "They are lost."
+        fate = "They are saved on this machine and are sent the next time a program here uses the same API key." if kept else f"They are lost.{self._spool_hint()}"
         error = UncoilError("unsent_at_exit", f"The program ended before {unsent} {'span was' if unsent == 1 else 'spans were'} sent.", f"{fate} Call uncoil.flush(timeout=None) at the end of the script to wait for all of them.")
         try:
             if self.on_error:
@@ -1134,7 +1145,7 @@ class UncoilClient:
             self._check_response(status, response)
             return _SEND_AGAIN if status == 429 else 200 <= status < 300
         except Exception as e:
-            self._report(UncoilError("network", f"Could not reach Uncoil ({e}).", f"Check your internet connection and the host setting. Your app keeps running; {'these spans are sent the next time it starts' if self._spool and self._spool.keeps_spans else 'these spans are dropped'}."))
+            self._report(UncoilError("network", f"Could not reach Uncoil ({e}).", f"Check your internet connection and the host setting. Your app keeps running; {self._unsent_fate('these spans')}"))
             return False
         finally:
             with self._gate:
@@ -1740,6 +1751,7 @@ class Span:
         # The client that sends this step, if no other step is open around it.
         self.sender: Optional[UncoilClient] = None
         self.hides_error = False  # set for streams whose errors versions before 0.9.0 missed: only the error's type is sent
+        self.failure: Optional[BaseException] = None  # why the step failed although its code returned, as told by `failed_when`
         self.all_text = False  # the `capture_all_text` of the client that records this step
 
     def set_output(self, output: Any) -> "Span":
@@ -1748,7 +1760,7 @@ class Span:
 
     def set(self, model: Optional[str] = None, input_tokens: Optional[int] = None, output_tokens: Optional[int] = None,
             cost_usd: Optional[float] = None, ttft_ms: Optional[int] = None, **metadata: Any) -> "Span":
-        """Record what the step measured (model, tokens, cost, time to first token in ms); anything else goes into metadata."""
+        """Record what the step measured (model, tokens, cost, time to first token in ms); anything else goes into metadata, and so do the fields of a ``metadata`` dict."""
         if model is not None: self.fields["modelId"] = model
         for key, value, as_int in (("inputTokens", input_tokens, True), ("outputTokens", output_tokens, True), ("costUsd", cost_usd, False), ("ttftMs", ttft_ms, True)):
             if value is not None:
@@ -1758,6 +1770,9 @@ class Span:
                     # Ingest shows such a step as "cost unknown" instead of $0.
                     if number is not None: self.metadata.pop("costUnknown", None)
                     elif key not in self.fields: self.metadata["costUnknown"] = True
+        given = metadata.pop("metadata", None)
+        if given is not None:
+            self.metadata.update(given if isinstance(given, collections.abc.Mapping) else {"metadata": given})
         self.metadata.update(metadata)
         return self
 
@@ -1910,7 +1925,9 @@ def span(name: str, type: str = "span", input: Any = None, metadata: Optional[Di
         message = "" if error is None else hidden and error.__class__.__name__ or str(error) or error.__class__.__name__
         payload: Dict[str, Any] = {
             "spanId": current.id, "spanType": current.span_type, "toolName": current.name,
-            "input": current.input, "output": current.output if error is None else message,
+            "input": current.input,
+            # An agent that returned still has an answer to show next to the reason it failed.
+            "output": current.output if error is None or error is current.failure else message,
             "latencyMs": elapsed_ms(started) if ended_after is None else ended_after, "costUsd": 0,
             "createdAt": datetime.fromtimestamp(started, timezone.utc).isoformat().replace("+00:00", "Z"), "metadata": current.metadata,
             **current.fields,
@@ -1957,10 +1974,11 @@ def span(name: str, type: str = "span", input: Any = None, metadata: Optional[Di
         yield current
         if guard_state:
             reported = True
-            guard_state.after_step(guard_step, {"cost_usd": current.fields.get("costUsd"), "input_tokens": current.fields.get("inputTokens"), "output_tokens": current.fields.get("outputTokens"), "output": current.output}, reserved)
+            guard_state.after_step(guard_step, {"cost_usd": current.fields.get("costUsd"), "input_tokens": current.fields.get("inputTokens"), "output_tokens": current.fields.get("outputTokens"), **({"error": current.failure} if current.failure else {"output": current.output})}, reserved)
         # A run stopped during its last step, or in a step that ignored the stop, still ends as stopped. The exception
         # is a framework that never saw the stop and finished the run: its answer is not thrown away.
         if own_guard and own_guard.stopped and not own_guard.ran_past_stop: raise GuardStopError(own_guard.stopped)
+        error = current.failure
     except BaseException as exc:
         # A Ctrl-C or an early-closed generator ends the step; it is not a failure of the code inside it.
         if not isinstance(exc, (GeneratorExit, KeyboardInterrupt)):
@@ -2085,7 +2103,32 @@ def _normalize_tags(tags: Any) -> List[str]:
     raise UncoilError("bad_tags", f"tags must be a list of strings, but got {tags!r}.", 'Use tags=["prod", "support-bot"].')
 
 
-def trace_agent(client: Optional[UncoilClient] = None, environment: Optional[str] = None, release: Optional[str] = None, deployment_id: Optional[str] = None, session_id: Optional[str] = None, end_user_id: Optional[str] = None, tags: Optional[List[str]] = None, name: Optional[str] = None, max_steps: Optional[int] = None, guard: Union[None, str, GuardPolicy] = None, separate_run: bool = False) -> Callable[[_F], _F]:
+class AgentFailed(Exception):
+    """Recorded when `failed_when` says that an agent's result is a failure. It is never raised."""
+
+
+def _warn(client: UncoilClient, problem: UncoilError) -> None:
+    if hasattr(client, "_report"): client._report(problem)  # a client of one's own may only have ingest()
+
+
+def _reported_failure(failed_when: Callable[[Any], Any], result: Any, client: UncoilClient) -> Optional[BaseException]:
+    """What `failed_when` says about a result: the error to record, or None for a good result. A faulty check never breaks the agent."""
+    try:
+        answer = failed_when(result)
+        if inspect.isawaitable(answer):
+            if inspect.iscoroutine(answer): answer.close()
+            problem = "returned an awaitable"
+        elif isinstance(answer, BaseException):
+            return answer
+        else:
+            return AgentFailed(answer if isinstance(answer, str) else "The agent reported that it failed.") if answer else None
+    except Exception as error:
+        problem = f"raised {error.__class__.__name__}"
+    _warn(client, UncoilError("bad_failed_when", f"failed_when {problem}, so the run was recorded as completed.", "Pass a function that is not async and returns True, a reason or an exception for a failed result."))
+    return None
+
+
+def trace_agent(client: Optional[UncoilClient] = None, environment: Optional[str] = None, release: Optional[str] = None, deployment_id: Optional[str] = None, session_id: Optional[str] = None, end_user_id: Optional[str] = None, tags: Optional[List[str]] = None, name: Optional[str] = None, max_steps: Optional[int] = None, guard: Union[None, str, GuardPolicy] = None, separate_run: bool = False, failed_when: Optional[Callable[[Any], Union[None, bool, str, BaseException]]] = None) -> Callable[[_F], _F]:
     """
     Decorator to wrap an agent's main entry point. Each call is one trace: a new run id, and a root step that
     every step recorded inside it hangs from. The root is sent as run_end (or error) when the call returns.
@@ -2093,6 +2136,9 @@ def trace_agent(client: Optional[UncoilClient] = None, environment: Optional[str
     Called while another traced agent of the same project is running, it is a step of that agent's run instead, unless it
     names a session or user that is not the run's. With `separate_run` it always gets a run of its own, for batch scripts
     and background jobs.
+
+    `failed_when` is for an agent that returns its failures instead of raising them. It gets the result; return True, a
+    reason or an exception to record the run as failed. The caller still gets the result. Streamed answers are not checked.
     """
     tags = _normalize_tags(tags)
 
@@ -2126,12 +2172,23 @@ def trace_agent(client: Optional[UncoilClient] = None, environment: Optional[str
             own_fields = {**_run_fields_of(own), **trace_fields}
             return current_run_id(), {**own_fields, **caller.fields, **({"tags": own_fields["tags"]} if "tags" in own_fields else {})}, {"nested": True}
 
+        def stream_not_checked():
+            _warn(make_client(), UncoilError("failed_when_stream", f'failed_when does not check streamed answers, so it was skipped for "{step_name}".', "Raise an error in the stream to record the run as failed."))
+
+        def finished(step, value):
+            returned = step.result(value)
+            if failed_when is not None:
+                if step.handed_over: stream_not_checked()
+                else: step.opened.failure = _reported_failure(failed_when, value, make_client())
+            return returned
+
         # A generator function returns at once, so the trace must stay open until the stream is consumed.
         if is_stream_function(func):
             @contextlib.contextmanager
             def open_run(args, kwargs):
                 run_id, fields, place = open_place()
                 _last_run.keep(run_id)
+                if failed_when is not None: stream_not_checked()
                 root = span(step_name, type="agent", input=describe(args, kwargs), client=make_client(), max_steps=max_steps, guard=guard, **place)
                 try:
                     with StreamStep(root, _STREAM_VARIABLES, {_trace_fields: fields}, MAX_PAYLOAD_CHARS, sent_before=inspect.isasyncgenfunction(func)) as stream:
@@ -2149,7 +2206,7 @@ def trace_agent(client: Optional[UncoilClient] = None, environment: Optional[str
                 try:
                     root = span(step_name, type="agent", input=describe(args, kwargs), client=make_client(), max_steps=max_steps, guard=guard, **place)
                     with OpenStep(root, _STREAM_VARIABLES, MAX_PAYLOAD_CHARS) as step:
-                        return step.result(await func(*args, **kwargs))
+                        return finished(step, await func(*args, **kwargs))
                 finally:
                     _trace_fields.reset(fields_token)
                     # An agent with a separate run called from inside this one set its own id; the outermost call has the last word.
@@ -2164,7 +2221,7 @@ def trace_agent(client: Optional[UncoilClient] = None, environment: Optional[str
             try:
                 root = span(step_name, type="agent", input=describe(args, kwargs), client=make_client(), max_steps=max_steps, guard=guard, **place)
                 with OpenStep(root, _STREAM_VARIABLES, MAX_PAYLOAD_CHARS) as step:
-                    return step.result(func(*args, **kwargs))
+                    return finished(step, func(*args, **kwargs))
             finally:
                 _trace_fields.reset(fields_token)
                 # An agent with a separate run called from inside this one set its own id; the outermost call has the last word.

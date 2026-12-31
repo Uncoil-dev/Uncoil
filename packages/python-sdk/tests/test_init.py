@@ -65,3 +65,11 @@ def test_gitignore_in_a_parent_folder_up_to_the_git_root_counts(tmp_path, capsys
     (app / ".gitignore").write_text("!.env*\n")  # a nearer file can un-ignore
     main(["init", str(app)])
     assert "add .env.local to .gitignore" in capsys.readouterr().out
+
+
+def test_cli_prints_the_key_line_for_the_shell_of_the_computer(tmp_path, capsys, monkeypatch):
+    (tmp_path / "requirements.txt").write_text("openai\n")
+    for platform, line in (("win32", '$env:UNCOIL_API_KEY="uncoil_sk_live_..."'), ("linux", "export UNCOIL_API_KEY=uncoil_sk_live_...")):
+        monkeypatch.setattr(init.sys, "platform", platform)
+        assert main(["init", str(tmp_path)]) == 0
+        assert line in capsys.readouterr().out

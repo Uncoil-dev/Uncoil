@@ -1,12 +1,13 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { useConvex, useConvexAuth } from "convex/react";
+import { useConvex, useConvexAuth, useQuery } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
 import { api } from "convex/_generated/api";
 import type { Id } from "convex/_generated/dataModel";
-import { useLiveRefresh } from "@/hooks/use-live-refresh";
+import { useLiveRefresh, useRefreshOnChange } from "@/hooks/use-live-refresh";
 import { tweenCount } from "@/lib/count-tween";
+import { DEMO_PROJECT_ID } from "@/lib/demo/demo-config";
 
 export type MonthlyUsage = FunctionReturnType<typeof api.billing.getMonthlyUsage>;
 
@@ -19,6 +20,8 @@ const TICK_MS = 250;
  * write, once per open tab. This reads it once, then again only when the project's activity mark moves (at most
  * once a minute) or the fallback timer fires. Between reads the shown count climbs toward the latest number,
  * so the meter still ticks while data arrives without a backend call per tick.
+ * A changed plan reads it again at once: at the limit no data comes in, so nothing else would clear "New data paused"
+ * for someone who just upgraded.
  */
 export function useMonthlyUsage(projectId: string | null | undefined, enabled = true): MonthlyUsage | undefined {
   const convex = useConvex();
@@ -29,6 +32,8 @@ export function useMonthlyUsage(projectId: string | null | undefined, enabled = 
   const [tick, setTick] = useState(0);
   const active = enabled && isAuthenticated && Boolean(projectId);
   useLiveRefresh(active ? projectId : null, () => setTick((n) => n + 1));
+  const project = useQuery(api.projects.getProjectById, active && projectId && projectId !== DEMO_PROJECT_ID ? { projectId: projectId as Id<"projects"> } : "skip");
+  useRefreshOnChange(project?.planTier, () => setTick((n) => n + 1));
 
   useEffect(() => {
     if (!active || !projectId) return;

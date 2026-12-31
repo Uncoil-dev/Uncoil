@@ -1,6 +1,6 @@
 // An Express endpoint with one traced OpenAI call and a tool, flushed on shutdown.
 //
-// npm install @uncoil.dev/sdk openai express
+// npm install "@uncoil.dev/sdk" openai express
 // Set UNCOIL_API_KEY and OPENAI_API_KEY, run it, then POST { "city": "Oslo" } to http://localhost:3000/weather.
 import express from "express";
 import OpenAI from "openai";

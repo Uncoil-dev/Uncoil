@@ -32,6 +32,18 @@ describe("Step.set", () => {
     expect(s.metadata).not.toHaveProperty("costUsd");
   });
 
+  it("puts the fields of a metadata object straight into metadata", async () => {
+    await span("lookup", (step) => {
+      step.set({ metadata: { index: "docs", hits: 3 }, hits: 4 });
+      step.set({ metadata: null }).set({ metadata: { page: 2 } });
+    }, { metadata: { team: "search" }, client: client() });
+    await span("plain", (step) => { step.set({ metadata: "a note" }); }, { client: client() });
+    await flush();
+    expect(sentStep("lookup").metadata).toMatchObject({ team: "search", index: "docs", hits: 4, page: 2 });
+    expect(sentStep("lookup").metadata).not.toHaveProperty("metadata");
+    expect(sentStep("plain").metadata).toMatchObject({ metadata: "a note" });
+  });
+
   it("sends time to first token as the ttftMs span field, not metadata", async () => {
     await span("chat", (step) => { step.set({ model: "claude-test", ttftMs: 284 }); }, { type: "llm", client: client() });
     await flush();

@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { acceptInvitationAndOpen, type InvitationClient } from "./accept-invitation";
+import { acceptInvitationAndOpen, invitationProblem, NOT_OPEN, WRONG_ACCOUNT, type InvitationClient } from "./accept-invitation";
 
 function client(overrides: Partial<InvitationClient> = {}) {
   const calls: string[] = [];
@@ -26,4 +26,18 @@ test("a refused invitation stays on the page with a plain reason", async () => {
   const message = await acceptInvitationAndOpen(fake, "inv_1", (path) => opened.push(path));
   expect(message).toBe("This invitation belongs to a different account. Sign out and use the invited email address.");
   expect(opened).toEqual([]);
+});
+
+test.each([
+  [{ code: "YOU_ARE_NOT_THE_RECIPIENT_OF_THE_INVITATION", message: "You are not the recipient of the invitation" }, WRONG_ACCOUNT],
+  [{ code: "INVITATION_NOT_FOUND", message: "Invitation not found" }, NOT_OPEN],
+])("an invitation that cannot be looked up says why: %o", async (error, why) => {
+  const { fake, calls } = client({ getInvitation: async () => ({ error }) });
+  expect(await acceptInvitationAndOpen(fake, "inv_1", () => {})).toBe(why);
+  expect(calls).toEqual([]);
+});
+
+test("a lookup that failed on our side does not call the invitation used", () => {
+  expect(invitationProblem({ message: "Failed to fetch" })).toMatch(/could not reach Uncoil/);
+  expect(invitationProblem({})).toMatch(/Try again in a minute/);
 });

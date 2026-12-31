@@ -6,7 +6,7 @@ import { useSearchParams } from "next/navigation";
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { ArrowRight, Eye, EyeOff, KeyRound } from "lucide-react";
 import { authClient, preloadBotCheck } from "@/lib/auth-client";
-import { friendlyAuthError } from "@/lib/auth-errors";
+import { arrivalNote, friendlyAuthError } from "@/lib/auth-errors";
 import { MIN_PASSWORD_LENGTH } from "@/lib/password-rule";
 import { captureAnalytics } from "@/lib/analytics";
 import { startSignUpCheck } from "@/lib/sign-up-check";
@@ -60,6 +60,7 @@ export function BetterAuthForm({ mode, titled = true }: { mode: "sign-in" | "sig
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState(() => SSO_PROBLEMS[searchParams.get("sso") ?? ""] ?? "");
   const [pending, setPending] = useState(false);
+  const arrival = mode === "sign-in" ? arrivalNote(searchParams) : "";
   const minLength = mode === "sign-up" ? MIN_PASSWORD_LENGTH : 8;
   const [ssoOpen, setSsoOpen] = useState(false);
   const requestedPath = searchParams.get("redirect") || searchParams.get("redirect_url");
@@ -157,6 +158,7 @@ export function BetterAuthForm({ mode, titled = true }: { mode: "sign-in" | "sig
 
   return (
     <div>
+      {arrival && !error ? <p role="status" className="mb-5 border-l-4 border-[#090909] bg-white p-3 text-sm leading-6 text-black laptop:mb-3">{arrival}</p> : null}
       {titled ? (
         <>
           <h2 className="font-pixel text-4xl leading-none tracking-[-0.06em]">{mode === "sign-up" ? "Start debugging agents." : "Welcome back."}</h2>

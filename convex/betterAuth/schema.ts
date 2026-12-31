@@ -67,7 +67,8 @@ export const tables = {
     updatedAt: v.number(),
   })
     .index("expiresAt", ["expiresAt"])
-    .index("identifier", ["identifier"]),
+    .index("identifier", ["identifier"])
+    .index("value", ["value"]),
   organization: defineTable({
     name: v.string(),
     slug: v.string(),

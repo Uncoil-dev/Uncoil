@@ -108,6 +108,23 @@ describe("a new account", () => {
   });
 });
 
+test("a new password ends every other reset link of that account, and nobody else's", async () => {
+  const s = setup();
+  const resetLink = async (email: string) => {
+    mails = [];
+    await s.call("request-password-reset", { email, redirectTo: "/reset-password" });
+    return mails[0].text.match(/reset-password\/([^?\s]+)/)![1];
+  };
+  await s.signUp("ada@example.com");
+  await s.signUp("bo@example.com");
+  const [older, other, newest] = [await resetLink("ada@example.com"), await resetLink("bo@example.com"), await resetLink("ada@example.com")];
+  const reset = async (token: string, newPassword: string) => (await s.call("reset-password", { token, newPassword })).status;
+  expect(await reset(newest, "the-new-password")).toBe(200);
+  expect(await reset(older, "someone-elses-pick")).toBe(400);
+  expect((await s.signIn("ada@example.com", "the-new-password")).status).toBe(200);
+  expect(await reset(other, "a-password-for-bo")).toBe(200);
+});
+
 describe("an account stored without its dots", () => {
   test("signs in with and without them", async () => {
     const s = setup();

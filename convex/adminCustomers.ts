@@ -1,3 +1,4 @@
+import { latestAgentRun } from "../src/lib/onboarding-runs";
 import type { QueryCtx } from "./_generated/server";
 import type { Doc } from "./_generated/dataModel";
 import { splitInternalProjects } from "../src/lib/internal-test";
@@ -66,7 +67,10 @@ export async function loadCustomerData(ctx: QueryCtx) {
     auditDocs.push(entry);
     if (auditDocs.length >= 200) break;
   }
-  // Newest run per customer project, for "stopped sending data".
-  const latestRunAt = new Map(projectDocs.flatMap((p, i) => (runsByProject[i][0] ? [[p._id as string, runsByProject[i][0].startedAt] as const] : [])));
+  // Newest run an agent sent per customer project, for "stopped sending data".
+  const latestRunAt = new Map(projectDocs.flatMap((p, i) => {
+    const latest = latestAgentRun(runsByProject[i]);
+    return latest ? [[p._id as string, latest.startedAt] as const] : [];
+  }));
   return { projectDocs, internalDocs, latestRunAt, internalOwners, runDocs, runsTruncated, alertDocs, openAlertCount, alertsTruncated, ruleDocs, auditDocs };
 }

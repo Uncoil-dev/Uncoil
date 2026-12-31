@@ -65,6 +65,11 @@ describe("a kept run", () => {
     expect(command).toMatchObject({ spanType: "tool_call", toolName: "Bash", errorType: "error" });
   });
 
+  it("names a model step whose model the log does not say", () => {
+    const run = buildKeptRun(analyzeLog(JSON.stringify([{ role: "user", content: "Hi" }, { role: "assistant", content: "Hello" }])), ID);
+    expect(keptRunSpans(run, "p1")[1]).toMatchObject({ spanType: "llm_call", modelId: "", toolName: "assistant reply" });
+  });
+
   it("ends well when the agent carried on after a failure", () => {
     const run = buildKeptRun(analyzeLog(JSON.stringify([{ name: "a", type: "tool", error: "boom" }, { name: "b", type: "tool", output: "ok" }])), ID);
     const [root, first] = keptRunSpans(run, "p1");

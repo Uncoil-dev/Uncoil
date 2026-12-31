@@ -39,7 +39,7 @@ export function keptRunSpans(run: KeptRun, projectId: string): SpanEvent[] {
     const listed = resolveCost(undefined, modelId, inputTokens, outputTokens, undefined, currentListPrices(createdAt), false, cacheTokensFrom(metadata), spanType === "llm_call");
     const cost = withLivePrice(listed, { spanType, modelId, inputTokens, outputTokens, metadata });
     return {
-      ...shared, spanId: `${run.id}_${index + 1}`, parentSpanId: rootId, spanType, toolName: spanType === "llm_call" ? "" : mask(step.name), modelId,
+      ...shared, spanId: `${run.id}_${index + 1}`, parentSpanId: rootId, spanType, toolName: spanType === "llm_call" && modelId ? "" : mask(step.name), modelId,
       input: mask(step.input), output: mask(step.output ?? step.error), latencyMs: step.durationMs, costUsd: cost.costUsd, inputTokens, outputTokens,
       ...failure(step), metadata: withCostSource(metadata, cost.source), createdAt,
     };

@@ -1,7 +1,10 @@
 // Runs sent by setup checks rather than by the user's agent: the onboarding
 // connection test (`onboarding-<uuid>`), the SDK setup check (`doctor_<id>`) and
-// the sample run of the SDK `test-trace` command (`test_trace_<id>`).
-export const SETUP_CHECK_PREFIXES = ["onboarding-", "doctor_", "test_trace_"];
+// the sample run of the SDK `test-trace` command (`test_trace_<id>`). A run kept
+// from the log checker (`kept_<uuid>`) is left out with them: a person uploaded
+// it, so it does not show that an agent is connected.
+export const KEPT_RUN_PREFIX = "kept_";
+export const SETUP_CHECK_PREFIXES = ["onboarding-", "doctor_", "test_trace_", KEPT_RUN_PREFIX];
 
 export function isSetupCheckRun(runId: string): boolean {
   return SETUP_CHECK_PREFIXES.some((prefix) => runId.startsWith(prefix));
@@ -10,6 +13,16 @@ export function isSetupCheckRun(runId: string): boolean {
 /** The newest run the agent sent, skipping setup checks. The list is newest first, as `agentRuns.listByProject` returns it. */
 export function latestAgentRun<T extends { runId: string }>(runs: readonly T[]): T | null {
   return runs.find((run) => !isSetupCheckRun(run.runId)) ?? null;
+}
+
+/** The first run in reading order that an agent sent, or null. Gives up after `limit` other runs, so one project can never be read without end. */
+export async function firstAgentRun<T extends { runId: string }>(runs: AsyncIterable<T>, limit = 20): Promise<T | null> {
+  let read = 0;
+  for await (const run of runs) {
+    if (!isSetupCheckRun(run.runId)) return run;
+    if (++read >= limit) break;
+  }
+  return null;
 }
 
 /**

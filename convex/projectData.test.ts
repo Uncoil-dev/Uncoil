@@ -203,6 +203,7 @@ test("erasing runs removes them and everything tied to them, kept runs included,
   await expect(member.mutation(api.projectData.recordErasure, { projectId, kind: "endUser", subjectHash: "h", runs: 1, steps: 1 })).rejects.toThrow("Admin access required");
   expect(await owner.mutation(api.projectData.eraseRuns, args)).toEqual({ deleted: 8, hasMore: false });
   await owner.mutation(api.projectData.recordErasure, { projectId, kind: "endUser", subjectHash: "abc123", runs: 2, steps: 4 });
+  await expect(member.mutation(api.projectData.recordErasure, { projectId, kind: "run", subjectHash: "h", runs: 1, steps: 1 })).rejects.toThrow("Admin access required");
   const left = await t.run(async (ctx) => ({
     runs: (await ctx.db.query("agentRuns").collect()).map((run) => run.runId),
     comments: (await ctx.db.query("comments").collect()).map((c) => c.runId),

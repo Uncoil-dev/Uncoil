@@ -1769,9 +1769,9 @@ export async function deleteProjectAnalytics(projectId: string) {
   }
 }
 
-/** The end users or sessions whose traces someone asked to have deleted. */
-export type ErasureSubject = { kind: "endUser" | "session"; values: readonly string[] };
-const SUBJECT_COLUMNS = { endUser: "endUserId", session: "sessionId" } as const;
+/** The end users, sessions or run whose traces someone asked to have deleted. */
+export type ErasureSubject = { kind: "endUser" | "session" | "run"; values: readonly string[] };
+const SUBJECT_COLUMNS = { endUser: "endUserId", session: "sessionId", run: "runId" } as const;
 // Lists of ids can pass ClickHouse's default 256 KiB query size.
 const LONG_QUERY = { max_query_size: "8388608" };
 const sqlList = (values: readonly string[]) => values.map((value) => `'${sqlString(value)}'`).join(",");

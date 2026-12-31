@@ -179,6 +179,8 @@ test("findSubjectRuns lists every listed person's whole runs, and tells empty se
   });
   await findSubjectRuns("p", { kind: "session", values: ["s1"] });
   assert.match(String(calls[2].init.body), /WHERE projectId = 'p' AND sessionId IN \('s1'\)\)/);
+  await findSubjectRuns("p", { kind: "run", values: ["r'1"] });
+  assert.match(String(calls[3].init.body), /WHERE projectId = 'p' AND runId IN \('r''1'\)\)/);
   // ClickHouse reads a result column named like a filtered column as that result, and refuses the whole query.
   for (const call of calls) assert.doesNotMatch(String(call.init.body), /AS (sessionId|endUserId|runId)\b/);
   // An empty id matches every step without one, which is everybody.

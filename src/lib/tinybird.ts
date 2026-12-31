@@ -1923,7 +1923,7 @@ export type CostGroup = {
   insideUsd?: number; insideUnknownSteps?: number;
 };
 const RANKED_ROWS = 25;
-/** The page loads without the inside costs when a very large project hits one of these. */
+/** The page loads without the inside costs, and says so, when a very large project hits one of these. */
 const INSIDE_LIMITS = { max_execution_time: "5", max_memory_usage: "1000000000" };
 
 /**
@@ -1960,7 +1960,7 @@ export async function costBreakdown(projectId: string, filters: TraceListFilters
     meta ? tinybirdRows<CostGroup>(`SELECT if(value = '', '(unset)', value) AS key, sum(stepCount) AS calls, count() AS traces, sum(costUsd) AS costUsd, sum(unknownCostSteps) AS unknownCostSteps, sum(inputTokens) AS inputTokens, sum(outputTokens) AS outputTokens, sum(latencySum) / greatest(sum(stepCount), 1) AS avgLatencyMs FROM (
       SELECT runId, ${metadataValueSql(meta)} AS value, count() AS stepCount, sum(costUsd) AS costUsd, ${UNKNOWN_COST_STEPS}, sum(inputTokens) AS inputTokens, sum(outputTokens) AS outputTokens, sum(latencyMs) AS latencySum
       FROM ${uniqueSpans(scope)} GROUP BY runId) GROUP BY key ORDER BY costUsd DESC, calls DESC, key LIMIT ${RANKED_ROWS}`) : Promise.resolve([] as CostGroup[]),
-    tinybirdRows<{ key: string; insideUsd: number; insideUnknownSteps: number }>(insideCostSql(scope), INSIDE_LIMITS).catch(() => []),
+    tinybirdRows<{ key: string; insideUsd: number; insideUnknownSteps: number }>(insideCostSql(scope), INSIDE_LIMITS).catch(() => null),
   ]);
 
   const total = totals[0] ?? {};
@@ -1969,7 +1969,7 @@ export async function costBreakdown(projectId: string, filters: TraceListFilters
     ranked[row.field]?.push({ key: String(row.key), calls: num(row.calls), traces: num(row.traces), costUsd: num(row.costUsd), unknownCostSteps: num(row.unknownCostSteps), inputTokens: num(row.inputTokens), outputTokens: num(row.outputTokens), avgLatencyMs: num(row.avgLatencyMs) });
   }
   // A tool that only holds model calls has no cost of its own, so it is ranked by what it holds as well.
-  const insideByTool = new Map(inside.map((row) => [String(row.key), row]));
+  const insideByTool = new Map((inside ?? []).map((row) => [String(row.key), row]));
   const held = (row: CostGroup) => row.costUsd + (row.insideUsd ?? 0);
   ranked.tool = ranked.tool.map((row) => {
     const found = insideByTool.get(row.key);
@@ -1986,6 +1986,8 @@ export async function costBreakdown(projectId: string, filters: TraceListFilters
     bucketSeconds,
     series: series.map((row) => ({ bucket: String(row.bucket), model: String(row.model), costUsd: num(row.costUsd) })),
     groups: ranked,
+    /** False when the inside costs could not be read: a tool's $0 may then hold steps that did cost money. */
+    insideKnown: inside !== null,
     metadata: meta ? { key: meta, rows: metaRows.map((row) => ({ key: String(row.key), calls: num(row.calls), traces: num(row.traces), costUsd: num(row.costUsd), unknownCostSteps: num(row.unknownCostSteps), inputTokens: num(row.inputTokens), outputTokens: num(row.outputTokens), avgLatencyMs: num(row.avgLatencyMs) })) } : null,
     topTraces: top.rows.map((row) => ({
       runId: row.runId, traceName: row.traceName, startedAt: row.startedAt, costUsd: num(row.totalCostUsd), unknownCostSteps: num(row.unknownCostSteps), inputTokens: num(row.inputTokens), outputTokens: num(row.outputTokens),

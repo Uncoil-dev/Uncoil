@@ -5,7 +5,7 @@ import type { CostGroup } from "@/lib/tinybird";
 import { Ledger } from "./costs-explorer";
 
 const row = (key: string, costUsd: number, extra: Partial<CostGroup> = {}): CostGroup => ({ key, calls: 2, traces: 1, costUsd, inputTokens: 0, outputTokens: 0, avgLatencyMs: 5, ...extra });
-const text = (rows: CostGroup[]) => renderToStaticMarkup(createElement(Ledger, { rows, total: 4, incomplete: false, label: "Tool", one: "tool", onPick: () => {} })).replace(/<[^>]+>/g, "|").replace(/\|+/g, "|");
+const text = (rows: CostGroup[], insideKnown = true) => renderToStaticMarkup(createElement(Ledger, { rows, total: 4, incomplete: false, label: "Tool", one: "tool", insideKnown, onPick: () => {} })).replace(/<[^>]+>/g, "|").replace(/\|+/g, "|");
 
 describe("Ledger", () => {
   it("shows what the steps inside a tool cost and leaves the rest of spend on own costs", () => {
@@ -24,5 +24,9 @@ describe("Ledger", () => {
     const shown = text([row("search", 4)]);
     expect(shown).toContain("|$4.00|");
     expect(shown).not.toContain("nside");
+  });
+
+  it("says so when the inside costs could not be read", () => {
+    expect(text([row("check", 0)], false)).toContain("could not be worked out for this range");
   });
 });

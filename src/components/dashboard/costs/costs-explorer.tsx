@@ -186,7 +186,7 @@ export function CostsExplorer({ projectId, initialQuery }: { projectId: string; 
     const total = data.totals.costUsd;
     downloadFile(`costs-by-${tab.id}-${new Date().toISOString().slice(0, 10)}.csv`, toCsv(
       [tab.label, "Cost USD", "Share %", "Calls", "Traces", "Input tokens", "Output tokens", "Avg latency ms", UNKNOWN_STEPS_HEADER, ...(tab.id === "tool" ? ["Cost inside USD"] : [])],
-      rows.map((row) => [row.key, costCell(row.costUsd, row.unknownCostSteps), data.totals.unknownCostSteps ? "" : total > 0 ? (row.costUsd / total) * 100 : 0, row.calls, row.traces, row.inputTokens, row.outputTokens, Math.round(row.avgLatencyMs), row.unknownCostSteps ?? 0, ...(tab.id === "tool" ? [costCell(row.insideUsd ?? 0, row.insideUnknownSteps)] : [])]),
+      rows.map((row) => [row.key, costCell(row.costUsd, row.unknownCostSteps), data.totals.unknownCostSteps ? "" : total > 0 ? (row.costUsd / total) * 100 : 0, row.calls, row.traces, row.inputTokens, row.outputTokens, Math.round(row.avgLatencyMs), row.unknownCostSteps ?? 0, ...(tab.id === "tool" ? [data.insideKnown ? costCell(row.insideUsd ?? 0, row.insideUnknownSteps) : ""] : [])]),
     ), "text/csv;charset=utf-8");
   }
 
@@ -297,7 +297,7 @@ export function CostsExplorer({ projectId, initialQuery }: { projectId: string; 
               </div>
               <button type="button" onClick={exportCsv} disabled={!rows.length} className="ml-auto h-7 max-sm:h-10 border border-[#262C35] px-2.5 text-xs text-[#C9CED6] hover:text-white disabled:opacity-40">Export CSV</button>
             </div>
-            <Ledger rows={rows} total={totals.costUsd} incomplete={Boolean(totals.unknownCostSteps)} label={tab.label} one={tab.one} onPick={(key) => filterHref(tab.param, key)} />
+            <Ledger rows={rows} total={totals.costUsd} incomplete={Boolean(totals.unknownCostSteps)} label={tab.label} one={tab.one} insideKnown={tab.id !== "tool" || data.insideKnown} onPick={(key) => filterHref(tab.param, key)} />
           </section>
 
           <MetadataLedger metaKey={query.metaKey ?? ""} onKey={(metaKey) => update({ metaKey })} metadata={data.metadata} />
@@ -402,7 +402,7 @@ function StackedBars({ series, hover, onHover }: { series: StackedSeries; hover:
   );
 }
 
-export function Ledger({ rows, total, incomplete, label, one, onPick }: { rows: CostGroup[]; total: number; incomplete: boolean; label: string; one: string; onPick: (key: string) => void }) {
+export function Ledger({ rows, total, incomplete, label, one, insideKnown, onPick }: { rows: CostGroup[]; total: number; incomplete: boolean; label: string; one: string; insideKnown: boolean; onPick: (key: string) => void }) {
   if (!rows.length) return <p className="px-4 py-6 text-xs text-[#6B7380]">No {one} recorded on these traces.</p>;
   const withInside = (row: CostGroup) => row.costUsd + (row.insideUsd ?? 0);
   const top = Math.max(...rows.map(withInside), 0);
@@ -446,6 +446,7 @@ export function Ledger({ rows, total, incomplete, label, one, onPick }: { rows: 
           ) : null}
         </tbody>
       </table>
+      {!insideKnown ? <p className="border-t border-[#1A1F27] px-4 py-2 text-xs text-[#8B93A1]">What the steps inside a {one} cost could not be worked out for this range, so $0.00 may be too low. Pick a shorter range.</p> : null}
       {rows.some((row) => row.insideUsd) ? <p className="border-t border-[#1A1F27] px-4 py-2 text-xs text-[#8B93A1]">&ldquo;Inside&rdquo; is what the steps within a {one} cost, over all its calls. The total already has that money, so these rows can add up to more than the total.</p> : null}
     </div>
   );

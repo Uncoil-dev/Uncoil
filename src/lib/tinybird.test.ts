@@ -398,6 +398,7 @@ test("costBreakdown still answers when the cost inside tools cannot be read", as
   const result = await costBreakdown("proj_1", filters);
   assert.equal(result.totals.costUsd, 3.5);
   assert.deepEqual(result.groups.tool.map((row) => [row.key, row.insideUsd]), [["check", undefined]]);
+  assert.equal(result.insideKnown, false);
 });
 
 test("costBreakdown groups spend by a metadata key and keeps an (unset) bucket", async () => {

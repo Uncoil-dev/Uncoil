@@ -536,6 +536,7 @@ test("every link the homepage sections end on leads to a page that exists", () =
     if (!slug) assert.ok(existsSync(`src/app/(frontend)/${area}/page.tsx`), `${href}: no such page`);
     else if (area === "product") assert.ok(features.includes(slug), `${href}: not a feature page`);
     else if (area === "integrations") assert.ok(integrationGuides.some((g) => g.slug === slug), `${href}: not an integration guide`);
+    else if (area === "tools") assert.ok(existsSync(`src/app/(frontend)/tools/${slug.split("#")[0]}/page.tsx`), `${href}: no such tool`);
     else if (area === "docs") assert.ok(guide.includes(`https://www.uncoil.dev${href})`), `${href}: not a listed docs page`);
     else assert.fail(`${href}: unknown area`);
   }

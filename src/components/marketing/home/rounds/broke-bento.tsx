@@ -10,6 +10,7 @@ import { totalCost, usd } from "../run-data";
 import { useCalm } from "../use-calm";
 import { Corners, DASHES } from "./broke-simple";
 import { HoldRoom } from "../hold-room";
+import { PasteLog } from "../paste-log";
 
 // "Where it broke" as a grid of cards on the dark panel, each with a small live piece of the
 // product for the example run: the marked failure, Ask AI, the run in numbers, what comes back,
@@ -249,6 +250,7 @@ export function BrokeBento() {
             {({ play }) => <Walk play={play} />}
           </Card>
         </div>
+        <PasteLog />
       </div>
     </section>
   );

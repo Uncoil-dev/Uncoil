@@ -1,4 +1,5 @@
-import { countSpan } from "./monthlySpans";
+import { countSpans } from "./monthlySpans";
+import { indexOfSpanId, rememberSpanId } from "./spanIds";
 import { roleCanChange } from "./memberRoles";
 import { v } from "convex/values";
 import { internalMutation, internalQuery, mutation, query } from "./functions";
@@ -20,8 +21,6 @@ import { recordAlert } from "./alerts";
 import { isInternalProject } from "../src/lib/internal-test";
 
 const MAX_COUNTABLE_RUNS = 1000;
-/** How many recent span ids a run remembers to recognise a span that is delivered again. */
-export const RECENT_SPAN_ID_LIMIT = 100;
 
 function canAccessProject(
   project: { clerkOrgId?: string; clerkUserId?: string },
@@ -100,6 +99,33 @@ async function patchRun(ctx: MutationCtx, run: Doc<"agentRuns">, patch: Partial<
   await countForAlerts(ctx, run, { ...run, ...patch }, step);
 }
 
+/**
+ * What a group of steps has read and changed so far. Each run is then read once and written once at the end, and the
+ * month's counter is written once per run, however many steps the group holds.
+ */
+type Group = {
+  runs: Map<string, Doc<"agentRuns">>;
+  changed: Set<string>;
+  /** New steps per run, with the run's place in the month's count from before the group changed it. */
+  newSpans: Map<string, { spans: number; position: ReturnType<typeof countPosition> }>;
+  active: Set<Id<"projects">>;
+};
+
+const groupKey = (step: { projectId: Id<"projects">; runId: string }) => `${step.projectId} ${step.runId}`;
+const countPosition = (run: Doc<"agentRuns">) => ({ createdAt: run.createdAt ?? run.startedAt, creationTime: run._creationTime });
+
+async function saveGroup(ctx: MutationCtx, group: Group) {
+  for (const key of group.changed) {
+    const { _id, _creationTime, ...fields } = group.runs.get(key)!;
+    void _creationTime;
+    await ctx.db.replace(_id, fields);
+  }
+  for (const [key, { spans, position }] of group.newSpans) {
+    const run = group.runs.get(key)!;
+    await countSpans(ctx, run.projectId, position, run.testTrace, spans);
+  }
+}
+
 async function upsertRunSummary(
   ctx: MutationCtx,
   args: {
@@ -121,6 +147,7 @@ async function upsertRunSummary(
     costUnknown?: boolean;
     nextTryExpected?: boolean;
   },
+  group?: Group,
 ) {
   const sessionId = args.sessionId?.trim() || undefined;
   const isFailed = args.spanType === "error";
@@ -138,24 +165,33 @@ async function upsertRunSummary(
   const checkNextTry = (runDocId: Id<"agentRuns">) =>
     ctx.scheduler.runAfter(NEXT_TRY_WAIT_MS, internal.agentRuns.failIfNoNextTry, { runDocId, failedTryEndedAt: endsAt });
 
-  const existing = await ctx.db
+  const key = groupKey(args);
+  const existing = group?.runs.get(key) ?? await ctx.db
     .query("agentRuns")
     .withIndex("by_projectId_and_runId", (q) =>
       q.eq("projectId", args.projectId).eq("runId", args.runId),
     )
     .unique();
+  if (existing) group?.runs.set(key, existing);
 
-  if (existing && args.spanId && existing.recentSpanIds?.includes(args.spanId)) {
+  const rememberedAt = existing && args.spanId ? indexOfSpanId(existing.recentSpanIds, args.spanId) : -1;
+  if (existing && rememberedAt >= 0) {
     // The answer to the first write can get lost, so the step that opened the run is told so again. Only known while all its step ids are kept.
-    const opened = existing.recentSpanIds.length === existing.spanCount && existing.recentSpanIds[0] === args.spanId;
+    const opened = existing.recentSpanIds?.length === existing.spanCount && rememberedAt === 0;
     return { id: existing._id, created: opened };
   }
   // The SDK's note that a step is still open is no step of its own. It only opens the run when nothing else has.
   const isNote = args.spanType === "unfinished" && Boolean(args.spanId?.endsWith(":unfinished"));
   if (existing && isNote) return { id: existing._id, created: false };
-  await touchProjectActivity(ctx, args.projectId);
+  if (!group?.active.has(args.projectId)) await touchProjectActivity(ctx, args.projectId);
+  group?.active.add(args.projectId);
+  const position = existing ? countPosition(existing) : { createdAt: args.createdAt, creationTime: Number.MAX_SAFE_INTEGER };
+  if (!isNote && group) {
+    const counted = group.newSpans.get(key) ?? { spans: 0, position };
+    group.newSpans.set(key, { ...counted, spans: counted.spans + 1 });
+  }
   const recentSpanIds = args.spanId && !isNote
-    ? [...(existing?.recentSpanIds ?? []), args.spanId].slice(-RECENT_SPAN_ID_LIMIT)
+    ? rememberSpanId(existing?.recentSpanIds, args.spanId)
     : existing?.recentSpanIds;
 
   if (!existing) {
@@ -185,10 +221,14 @@ async function upsertRunSummary(
       waitingForTry: nextTryExpected ? endsAt : undefined,
     });
     if (nextTryExpected) await checkNextTry(id);
-    if (!isNote) await countSpan(ctx, args.projectId, { createdAt: args.createdAt, creationTime: Number.MAX_SAFE_INTEGER }, args.testTrace);
+    if (!isNote && !group) await countSpans(ctx, args.projectId, position, args.testTrace);
     const run = (await ctx.db.get(id))!;
     await countForAlerts(ctx, null, run, { at: Date.parse(endsAt), costUsd: args.costUsd, failedSteps: failedStepTotal(run), unknownCostSteps: args.costUnknown ? 1 : 0 });
-    if (status === "failed") await ctx.db.patch(id, { failureCheck: await scheduleFailureCheck(ctx, id, undefined) });
+    if (status === "failed") {
+      run.failureCheck = await scheduleFailureCheck(ctx, id, undefined);
+      await ctx.db.patch(id, { failureCheck: run.failureCheck });
+    }
+    group?.runs.set(key, run);
     return { id, created: true };
   }
 
@@ -223,7 +263,7 @@ async function upsertRunSummary(
     failedSteps: (existing.failedSteps ?? (existing.failedRoots === undefined ? priorErrors : 0)) + failedStep || undefined,
     failedRoots: (existing.failedRoots ?? 0) + failedRoot || undefined,
   };
-  await patchRun(ctx, existing, {
+  const patch: Partial<Doc<"agentRuns">> = {
     ...failures,
     status: nextStatus,
     spanCount: existing.spanCount + 1,
@@ -243,10 +283,18 @@ async function upsertRunSummary(
     updatedAt: isLater ? args.createdAt : existing.updatedAt,
     recentSpanIds,
     guardStop: existing.guardStop ?? args.guardStop,
-  }, { at: Date.parse(endsAt), costUsd: args.costUsd, failedSteps: failedStepTotal({ ...existing, ...failures }) - failedStepTotal({ ...existing, errorCount: priorErrors }), unknownCostSteps: args.costUnknown ? 1 : 0 });
+  };
+  const step = { at: Date.parse(endsAt), costUsd: args.costUsd, failedSteps: failedStepTotal({ ...existing, ...failures }) - failedStepTotal({ ...existing, errorCount: priorErrors }), unknownCostSteps: args.costUnknown ? 1 : 0 };
+  if (group) {
+    const run = { ...existing, ...patch };
+    group.runs.set(key, run);
+    group.changed.add(key);
+    await countForAlerts(ctx, existing, run, step);
+  } else {
+    await patchRun(ctx, existing, patch, step);
+    await countSpans(ctx, args.projectId, position, existing.testTrace);
+  }
   if (startsWait) await checkNextTry(existing._id);
-
-  await countSpan(ctx, args.projectId, { createdAt: existing.createdAt ?? existing.startedAt, creationTime: existing._creationTime }, existing.testTrace);
   return { id: existing._id, created: false };
 }
 
@@ -288,7 +336,9 @@ export const upsertRunsFromSpans = mutation({
   handler: async (ctx, { serverSecret, steps }) => {
     requireServer(serverSecret);
     const created: boolean[] = [];
-    for (const step of steps) created.push((await upsertRunSummary(ctx, step)).created);
+    const group: Group = { runs: new Map(), changed: new Set(), newSpans: new Map(), active: new Set() };
+    for (const step of steps) created.push((await upsertRunSummary(ctx, step, group)).created);
+    await saveGroup(ctx, group);
     return created;
   },
 });

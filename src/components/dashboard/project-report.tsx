@@ -36,10 +36,11 @@ function spanCountLabel(count: number) {
 }
 
 export function ProjectReport({ projectId }: { projectId: string }) {
+  // A report covers a month and adds up many runs, so new data alone does not reload it: every ten minutes is enough.
   const { data: summary } = useRefreshedQuery(api.projects.getProjectManagementSummary, projectId ? {
     projectId: projectId as Id<"projects">,
     days: REPORT_RANGE_DAYS,
-  } : "skip", [projectId]);
+  } : "skip", []);
   const alerts = useQuery(api.alerts.listByProject, projectId ? {
     projectId: projectId as Id<"projects">,
   } : "skip");

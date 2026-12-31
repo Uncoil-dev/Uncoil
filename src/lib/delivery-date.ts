@@ -70,6 +70,8 @@ export function findDeliveryDateMismatch<S extends GroundingSpan>(spans: S[]): {
   const returned: { tool: S; day: Day }[] = [];
   for (const tool of found.tools) {
     if (daysIn(tool.output!).some((day) => daysApart(day, said) === 0)) return null;
+    // The date can be in the part that was left out.
+    if (tool.output!.includes("… [truncated ")) return null;
     let value: unknown;
     try { value = JSON.parse(tool.output!); } catch { continue; }
     const { days, unclear } = deliveryDates(value);

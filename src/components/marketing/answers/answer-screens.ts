@@ -20,13 +20,13 @@ const DIR = "/images/product-screens";
  */
 export const answerScreens: Record<string, AnswerScreen> = {
   "prompt-tracing-for-ai-workflows": {
-    src: `${DIR}/trace-3.webp`,
+    src: `${DIR}/trace-4.webp`,
     w: 2000,
     h: 958,
     crop: { x: 0, y: 0, w: 2000, h: 958 },
-    mark: { x: 1088, y: 357, w: 894, h: 199 },
+    mark: { x: 1086, y: 371, w: 898, h: 161 },
     alt: "A failed run open in Uncoil: the step tree on the left and the failed step's error on the right",
-    caption: "A bad run opened: the step that failed, with its error and what to do about it",
+    caption: "A bad run opened: the step that failed, with its error and its input",
   },
 };
 

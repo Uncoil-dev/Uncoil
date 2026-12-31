@@ -16,7 +16,7 @@ try:
 except ImportError as error:
     raise ImportError("Install uncoil-sdk[llamaindex] to use LlamaIndex tracing") from error
 from .integrations import Observation, _dict
-from . import _client, _payload, current_run_id, current_span_id
+from . import MAX_PAYLOAD_CHARS, _clean_text, _client, current_run_id, current_span_id
 
 _KINDS = (("LLM", "llm_call"), ("Retriever", "retrieval"), ("Tool", "tool_call"), ("Embedding", "retrieval"))
 
@@ -44,8 +44,8 @@ def _inputs(bound, all_text):
         else:
             fields = {key: value for key, value in {**fields, **(fields.pop("_data", None) or {})}.items() if value is not None and key != "_data"}
             # Versions before 0.9.0 sent all arguments, where the question can be missing.
-            before = _payload(given)
-            if all_text or all(_payload(value).strip('"') in before for value in fields.values()): return fields
+            before = _clean_text(given)[:MAX_PAYLOAD_CHARS]
+            if all_text or all(_clean_text(value).strip('"') in before for value in fields.values()): return fields
     # Methods taking **kwargs list those arguments under one "kwargs" key; lift them to the top level.
     return {**{k: v for k, v in given.items() if k != "kwargs"}, **(given.get("kwargs") or {})}
 

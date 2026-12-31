@@ -28,6 +28,7 @@ export function LogChecker() {
   const analysis = useMemo(() => analyzeLog(deferred), [deferred]);
   const model = getModel(modelId) ?? models[0];
   const t = analysis.totals;
+  const unclear = analysis.findings.some((f) => f.id === "mentioned-failure" || f.id === "unplaced-error");
   const hasInput = text.trim().length > 0;
   const maxDuration = Math.max(1, ...analysis.steps.map((s) => s.durationMs ?? 0));
   const cost = callCost(model, t.inputTokens, t.outputTokens);
@@ -81,7 +82,7 @@ export function LogChecker() {
       ) : (
         <>
           <DStatGrid label="Summary of the run">
-            <DStat focus={t.errors > 0} label="Result" value={t.errors > 0 ? `${t.errors} failed` : "No failures"} note={`${t.steps} steps read as ${formatLabel[analysis.format].toLowerCase()}${t.llmCalls ? `, ${t.llmCalls} model calls, ${t.toolCalls} tool calls` : ""}`} />
+            <DStat focus={t.errors > 0} label="Result" value={t.errors > 0 ? `${t.errors} failed` : unclear ? "Nothing clear" : "No failures"} note={`${t.steps} steps read as ${formatLabel[analysis.format].toLowerCase()}${t.llmCalls ? `, ${t.llmCalls} model calls, ${t.toolCalls} tool calls` : ""}`} />
             <DStat label="Total time" value={t.wallMs !== undefined ? formatMs(t.wallMs) : "Unknown"} note={t.wallMs === undefined ? "No timestamps or durations found" : undefined} />
             <DStat label={`Tokens${t.tokensEstimated ? " (partly estimated)" : ""}`} value={(t.inputTokens + t.outputTokens).toLocaleString("en-US")} note={t.inputTokens + t.outputTokens ? `${t.inputTokens.toLocaleString("en-US")} in, ${t.outputTokens.toLocaleString("en-US")} out, about ${money(cost)} on ${model.name}` : "No token counts found"} />
             <DStat label="Wasted tokens" value={t.wastedTokens.toLocaleString("en-US")} note={t.wastedTokens ? `Repeats and failed calls, about ${money(wasteCost)} on ${model.name}` : "No model tokens were lost to repeats or failed calls"} />

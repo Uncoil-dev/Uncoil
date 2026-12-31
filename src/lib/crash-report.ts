@@ -2,6 +2,7 @@ import { uncoilOnly } from "@/lib/self-hosted";
 import { createHash } from "node:crypto";
 
 import { addCrashDigestEntry, takeCrashDigestEntries, type CrashDigestEntry } from "@/lib/redis-cache";
+import { CLOUD_CRASH_INTAKE, PUBLIC_SITE_HOST } from "@/lib/report-browser-crash";
 import { sendTransactionalEmail } from "@/lib/transactional-email";
 
 export type CrashReport = {
@@ -10,6 +11,8 @@ export type CrashReport = {
   stack?: string;
   route?: string;
   digest?: string;
+  /** The host the visitor asked for, when known. */
+  host?: string;
 };
 
 const clip = (value: string | undefined, max: number) => (value ?? "").slice(0, max);
@@ -39,6 +42,7 @@ export const CRASH_DIGEST_TO = process.env.CRASH_ALERT_EMAIL || uncoilOnly("admi
 /**
  * Logs the error and adds it to the pending digest in Redis. Nothing is emailed here:
  * `sendCrashDigest` mails one list of everything new, grouped by fingerprint, once an hour.
+ * The public site has no Redis, so it hands the scrubbed report to the cloud app instead.
  */
 export async function reportCrash(input: CrashReport) {
   const report: CrashReport = {
@@ -54,6 +58,15 @@ export async function reportCrash(input: CrashReport) {
   console.error("[crash]", JSON.stringify({ fingerprint, ...report }));
 
   try {
+    if (input.host === PUBLIC_SITE_HOST && !process.env.REDIS_URL) {
+      const response = await fetch(CLOUD_CRASH_INTAKE, {
+        method: "POST",
+        body: JSON.stringify({ ...report, route: `${PUBLIC_SITE_HOST}${report.route}` }),
+        signal: AbortSignal.timeout(2_000),
+      });
+      if (!response.ok) throw new Error(`crash intake answered ${response.status}`);
+      return { queued: true as const };
+    }
     const now = Date.now();
     await addCrashDigestEntry({
       fingerprint,

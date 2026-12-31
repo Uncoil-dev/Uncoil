@@ -51,6 +51,7 @@ import requests as _requests_fallback
 
 from .images import extract_images, hide_image_data, without_images, without_image_data
 from ._rerun import note as note_for_rerun, running as rerun_running
+from .cut import cut_text, with_rule
 from .privacy import resolve_capture_all_text, resolve_capture_content, resolve_capture_images, resolve_enabled, mask_feedback_content, strip_feedback_content, strip_span_content, turns_content_off, with_error_code
 from .stack import MAX_STACK_TRACE_CHARS, stack_trace
 
@@ -111,6 +112,8 @@ _SECRET_PATTERNS = [
     re.compile(r"\b(?:sk|pk|rk)[-_](?:live|test|proj|ant)?[-_]?[A-Za-z0-9_-]{16,}"),
     # It looks once per word whether the word has the three parts. Trying every "eyJ" in a long word takes a time that grows with the square of its length.
     re.compile(_LONG_WORD + r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}"),
+    # A whole private key: its last lines are not recognised as one when the first line is left out at a cut.
+    re.compile(r'-----BEGIN [A-Z ]{0,30}PRIVATE KEY-----(?:(?!-----BEGIN)[^"])*?-----END [A-Z ]{0,30}PRIVATE KEY-----'),
     # Provider token formats with a fixed prefix: GitHub, AWS access key ids, Slack, Google API keys and npm.
     re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{22,}|AKIA[0-9A-Z]{16}|xox[abposr]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{35}|npm_[A-Za-z0-9]{36})(?![A-Za-z0-9_])"),
     # Backslashes (at any nesting depth) let it match JSON that was serialised into a string first, such as model tool call arguments.
@@ -189,6 +192,10 @@ def _passes_luhn(digits: str) -> bool:
 
 def build_redactor(pii: bool = True, patterns: Optional[List[Any]] = None, fn: Optional[Callable[[str], str]] = None, replacement: str = "[redacted]") -> Optional[Callable[[str], str]]:
     """Build the clean-up applied to prompts and answers. Emails, phone numbers and card numbers are masked unless pii=False."""
+    return _redactor_for(lambda text, rule: rule(text), pii, patterns, fn, replacement)
+
+
+def _redactor_for(run: Callable[[str, Callable[[str], str]], str], pii: bool = True, patterns: Optional[List[Any]] = None, fn: Optional[Callable[[str], str]] = None, replacement: str = "[redacted]") -> Optional[Callable[[str], str]]:
     compiled: List[Any] = []
     for pattern in patterns or []:
         if isinstance(pattern, str):
@@ -222,6 +229,9 @@ def build_redactor(pii: bool = True, patterns: Optional[List[Any]] = None, fn: O
                 text = _MORE_EMAILS.sub(replacement, text)
             text = redact_numeric_parts(text, lambda part: _MORE_PHONES.sub(replacement, part))
             text = redact_numeric_parts(text, lambda part: _MORE_CARDS.sub(_card, part))
+        return run(text, users_rules) if compiled or fn else text
+
+    def users_rules(text: str) -> str:
         text = own_rules(text)
         letters = _with_letters(text)
         if letters == text:
@@ -245,8 +255,8 @@ def sample_bucket(run_id: str) -> float:
     return h / 4294967296
 
 
-def _payload(value: Any) -> str:
-    """Serialise an input or output, remove obvious secrets and image data and cap its size. Images that may be sent travel as attachments."""
+def _clean_text(value: Any) -> str:
+    """Serialise an input or output and remove obvious secrets and image data. Images that may be sent travel as attachments."""
     if value is None:
         return ""
     if isinstance(value, str):
@@ -258,10 +268,12 @@ def _payload(value: Any) -> str:
             value = hide_image_data(str(value))
     if not value.isascii():
         value = value.encode("utf-8", "replace").decode("utf-8")  # half of a character pair cannot be sent
-    value = _redact(value)
-    if len(value) > MAX_PAYLOAD_CHARS:
-        value = value[:MAX_PAYLOAD_CHARS] + f"… [truncated {len(value) - MAX_PAYLOAD_CHARS} chars]"
-    return value
+    return _redact(value)
+
+
+def _payload(value: Any) -> str:
+    """An input or output as it is sent: cleaned and cut to size."""
+    return cut_text(_clean_text(value), MAX_PAYLOAD_CHARS)
 
 
 def _cap_metadata(metadata: Dict[str, Any]) -> Dict[str, Any]:
@@ -284,7 +296,7 @@ def _cap_metadata(metadata: Dict[str, Any]) -> Dict[str, Any]:
             except Exception:
                 text = None
         if text is not None and len(text) > MAX_PAYLOAD_CHARS:
-            value = text[:MAX_PAYLOAD_CHARS] + f"… [truncated {len(text) - MAX_PAYLOAD_CHARS} chars]"
+            value = cut_text(text, MAX_PAYLOAD_CHARS)
         capped[key] = value
     return capped
 
@@ -706,7 +718,7 @@ class UncoilClient:
             raise UncoilError("bad_sample_rate", f"sample_rate must be a number from 0 to 1, but got {sample_rate!r}.", "Use 1 to record every run, 0.1 to record about one in ten.")
         self.sample_rate = float(sample_rate)
         self.keep_errors = keep_errors
-        self._redactor = build_redactor(**(redact or {}))
+        self._redactor = _redactor_for(lambda text, rule: with_rule(text, MAX_PAYLOAD_CHARS, rule), **(redact or {}))
         key_region = self._api_key_region(self.api_key)
         # With no region set, the key's own region picks the host, so a US key works without extra config.
         # A wrong address, region or key region is reported like a wrong key: the client records nothing and the app runs on.
@@ -1190,13 +1202,15 @@ class UncoilClient:
         if found:
             self._report(UncoilError("bad_number", "A span had a negative or non-finite number in latencyMs, costUsd, a token count or a timing field.", "latencyMs was set to 0 and the other bad values were omitted. Check the clock and cost calculation that produced the value."))
 
-    def _mask(self, value: Any, cleaned: bool = False) -> str:
-        """Text cleaned of secrets, cut to size and passed through the caller's own redaction. ``cleaned`` text skips the first two."""
-        text = value if cleaned and isinstance(value, str) else _payload(value)
+    def _mask(self, value: Any, cleaned: bool = False, limit: int = MAX_PAYLOAD_CHARS) -> str:
+        """Text cleaned of secrets, passed through the caller's own redaction and then cut to size, so no half of a secret is left at
+        a cut. ``cleaned`` text only gets the redaction."""
+        saved = cleaned and isinstance(value, str)
+        text = value if saved else _clean_text(value)
         masked = self._redactor(text) if self._redactor and text else text
         if not isinstance(masked, str):
             raise TypeError("redact did not return a string")
-        return masked
+        return masked if saved else cut_text(masked, limit)
 
     def _report_redact_failed(self, error: Exception, what: str):
         self._report(UncoilError("redact_failed", f"The redact function raised {error.__class__.__name__}, so this {what} was sent without its content.", "Fix the function passed as redact={'fn': ...}; it must accept a string and return a string."))
@@ -1224,7 +1238,7 @@ class UncoilClient:
                 allowed["metadata"] = {**allowed["metadata"], "toolCalls": [{**call, "arguments": mask(call["arguments"])} if isinstance(call, dict) and call.get("arguments") else call for call in calls] if isinstance(calls, (list, tuple)) else mask(calls)}
             for key in ("input", "output", "errorMessage", "stackTrace"):
                 if key in allowed and not (key == "stackTrace" and allowed[key] is None):
-                    allowed[key] = mask(allowed[key])
+                    allowed[key] = mask(allowed[key]) if key != "stackTrace" else self._mask(allowed[key], saved, sys.maxsize)
             if allowed.get("stackTrace"):
                 # Cut after redaction, so a secret at the edge is not split into something no rule matches.
                 allowed["stackTrace"] = allowed["stackTrace"][:MAX_STACK_TRACE_CHARS]
@@ -1669,7 +1683,7 @@ class UncoilClient:
                         # An `error` step ends the run as failed, so it is only right when no model is left to try.
                         spanType="error" if is_last_try and not root_ends_run else "llm_call",
                         errorType=error.__class__.__name__,
-                        errorMessage=_payload(str(error)),
+                        errorMessage=_clean_text(str(error)),
                         stackTrace=stack_trace(error, self.capture_all_text),
                         input=input_data if input_data is not None else "",
                         output=str(error),
@@ -1940,7 +1954,7 @@ def span(name: str, type: str = "span", input: Any = None, metadata: Optional[Di
             payload["metadata"] = {**current.metadata, "stepType": current.span_type}
         if error is not None:
             payload["errorType"] = error.__class__.__name__
-            payload["errorMessage"] = _payload(message)
+            payload["errorMessage"] = _clean_text(message)
             payload["stackTrace"] = stack_trace(error, current.all_text)
             payload["metadata"] = with_error_code(payload["metadata"], error)
             if root:

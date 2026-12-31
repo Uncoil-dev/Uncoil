@@ -140,6 +140,45 @@ describe("crash digest", () => {
   });
 });
 
+describe("a server error on the public site, which has no Redis", () => {
+  const fetchMock = vi.fn();
+  const crash = { source: "server" as const, message: "fail for me@example.com", route: "/pricing?email=ann", digest: "123" };
+  beforeEach(() => {
+    addCrashDigestEntry.mockReset().mockResolvedValue(undefined);
+    fetchMock.mockReset().mockResolvedValue(new Response(null, { status: 204 }));
+    vi.stubGlobal("fetch", fetchMock);
+    vi.stubEnv("REDIS_URL", "");
+    vi.spyOn(console, "error").mockImplementation(() => {});
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+    vi.restoreAllMocks();
+  });
+
+  it("goes to the cloud app with private text already removed", async () => {
+    expect(await reportCrash({ ...crash, host: "www.uncoil.dev" })).toEqual({ queued: true });
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(url).toBe("https://eu.cloud.uncoil.dev/api/crash");
+    expect(JSON.parse(init.body)).toEqual({ source: "server", message: "fail for [email]", stack: "", route: "www.uncoil.dev/pricing", digest: "123" });
+    expect(addCrashDigestEntry).not.toHaveBeenCalled();
+  });
+
+  it("never leaves a copy on another address, or one with its own Redis", async () => {
+    await reportCrash({ ...crash, host: "traces.example.com" });
+    await reportCrash(crash);
+    vi.stubEnv("REDIS_URL", "redis://localhost");
+    await reportCrash({ ...crash, host: "www.uncoil.dev" });
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(addCrashDigestEntry).toHaveBeenCalledTimes(3);
+  });
+
+  it("does not throw when the cloud app cannot be reached", async () => {
+    fetchMock.mockRejectedValue(new Error("down"));
+    expect(await reportCrash({ ...crash, host: "www.uncoil.dev" })).toEqual({ queued: false, reason: "error" });
+  });
+});
+
 describe("the page of a crash", () => {
   afterEach(() => vi.restoreAllMocks());
 

@@ -32,6 +32,27 @@ describe("clear errors", () => {
     const seen: UncoilError[] = [];
     new UncoilClient({ apiKey: "sk-openai-123", onError: (e) => seen.push(e) });
     expect(seen[0].code).toBe("odd_key");
+    expect(seen[0].hint).toContain('`npx "@uncoil.dev/sdk" login`');
+  });
+  it.each(["uncoil_sk_live_", "earlier_sk_live_eu_"])("names the setting that holds a %s key when UNCOIL_API_KEY is empty", (prefix) => {
+    const seen: UncoilError[] = [];
+    vi.stubEnv("UNCOIL_API_KEY", "");
+    vi.stubEnv("OTHER_VENDOR_KEY", `sk_live_${"a".repeat(32)}`);
+    new UncoilClient({ onError: (e) => seen.push(e) });
+    expect(String(seen[0])).not.toContain("OTHER_VENDOR_KEY");
+    vi.stubEnv("AGENT_TRACE_KEY", prefix + "b".repeat(32));
+    new UncoilClient({ onError: (e) => seen.push(e) });
+    vi.unstubAllEnvs();
+    expect(String(seen[1])).toContain("AGENT_TRACE_KEY looks like it holds an Uncoil key");
+    expect(String(seen[1])).not.toContain("b".repeat(32));
+  });
+  it("does not throw when the runtime refuses to list the environment", () => {
+    const seen: UncoilError[] = [];
+    vi.stubEnv("UNCOIL_API_KEY", "");
+    const real = process.env;
+    process.env = new Proxy(real, { ownKeys() { throw new Error("NotCapable"); } });
+    try { new UncoilClient({ onError: (e) => seen.push(e) }); } finally { process.env = real; vi.unstubAllEnvs(); }
+    expect(seen[0].code).toBe("missing_key");
   });
   it.each(["uncoil_sk_test_abc", " uncoil_live_abc"])("names the uncoil_sk_live_ prefix for %j without logging the key", (key) => {
     const seen: UncoilError[] = [];

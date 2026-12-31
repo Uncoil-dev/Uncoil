@@ -146,7 +146,10 @@ describe("setup checker", () => {
   it("points to the missing-traces guide whether or not the check passed", async () => {
     mockFetch();
     const passed = formatReport(await runDoctor({ apiKey: KEY }));
+    vi.stubEnv("AGENT_TRACE_KEY", `earlier_sk_live_eu_${"b".repeat(32)}`);
     const failed = formatReport(await runDoctor({ apiKey: "" }));
+    expect(failed).toContain("AGENT_TRACE_KEY looks like it holds an Uncoil key, but only UNCOIL_API_KEY is read");
+    expect(failed).not.toContain("b".repeat(32));
     expect(passed).toContain("https://uncoil.dev/docs/troubleshooting");
     expect(failed).toContain("https://uncoil.dev/docs/troubleshooting");
   });

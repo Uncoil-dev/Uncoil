@@ -28,9 +28,17 @@ def where_env_was_looked_for() -> str:
     return f" Looked for .env.local and .env in {folder}." + (f" Found {misnamed} there: rename it to .env." if misnamed else "")
 
 
+def key_under_another_name() -> str:
+    """Names an environment variable that holds an Uncoil key while UNCOIL_API_KEY is empty. Never shows the key itself."""
+    name = next((name for name, value in os.environ.items() if name != "UNCOIL_API_KEY" and re.fullmatch(r"[a-z]+_sk_live_(?:(?:eu|us)_)?[0-9a-f]{32}", value.strip())), None)
+    return f" {name} looks like it holds an Uncoil key, but only UNCOIL_API_KEY is read: rename it to UNCOIL_API_KEY." if name else ""
+
+
 def is_masked_key(key: str) -> bool:
     """True for a key copied from a page that shows it shortened, with dots or stars in place of its middle."""
     return bool(re.search(r"[^\x21-\x7e]|\*|\.\.\.", key))
 
+
+ODD_KEY_FIX = "Check that no other service's key was pasted by mistake. To get a new Uncoil key, run `uncoil login` in this folder, or make one on the API keys page of your dashboard."
 
 MASKED_KEY_FIX = "Pages show a saved key with dots or stars in its middle. Paste the full key; if you no longer have it, make a new one on the API keys page of your dashboard."

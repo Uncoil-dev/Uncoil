@@ -140,11 +140,23 @@ def test_traced_function_runs_without_a_key(monkeypatch, capsys):
     assert capsys.readouterr().out.count("No Uncoil API key") == 1
 
 
+@pytest.mark.parametrize("prefix", ["uncoil_sk_live_", "earlier_sk_live_eu_"])
+def test_missing_key_names_the_setting_that_holds_one(monkeypatch, prefix):
+    monkeypatch.setenv("UNCOIL_API_KEY", "")
+    monkeypatch.setenv("OTHER_VENDOR_KEY", "sk_live_" + "a" * 32)
+    seen = []
+    UncoilClient(on_error=seen.append)
+    assert "OTHER_VENDOR_KEY" not in str(seen[0])
+    monkeypatch.setenv("AGENT_TRACE_KEY", prefix + "b" * 32)
+    UncoilClient(on_error=seen.append)
+    assert "AGENT_TRACE_KEY looks like it holds an Uncoil key" in str(seen[1]) and "b" * 32 not in str(seen[1])
+
+
 def test_odd_key_is_flagged_without_failing():
     seen = []
     UncoilClient(api_key="sk-openai-123", on_error=seen.append)
     assert seen[0].code == "odd_key"
-    assert "quote" not in seen[0].hint
+    assert "quote" not in seen[0].hint and "`uncoil login`" in seen[0].hint
 
 
 @pytest.mark.parametrize("value", ['"uncoil_sk_live_abc"', "'uncoil_sk_live_abc'", "Bearer uncoil_sk_live_abc"])

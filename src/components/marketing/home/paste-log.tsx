@@ -1,11 +1,10 @@
 "use client";
 
 import { useState } from "react";
-import { useRouter } from "next/navigation";
 import { ArrowRight } from "lucide-react";
 import { ToolGlyph } from "@/components/marketing/tools/tool-glyph";
 import { ICONS } from "@/components/marketing/tools/tool-icons";
-import { holdPastedLog } from "@/lib/tools/pasted-log";
+import { openWithPastedLog } from "@/lib/tools/pasted-log";
 import { LOG_CHECKER } from "./links";
 
 /**
@@ -14,14 +13,12 @@ import { LOG_CHECKER } from "./links";
  * only get the button, because nobody has a log on the clipboard there.
  */
 export function PasteLog() {
-  const router = useRouter();
   const [text, setText] = useState("");
   return (
     <form
       onSubmit={(e) => {
         e.preventDefault();
-        holdPastedLog(text);
-        router.push(LOG_CHECKER);
+        openWithPastedLog(text, LOG_CHECKER);
       }}
       className="relative mt-3 grid gap-4 border border-[#eceae3]/12 bg-[#111110] p-5 md:py-4 md:grid-cols-[minmax(0,1fr)_minmax(0,1.5fr)_auto] md:items-center md:gap-6"
     >

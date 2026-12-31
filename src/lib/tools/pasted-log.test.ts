@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { holdPastedLog, takePastedLog } from "./pasted-log";
+import { holdPastedLog, openWithPastedLog, takePastedLog } from "./pasted-log";
 
 function storage() {
   const kept = new Map<string, string>();
@@ -28,4 +28,13 @@ it("opens the checker empty when the browser blocks storage", () => {
   vi.stubGlobal("window", { get sessionStorage() { throw new Error("blocked"); } });
   expect(() => holdPastedLog("a log")).not.toThrow();
   expect(takePastedLog()).toBe("");
+});
+
+it("opens the checker with a full page load, after the log is stored", () => {
+  const sessionStorage = storage();
+  const opened: [string, number][] = [];
+  vi.stubGlobal("window", { sessionStorage, location: { assign: (to: string) => opened.push([to, sessionStorage.size()]) } });
+  openWithPastedLog("ERROR tool refund failed", "/tools/agent-log-checker#tool");
+  expect(opened).toEqual([["/tools/agent-log-checker#tool", 1]]);
+  expect(takePastedLog()).toBe("ERROR tool refund failed");
 });

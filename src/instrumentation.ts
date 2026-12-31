@@ -80,17 +80,19 @@ export async function register() {
 
 export async function onRequestError(
   error: unknown,
-  request: { path: string },
+  request: { path: string; headers: NodeJS.Dict<string | string[]> },
 ) {
   if (process.env.PLAYWRIGHT_LOCAL_SERVER === "1" || process.env.NODE_ENV !== "production") return;
   if (process.env.NEXT_RUNTIME === "nodejs") {
     const err = error instanceof Error ? error : new Error(String(error));
     const { reportCrash } = await import("@/lib/crash-report");
+    const host = request.headers["x-forwarded-host"] ?? request.headers.host;
     await reportCrash({
       source: "server",
       message: err.message,
       stack: err.stack,
       route: request.path,
+      host: String(host ?? "").split(",")[0].trim().toLowerCase(),
       digest: (err as { digest?: string }).digest,
     });
   }

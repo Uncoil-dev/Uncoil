@@ -66,6 +66,14 @@ test("sends the error payload through sendBeacon when it accepts the report", ()
   });
 });
 
+test("reports an error on the public site to the cloud app, which keeps the error list", () => {
+  stub();
+  set("window", { location: { hostname: "www.uncoil.dev", pathname: "/pricing" } });
+  reportBrowserCrash(new Error("boom"));
+  assert.equal(beacons[0].url, "https://eu.cloud.uncoil.dev/api/crash");
+  assert.equal(JSON.parse(beacons[0].body).route, "www.uncoil.dev/pricing");
+});
+
 test("omits digest from the payload when the error has none", () => {
   stub();
   reportBrowserCrash(new Error("no digest"));

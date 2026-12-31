@@ -25,12 +25,19 @@ const SCRIPT = new RegExp(String.raw`^(?:[^\t]+\t[^\t]+\t)?${TIME}\s(?:\u001b|\^
 const SOURCE = new RegExp(String.raw`^(?:[^\t]+\t[^\t]+\t(?=\d{4}-)|[A-Z][a-z]{2} [ \d]\d \d{2}:\d{2}:\d{2} \S+ [\w.@-]+\[\d+\]: |\([\w:. -]*\bpid=\d+[^)]*\)\s?|\[pod/[^\]]+\] )`);
 const CONTAINER = /^[A-Za-z][\w.-]*\s*\| ?/;
 /** The time, or the level, time and file, that some programs repeat on every line of a crash. */
-const CRASH_TIME = new RegExp(String.raw`^(?:${TIME}(?: \| | |$)|${LEVEL} \d\d-\d\d ${TIME} \[[^\]]+\](?: |$))`);
+const CRASH_TIME = new RegExp(String.raw`^(?:${TIME}(?: \| | |\t|$)|${LEVEL} \d\d-\d\d ${TIME} \[[^\]]+\](?: |$))`);
 
 export function cleanLines(text: string): string[] {
   let lines = text.split(/\r?\n/).filter((line) => !SCRIPT.test(line)).map((line) => line.replace(COLOUR, "").replace(SOURCE, ""));
   const filled = lines.filter((line) => line.trim());
   if (filled.length > 1 && filled.filter((line) => CONTAINER.test(line)).length >= filled.length * 0.8) lines = lines.map((line) => line.replace(CONTAINER, ""));
+
+  // Any other name in front of a crash, such as a pod and its container, is on the next line too.
+  const named = lines.findIndex((line, i) => /^\S+ (?:\S+ )?Traceback \(most recent call last\)/.test(line) && lines[i + 1]?.startsWith(`${line.slice(0, line.indexOf("Traceback"))}  File "`));
+  if (named >= 0) {
+    const name = lines[named].slice(0, lines[named].indexOf("Traceback"));
+    lines = lines.map((line) => (line.startsWith(name) ? line.slice(name.length) : line));
+  }
 
   let crash = false;
   return lines.map((line) => {

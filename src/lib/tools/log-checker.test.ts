@@ -279,6 +279,8 @@ test("reads a crash through what other programs print around each line", () => {
     ["container time", (l) => `2026-03-01T10:00:00.123456789Z ${l}`],
     ["journald", (l) => `Mar 01 10:00:00 box agent[412]: ${l}`],
     ["process of a server", (l) => `(EngineCore pid=88) ERROR 03-01 10:00:00 [core.py:140] ${l}`],
+    ["pod and container", (l) => `agent-7f9c-x2 agent ${l}`],
+    ["time and tab", (l) => `2026-03-01T10:00:00.123Z\t${l}`],
     ["colours", (l) => `\u001b[31m${l}\u001b[0m`],
   ];
   for (const [name, wrap] of around) {
@@ -367,4 +369,25 @@ test("reads very long lines and many crashes quickly", () => {
   const started = performance.now();
   for (const text of ["timeout".repeat(100_000), `INFO "${"a".repeat(500_000)}`, "error: {[\n".repeat(30_000), 'Traceback (most recent call last):\n  File "a.py", line 1, in x\nValueError: y\n\n'.repeat(10_000)]) analyzeLog(text);
   assert.ok(performance.now() - started < 3_000);
+});
+
+/** A chat in which one tool gave this answer. */
+const toolSaid = (content: string) => analyzeLog(JSON.stringify([{ role: "assistant", tool_calls: [{ id: "c", function: { name: "pay", arguments: "{}" } }] }, { role: "tool", tool_call_id: "c", content }]));
+
+test("reads a short error a tool gave back, but not a failure inside the data it looked up", () => {
+  for (const said of ["403 Forbidden", "File not found: a.txt", "The request timed out after 30s", "quota exceeded", "You are unauthorized to do this", "<html>404 Not Found</html>", '{"result":"timeout"}', '{"msg":"rate limit"}', '{"errors":[{"message":"no such field"}],"data":null}', "Request failed with status code 503"]) assert.equal(toolSaid(said).firstFailure?.name, "pay", said);
+  for (const said of ['{"payments":[{"id":1,"status":"failed"},{"id":2,"status":"paid"}]}', "Lint finished: no errors found.", "src/not-found.ts", '{"errors":[],"data":{}}']) assert.equal(toolSaid(said).totals.errors, 0, said);
+});
+
+test("finds failures on calm log lines", () => {
+  for (const said of ['tool pay result {"status":"error","msg":"declined"}', 'tool pay response: "401 Unauthorized"', 'tool pay -> "request timed out"', 'message="tool failed"', "fatal: not a git repo", "provider overloaded", "response 429", "token limit: 8192 exceeded", "rate_limit: 429"]) assert.equal(analyzeLog(`INFO start\nINFO ${said}\nINFO done`).totals.errors, 1, said);
+});
+
+test("says so when a step only mentions a failure", () => {
+  for (const log of ["INFO start\nINFO pay 500\nINFO done", 'INFO start\nINFO user wrote: "my payment failed twice"\nINFO done']) {
+    const a = analyzeLog(log);
+    assert.equal(a.firstFailure, undefined);
+    assert.deepEqual(a.findings.filter((f) => f.severity !== "tip").map((f) => [f.id, f.stepIndexes]), [["mentioned-failure", [1]]]);
+  }
+  assert.ok(!analyzeLog("INFO start, timeout=30s\nINFO tool rows ok: 502 rows\nINFO done").findings.some((f) => f.id === "mentioned-failure"));
 });

@@ -247,7 +247,7 @@ function errorFrom(o: Obj, attrs: Obj): string | undefined {
   const statusRaw = first(o, ["status", "state", "outcome", "result_status", "level", "severity"]);
   const status = isObj(statusRaw) ? (str(statusRaw.code) ?? str(statusRaw.status)) : str(statusRaw);
   // Some Node loggers write the level as a number, where 50 is an error and 60 is fatal.
-  const loud = (num(o.level) ?? 0) >= 50;
+  const loud = (num(o.level) ?? 0) >= 50 && first(o, ["msg", "message", "fields.message"]) !== undefined;
   if (status && (loud || /^(error|failed|failure|fail|exception|fatal|critical|2|STATUS_CODE_ERROR|timeout|timed_out|cancelled|canceled)$/i.test(status))) {
     return str(first(o, ["message", "msg", "status_message", "statusMessage", "detail", "event", "fields.message"])) ?? (isObj(statusRaw) ? str(statusRaw.message) : undefined) ?? `Status: ${status}`;
   }
@@ -403,12 +403,18 @@ function stepsFromMessages(list: unknown[]): Step[] {
   return steps;
 }
 
-const FAILED_JSON = /["']error["']\s*:(?!\s*(?:null|none|false|""|''|0\b))|["'](?:success|ok)["']\s*:\s*false|["']status["']\s*:\s*["'](?:error|failed|failure)["']|["']is_?error["']\s*:\s*true/i;
+const FAILED_JSON = /["']error["']\s*:(?!\s*(?:null|none|false|""|''|0\b))|["'](?:success|ok)["']\s*:\s*false|["']errors["']\s*:\s*\[\s*\{\s*["']message["']|["']is_?error["']\s*:\s*true/i;
+/** A status of the answer itself. Deeper down it can belong to a payment or an order that was looked up. */
+const FAILED_STATUS = /^(?:\[\w+\])?[^{[]*\{[^{[]*["']status["']\s*:\s*["'](?:error|failed|failure)["']/i;
 
 function looksLikeErrorText(text: string): boolean {
   const start = text.slice(0, ERROR_START).trim();
-  if (/^(error|exception|traceback|failed|fatal)\b/i.test(start) || FAILED_JSON.test(start)) return true;
-  if (/^[{[]/.test(start)) return saysItFailed(start.match(/["'](?:message|detail)["']\s*:\s*["']([^"']*)/)?.[1] ?? "");
+  if (/^(error|exception|traceback|failed|fatal)\b/i.test(start) || FAILED_JSON.test(start) || FAILED_STATUS.test(start)) return true;
+  if (/^[{[]/.test(start)) {
+    const whole = tryJson(text);
+    if (whole.ok && isObj(whole.value) && /^(?:error|failed|failure)$/i.test(str(whole.value.status) ?? "")) return true;
+    return saysItFailed(start.match(/^\{[^{[]*["'](?:message|detail|msg|result|reason)["']\s*:\s*["']([^"']*)/)?.[1] ?? "");
+  }
   return saysItFailed(start) || namesException(start.split("\n", 1)[0].replace("(", ":"));
 }
 
@@ -429,22 +435,32 @@ const ERROR_LINE = /❌|\bERR!|\bis_?error["']?\s*[:=]\s*true\b|\b(error(?!\()|p
 /** Text about errors that is not one: a heading, a web page, a command with its filter, a warning from Python itself. */
 const NOT_LOG = /^(?!Traceback)\S.{0,300}:\d+: \w+Warning: |^\*\*[^*]+\*\*:?$|^#{1,6} \S|^<\/?[a-z!][^>]*>|^(?:\$|❯|PS [A-Z]:\\[^>]*>) \S|\|\s*(?:grep|tail|head|jq)\s|^echo ["']|^File ".+", line \d+/i;
 /** A bare 500 can be a row count, so the number has to be named as a status. */
-const ERROR_STATUS = /"HTTP\/[\d.]+ 4\d\d\b|\b(?:HTTP(?:\/[\d.]+)?|status(?:[_ ]?code)?|code|error|returned|got)\W{1,4}(?:4(?!04)\d\d|50[0234]|529)\b(?!\s+(?:rows?|results?|items?|records?|docs|documents?|tokens?|ms|chars|characters|bytes|lines?|messages?|chunks?)\b)|\b(?:429 Too Many|50[0234] (?:Internal|Bad Gateway|Service|Gateway))/i;
+const ERROR_STATUS = /"HTTP\/[\d.]+ 4\d\d\b|\b(?:HTTP(?:\/[\d.]+)?|status(?:[_ ]?code)?|code|error|response|returned|got)\W{1,4}(?:4(?!04)\d\d|50[0234]|529)\b(?!\s+(?:rows?|results?|items?|records?|docs|documents?|tokens?|ms|chars|characters|bytes|lines?|messages?|chunks?)\b)|\brate.?limit\W{1,3}429\b|\b(?:429 Too Many|50[0234] (?:Internal|Bad Gateway|Service|Gateway))/i;
 const NOT_ERROR_LINE = /\b(0 errors|no errors?|error[s]? (?:count|rate)\s*[:=]\s*0|retry(?:ing)? (?:succeeded|ok)|recovered)\b|\berror["']?\s*[:=]\s*(?:null|none|false|""|'')/i;
 const CALM_LINE = /^\W{0,3}(?:[\w.]+\W{1,3})?(?:INFO|Info|DEBUG)\b|^\[(?:info|debug)\s*\]/;
 /** On a calm line a lone word "error" can be a state or a topic. */
-const CALM_ERROR = /\b(?:errored|failed|failure|exception|traceback|timed? ?out|refused|denied|unauthorized|exceeded)\b|\berror["']?\s*[:=]/i;
+const CALM_ERROR = /\b(?:errored|failed|failure|exception|traceback|timed? ?out|refused|denied|unauthorized|forbidden|overloaded|exceeded)\b|\bfatal:|\berror["']?\s*[:=]/i;
 /** What an agent thinks or plans can speak of an earlier failure. */
 const THOUGHT = /^(?:INFO\s+)?(?:\[[\w.]+\]\s*)?[^\w\s]{0,4}\s*(?:Thought|Thinking|Reasoning|Eval|Memory|Next goal)\s*:(?!\s*fail)/iu;
+/** A limit that was set, not one that was reached. */
+const SETTING = /\b\w{0,40}(?:timeout|limit)\w{0,40}\s*[=:]\s*[\d.]+\s*(?!exceeded|reached)\w*/gi;
 const ERROR_START_WORD = /^\s*(?:error|exception|traceback|failed)\b/i;
 
 function isErrorLine(body: string): boolean {
   if (/^(ERROR|CRITICAL|FATAL)\b/.test(body) || namesException(body)) return true;
   if (NOT_ERROR_LINE.test(body) || NOT_LOG.test(body) || THOUGHT.test(body)) return false;
   // "timeout=30s" is a setting, and a calm line may quote words like "failed" from the agent's own answer.
-  const said = body.replace(/\b\w{0,40}(?:timeout|limit)\w{0,40}\s*[=:]\s*[\d.]+\s*\w*/gi, "");
-  if (CALM_LINE.test(body)) return CALM_ERROR.test(said.replace(/"([^"]*)"(\s*:)?/g, (quote, words, key) => (key || ERROR_START_WORD.test(words) ? quote : ""))) || ERROR_STATUS.test(body);
+  const said = body.replace(SETTING, "");
+  if (CALM_LINE.test(body)) return FAILED_STATUS.test(body) || CALM_ERROR.test(said.replace(/"([^"]*)"(\s*:)?/g, (quote, words, key) => (key || ERROR_START_WORD.test(words) || saysItFailed(words) ? quote : ""))) || ERROR_STATUS.test(body);
   return ERROR_LINE.test(said) || ERROR_STATUS.test(body);
+}
+
+const NO_ERROR = /\berror["']?\s*[:=]\s*(?:null|none|false|""|'')/gi;
+
+/** Whether a step that did not count as failed still speaks of a failure, so the person is told to look at it. */
+function mentionsFailure(s: Step): boolean {
+  const said = (typeof s.output === "string" ? s.output : s.output === undefined ? "" : safeStringify(s.output)).slice(0, ERROR_START).replace(SETTING, "").replace(NO_ERROR, "");
+  return !NOT_ERROR_LINE.test(said) && !NOT_LOG.test(said) && (ERROR_LINE.test(said) || ERROR_STATUS.test(said) || /\bnot found\b|[\s:=](?:40[13]|429|50[0234])\s*$/i.test(said));
 }
 
 /** The tool, model and step name a log line speaks of. Also run on the masked line, so a kept run cannot take a name from what was hidden. */
@@ -814,6 +830,17 @@ export function analyzeLog(raw: string): Analysis {
       title: "This log marks an error we could not place at a step",
       detail: "Something inside it is flagged as an error, in a shape this checker does not read yet.",
       fix: "Search the log for “error” and paste the part around it.",
+    });
+  }
+  const mention = errors.length === 0 && !findings.some((f) => f.id === "unplaced-error") ? steps.find((s) => (format !== "messages" || s.kind !== "llm") && mentionsFailure(s)) : undefined;
+  if (mention) {
+    findings.push({
+      id: "mentioned-failure",
+      severity: "warning",
+      title: `No clear failure found, but ${stepLabel(mention)} mentions one`,
+      detail: `The log says: “${String(typeof mention.output === "string" ? mention.output : safeStringify(mention.output)).slice(0, 220)}”.`,
+      fix: "Read this step. If it did fail, let the tool return a clear error, so the agent and this checker can see it.",
+      stepIndexes: [mention.index],
     });
   }
   if (findings.length === 0) {

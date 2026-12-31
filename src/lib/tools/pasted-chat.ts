@@ -89,10 +89,13 @@ export function prettyPrinted(text: string): { messages: Obj[]; rest: string } |
   return { messages, rest: crash >= 0 ? text.slice(crash) : "" };
 }
 
+/** What a short answer says when a call failed. The same words can be part of a file name, so those next to a dot, dash or slash are left out. */
+const SHORT_FAILURE = /(?<![\w./-])(?:timed? ?out|rate limit|not found|unauthori[sz]ed|forbidden|exceeded|(?:failed with|returned) (?:status )?(?:code )?[45]\d\d|[\w-]+ failed\W*$)(?![\w/-]|\.\w)/i;
+
 /** Whether the first line of a tool's answer is a short error message. The same words inside a sentence of a document are not one. */
 export function saysItFailed(text: string): boolean {
-  const line = text.trim().split("\n", 1)[0].slice(0, 200);
-  return /^(?:invalid|unauthori[sz]ed|forbidden|(?:permission|access) denied|rate limit|too many requests|not found|(?:request |connection )?timed? ?out|cannot |could not |unable to )/i.test(line)
+  const line = text.replace(/<[^>]{0,200}>/g, " ").trim().split("\n", 1)[0].slice(0, 200);
+  return (line.length <= 60 && SHORT_FAILURE.test(line) && !/\bno\b.{0,30}\b(?:found|exceeded)\b/i.test(line)) || /^(?:invalid|unauthori[sz]ed|forbidden|(?:permission|access) denied|rate limit|too many requests|not found|(?:request |connection )?timed? ?out|cannot |could not |unable to )/i.test(line)
     || /\b(?:not found|timed out|limit exceeded|denied|unauthori[sz]ed|does not exist|no such file or directory)(?: in file)?\W*$/i.test(line);
 }
 

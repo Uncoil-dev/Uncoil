@@ -69,14 +69,26 @@ export function buildPlanCards(interval: BillingInterval): PlanCardData[] {
   return [...shared, ENTERPRISE_CARD];
 }
 
-/** "Trial ends Dec 19", "Cancelled, Pro until Dec 19" or "Payment failed", so each is visible at a glance. */
-export function subscriptionLine(planName: string, account: { stripeSubscriptionStatus: string | null; cancelAtPeriodEnd: boolean; subscriptionCurrentPeriodEnd: number | null } | null | undefined) {
+/**
+ * "Trial ends Dec 19, 2026", "Cancelled, Pro until Dec 19, 2026", "Renews Dec 19, 2026" or "Payment failed", so each is
+ * visible at a glance. No price: yearly plans and discounts cost less than the list price, and the invoice has the amount.
+ */
+export function subscriptionLine(planName: string, account: { stripeSubscriptionStatus: string | null; cancelAtPeriodEnd: boolean; subscriptionCurrentPeriodEnd: number | null; hasSubscription?: boolean } | null | undefined) {
   if (account?.stripeSubscriptionStatus === "past_due" || account?.stripeSubscriptionStatus === "unpaid") return "Payment failed";
   if (!account?.subscriptionCurrentPeriodEnd || account.stripeSubscriptionStatus === "canceled") return null;
-  const day = new Date(account.subscriptionCurrentPeriodEnd).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
+  const day = new Date(account.subscriptionCurrentPeriodEnd).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
   if (account.cancelAtPeriodEnd) return `Cancelled, ${planName} until ${day}`;
   if (account.stripeSubscriptionStatus === "trialing") return `Trial ends ${day}`;
-  return null;
+  return account.stripeSubscriptionStatus === "active" ? `Renews ${day}` : null;
+}
+
+/** The line under the plan's name. Someone who doesn't pay for this plan gets no payment line, since only their own account is known here. */
+export function planLine(plan: PickablePlan, account: Parameters<typeof subscriptionLine>[1], canPay: boolean) {
+  const own = canPay ? subscriptionLine(plan === "enterprise" ? "Enterprise" : planById(plan).name, account) : null;
+  if (own) return own;
+  if (plan === "free") return "$0, no card needed";
+  if (plan === "enterprise") return "Custom terms";
+  return canPay && account?.hasSubscription === false ? "Nothing to pay" : null;
 }
 
 /** The plan, what it costs and how much of it is used, then `children`, then on Free the plans to pick from. */
@@ -112,7 +124,7 @@ export function BillingPlan({ projectId, title = "Your plan", children }: { proj
   // On a workspace owner's plan there is nothing for anyone else to buy or change here.
   const payer = summary.project.workspacePlanOwnerId;
   const paidByOwner = payer !== null && account !== undefined && payer !== account?.ownerId;
-  const status = paidByOwner ? "Paid by the workspace owner" : subscriptionLine(planName, account);
+  const status = paidByOwner ? "Paid by the workspace owner" : planLine(currentPlan, account, canPay);
 
   const listed = currentPlan === "enterprise" ? null : planById(currentPlan);
   const facts = listed ? [
@@ -127,7 +139,7 @@ export function BillingPlan({ projectId, title = "Your plan", children }: { proj
         <div className="grid divide-[#1F242C] min-[701px]:grid-cols-[minmax(0,5fr)_minmax(0,7fr)] min-[701px]:divide-x max-[700px]:divide-y">
           <div className="flex flex-col p-4">
             <p className="text-[28px] font-semibold leading-none text-[#E6E9EE]">{planName}</p>
-            <p className="mt-2 text-[13px] text-[#8B93A1]">{status ?? (listed ? (listed.monthly ? `$${listed.monthly} a month` : "$0, no card needed") : "Custom terms")}</p>
+            {status ? <p className="mt-2 text-[13px] text-[#8B93A1]">{status}</p> : null}
             {facts.length ? (
               <dl className="mt-5 grid gap-2 text-[13px]">
                 {facts.map(([name, value]) => <div key={name} className="flex justify-between gap-3"><dt className="text-[#8B93A1]">{name}</dt><dd className="font-mono text-[12.5px] text-[#E6E9EE]">{value}</dd></div>)}

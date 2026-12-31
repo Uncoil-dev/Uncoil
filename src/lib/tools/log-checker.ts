@@ -3,10 +3,11 @@
  * slow and where tokens were wasted. Everything runs in the browser.
  *
  * Accepted input: a JSON trace (a list of steps or spans, OpenTelemetry export,
- * a chat message list with tool calls), JSON lines, or plain text logs with or
- * without timestamps.
+ * a chat message list with tool calls), JSON lines, a saved coding agent
+ * session, or plain text logs with or without timestamps.
  */
 
+import { sessionMessages } from "./agent-session.ts";
 import { heuristicTokens } from "./tokens.ts";
 
 export type StepKind = "llm" | "tool" | "retrieval" | "agent" | "other";
@@ -271,58 +272,75 @@ function stepFromObject(o: Obj, index: number): Step {
   };
 }
 
+/** The text of a message or tool result, whether it is a string or a list of blocks. */
+function textOf(content: unknown): string {
+  if (typeof content === "string") return content;
+  if (Array.isArray(content)) return content.map((c) => (isObj(c) ? str(c.text) : str(c)) ?? "").filter(Boolean).join(" ");
+  return isObj(content) ? safeStringify(content) : "";
+}
+
 function stepsFromMessages(list: unknown[]): Step[] {
   const steps: Step[] = [];
   const pending = new Map<string, number>();
+  let previousMs: number | undefined;
   const push = (s: Omit<Step, "index">) => steps.push({ ...s, index: steps.length });
+  const call = (name: unknown, input: unknown, id: unknown, startMs: number | undefined) => {
+    push({ name: str(name) ?? "tool call", kind: "tool", status: "ok", inputKey: fingerprint(input), startMs });
+    if (str(id)) pending.set(String(id), steps.length - 1);
+  };
+  /** Puts a result on the call it answers. A result that says whether it failed is believed over its text. */
+  const result = (id: unknown, name: unknown, text: string, failed: unknown, endMs: number | undefined) => {
+    const error = (typeof failed === "boolean" ? failed : looksLikeErrorText(text)) ? (text || "Tool reported an error").slice(0, 300) : undefined;
+    let step = steps[pending.get(String(id)) ?? -1];
+    if (!step) {
+      push({ name: str(name) ?? "tool result", kind: "tool", status: "ok" });
+      step = steps[steps.length - 1];
+    }
+    if (error) Object.assign(step, { status: "error", error });
+    if (step.startMs !== undefined && endMs !== undefined && endMs >= step.startMs) step.durationMs = endMs - step.startMs;
+  };
+
   for (const m of list) {
     if (!isObj(m)) continue;
+    if (steps.length >= MAX_STEPS) break;
     const role = str(m.role) ?? "";
-    const content = typeof m.content === "string" ? m.content : Array.isArray(m.content) ? m.content.map((c) => (isObj(c) ? str(c.text) ?? "" : str(c) ?? "")).join(" ") : "";
-    const calls = Array.isArray(m.tool_calls) ? m.tool_calls : [];
-    const blocks = Array.isArray(m.content) ? m.content.filter(isObj) : [];
+    const at = parseTime(m.timestamp);
+    const content = textOf(m.content);
+    const blocks = (Array.isArray(m.content) ? m.content : Array.isArray(m.parts) ? m.parts : []).filter(isObj);
     if (role === "assistant") {
-      const text = content;
-      const outTokens = heuristicTokens(text + safeStringify(calls));
-      const usage = isObj(m.usage) ? m.usage : undefined;
-      push({ name: "assistant reply", kind: "llm", status: "ok", inputTokens: num(usage?.prompt_tokens ?? usage?.input_tokens), outputTokens: num(usage?.completion_tokens ?? usage?.output_tokens) ?? outTokens, tokensEstimated: !usage });
+      const calls = Array.isArray(m.tool_calls) ? m.tool_calls.filter(isObj) : [];
+      if (m.callsOnly !== true) {
+        const usage = isObj(m.usage) ? m.usage : undefined;
+        const error = m.failed === true ? (content || "The model call failed").slice(0, 300) : undefined;
+        const durationMs = at !== undefined && previousMs !== undefined && at >= previousMs ? at - previousMs : undefined;
+        push({
+          name: str(m.name) ?? "assistant reply", kind: "llm", status: error ? "error" : "ok", error, model: str(m.model), startMs: durationMs === undefined ? at : previousMs, durationMs,
+          inputTokens: num(usage?.prompt_tokens ?? usage?.input_tokens), outputTokens: num(usage?.completion_tokens ?? usage?.output_tokens) ?? heuristicTokens(content + safeStringify(calls)), tokensEstimated: !usage,
+        });
+      }
       for (const c of calls) {
-        if (!isObj(c)) continue;
         const fn = isObj(c.function) ? c.function : c;
-        const name = str(fn.name) ?? "tool call";
-        const id = str(c.id);
-        push({ name, kind: "tool", status: "ok", inputKey: fingerprint(fn.arguments ?? fn.input) });
-        if (id) pending.set(id, steps.length - 1);
-      }
-      for (const b of blocks) {
-        if (b.type === "tool_use") {
-          push({ name: str(b.name) ?? "tool call", kind: "tool", status: "ok", inputKey: fingerprint(b.input) });
-          if (str(b.id)) pending.set(String(b.id), steps.length - 1);
-        }
-      }
-    } else if (role === "tool" || role === "function") {
-      const id = str(m.tool_call_id);
-      const at = id !== undefined ? pending.get(id) : undefined;
-      const err = looksLikeErrorText(content) ? content.slice(0, 300) : undefined;
-      if (at !== undefined && err) {
-        steps[at].status = "error";
-        steps[at].error = err;
-      } else if (at === undefined) {
-        push({ name: str(m.name) ?? "tool result", kind: "tool", status: err ? "error" : "ok", error: err });
-      }
-    } else if (role === "user") {
-      for (const b of blocks) {
-        if (b.type === "tool_result") {
-          const id = str(b.tool_use_id);
-          const at = id !== undefined ? pending.get(id) : undefined;
-          const text = typeof b.content === "string" ? b.content : Array.isArray(b.content) ? b.content.map((c) => (isObj(c) ? str(c.text) ?? "" : "")).join(" ") : "";
-          if (at !== undefined && (b.is_error === true || looksLikeErrorText(text))) {
-            steps[at].status = "error";
-            steps[at].error = (text || "Tool reported an error").slice(0, 300);
-          }
-        }
+        call(fn.name, fn.arguments ?? fn.input, c.id, at);
       }
     }
+    if (role === "tool" || role === "function") {
+      if (!blocks.some((b) => b.type === "tool-result")) result(m.tool_call_id, m.name, content, m.is_error, at);
+    }
+    for (const b of blocks) {
+      const type = str(b.type) ?? "";
+      if (type === "tool_use") call(b.name, b.input, b.id, at);
+      else if (type === "tool_result") result(b.tool_use_id, undefined, textOf(b.content), b.is_error, at);
+      else if (type === "tool-call") call(b.toolName, b.input ?? b.args, b.toolCallId, at);
+      else if (type === "tool-result") {
+        const output = isObj(b.output) ? b.output : undefined;
+        const failed = b.isError === true || /^error/.test(str(output?.type) ?? "");
+        result(b.toolCallId, b.toolName, textOf(output?.value ?? b.result), failed || undefined, at);
+      } else if (type.startsWith("tool-") || type === "dynamic-tool") {
+        call(b.toolName ?? type.slice(5), b.input, b.toolCallId, at);
+        if (b.state === "output-error") result(b.toolCallId, undefined, str(b.errorText) ?? "", true, undefined);
+      }
+    }
+    previousMs = at ?? previousMs;
   }
   return steps;
 }
@@ -462,9 +480,10 @@ export function analyzeLog(raw: string): Analysis {
   const parsed = tryJson(trimmed);
   if (parsed.ok) {
     const list = findStepList(parsed.value);
-    if (list && isMessageList(list)) {
+    const messages = list && (sessionMessages(list) ?? (isMessageList(list) ? list : undefined));
+    if (messages) {
       format = "messages";
-      steps = stepsFromMessages(list);
+      steps = stepsFromMessages(messages);
     } else if (list) {
       format = "json-trace";
       steps = list.filter(isObj).slice(0, MAX_STEPS).map((o, i) => stepFromObject(o, i));
@@ -472,17 +491,19 @@ export function analyzeLog(raw: string): Analysis {
     }
   } else {
     const lines = trimmed.split(/\r?\n/).filter((l) => l.trim());
-    const objs: unknown[] = [];
-    let allJson = lines.length > 1;
-    for (const line of lines) {
+    const objs = lines.flatMap((line) => {
       const v = tryJson(line.trim());
-      if (!v.ok || !isObj(v.value)) {
-        allJson = false;
-        break;
-      }
-      objs.push(v.value);
-    }
-    if (allJson) {
+      return v.ok && isObj(v.value) ? [v.value] : [];
+    });
+    // A copied or shortened file often has a cut line at either end, so a few unreadable lines are skipped.
+    const unread = lines.length - objs.length;
+    const allJson = lines.length > 1 && objs.length > 0 && unread <= Math.max(objs.length > 2 ? 2 : 0, Math.floor(lines.length * 0.05));
+    if (allJson && unread > 0) notes.push(`${unread} line${unread === 1 ? " was" : "s were"} cut off or not JSON, and skipped.`);
+    const messages = allJson ? sessionMessages(objs) ?? (isMessageList(objs) ? objs : undefined) : undefined;
+    if (messages) {
+      format = "messages";
+      steps = stepsFromMessages(messages);
+    } else if (allJson) {
       format = "json-lines";
       steps = objs.filter(isObj).slice(0, MAX_STEPS).map((o, i) => stepFromObject(o, i));
     }
@@ -668,6 +689,15 @@ export function analyzeLog(raw: string): Analysis {
   if (inputTokens + outputTokens === 0) notes.push("No token counts were found, so token waste could not be measured. Log prompt and completion tokens on each model call.");
   if (tokensEstimated) notes.push("Some token numbers were estimated from text length because the log did not include them.");
 
+  if (errors.length === 0 && format !== "text-log" && /"is_?error"\s*:\s*true/i.test(text)) {
+    findings.push({
+      id: "unplaced-error",
+      severity: "warning",
+      title: "This log marks an error we could not place at a step",
+      detail: "Something inside it is flagged as an error, in a shape this checker does not read yet.",
+      fix: "Search the log for “error” and paste the part around it.",
+    });
+  }
   if (findings.length === 0) {
     findings.push({
       id: "clean",

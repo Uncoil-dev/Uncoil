@@ -24,7 +24,7 @@ describe("a kept run", () => {
   });
 
   it("never keeps half a secret, wherever it stands in a failed step", () => {
-    const hidden = ["ghp_QzXwVb12abQzXwVb12abQzXwVb12abQzXwVb", "postgres://admin:QzXwVbQzXwVb@db.example.com/app", "Bearer QzXwVb12abQzXwVb12abQzXwVb12ab", "QzXwVb.smith@example.com"];
+    const hidden = [`ghp_${"QzXwVb12ab".repeat(4)}`, "postgres://admin:QzXwVbQzXwVb@db.example.com/app", "Bearer QzXwVb12abQzXwVb12abQzXwVb12ab", "QzXwVb.smith@example.com"];
     for (const secret of hidden) {
       for (let at = 40; at < 420; at += 5) {
         const text = `Error: ${"no ".repeat(at / 3)}${secret} and more`;

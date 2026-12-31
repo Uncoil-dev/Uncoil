@@ -443,7 +443,7 @@ const CALM_ERROR = /\b(?:errored|failed|failure|exception|traceback|timed? ?out|
 /** What an agent thinks or plans can speak of an earlier failure. */
 const THOUGHT = /^(?:INFO\s+)?(?:\[[\w.]+\]\s*)?[^\w\s]{0,4}\s*(?:Thought|Thinking|Reasoning|Eval|Memory|Next goal)\s*:(?!\s*fail)/iu;
 /** A limit that was set, not one that was reached. */
-const SETTING = /\b\w{0,40}(?:timeout|limit)\w{0,40}\s*[=:]\s*[\d.]+\s*(?!exceeded|reached)\w*/gi;
+const SETTING = /\b\w{0,40}(?:timeout|limit)(?!\w{0,40}(?:error|exception|exceeded))\w{0,40}\s*[=:]\s*[\d.]+\s*(?!exceeded|reached)\w*/gi;
 const ERROR_START_WORD = /^\s*(?:error|exception|traceback|failed)\b/i;
 
 function isErrorLine(body: string): boolean {

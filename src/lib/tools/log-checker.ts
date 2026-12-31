@@ -27,6 +27,12 @@ export type Step = {
   tokensEstimated?: boolean;
   /** Short fingerprint of the input, used to spot identical repeated calls. */
   inputKey?: string;
+  /** What went in and came out, as the log had it. Only read when the person chooses to keep the run. */
+  input?: unknown;
+  output?: unknown;
+  /** Prompt tokens served from or written to a cache, which `inputTokens` leaves out. */
+  cacheReadTokens?: number;
+  cacheWriteTokens?: number;
 };
 
 export type Severity = "problem" | "warning" | "tip";
@@ -269,6 +275,8 @@ function stepFromObject(o: Obj, index: number): Step {
     outputTokens,
     tokensEstimated,
     inputKey: fingerprint(input),
+    input,
+    output,
   };
 }
 
@@ -283,9 +291,10 @@ function stepsFromMessages(list: unknown[]): Step[] {
   const steps: Step[] = [];
   const pending = new Map<string, number>();
   let previousMs: number | undefined;
+  let asked: string | undefined;
   const push = (s: Omit<Step, "index">) => steps.push({ ...s, index: steps.length });
   const call = (name: unknown, input: unknown, id: unknown, startMs: number | undefined) => {
-    push({ name: str(name) ?? "tool call", kind: "tool", status: "ok", inputKey: fingerprint(input), startMs });
+    push({ name: str(name) ?? "tool call", kind: "tool", status: "ok", inputKey: fingerprint(input), input, startMs });
     if (str(id)) pending.set(String(id), steps.length - 1);
   };
   /** Puts a result on the call it answers. A result that says whether it failed is believed over its text. */
@@ -296,6 +305,7 @@ function stepsFromMessages(list: unknown[]): Step[] {
       push({ name: str(name) ?? "tool result", kind: "tool", status: "ok" });
       step = steps[steps.length - 1];
     }
+    step.output = text;
     if (error) Object.assign(step, { status: "error", error });
     if (step.startMs !== undefined && endMs !== undefined && endMs >= step.startMs) step.durationMs = endMs - step.startMs;
   };
@@ -316,13 +326,16 @@ function stepsFromMessages(list: unknown[]): Step[] {
         push({
           name: str(m.name) ?? "assistant reply", kind: "llm", status: error ? "error" : "ok", error, model: str(m.model), startMs: durationMs === undefined ? at : previousMs, durationMs,
           inputTokens: num(usage?.prompt_tokens ?? usage?.input_tokens), outputTokens: num(usage?.completion_tokens ?? usage?.output_tokens) ?? heuristicTokens(content + safeStringify(calls)), tokensEstimated: !usage,
+          cacheReadTokens: num(usage?.cache_read_input_tokens), cacheWriteTokens: num(usage?.cache_creation_input_tokens), input: asked, output: content,
         });
+        asked = undefined;
       }
       for (const c of calls) {
         const fn = isObj(c.function) ? c.function : c;
         call(fn.name, fn.arguments ?? fn.input, c.id, at);
       }
     }
+    if (role === "user" && content) asked = content;
     if (role === "tool" || role === "function") {
       if (!blocks.some((b) => b.type === "tool-result")) result(m.tool_call_id, m.name, content, m.is_error, at);
     }
@@ -403,6 +416,7 @@ function stepsFromText(text: string): Step[] {
       inputTokens: tokenMatch ? Number(tokenMatch[1].replace(/,/g, "")) : undefined,
       outputTokens: tokenMatch ? Number(tokenMatch[2].replace(/,/g, "")) : undefined,
       inputKey: toolMatch ? body.slice(toolMatch.index! + toolMatch[0].length).trim().slice(0, 300) || undefined : undefined,
+      output: body,
     });
     if (steps.length >= MAX_STEPS) break;
   }
@@ -687,6 +701,8 @@ export function analyzeLog(raw: string): Analysis {
   const outputTokens = steps.reduce((a, s) => a + (s.outputTokens ?? 0), 0);
   const tokensEstimated = steps.some((s) => s.tokensEstimated && (s.inputTokens !== undefined || s.outputTokens !== undefined));
   if (inputTokens + outputTokens === 0) notes.push("No token counts were found, so token waste could not be measured. Log prompt and completion tokens on each model call.");
+  const cachedTokens = steps.reduce((sum, s) => sum + (s.cacheReadTokens ?? 0) + (s.cacheWriteTokens ?? 0), 0);
+  if (cachedTokens > 0) notes.push(`The log also counts ${cachedTokens.toLocaleString("en-US")} cached prompt tokens, which have their own prices and are not in the totals above.`);
   if (tokensEstimated) notes.push("Some token numbers were estimated from text length because the log did not include them.");
 
   if (errors.length === 0 && format !== "text-log" && /"is_?error"\s*:\s*true/i.test(text)) {

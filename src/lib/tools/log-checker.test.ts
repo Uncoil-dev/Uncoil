@@ -120,6 +120,12 @@ test("finds the failed command inside a coding agent session", () => {
   assert.equal(a.steps[0].model, "claude-opus-5-6");
 });
 
+test("says how many cached prompt tokens the totals leave out", () => {
+  const a = analyzeLog(JSON.stringify([{ role: "assistant", content: "hi", usage: { input_tokens: 5, output_tokens: 2, cache_read_input_tokens: 9000 } }]));
+  assert.equal(a.totals.inputTokens, 5);
+  assert.ok(a.notes.some((n) => n.includes("9,000 cached prompt tokens")));
+});
+
 test("still reads a session whose first line was cut off", () => {
   const a = analyzeLog(jsonLines(session).slice(12));
   assert.equal(a.firstFailure?.name, "Bash");

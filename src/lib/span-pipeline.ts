@@ -129,14 +129,18 @@ const CUT_OFF_TTL_SECONDS = 10 * 60;
 type Progress = "row" | "run" | "new-run";
 export const progressKeyOf = (span: SpanEvent) => `span-progress:${span.projectDocId}:${span.spanId}:${span.streamSequence ?? 0}:${span.createdAt}`;
 
+/** Takes over adding spans with a stored row to their runs and sessions. False when it can't, so they are added right away. */
+type Hold = (spans: SpanEvent[]) => Promise<boolean>;
+
 /**
  * Stores a span and adds it to its run and session. The row goes to an append-only table and the run adds up costs, so when a later
  * write fails, the finished ones are remembered and the sender's retry does only the rest.
  */
-export async function persistSpan(span: SpanEvent) {
+export async function persistSpan(span: SpanEvent, hold?: Hold) {
   const progressKey = progressKeyOf(span);
   let [done] = await getStrings([progressKey]);
   if (!done) await storeSpanRow(span);
+  if (!done && await hold?.([span])) return { created: false };
   done ??= "row";
   try {
     if (done === "row") {
@@ -173,19 +177,22 @@ async function storeRows(spans: SpanEvent[]) {
  * nothing. The totals come out the same as with `persistSpan` on each span in order, and a retry continues where a failure left off.
  * `onRowStored` runs for each span whose row is saved, also when a summary write after it fails.
  * When storage refuses the rows because of a value in one of them, the others are still saved. Returns the refused ones.
+ * With `rowsSaved` the rows were stored earlier and only the runs and sessions are left.
  */
-export async function persistSpans(spans: SpanEvent[], onRowStored?: (span: SpanEvent) => void) {
+export async function persistSpans(spans: SpanEvent[], { onRowStored, hold, rowsSaved }: { onRowStored?: (span: SpanEvent) => void; hold?: Hold; rowsSaved?: boolean } = {}) {
   const remembered = await getStrings(spans.map(progressKeyOf));
   const progress = new Map<SpanEvent, Progress>();
-  spans.forEach((span, index) => { if (remembered[index]) progress.set(span, remembered[index] as Progress); });
+  spans.forEach((span, index) => { if (remembered[index]) progress.set(span, remembered[index] as Progress); else if (rowsSaved) progress.set(span, "row"); });
   const newRows = spans.filter((span) => !progress.has(span));
   const refused = await storeRows(newRows);
   for (const span of newRows) if (!refused.has(span)) progress.set(span, "row");
-  const saved = spans.filter((span) => progress.has(span));
+  const justSaved = newRows.filter((span) => progress.has(span));
+  const handedOver = hold && await hold(justSaved) ? new Set(justSaved) : undefined;
+  const saved = spans.filter((span) => progress.has(span) && !handedOver?.has(span));
   // Written down after each write, so a server that stops halfway does not leave steps that the retry saves or counts again.
   const remember = (done: SpanEvent[], ttlSeconds: number) => setStrings(done.map((span) => [progressKeyOf(span), progress.get(span)!]), ttlSeconds);
-  await remember(newRows.filter((span) => progress.has(span)), CUT_OFF_TTL_SECONDS);
-  saved.forEach((span) => onRowStored?.(span));
+  if (!handedOver) await remember(justSaved, CUT_OFF_TTL_SECONDS);
+  spans.forEach((span) => { if (progress.has(span)) onRowStored?.(span); });
   const serverSecret = process.env.EVALUATION_INTERNAL_SECRET ?? "";
   try {
     const uncounted = saved.filter((span) => progress.get(span) === "row");

@@ -477,3 +477,47 @@ export async function takeCrashDigestEntries(): Promise<CrashDigestEntry[]> {
     try { return [JSON.parse(raw) as CrashDigestEntry]; } catch { return []; }
   });
 }
+
+const HELD_PROJECTS_KEY = "held-spans";
+const heldKey = (projectId: string) => `held-spans:${projectId}`;
+/** More than this many held for one project means they are not being taken out. */
+const MAX_HELD = 1_000;
+
+/**
+ * Adds items to the project's waiting list, all or none. Returns how many wait now, or 0 when the list is full or there is no Redis.
+ * HELD_PROJECTS_KEY holds since when each project has had something waiting.
+ */
+export async function pushHeld(projectId: string, items: string[]): Promise<number> {
+  const client = await connectRedis();
+  if (!client) return 0;
+  return Number(await client.eval(
+    `if redis.call('LLEN', KEYS[1]) + #ARGV - 2 > ${MAX_HELD} then return 0 end
+     for i = 3, #ARGV do redis.call('RPUSH', KEYS[1], ARGV[i]) end
+     redis.call('ZADD', KEYS[2], 'NX', ARGV[2], ARGV[1])
+     return redis.call('LLEN', KEYS[1])`,
+    { keys: [heldKey(projectId), HELD_PROJECTS_KEY], arguments: [projectId, String(Date.now()), ...items] },
+  ));
+}
+
+/** The items that have waited longest. They stay on the list until `removeHeld`. */
+export async function readHeld(projectId: string, count: number): Promise<string[]> {
+  const client = await connectRedis();
+  return client ? (await client.lRange(heldKey(projectId), 0, count - 1)).map(String) : [];
+}
+
+/** Takes these items off the list. By value, so a second server that handled the same ones removes nothing else. */
+export async function removeHeld(projectId: string, items: string[]) {
+  const client = await connectRedis();
+  await client?.eval(
+    `for i = 3, #ARGV do redis.call('LREM', KEYS[1], 1, ARGV[i]) end
+     if redis.call('LLEN', KEYS[1]) == 0 then redis.call('ZREM', KEYS[2], ARGV[1])
+     else redis.call('ZADD', KEYS[2], ARGV[2], ARGV[1]) end`,
+    { keys: [heldKey(projectId), HELD_PROJECTS_KEY], arguments: [projectId, String(Date.now()), ...items] },
+  );
+}
+
+/** Projects that have had something waiting since before `before`. */
+export async function heldProjects(before: number): Promise<string[]> {
+  const client = await connectRedis();
+  return client ? (await client.zRangeByScore(HELD_PROJECTS_KEY, 0, before)).map(String) : [];
+}

@@ -11,7 +11,7 @@ import { buildSpanTree, type SpanTreeNode } from "@/lib/uncoil-ports/treeBuildin
 import { criticalSteps, slowestStep, timeOutsideSteps } from "@/lib/trace-critical-path";
 import { failedStepIds } from "@/lib/failed-steps";
 import { endingFailure, passesOnError } from "@/lib/ending-failure";
-import { runRecovered, runRunning, runUnfinished, hungStepId, runEndedFailed, argKeyDrift, type ArgKeyDrift, chatMessages, compactNumber, costNote, costText, imageDataUrl, missingImageNote, parseImageAttachments, type ImageAttachment, contentNotRecorded, questionStepId, listPriced, LIST_PRICE_NOTE, unknownCostStep, NO_PRICE_NOTE, NO_PRICE, NO_TOKENS, NO_TOKENS_NOTE, sentNoTokens, runSentNoTokens, hiddenErrorReason, outputRepeatsError, downloadFile, formatCost, formatDuration, formatTime, callInput, parsePayload, traceJson, traceLinkUrl, editorRunUrl, isMalformedJson, finishReason, costShareLabel, firstProblemSpan, type ProblemReason, agentPrefixedName, unchangedPrefix, toolSchemaEstimate, detectPersonalData, tokenSplit, runTokenSplit } from "./format";
+import { runRecovered, runRunning, runUnfinished, hungStepId, runEndedFailed, argKeyDrift, type ArgKeyDrift, chatMessages, compactNumber, costNote, costText, imageDataUrl, missingImageNote, parseImageAttachments, type ImageAttachment, contentNotRecorded, listPriced, LIST_PRICE_NOTE, unknownCostStep, NO_PRICE_NOTE, NO_PRICE, NO_TOKENS, NO_TOKENS_NOTE, sentNoTokens, runSentNoTokens, hiddenErrorReason, outputRepeatsError, downloadFile, formatCost, formatDuration, formatTime, callInput, parsePayload, traceJson, traceLinkUrl, editorRunUrl, isMalformedJson, finishReason, costShareLabel, firstProblemSpan, type ProblemReason, agentPrefixedName, unchangedPrefix, toolSchemaEstimate, detectPersonalData, tokenSplit, runTokenSplit } from "./format";
 
 
 import { STATUS_LABELS } from "./status-cell";
@@ -27,7 +27,7 @@ import { setOpenRun, type OpenRun } from "@/lib/open-run";
 import { centeredScrollTop, stepRowPx, useStepWindow, WINDOW_FROM } from "./step-window";
 import { rememberedSpans, rememberSpans, spansUrl, takeSpans } from "./span-prefetch";
 import { buildFixPrompt, fixPromptText, type FixPromptSpan } from "@/lib/fix-prompt";
-import { requestOf, userTurns } from "@/lib/fix-prompt-steps";
+import { askedOf, requestOf, userTurns, type Asked } from "@/lib/fix-prompt-steps";
 import { failureLine, safeToShow } from "@/lib/failure-line";
 import { ownCodeFile } from "@/lib/own-code-file";
 import { isWriteTool } from "@/lib/evidence-classifier";
@@ -478,6 +478,11 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
     ...span, createdAt: toIso(span.createdAt), input: span.input ?? "", output: span.output ?? "", modelId: span.modelId ?? "",
     toolName: span.toolName ?? "", errorType: span.errorType ?? "", errorMessage: span.errorMessage ?? "",
   })), [shownSpans]);
+  // Read from every step, so hiding the side calls never changes it.
+  const question = useMemo(() => (spans?.length ? askedOf(spans.map((span) => ({
+    ...span, createdAt: toIso(span.createdAt), input: span.input ?? "", output: span.output ?? "", modelId: span.modelId ?? "",
+    toolName: span.toolName ?? "", errorType: span.errorType ?? "", errorMessage: span.errorMessage ?? "",
+  })).sort((a, b) => a.createdAt.localeCompare(b.createdAt))) : null), [spans]);
   const failure = useMemo(() => {
     if (!problem) return null;
     return stripFailure(promptSpans, problem, {
@@ -681,6 +686,7 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
         {(summary?.tags ?? []).map((tag) => <button key={tag} type="button" className="rounded bg-[#1A1F27] px-1.5 py-0.5 hover:bg-[#232A34] max-sm:inline-flex max-sm:min-h-10 max-sm:items-center" onClick={() => onFilter("tag", tag)}>{tag}</button>)}
       </div>
 
+      {question && !(question.stepId === null && summary && runRunning(summary)) ? <AskedLine asked={question} onOpenStep={jumpToStep} /> : null}
       {spans ? (
         <FollowedFixStrip key={runId} failure={failure} onOpenStep={jumpToStep} onSend={isDemo ? undefined : () => setShareOpen(true)} askFeedback={!isDemo} onOpenRun={onOpenRun}
           run={!isDemo && runName && failure?.text && problem ? { projectId, runId, traceName: runName, steps: promptSpans, step: { step: problem.spanId, name: spanName(bySpanId.get(problem.spanId)!) }, request: failure.request } : null}
@@ -767,7 +773,7 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
             {side === "ask" ? (
               <div className="min-h-0 flex-1 overflow-hidden"><AskAiPanel projectId={projectId} runId={runId} spans={spans} initialQuestion={askQuestion} onSelectStep={(id) => { setCollapsed(new Set()); setStepFilter("all"); setStepSearch(""); setSelectedId(id); setReveal({ id }); }} /></div>
             ) : (
-              <div className="min-h-0 flex-1 overflow-auto p-4 max-sm:pb-20">{investigation("mb-4")}{selected ? <StepDetail span={selected} projectId={projectId} drift={drift.get(selected.spanId)} previousInput={previousLlmInput} recovered={recovered.has(selected.spanId)} laterSuccess={retryEvidence.laterSuccess.has(selected.spanId)} inStrip={runBroke && !!firstError && (selected.spanId === problemId || passesOnError(selected, firstError, bySpanId))} questionStep={questionStepId(selected, shownSpans)} onOpenStep={jumpToStep}
+              <div className="min-h-0 flex-1 overflow-auto p-4 max-sm:pb-20">{investigation("mb-4")}{selected ? <StepDetail span={selected} projectId={projectId} drift={drift.get(selected.spanId)} previousInput={previousLlmInput} recovered={recovered.has(selected.spanId)} laterSuccess={retryEvidence.laterSuccess.has(selected.spanId)} inStrip={runBroke && !!firstError && (selected.spanId === problemId || passesOnError(selected, firstError, bySpanId))}
                 likelyCause={aiAnswers && !isDemo && isFailed(selected) && selected.spanId === problemId ? <LikelyCause key={selected.spanId} projectId={projectId} runId={runId} stepId={selected.spanId} onOpenStep={jumpToStep} /> : undefined} /> : null}</div>
             )}
           </div>
@@ -782,6 +788,26 @@ function toIso(value: string) {
   return value.includes("T") ? value : `${value.replace(" ", "T")}Z`;
 }
 
+const MAX_ASKED = 600;
+const ASKED_FROM = { run: "From the run's own input", model: "From the first model step", agent: "From an agent step" };
+
+/** What the agent was asked, with where that text comes from, or why it can't be shown. */
+function AskedLine({ asked, onOpenStep }: { asked: Asked; onOpenStep: (id: string) => void }) {
+  return (
+    <section aria-label="What the agent was asked" className="flex shrink-0 flex-wrap items-baseline gap-x-3 gap-y-0.5 border-b border-[#1F242C] px-3 py-2 text-[13px] leading-5">
+      <h3 className="shrink-0 text-[#8B93A1]">Asked</h3>
+      {asked.stepId === null ? (
+        <p className="min-w-0 flex-1 text-[#8B93A1]">{asked.why === "off" ? "Not shown. This run was sent without its text." : "Not recorded for this run."}</p>
+      ) : (
+        <>
+          {asked.text ? <p data-reading className="line-clamp-2 min-w-0 flex-1 text-[#E6E9EE] [overflow-wrap:anywhere] max-sm:line-clamp-3 max-sm:basis-[70%]">{asked.text.slice(0, MAX_ASKED)}</p> : <p className="min-w-0 flex-1 text-[#8B93A1]">The question can&apos;t be shown as text here.</p>}
+          <button type="button" onClick={() => onOpenStep(asked.stepId)} title="Show this step" className="shrink-0 text-left text-xs text-[#8B93A1] underline decoration-[#6B7380] underline-offset-[3px] hover:text-white max-sm:min-h-10">{ASKED_FROM[asked.from]}</button>
+        </>
+      )}
+    </section>
+  );
+}
+
 /** Good or bad answer for a run where no step failed: the same rating as in the list. */
 function RunThumbs({ projectId, runId }: { projectId: string; runId: string }) {
   const feedback = useFeedback(projectId, useMemo(() => [runId], [runId]), true);
@@ -793,7 +819,7 @@ function RunThumbs({ projectId, runId }: { projectId: string; runId: string }) {
   );
 }
 
-function StepDetail({ span, projectId, drift, previousInput, recovered = false, laterSuccess = false, inStrip = false, questionStep, onOpenStep, likelyCause }: { span: Span; projectId: string; drift?: ArgKeyDrift; previousInput?: string; recovered?: boolean; laterSuccess?: boolean; inStrip?: boolean; questionStep?: string | null; onOpenStep: (id: string) => void; likelyCause?: ReactNode }) {
+function StepDetail({ span, projectId, drift, previousInput, recovered = false, laterSuccess = false, inStrip = false, likelyCause }: { span: Span; projectId: string; drift?: ArgKeyDrift; previousInput?: string; recovered?: boolean; laterSuccess?: boolean; inStrip?: boolean; likelyCause?: ReactNode }) {
   const [raw, setRaw] = useState(false);
   const [hideEmpty, setHideEmpty] = useState(false);
   const failed = isFailed(span);
@@ -855,7 +881,6 @@ function StepDetail({ span, projectId, drift, previousInput, recovered = false, 
       ) : null}
       {replay ? <a href={playgroundReplayHref(projectId)} onClick={() => stashReplay(replay)} className="w-fit rounded-md border border-[#262C35] px-2.5 py-1 text-xs text-[#C9CED6] hover:border-[#4A5260] max-sm:inline-flex max-sm:min-h-10 max-sm:items-center">Replay in Playground</a> : null}
       <Payload title="Input" projectId={projectId} raw={raw} hideEmpty={hideEmpty} value={span.input} attachments={span.attachments} notRecorded={withheld} previousValue={previousInput} malformed={span.spanType === "tool" && isMalformedJson(span.input)} />
-      {questionStep ? <p className="-mt-2 text-sm text-[#8B93A1]">The question is in a model call. <button type="button" onClick={() => onOpenStep(questionStep)} className="text-[#E6E9EE] underline underline-offset-2 max-sm:min-h-10">Open that step</button></p> : null}
       {failed && outputRepeatsError(span) ? null : <Payload title="Output" reply={stepKind(span.spanType) === "llm"} projectId={projectId} raw={raw} hideEmpty={hideEmpty} value={span.output} notRecorded={withheld} />}
       <section>
         <h4 className="mb-2 text-xs font-medium uppercase tracking-wide text-[#8B93A1]">Attributes</h4>

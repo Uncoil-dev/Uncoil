@@ -8,8 +8,8 @@ import { useCalm } from "@/components/marketing/home/use-calm";
 export const hops = [
   { name: "Your agent", where: "Your servers", tags: ["SDK or OTLP", "project key", "sent encrypted"], body: "The SDK or OTLP exporter sends spans over an encrypted connection with a project key. Plaintext keys are shown once and stored hashed.", stores: [] as string[] },
   { name: "Redaction", where: "EU", tags: ["emails, phones", "cards, SSNs", "API keys"], body: "Email, phone, card, SSN and API-key patterns in inputs, outputs, attachments and metadata are removed before a span is queued or stored. Redaction is on by default; a project can turn rules off.", stores: [] as string[] },
-  { name: "Queue", where: "EU", tags: ["our own server", "Lauterbourg", "after redaction"], body: "Spans wait in a queue on our own server in Lauterbourg, France, then move into storage. They never leave the EU on the way.", stores: ["Event queue"] },
-  { name: "Storage", where: "EU", tags: ["Lauterbourg", "Ireland", "per project"], body: "Traces and the cache sit on our own server in Lauterbourg, France; accounts sit in Ireland. Every query is scoped to the project that owns the key.", stores: ["Account and project data", "Traces and steps", "Cache and rate limits", "Encrypted backups"] },
+  { name: "Queue", where: "EU", tags: ["our own server", "Lauterbourg", "after redaction"], body: "Checks and alerts for a span wait in a queue on our own server in Lauterbourg, France, with its ids and a short error text. Prompts and answers skip it and go straight to storage.", stores: ["Event queue"] },
+  { name: "Storage", where: "EU", tags: ["Lauterbourg", "Ireland", "per project"], body: "Traces and the cache sit on our own server in Lauterbourg, France; accounts sit in Ireland. A key for one project cannot read another project's traces.", stores: ["Account and project data", "Traces and steps", "Cache and rate limits", "Encrypted backups"] },
 ] as const;
 
 const STEP_MS = 900;

@@ -51,7 +51,7 @@ import requests as _requests_fallback
 
 from .images import extract_images, hide_image_data, without_images, without_image_data
 from ._rerun import note as note_for_rerun, running as rerun_running
-from .cut import cut_text
+from .cut import MAX_RULE_CHARS, cut_text, with_rule
 from .privacy import resolve_capture_all_text, resolve_capture_content, resolve_capture_images, resolve_enabled, mask_feedback_content, strip_feedback_content, strip_span_content, turns_content_off, with_error_code
 from .stack import MAX_STACK_TRACE_CHARS, stack_trace
 
@@ -192,6 +192,10 @@ def _passes_luhn(digits: str) -> bool:
 
 def build_redactor(pii: bool = True, patterns: Optional[List[Any]] = None, fn: Optional[Callable[[str], str]] = None, replacement: str = "[redacted]") -> Optional[Callable[[str], str]]:
     """Build the clean-up applied to prompts and answers. Emails, phone numbers and card numbers are masked unless pii=False."""
+    return _redactor_for(lambda text, rule: rule(text), pii, patterns, fn, replacement)
+
+
+def _redactor_for(run: Callable[[str, Callable[[str], str]], str], pii: bool = True, patterns: Optional[List[Any]] = None, fn: Optional[Callable[[str], str]] = None, replacement: str = "[redacted]") -> Optional[Callable[[str], str]]:
     compiled: List[Any] = []
     for pattern in patterns or []:
         if isinstance(pattern, str):
@@ -225,6 +229,9 @@ def build_redactor(pii: bool = True, patterns: Optional[List[Any]] = None, fn: O
                 text = _MORE_EMAILS.sub(replacement, text)
             text = redact_numeric_parts(text, lambda part: _MORE_PHONES.sub(replacement, part))
             text = redact_numeric_parts(text, lambda part: _MORE_CARDS.sub(_card, part))
+        return run(text, users_rules) if compiled or fn else text
+
+    def users_rules(text: str) -> str:
         text = own_rules(text)
         letters = _with_letters(text)
         if letters == text:
@@ -711,7 +718,7 @@ class UncoilClient:
             raise UncoilError("bad_sample_rate", f"sample_rate must be a number from 0 to 1, but got {sample_rate!r}.", "Use 1 to record every run, 0.1 to record about one in ten.")
         self.sample_rate = float(sample_rate)
         self.keep_errors = keep_errors
-        self._redactor = build_redactor(**(redact or {}))
+        self._redactor = _redactor_for(with_rule, **(redact or {}))
         key_region = self._api_key_region(self.api_key)
         # With no region set, the key's own region picks the host, so a US key works without extra config.
         # A wrong address, region or key region is reported like a wrong key: the client records nothing and the app runs on.
@@ -1195,7 +1202,7 @@ class UncoilClient:
         if found:
             self._report(UncoilError("bad_number", "A span had a negative or non-finite number in latencyMs, costUsd, a token count or a timing field.", "latencyMs was set to 0 and the other bad values were omitted. Check the clock and cost calculation that produced the value."))
 
-    def _mask(self, value: Any, cleaned: bool = False, limit: int = MAX_PAYLOAD_CHARS) -> str:
+    def _mask(self, value: Any, cleaned: bool = False) -> str:
         """Text cleaned of secrets, passed through the caller's own redaction and then cut to size, so no half of a secret is left at
         a cut. ``cleaned`` text only gets the redaction."""
         saved = cleaned and isinstance(value, str)
@@ -1203,7 +1210,14 @@ class UncoilClient:
         masked = self._redactor(text) if self._redactor and text else text
         if not isinstance(masked, str):
             raise TypeError("redact did not return a string")
-        return masked if saved else cut_text(masked, limit)
+        return masked if saved else cut_text(masked, MAX_PAYLOAD_CHARS)
+
+    def _mask_start(self, value: Any, saved: bool) -> str:
+        """Like ``_mask``, but keeps only the start: the lines of a stack trace nearest to the failure come first."""
+        text = value if saved and isinstance(value, str) else _clean_text(value)
+        masked = self._mask(text[:MAX_RULE_CHARS], True)
+        # What is left of the last characters may be half of something a rule would have hidden.
+        return (masked[:-500] if len(text) > MAX_RULE_CHARS else masked)[:MAX_STACK_TRACE_CHARS]
 
     def _report_redact_failed(self, error: Exception, what: str):
         self._report(UncoilError("redact_failed", f"The redact function raised {error.__class__.__name__}, so this {what} was sent without its content.", "Fix the function passed as redact={'fn': ...}; it must accept a string and return a string."))
@@ -1231,10 +1245,7 @@ class UncoilClient:
                 allowed["metadata"] = {**allowed["metadata"], "toolCalls": [{**call, "arguments": mask(call["arguments"])} if isinstance(call, dict) and call.get("arguments") else call for call in calls] if isinstance(calls, (list, tuple)) else mask(calls)}
             for key in ("input", "output", "errorMessage", "stackTrace"):
                 if key in allowed and not (key == "stackTrace" and allowed[key] is None):
-                    allowed[key] = mask(allowed[key]) if key != "stackTrace" else self._mask(allowed[key], saved, sys.maxsize)
-            if allowed.get("stackTrace"):
-                # Cut after redaction, so a secret at the edge is not split into something no rule matches.
-                allowed["stackTrace"] = allowed["stackTrace"][:MAX_STACK_TRACE_CHARS]
+                    allowed[key] = mask(allowed[key]) if key != "stackTrace" else self._mask_start(allowed[key], saved)
             return allowed
         except Exception as error:
             # A failing redaction hook must not break the caller's agent or let unredacted text through.

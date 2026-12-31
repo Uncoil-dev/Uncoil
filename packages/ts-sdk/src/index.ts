@@ -1,7 +1,7 @@
 import { wasAborted } from './aborted';
 import { AsyncLocalStorage } from "node:async_hooks";
 import { extractImages, hideImageData, IMAGE_NOTE, withoutImage, withoutImageData } from "./images";
-import { addText, cutText } from "./cut";
+import { addText, cutText, MAX_RULE_CHARS, withRule } from "./cut";
 import { mapToolArguments, maskFeedbackContent, resolveCaptureAllText, resolveCaptureContent, resolveCaptureImages, resolveEnabled, stripFeedbackContent, withErrorCode, stripSpanContent } from "./privacy";
 import { regionOfHost } from "./region";
 import { resolveRelease } from "./release";
@@ -450,6 +450,10 @@ function passesLuhn(digits: string): boolean {
 
 /** Build the clean-up for `redact`. Emails, phone numbers and card numbers are masked unless `pii: false`. */
 export function buildRedactor(options?: RedactionOptions): ((text: string) => string) | undefined {
+  return redactorFor(options, (text, rule) => rule(text));
+}
+
+function redactorFor(options: RedactionOptions | undefined, run: typeof withRule): ((text: string) => string) | undefined {
   const replacement = options?.replacement ?? "[redacted]";
   const patterns: RegExp[] = [];
   const maskPii = options?.pii !== false;
@@ -461,6 +465,10 @@ export function buildRedactor(options?: RedactionOptions): ((text: string) => st
   }
   if (!patterns.length && !maskPii && !options.fn) return undefined;
   const maskCard = (m: string) => { const d = m.replace(/\D/g, ""); return d.length >= 13 && passesLuhn(d) ? replacement + m.slice(trailingEnd(m, " -")) : m; };
+  const ownRules = (text: string) => {
+    for (const pattern of patterns) text = text.replace(pattern, replacement);
+    return options!.fn ? options!.fn(text) : text;
+  };
   return (text: string) => {
     if (maskPii) {
       text = redactNumericParts(text, (part) => part.replace(CARD_NUMBER, maskCard).replace(CARD_GROUPS, maskCard));
@@ -471,8 +479,7 @@ export function buildRedactor(options?: RedactionOptions): ((text: string) => st
       text = redactNumericParts(text, (part) => part.replace(MORE_PHONES, replacement));
       text = redactNumericParts(text, (part) => part.replace(MORE_CARDS, maskCard));
     }
-    for (const pattern of patterns) text = text.replace(pattern, replacement);
-    return options!.fn ? options.fn(text) : text;
+    return patterns.length || options!.fn ? run(text, ownRules) : text;
   };
 }
 
@@ -688,7 +695,7 @@ export class UncoilClient {
     }
     this.sampleRate = config.sampleRate ?? 1;
     this.keepErrors = config.keepErrors ?? true;
-    this.redactor = buildRedactor(config.redact);
+    this.redactor = redactorFor(config.redact, withRule);
     if (enabled && !this.apiKey) {
       this.report(new UncoilError("missing_key", "No Uncoil API key was found, so nothing will be recorded.", `Pass { apiKey } to the client, set the UNCOIL_API_KEY environment variable, or add it to .env or .env.local. You can create a key on the API keys page of your dashboard.${whereEnvWasLookedFor(cwd)}`));
     } else if (enabled && !/^uncoil_sk_live_/.test(this.apiKey)) {
@@ -760,7 +767,7 @@ export class UncoilClient {
   }
 
   /** Text cleaned of secrets, passed through the caller's own redaction and then cut to size, so no half of a secret is left at a cut. `cleaned` text only gets the redaction. */
-  private mask(value: unknown, cleaned = false, max = MAX_PAYLOAD_CHARS): string {
+  private mask(value: unknown, cleaned = false): string {
     const isSaved = cleaned && typeof value === 'string';
     const text = isSaved ? value : cleanText(value);
     const masked = this.redactor && text ? this.redactor(text) : text;
@@ -769,7 +776,15 @@ export class UncoilClient {
       Promise.resolve(masked).catch(() => {});
       throw new TypeError("redact did not return a string");
     }
-    return isSaved ? masked : cutText(masked, max);
+    return isSaved ? masked : cutText(masked, MAX_PAYLOAD_CHARS);
+  }
+
+  /** Like `mask`, but keeps only the start: the lines of a stack trace nearest to the failure come first. */
+  private maskStart(value: unknown, saved: boolean): string {
+    const text = saved && typeof value === 'string' ? value : cleanText(value);
+    const masked = this.mask(text.slice(0, MAX_RULE_CHARS), true);
+    // What is left of the last characters may be half of something a rule would have hidden.
+    return (text.length > MAX_RULE_CHARS ? masked.slice(0, -500) : masked).slice(0, MAX_PAYLOAD_CHARS);
   }
 
   private reportRedactFailed(error: unknown, what: "span" | "feedback") {
@@ -796,8 +811,7 @@ export class UncoilClient {
         input: mask(scan.value),
         output: mask(span.output),
         errorMessage: span.errorMessage === undefined ? undefined : mask(span.errorMessage),
-        // The lines nearest to the failure come first.
-        stackTrace: span.stackTrace === undefined ? undefined : this.mask(span.stackTrace, saved, Infinity).slice(0, MAX_PAYLOAD_CHARS),
+        stackTrace: span.stackTrace === undefined ? undefined : this.maskStart(span.stackTrace, saved),
       };
     } catch (error) {
       // A failing redaction hook must not break the caller's agent or let unredacted text through.

@@ -1046,3 +1046,44 @@ def test_failed_when_never_breaks_the_agent():
     assert list(stream()) == [1]
     assert [s["spanType"] for s in client.sent] == ["run_end"] * 3
     assert codes == ["bad_failed_when", "bad_failed_when", "failed_when_stream"]
+
+
+def test_the_redact_option_gets_a_limited_text_and_no_half_of_a_hidden_value_is_left_where_it_was_cut():
+    lengths = []
+
+    def rule(text):
+        lengths.append(len(text))
+        # The second rule makes the text so short that it is not cut again.
+        return re.sub("z{9,}", ".", text.replace("CUSTOMER-abcdefghijklmnop", "."))
+
+    for word in ("", "é"):
+        client = Recorder(redact={"pii": False, "fn": rule})
+        for shift in range(0, 85, 3):
+            piece = "CUSTOMER-abcdefghijklmnop" + "z" * 60
+            text = word + "x" * shift + piece * 400
+            chat = [{"role": "system", "content": text}, *[{"role": "user", "content": piece * 8}] * 30, {"role": "user", "content": text}]
+            client.ingest(spanType="tool", runId="r", input=chat, output=text, errorMessage={"a": text, "b": [text, text]}, stackTrace=text, metadata={"toolCalls": [{"name": "t", "arguments": text}]})
+        assert len(client.sent) == 29
+        assert not any(re.search("CUST|mnop", json.dumps(span)) for span in client.sent)
+    assert max(lengths) <= 12_000
+
+
+@pytest.mark.parametrize("change", [r"\d+", "[^ -~]", r"\[.*?\]"])
+def test_no_half_of_a_hidden_value_is_left_when_the_redact_function_also_changes_the_note(change):
+    client = Recorder(redact={"pii": False, "fn": lambda text: re.sub("z{9,}", ".", re.sub(change, "", text.replace("CUSTOMER-abcdefghijklmnop", ".")))})
+    for shift in range(0, 85, 6):
+        text = "x" * shift + ("CUSTOMER-abcdefghijklmnop" + "z" * 60) * 400
+        client.ingest(spanType="tool", runId="r", input=[{"role": "system", "content": text}, {"role": "user", "content": text}], output=text)
+    assert not any(re.search("CUST|mnop", span["input"] + span["output"]) for span in client.sent)
+
+
+def test_a_text_that_is_cut_twice_counts_everything_that_was_left_out():
+    client = Recorder(redact={"fn": lambda text: text})
+    chat = [{"role": "assistant" if i % 2 else "user", "content": f"message {i} " + "word " * 40} for i in range(900)]
+    client.ingest(spanType="tool", runId="r", input="word " * 80_000, output=chat)
+    span = client.sent[0]
+    note = re.search(r"… \[truncated (\d+) chars\] …", span["input"])
+    assert len(span["input"]) - len(note.group(0)) + int(note.group(1)) == 400_000
+    kept = json.loads(span["output"])
+    left = [int(re.search(r"(\d+) messages left out", item["content"]).group(1)) for item in kept if item["role"] == "truncated"]
+    assert len(kept) - len(left) + sum(left) == 900 and "message 899" in kept[-1]["content"]

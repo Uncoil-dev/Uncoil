@@ -276,6 +276,56 @@ describe("error message size", () => {
     expect(sent).toHaveLength(hidden.length);
     for (const span of sent) expect(span.input + span.output + span.errorMessage).not.toMatch(/CUST|mnop/);
   });
+
+  it("gives the redact option at most 12,000 characters, and leaves no half of a hidden value where that text was cut", async () => {
+    mockFetch();
+    const lengths: number[] = [];
+    // The second rule makes the text so short that it is not cut again.
+    const fn = (text: string) => { lengths.push(text.length); return text.replaceAll("CUSTOMER-abcdefghijklmnop", ".").replace(/z{9,}/g, "."); };
+    const client = new UncoilClient({ apiKey: KEY, redact: { pii: false, fn } });
+    for (let shift = 0; shift < 85; shift++) {
+      const piece = `CUSTOMER-abcdefghijklmnop${"z".repeat(60)}`;
+      const text = "x".repeat(shift) + piece.repeat(400);
+      const chat = [{ role: "system", content: text }, ...Array.from({ length: 30 }, () => ({ role: "user", content: piece.repeat(8) })), { role: "user", content: text }];
+      await client.ingest({ spanType: "tool", runId: "r", input: chat, output: text, errorMessage: { a: text, b: [text, text] } as never, stackTrace: text, metadata: { toolCalls: [{ name: "t", arguments: text }] } });
+    }
+    await flush();
+    expect(sent).toHaveLength(85);
+    expect(Math.max(...lengths)).toBeLessThanOrEqual(12_000);
+    for (const span of sent) expect(JSON.stringify(span)).not.toMatch(/CUST|mnop/);
+  });
+
+  it.each<[string, (text: string) => string]>([
+    ["leaves nothing before the note", (text) => text.replace(/^[^[]*?z+(?=…)/, "")],
+    ["hides digits", (text) => text.replace(/\d+/g, "[n]")],
+    ["keeps ASCII only", (text) => text.replace(/[^ -~]/g, "")],
+    ["removes everything in brackets", (text) => text.replace(/\[.*?\]/g, "")],
+  ])("leaves no half of a hidden value when the redact function %s, which also changes the note", async (_name, change) => {
+    mockFetch();
+    const fn = (text: string) => change(text.replaceAll("CUSTOMER-abcdefghijklmnop", ".")).replace(/z{9,}/g, ".");
+    const client = new UncoilClient({ apiKey: KEY, redact: { pii: false, fn } });
+    for (let shift = 0; shift < 85; shift += 3) {
+      const text = "x".repeat(shift) + `CUSTOMER-abcdefghijklmnop${"z".repeat(60)}`.repeat(400);
+      await client.ingest({ spanType: "tool", runId: "r", input: [{ role: "system", content: text }, { role: "user", content: text }], output: text });
+    }
+    await flush();
+    expect(sent).toHaveLength(29);
+    for (const span of sent) expect(span.input + span.output).not.toMatch(/CUST|mnop/);
+  });
+
+  it("counts everything that was left out when a text is cut twice", async () => {
+    mockFetch();
+    const client = new UncoilClient({ apiKey: KEY, redact: { fn: (text) => text } });
+    const chat = Array.from({ length: 900 }, (_, i) => ({ role: i % 2 ? "assistant" : "user", content: `message ${i} ${"word ".repeat(40)}` }));
+    await client.ingest({ spanType: "tool", runId: "r", input: "word ".repeat(80_000), output: chat });
+    await flush();
+    const [, note, count] = /(… \[truncated (\d+) chars\] …)/.exec(sent[0].input)!;
+    expect(sent[0].input.length - note!.length + Number(count)).toBe(400_000);
+    const kept = JSON.parse(sent[0].output) as Array<{ role: string; content: string }>;
+    const left = kept.filter((item) => item.role === "truncated").map((item) => Number(/(\d+) messages left out/.exec(item.content)![1]));
+    expect(kept.length - left.length + left.reduce((sum, value) => sum + value, 0)).toBe(900);
+    expect(kept.at(-1)!.content).toContain("message 899");
+  });
 });
 
 /** A host whose answers are held back until `open` is called. */

@@ -1,6 +1,5 @@
 import { errorRateShare } from "../../../lib/error-rate.ts";
 import { failedStepIds } from "../../../lib/failed-steps.ts";
-import { isInternalCall } from "../../../lib/internal-calls.ts";
 import { cacheTokensFrom } from "../../../../convex/modelPricing.ts";
 
 export function formatDuration(ms: number | null | undefined) {
@@ -607,13 +606,6 @@ export function firstProblemSpan(spans: ProblemInput[]): { spanId: string; reaso
     if (!best || at < best.at) best = { spanId: span.spanId, reason, at };
   }
   return best ? { spanId: best.spanId, reason: best.reason } : null;
-}
-
-/** For a run's opening step without a recorded input: the first model call that is not a side call, which holds the question. Null when there is none to point to. */
-export function questionStepId(step: { spanId: string; parentSpanId?: string; spanType: string; input?: string }, spans: Array<{ spanId: string; spanType: string; createdAt: string; input?: string; metadata?: string }>): string | null {
-  if (step.parentSpanId || step.input || stepKind(step.spanType) === "llm") return null;
-  const first = spans.filter((span) => stepKind(span.spanType) === "llm" && !isInternalCall(span)).sort((a, b) => a.createdAt.localeCompare(b.createdAt))[0];
-  return first?.input ? first.spanId : null;
 }
 
 /** Accessible name for a trace row: its name (or short run id), whether it is running or failed, and when it started. */

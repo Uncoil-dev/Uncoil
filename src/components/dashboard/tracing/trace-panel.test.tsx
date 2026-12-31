@@ -13,7 +13,7 @@ import { clearPrefetchedSpans, rememberSpans } from "./span-prefetch";
 import { useFeedback } from "./feedback";
 import { FixBox } from "./fix-box";
 import { StatusCell } from "./status-cell";
-import { outputRepeatsError, questionStepId } from "./format";
+import { outputRepeatsError } from "./format";
 import { copyWithFlag, keepSpans, sameSpans, stripFailure, TracePanel, traceStatusLabel, visibleStepId } from "./trace-panel";
 import { sentenceText } from "@/lib/cause-from-steps";
 
@@ -228,23 +228,25 @@ describe("TracePanel navigation", () => {
     }
   });
 
-  it("points from an empty first step to the model call that holds the question", () => {
+  it("says what the agent was asked, where that text comes from, and why it is missing", () => {
     const step = { parentSpanId: "", latencyMs: 1, costUsd: 0, output: "Tomorrow" };
-    const root = { ...step, spanId: "root", spanType: "run_start", toolName: "my-agent", createdAt: "2026-01-01T00:00:00Z" };
+    const root = { ...step, spanId: "root", spanType: "run_end", toolName: "my-agent", createdAt: "2026-01-01T00:00:00Z" };
     const model = { ...step, spanId: "m1", parentSpanId: "root", spanType: "llm", modelId: "gpt-4o", input: '[{"role":"user","content":"Where is A1?"}]', createdAt: "2026-01-01T00:00:01Z" };
-    const render = (spans: unknown[]) => {
+    const failed = { ...step, spanId: "t1", parentSpanId: "root", spanType: "tool", toolName: "find", input: '{"id":1}', errorType: "Boom", createdAt: "2026-01-01T00:00:02Z" };
+    const line = (spans: unknown[], summary?: object) => {
       rememberSpans("p1", "run_q", spans as never);
-      try { return renderToStaticMarkup(createElement(TracePanel, { projectId: "p1", runId: "run_q", summary: undefined, view: "tree", onView: () => {}, onClose: () => {}, onFilter: () => {}, onStep: () => {} })); }
-      finally { clearPrefetchedSpans(); }
+      try {
+        const html = renderToStaticMarkup(createElement(TracePanel, { projectId: "p1", runId: "run_q", summary: summary as never, view: "tree", onView: () => {}, onClose: () => {}, onFilter: () => {}, onStep: () => {} }));
+        return html.match(/aria-label="What the agent was asked"[^>]*>([\s\S]*?)<\/section>/)?.[1].replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+      } finally { clearPrefetchedSpans(); }
     };
-    expect(render([root, model])).toContain("Open that step");
-    // A side call that writes the chat title holds a question of its own, not the person's.
-    const title = { ...model, spanId: "t1", input: "Generate a short title for this chat", createdAt: "2026-01-01T00:00:00.500Z" };
-    expect(questionStepId(root, [root, title, model])).toBe("m1");
-    expect(questionStepId(root, [root, title])).toBeNull();
-    expect(render([{ ...root, input: "Where is A1?" }, model])).not.toContain("Open that step");
-    expect(render([root, { ...model, input: "" }])).not.toContain("Open that step");
-    expect(render([root, { ...model, input: "", metadata: '{"contentRecorded":false}' }])).not.toContain("Open that step");
+    expect(line([root, model, failed])).toBe("Asked Where is A1? From the first model step");
+    expect(line([{ ...root, input: '["Where is B2?"]' }, model])).toBe("Asked Where is B2? From the run&#x27;s own input");
+    const off = { input: "", metadata: '{"contentRecorded":false}' };
+    expect(line([{ ...root, ...off }, { ...model, ...off }])).toBe("Asked Not shown. This run was sent without its text.");
+    expect(line([root, { ...model, input: "" }])).toBe("Asked Not recorded for this run.");
+    // The question may still be on its way.
+    expect(line([{ ...model, input: "" }], { traceName: "a", durationMs: 1, totalCostUsd: 0, inputTokens: 0, outputTokens: 0, endUserId: "", sessionId: "", tags: [], errorCount: 0, running: 1 })).toBeUndefined();
   });
 
   it("offers a star toggle that starts unpressed", () => {

@@ -34,7 +34,7 @@ const limitSlugs = ["agent-log-checker", "token-counter", "rate-limit-calculator
 const SCREENS: Record<ToolEntry["group"], { src: string; w: number; h: number; alt: string; name: string }> = {
   Debug: { src: "/images/product-screens/tracing-3.webp", w: 2000, h: 985, alt: "Uncoil Tracing page listing agent runs with failed runs marked", name: "Tracing" },
   Cost: { src: "/images/product-screens/costs-3.webp", w: 2000, h: 1101, alt: "Uncoil Costs page with spend per model and per day", name: "Costs" },
-  Build: { src: "/images/product-screens/trace-3.webp", w: 2000, h: 958, alt: "Uncoil trace view showing every step of one agent run", name: "Trace view" },
+  Build: { src: "/images/product-screens/trace-4.webp", w: 2000, h: 958, alt: "Uncoil trace view showing every step of one agent run", name: "Trace view" },
   Live: { src: "/images/product-screens/alerts-3.webp", w: 2000, h: 952, alt: "Uncoil Alerts page with failure, speed and cost alerts", name: "Alerts" },
 };
 

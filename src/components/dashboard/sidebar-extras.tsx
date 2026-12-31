@@ -269,7 +269,8 @@ export function FinishSetupView({
   if (doneCount === steps.length) return null;
   const next = steps.find((step) => !step.done);
   return (
-    <div className="mx-3 mb-2 mt-1 border border-white/10 bg-[#141414]">
+    // On a phone held sideways this card would cover every menu link, so it waits for a taller screen.
+    <div className="mx-3 mb-2 mt-1 border border-white/10 bg-[#141414] [@media(max-height:480px)]:hidden">
       <div className="flex items-center justify-between px-3 pt-2.5">
         <span className="font-mono text-[11px] font-semibold text-white">Your first 5 minutes</span>
         <div className="flex items-center gap-2">

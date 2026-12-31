@@ -75,7 +75,7 @@ export function DocsFind({ links }: { links: DockLink[] }) {
         <p className={`mt-8 text-[#eceae3]/60 ${LABEL}`} aria-live="polite">
           {query.trim() ? `${results.length} ${results.length === 1 ? "match" : "matches"}` : "Or jump to one of these"}
         </p>
-        <ul id="docs-find-results" className="mt-4 grid border-l-2 border-t-2 border-[#eceae3]/30 md:grid-cols-2 lg:grid-cols-3">
+        <ul id="docs-find-results" className="mt-4 grid grid-cols-1 border-l-2 border-t-2 border-[#eceae3]/30 md:grid-cols-2 lg:grid-cols-3">
           {Array.from({ length: SLOTS }, (_, i) => {
             const doc = results[i];
             if (!doc) {

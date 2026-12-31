@@ -1004,3 +1004,11 @@ html,html *{scrollbar-width:thin;scrollbar-color:#3a3a3a transparent}
 
 /* The page behind an open dialog stays still. */
 html:has(dialog[data-scroll-lock][open]) { overflow: hidden; }
+
+/*
+ * Safari on an iPhone or iPad zooms the page in when a field with text under 16px is tapped, and leaves it zoomed.
+ * Only that browser knows -webkit-touch-callout. The two fields with larger text keep their own size.
+ */
+@supports (-webkit-touch-callout: none) {
+  :is(input, textarea, select):not(.text-lg, .text-\[20px\]) { font-size: 16px !important; }
+}

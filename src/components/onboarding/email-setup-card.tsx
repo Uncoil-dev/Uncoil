@@ -8,7 +8,7 @@ type SendState = "idle" | "sending" | "sent" | "error";
 
 /**
  * Offer to mail the setup prompt to the address the person signed up with, since the prompt gets pasted into a coding
- * agent on a computer. Only on phones and tablets, where the page has one column.
+ * agent on a computer. Only on phones and tablets: hidden for a mouse, and where the page has two columns.
  */
 export function EmailSetupCard({ projectId }: { projectId: string }) {
   const [state, setState] = useState<SendState>("idle");
@@ -26,7 +26,7 @@ export function EmailSetupCard({ projectId }: { projectId: string }) {
   }
 
   return (
-    <div className={`${SETUP_BOX} mt-[22px] @min-[940px]:hidden`} data-testid="email-setup-card">
+    <div className={`${SETUP_BOX} mt-[22px] pointer-fine:hidden @min-[940px]:hidden`} data-testid="email-setup-card">
       <p className="px-4 py-4 text-[15px] leading-[22px] text-[#ECEAE3]">On your phone? Get this by email and finish on your computer.</p>
       <ActionBar
         onClick={() => void send()}

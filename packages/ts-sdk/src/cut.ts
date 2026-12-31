@@ -15,8 +15,6 @@ const MIN_PIECE_CHARS = 80;
 const MAX_MOVE_CHARS = 500;
 const BOUNDARY = /\n|\\n|,\s?\\*"|\{/g;
 const BIG_NUMBER = /[:,[\s]-?\d{16}/;
-/** Also matches a string that never ends. Otherwise every quote in it would start a new search to the end of the text. */
-const JSON_STRING = /"[^"\\]*(?:\\[\s\S][^"\\]*)*(?:"|\\?$)/g;
 
 const cutNote = (chars: number) => `… [truncated ${chars} chars] …`;
 const sizeOf = (value: unknown) => JSON.stringify(value).length;
@@ -52,7 +50,7 @@ function shrinkText(text: string, max: number): string {
 }
 
 /** True for JSON with a number that JavaScript would round when it reads it. */
-const hasBigNumber = (json: string) => BIG_NUMBER.test(json) && BIG_NUMBER.test(json.replace(JSON_STRING, '""'));
+const hasBigNumber = (json: string) => BIG_NUMBER.test(json) && BIG_NUMBER.test(json.replace(/\\[\s\S]/g, "").replace(/"[^"]*"/g, '""'));
 
 const roleOf = (item: unknown) => (item && typeof item === "object" ? (item as { role?: unknown }).role : undefined);
 const TOOL_RESULT = /"(?:tool_result|functionResponse|function_response)"/;

@@ -10,6 +10,7 @@ export async function register() {
   if (process.env.NEXT_RUNTIME === "nodejs") {
     const { init } = await import("@uncoil.dev/sdk");
     init();
+    if (process.env.REDIS_URL) (await import("@/lib/held-spans")).startHeldSweep();
   }
 
   // The managed local Playwright server runs the production bundle against the

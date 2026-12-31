@@ -29,7 +29,13 @@ const stubs: Record<string, string> = {
   "@/lib/redis-cache": `
     const values = new Map();
     export const getStrings = async (keys) => keys.map((key) => values.get(key) ?? null);
-    export const setStrings = async (entries) => { for (const [key, value] of entries) values.set(key, value); };`,
+    export const setStrings = async (entries) => { for (const [key, value] of entries) values.set(key, value); };
+    const held = globalThis.__held = new Map();
+    export const pushHeld = async (project, items) => { if (!globalThis.__hold) return 0; const list = held.get(project) ?? []; list.push(...items); held.set(project, list); return list.length; };
+    export const readHeld = async (project, count) => (held.get(project) ?? []).slice(0, count);
+    export const removeHeld = async (project, items) => { const list = held.get(project) ?? []; for (const item of items) if (list.includes(item)) list.splice(list.indexOf(item), 1); };
+    export const heldProjects = async () => [...held].filter(([, list]) => list.length).map(([project]) => project);`,
+  "@/lib/crash-report": `export const reportHandledError = async () => {};`,
   "@/lib/tinybird": `
     export const ingestSpan = async (row) => { globalThis.__calls.push(["ingest", row]); if (globalThis.__failRow) throw new Error("storage down"); };
     export const ingestSpanRows = async (rows) => { if (!rows.length) return; globalThis.__calls.push(["ingest", rows]); if (globalThis.__failRow) throw new Error("storage down"); if (rows.some((row) => row.spanId.startsWith("refused"))) throw new Error("cannot parse", { cause: 400 }); };`,
@@ -41,14 +47,16 @@ const hooks = `
       return { url: "data:text/javascript," + encodeURIComponent(stubs[specifier]), shortCircuit: true };
     }
     if (specifier === "@/lib/span-pipeline") return next(${JSON.stringify(new URL("./span-pipeline.ts", import.meta.url).href)}, context);
+    if (specifier === "@/lib/held-spans") return next(${JSON.stringify(new URL("./held-spans.ts", import.meta.url).href)}, context);
     if (specifier === "@/lib/ingest-payload") return next(${JSON.stringify(new URL("./ingest-payload.ts", import.meta.url).href)}, context);
     return next(specifier, context);
   }`;
 register("data:text/javascript," + encodeURIComponent(hooks));
 
-const g = globalThis as unknown as { __calls: unknown[][]; __created: boolean; __conflicts: number; __failSession: number; __failRow: boolean; __hangAt: string; __gate?: Promise<void>; __badStep?: string };
+const g = globalThis as unknown as { __calls: unknown[][]; __created: boolean; __conflicts: number; __failSession: number; __failRow: boolean; __hangAt: string; __gate?: Promise<void>; __badStep?: string; __hold: boolean; __held: Map<string, string[]> };
 const { persistSpan, persistSpans } = await import("./span-pipeline.ts");
 const { MAX_TURN_MS, MAX_WAITING_SPANS, MAX_WAIT_MS, persistSpanInTurn } = await import("./span-groups.ts");
+const { HOLD_MS, sweepHeld } = await import("./held-spans.ts");
 type Span = Parameters<typeof persistSpan>[0];
 
 function makeSpan(overrides: Partial<Span> = {}): Span {
@@ -71,6 +79,7 @@ beforeEach(() => {
   g.__failRow = false;
   g.__gate = undefined;
   g.__badStep = undefined;
+  g.__hold = false;
 });
 
 test("persistSpan retries a run or session write that lost a race with a parallel span", async () => {
@@ -214,7 +223,7 @@ const written = () => g.__calls.map((call) => call[0] === "ingest"
 
 test("persistSpans stores a group with one insert, one run write and one session write", async () => {
   const stored: string[] = [];
-  await persistSpans([makeSpan({ spanId: "g1", sessionId: "sess" }), makeSpan({ spanId: "g2" }), makeSpan({ spanId: "g3", sessionId: "sess" })], (span) => stored.push(span.spanId));
+  await persistSpans([makeSpan({ spanId: "g1", sessionId: "sess" }), makeSpan({ spanId: "g2" }), makeSpan({ spanId: "g3", sessionId: "sess" })], { onRowStored: (span) => stored.push(span.spanId) });
   assert.deepEqual(written(), [["rows", "g1", "g2", "g3"], ["agentRuns", "g1", "g2", "g3"], ["sessions", "g1", "g3"]]);
   assert.deepEqual((g.__calls[2][2] as { steps: { isNewTrace: boolean }[] }).steps.map((step) => step.isNewTrace), [true, false]);
   assert.deepEqual(stored, ["g1", "g2", "g3"]);
@@ -231,7 +240,7 @@ test("persistSpans continues where a failed run or session write left off, also 
   const fresh = makeSpan({ spanId: "fresh", sessionId: "sess" });
   const stored: string[] = [];
   g.__conflicts = 10;
-  await assert.rejects(persistSpans([first], (span) => stored.push(span.spanId)));
+  await assert.rejects(persistSpans([first], { onRowStored: (span) => stored.push(span.spanId) }));
   assert.deepEqual(stored, ["half"]);
   g.__calls = [];
   g.__failSession = 10;
@@ -247,7 +256,7 @@ test("persistSpans continues where a failed run or session write left off, also 
 test("persistSpans saves nothing of a group whose rows failed, and all of it on the retry", async () => {
   const group = [makeSpan({ spanId: "f1" }), makeSpan({ spanId: "f2" })];
   g.__failRow = true;
-  await assert.rejects(persistSpans(group, () => assert.fail("no row was saved")));
+  await assert.rejects(persistSpans(group, { onRowStored: () => assert.fail("no row was saved") }));
   g.__failRow = false;
   g.__calls = [];
   await persistSpans(group);
@@ -337,4 +346,50 @@ test("the line of waiting spans has an end, and a span that waited too long is g
   t.mock.timers.tick(MAX_WAIT_MS + 1);
   assert.ok((await Promise.all(waiting)).every((answer) => /waited too long/.test(answer)));
   assert.equal(g.__calls.filter((c) => c[0] === "ingest").length, 1);
+});
+
+const summaries = () => g.__calls.filter((c) => c[0] === "mutation").map(([, name, args]) => [name, ((args as { steps?: Span[] }).steps ?? [args as Span]).map((step) => step.spanId)]);
+
+test("steps that follow each other within seconds are answered at once and added to their run in one write", async (t) => {
+  g.__hold = true;
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  await persistSpanInTurn(makeSpan({ spanId: "h1", projectDocId: "held", input: "the text" }));
+  await persistSpanInTurn(makeSpan({ spanId: "h2", projectDocId: "held" }));
+  assert.deepEqual(summaries(), []);
+  assert.equal(g.__held.get("held")!.join().includes("the text"), false);
+  t.mock.timers.tick(HOLD_MS);
+  t.mock.timers.reset();
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  assert.deepEqual(summaries(), [["agentRuns.upsertRunsFromSpans", ["h1", "h2"]]]);
+  assert.equal(g.__calls.filter((c) => c[0] === "ingest").length, 2);
+  assert.deepEqual(g.__held.get("held"), []);
+});
+
+test("a step that ends the run is added with the held ones before it is answered", async () => {
+  g.__hold = true;
+  await persistSpanInTurn(makeSpan({ spanId: "e1", projectDocId: "ends", sessionId: "sess", metadata: { costSource: "none", other: "x" }, costUsd: 0 }));
+  await persistSpanInTurn(makeSpan({ spanId: "e2", projectDocId: "ends", sessionId: "sess", spanType: "error" }));
+  assert.deepEqual(summaries(), [["agentRuns.upsertRunsFromSpans", ["e1", "e2"]], ["sessions.upsertFromSpans", ["e1", "e2"]]]);
+  assert.equal((g.__calls.find((c) => c[0] === "mutation")![2] as { steps: Array<{ costUnknown?: boolean }> }).steps[0].costUnknown, true);
+});
+
+test("held steps survive a failed write, and the sweep adds what is left without saving a row or counting a run twice", async () => {
+  g.__hold = true;
+  g.__failSession = 10;
+  await persistSpanInTurn(makeSpan({ spanId: "f1", projectDocId: "fails", sessionId: "sess", spanType: "run_end" }));
+  assert.equal(g.__held.get("fails")!.length, 1);
+  g.__calls = [];
+  await sweepHeld();
+  assert.deepEqual(summaries(), [["sessions.upsertFromSpans", ["f1"]]]);
+  assert.equal(g.__calls.some((c) => c[0] === "ingest"), false);
+  assert.deepEqual(g.__held.get("fails"), []);
+});
+
+test("one held step the database refuses does not keep the others from their run", async () => {
+  g.__hold = true;
+  g.__badStep = "b1";
+  await persistSpanInTurn(makeSpan({ spanId: "b1", projectDocId: "bad" }));
+  await persistSpanInTurn(makeSpan({ spanId: "b2", projectDocId: "bad", spanType: "run_end" }));
+  assert.deepEqual(summaries().at(-1), ["agentRuns.upsertRunsFromSpans", ["b2"]]);
+  assert.deepEqual(g.__held.get("bad"), []);
 });

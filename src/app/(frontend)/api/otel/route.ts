@@ -915,7 +915,7 @@ async function handlePost(request: NextRequest) {
     const ours = spans.filter((span) => !taken.has(span));
     if (ours.length === 0) return;
     try {
-      const refused = await persistSpans(ours, (span) => usageSaved.add(span));
+      const refused = await persistSpans(ours, { onRowStored: (span) => usageSaved.add(span) });
       if (refused.size > 0) storageError ??= refused.values().next().value;
       // When nothing of a group gets in and no value was the reason (400), the storage is down.
       storageDown = refused.size === ours.length && ![...refused.values()].some((reason) => (reason as Error).cause === 400);

@@ -1,3 +1,4 @@
+import { holdSpans, whenCounted } from "@/lib/held-spans";
 import { MAX_SPANS_PER_WRITE, persistSpan, persistSpans, type SpanEvent } from "@/lib/span-pipeline";
 
 /** Most text one group carries, so a group of very large spans does not hold much memory at once. */
@@ -27,7 +28,7 @@ function takeGroup(waiting: Waiting[]) {
 }
 
 async function storeAlone({ span, resolve, reject }: Waiting) {
-  await persistSpan(span).then(() => resolve(), reject);
+  await persistSpan(span, holdSpans).then(() => resolve(), reject);
 }
 
 /** True when the Convex function itself refused the group, which one span can cause. Collisions, timeouts and outages are not about any one span. */
@@ -36,7 +37,7 @@ const refusedByFunction = (error: unknown) => error instanceof Error && error.me
 async function storeGroup(group: Waiting[]) {
   if (group.length === 1) return storeAlone(group[0]);
   try {
-    const refused = await persistSpans(group.map(({ span }) => span));
+    const refused = await persistSpans(group.map(({ span }) => span), { hold: holdSpans });
     for (const { span, resolve, reject } of group) if (refused.has(span)) reject(refused.get(span)); else resolve();
   } catch (error) {
     if (!refusedByFunction(error)) return group.forEach(({ reject }) => reject(error));
@@ -64,8 +65,14 @@ async function storeWaiting(projectId: string, waiting: Waiting[]) {
  * Stores one span like `persistSpan`, but one project's writes take turns. Every span of a project adds to the
  * same monthly counter, so writes side by side collide, and their retries slow the database down for all projects.
  * A span that arrives alone is written at once. Those that arrive during a write go together in the next one.
+ * Once its row is saved, a span is held for a few seconds and added to its run together with the next ones.
  */
-export function persistSpanInTurn(span: SpanEvent): Promise<void> {
+export async function persistSpanInTurn(span: SpanEvent): Promise<void> {
+  await storeInTurn(span);
+  await whenCounted(span);
+}
+
+function storeInTurn(span: SpanEvent): Promise<void> {
   return new Promise((resolve, reject) => {
     const entry = { since: Date.now(), span, resolve, reject };
     const waiting = waitingByProject.get(span.projectDocId);

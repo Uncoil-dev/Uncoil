@@ -380,7 +380,7 @@ test("reads a short error a tool gave back, but not a failure inside the data it
 });
 
 test("finds failures on calm log lines", () => {
-  for (const said of ['tool pay result {"status":"error","msg":"declined"}', 'tool pay response: "401 Unauthorized"', 'tool pay -> "request timed out"', 'message="tool failed"', "fatal: not a git repo", "provider overloaded", "response 429", "token limit: 8192 exceeded", "rate_limit: 429"]) assert.equal(analyzeLog(`INFO start\nINFO ${said}\nINFO done`).totals.errors, 1, said);
+  for (const said of ['tool pay result {"status":"error","msg":"declined"}', 'tool pay response: "401 Unauthorized"', 'tool pay -> "request timed out"', 'message="tool failed"', "tool pay returned 'TimeoutError: 30s'", "fatal: not a git repo", "provider overloaded", "response 429", "token limit: 8192 exceeded", "rate_limit: 429"]) assert.equal(analyzeLog(`INFO start\nINFO ${said}\nINFO done`).totals.errors, 1, said);
 });
 
 test("says so when a step only mentions a failure", () => {

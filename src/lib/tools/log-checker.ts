@@ -439,7 +439,7 @@ const ERROR_STATUS = /"HTTP\/[\d.]+ 4\d\d\b|\b(?:HTTP(?:\/[\d.]+)?|status(?:[_ ]
 const NOT_ERROR_LINE = /\b(0 errors|no errors?|error[s]? (?:count|rate)\s*[:=]\s*0|retry(?:ing)? (?:succeeded|ok)|recovered)\b|\berror["']?\s*[:=]\s*(?:null|none|false|""|'')/i;
 const CALM_LINE = /^\W{0,3}(?:[\w.]+\W{1,3})?(?:INFO|Info|DEBUG)\b|^\[(?:info|debug)\s*\]/;
 /** On a calm line a lone word "error" can be a state or a topic. */
-const CALM_ERROR = /\b(?:errored|failed|failure|exception|traceback|timed? ?out|refused|denied|unauthorized|forbidden|overloaded|exceeded)\b|\bfatal:|\berror["']?\s*[:=]/i;
+const CALM_ERROR = /\b(?:errored|failed|failure|exception|traceback|timed? ?out|refused|denied|unauthorized|forbidden|overloaded|exceeded)\b|\bfatal:|["'][\w.]*(?:Error|Exception): |\berror["']?\s*[:=]/i;
 /** What an agent thinks or plans can speak of an earlier failure. */
 const THOUGHT = /^(?:INFO\s+)?(?:\[[\w.]+\]\s*)?[^\w\s]{0,4}\s*(?:Thought|Thinking|Reasoning|Eval|Memory|Next goal)\s*:(?!\s*fail)/iu;
 /** A limit that was set, not one that was reached. */

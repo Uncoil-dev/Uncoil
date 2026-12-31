@@ -15,8 +15,11 @@ export type StepKind = "llm" | "tool" | "retrieval" | "agent" | "other";
 export type Step = {
   index: number;
   name: string;
+  /** The whole name, when `name` is a cut version of it. */
+  fullName?: string;
   kind: StepKind;
   status: "ok" | "error";
+  /** The whole text, never cut: a cut can leave half a secret that masking no longer recognises. Shorten it where it is shown. */
   error?: string;
   model?: string;
   startMs?: number;
@@ -67,6 +70,8 @@ export type Analysis = {
 };
 
 const MAX_STEPS = 5000;
+/** An error says what it is at its start. Further on, a long tool result can mention anything. */
+const ERROR_START = 400;
 const MAX_INPUT = 4_000_000;
 
 // ---------------------------------------------------------------- helpers
@@ -139,7 +144,7 @@ function parseTime(v: unknown): number | undefined {
 function fingerprint(v: unknown): string | undefined {
   if (v === undefined || v === null || v === "") return undefined;
   const text = typeof v === "string" ? v : safeStringify(v);
-  return text.replace(/\s+/g, " ").trim().slice(0, 400);
+  return text.replace(/\s+/g, " ").trim();
 }
 
 function safeStringify(v: unknown): string {
@@ -203,7 +208,7 @@ function isMessageList(list: unknown[]): boolean {
 function errorFrom(o: Obj, attrs: Obj): string | undefined {
   const err = first(o, ["error", "exception", "error_message", "errorMessage", "err", "failure"]) ?? first(attrs, ["exception.message", "error.message", "error", "exception.type"]);
   if (err !== undefined && err !== false && err !== null) {
-    if (isObj(err)) return str(err.message) ?? str(err.error) ?? str(err.type) ?? safeStringify(err).slice(0, 300);
+    if (isObj(err)) return str(err.message) ?? str(err.error) ?? str(err.type) ?? safeStringify(err);
     if (typeof err === "string") return err;
     if (err === true) return "Marked as an error";
   }
@@ -265,9 +270,10 @@ function stepFromObject(o: Obj, index: number): Step {
   return {
     index,
     name,
+    fullName: nameRaw === name ? undefined : nameRaw,
     kind,
     status: error ? "error" : "ok",
-    error: error?.slice(0, 400),
+    error,
     model,
     startMs,
     durationMs,
@@ -299,7 +305,7 @@ function stepsFromMessages(list: unknown[]): Step[] {
   };
   /** Puts a result on the call it answers. A result that says whether it failed is believed over its text. */
   const result = (id: unknown, name: unknown, text: string, failed: unknown, endMs: number | undefined) => {
-    const error = (typeof failed === "boolean" ? failed : looksLikeErrorText(text)) ? (text || "Tool reported an error").slice(0, 300) : undefined;
+    const error = (typeof failed === "boolean" ? failed : looksLikeErrorText(text)) ? text || "Tool reported an error" : undefined;
     let step = steps[pending.get(String(id)) ?? -1];
     if (!step) {
       push({ name: str(name) ?? "tool result", kind: "tool", status: "ok" });
@@ -321,7 +327,7 @@ function stepsFromMessages(list: unknown[]): Step[] {
       const calls = Array.isArray(m.tool_calls) ? m.tool_calls.filter(isObj) : [];
       if (m.callsOnly !== true) {
         const usage = isObj(m.usage) ? m.usage : undefined;
-        const error = m.failed === true ? (content || "The model call failed").slice(0, 300) : undefined;
+        const error = m.failed === true ? content || "The model call failed" : undefined;
         const durationMs = at !== undefined && previousMs !== undefined && at >= previousMs ? at - previousMs : undefined;
         push({
           name: str(m.name) ?? "assistant reply", kind: "llm", status: error ? "error" : "ok", error, model: str(m.model), startMs: durationMs === undefined ? at : previousMs, durationMs,
@@ -380,6 +386,14 @@ function parseLineTime(raw: string): number | undefined {
 const ERROR_LINE = /\b(error|exception|traceback|fatal|failed|failure|timed? ?out|timeout|refused|denied|unauthorized|forbidden|rate.?limit|429|500|502|503|504|invalid|exceeded|overloaded)\b/i;
 const NOT_ERROR_LINE = /\b(0 errors|no errors?|error[s]? (?:count|rate)\s*[:=]\s*0|retry(?:ing)? (?:succeeded|ok)|recovered)\b/i;
 
+/** The tool, model and step name a log line speaks of. Also run on the masked line, so a kept run cannot take a name from what was hidden. */
+export function namesInLine(body: string) {
+  const tool = body.match(/\b(?:tool(?:[_ ]call)?|calling tool|invoke(?:d)?|using tool|action|function(?:[_ ]call)?)\s*[:=]?\s*[`'"]?([A-Za-z_][\w.-]{1,60})/i);
+  const model = body.match(/\b(gpt-[\w.-]+|claude-[\w.-]+|gemini-[\w.-]+|llama-?[\w.-]*|mistral-[\w.-]+|o[34](?:-mini)?)\b/i)?.[1];
+  const name = tool ? tool[1] : model ?? body.replace(/^\[?(?:INFO|DEBUG|WARN(?:ING)?|ERROR|TRACE|CRITICAL|FATAL)\]?\s*[-:|]?\s*/i, "").slice(0, 60);
+  return { tool, model, name };
+}
+
 function stepsFromText(text: string): Step[] {
   const lines = text.split(/\r?\n/);
   const steps: Step[] = [];
@@ -389,7 +403,7 @@ function stepsFromText(text: string): Step[] {
     // Indented lines under a Python traceback belong to the previous error.
     if (/^\s+(File "|at |\.\.\.|raise |\w+Error)/.test(rawLine) && steps.length > 0 && inTrace) {
       const prev = steps[steps.length - 1];
-      if (/^\s*\w*(Error|Exception)\b[:\s]/.test(rawLine.trim()) || /^\w+(Error|Exception)/.test(rawLine.trim())) prev.error = rawLine.trim().slice(0, 300);
+      if (/^\s*\w*(Error|Exception)\b[:\s]/.test(rawLine.trim()) || /^\w+(Error|Exception)/.test(rawLine.trim())) prev.error = rawLine.trim();
       continue;
     }
     inTrace = false;
@@ -399,23 +413,21 @@ function stepsFromText(text: string): Step[] {
     if (!body) continue;
     if (/^Traceback \(most recent call last\)/.test(body)) inTrace = true;
     const isError = (ERROR_LINE.test(body) && !NOT_ERROR_LINE.test(body)) || /^(ERROR|CRITICAL|FATAL)\b/.test(body) || inTrace;
-    const toolMatch = body.match(/\b(?:tool(?:[_ ]call)?|calling tool|invoke(?:d)?|using tool|action|function(?:[_ ]call)?)\s*[:=]?\s*[`'"]?([A-Za-z_][\w.-]{1,60})/i);
-    const modelMatch = body.match(/\b(gpt-[\w.-]+|claude-[\w.-]+|gemini-[\w.-]+|llama-?[\w.-]*|mistral-[\w.-]+|o[34](?:-mini)?)\b/i);
+    const { tool: toolMatch, model, name } = namesInLine(body);
     const tokenMatch = body.match(/(\d[\d,]*)\s*(?:prompt|input)\s*tokens?[^\d]{0,40}(\d[\d,]*)\s*(?:completion|output)\s*tokens?/i) ?? body.match(/(?:prompt|input)[_ ]tokens?\s*[:=]\s*(\d[\d,]*)[^\d]{1,20}(?:completion|output)[_ ]tokens?\s*[:=]\s*(\d[\d,]*)/i);
     const durMatch = body.match(/\b(?:took|in|duration|elapsed|latency)[:=\s]+(\d+(?:\.\d+)?)\s*(ms|s|sec|seconds|milliseconds)\b/i);
-    const name = toolMatch ? toolMatch[1] : modelMatch ? modelMatch[1] : body.replace(/^\[?(?:INFO|DEBUG|WARN(?:ING)?|ERROR|TRACE|CRITICAL|FATAL)\]?\s*[-:|]?\s*/i, "").slice(0, 60);
     steps.push({
       index: steps.length,
       name,
-      kind: toolMatch ? "tool" : modelMatch || tokenMatch ? "llm" : "other",
+      kind: toolMatch ? "tool" : model || tokenMatch ? "llm" : "other",
       status: isError ? "error" : "ok",
-      error: isError ? body.slice(0, 300) : undefined,
-      model: modelMatch?.[1],
+      error: isError ? body : undefined,
+      model,
       startMs,
       durationMs: durMatch ? Number(durMatch[1]) * (/^m/i.test(durMatch[2]) ? 1 : 1000) : undefined,
       inputTokens: tokenMatch ? Number(tokenMatch[1].replace(/,/g, "")) : undefined,
       outputTokens: tokenMatch ? Number(tokenMatch[2].replace(/,/g, "")) : undefined,
-      inputKey: toolMatch ? body.slice(toolMatch.index! + toolMatch[0].length).trim().slice(0, 300) || undefined : undefined,
+      inputKey: toolMatch ? body.slice(toolMatch.index! + toolMatch[0].length).trim() || undefined : undefined,
       output: body,
     });
     if (steps.length >= MAX_STEPS) break;
@@ -484,6 +496,8 @@ export function analyzeLog(raw: string): Analysis {
   if (!text.trim()) return empty;
   if (text.length > MAX_INPUT) {
     text = text.slice(0, MAX_INPUT);
+    // The last line is cut in half, so it is left out.
+    if (text.includes("\n")) text = text.slice(0, text.lastIndexOf("\n"));
     notes.push("The paste was very large, so only the first 4 MB was read.");
   }
 
@@ -546,7 +560,7 @@ export function analyzeLog(raw: string): Analysis {
 
   // ---- failures
   if (firstFailure) {
-    const cls = classifyError(firstFailure.error);
+    const cls = classifyError(firstFailure.error?.slice(0, ERROR_START));
     const after = steps.length - firstFailure.index - 1;
     findings.push({
       id: "first-failure",
@@ -558,7 +572,7 @@ export function analyzeLog(raw: string): Analysis {
     });
     const groups = new Map<string, Step[]>();
     for (const e of errors.slice(1)) {
-      const key = classifyError(e.error)?.id ?? "other";
+      const key = classifyError(e.error?.slice(0, ERROR_START))?.id ?? "other";
       groups.set(key, [...(groups.get(key) ?? []), e]);
     }
     for (const [key, list] of groups) {
@@ -654,7 +668,7 @@ export function analyzeLog(raw: string): Analysis {
   }
 
   // ---- loop of the same steps
-  const loop = detectLoop(steps);
+  const loop = detectLoop(steps, format);
   if (loop) {
     findings.push({
       id: "loop",
@@ -756,18 +770,25 @@ function tryJson(text: string): { ok: true; value: unknown } | { ok: false } {
 }
 
 /** Finds a short pattern of steps repeated at least three times back to back. */
-function detectLoop(steps: Step[]): { pattern: string[]; times: number; start: number; end: number } | undefined {
+function detectLoop(steps: Step[], format: Analysis["format"]): { pattern: string[]; times: number; start: number; end: number } | undefined {
   const names = steps.map((s) => s.name);
+  // An agent that calls the same tools on new inputs is getting on with its work. A text log's input also holds timings, so there only the names count.
+  const again = (a: Step, b: Step) => a.name === b.name && (format === "text-log" || a.kind === "llm" || !a.inputKey || !b.inputKey || a.inputKey === b.inputKey);
   let best: { pattern: string[]; times: number; start: number; end: number } | undefined;
   for (let size = 1; size <= 4; size++) {
     for (let start = 0; start + size * 3 <= names.length; start++) {
       let times = 1;
-      while (start + (times + 1) * size <= names.length && names.slice(start, start + size).every((n, k) => n === names[start + times * size + k])) times++;
+      while (start + (times + 1) * size <= names.length && steps.slice(start, start + size).every((s, k) => again(s, steps[start + times * size + k]))) times++;
+      const first = start;
+      // A start later in the same stretch can only find a shorter one.
+      start += (times - 1) * size - (times > 1 ? 1 : 0);
       if (times >= 3) {
-        const unique = new Set(names.slice(start, start + size));
+        const unique = new Set(names.slice(first, first + size));
         if (size > 1 && unique.size === 1) continue; // covered by the size 1 case
+        // Several replies in a row are a conversation.
+        if (format === "messages" && steps.slice(first, first + size).every((s) => s.kind === "llm")) continue;
         const covered = times * size;
-        if (!best || covered > best.times * best.pattern.length) best = { pattern: names.slice(start, start + size), times, start, end: start + covered - 1 };
+        if (!best || covered > best.times * best.pattern.length) best = { pattern: names.slice(first, first + size), times, start: first, end: first + covered - 1 };
       }
     }
   }

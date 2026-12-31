@@ -1,5 +1,5 @@
 import { redactPayload } from "./redaction.ts";
-import type { Analysis, StepKind } from "./tools/log-checker.ts";
+import { namesInLine, type Analysis, type StepKind } from "./tools/log-checker.ts";
 import { scrub } from "./tools/log-scrubber.ts";
 
 /**
@@ -80,12 +80,16 @@ export function buildKeptRun(analysis: Analysis, id = `kept_${crypto.randomUUID(
     const atMs = step.startMs === undefined ? next : Math.min(MAX_RUN_MS, Math.round(step.startMs - startedAt));
     next = atMs + Math.max(1, durationMs);
     const counted = !step.tokensEstimated;
+    const output = clean(step.output);
+    const error = step.error === step.output ? output : clean(step.error);
+    // A log line names its own step, so the name is read again from the masked line.
+    const { name, model } = analysis.format === "text-log" ? namesInLine(output) : { name: clean(step.fullName ?? step.name), model: clean(step.model) };
     return {
-      name: clean(step.name).slice(0, 120) || "step", kind: step.kind, failed: step.status === "error", error: clean(step.error).slice(0, 2_000) || undefined,
-      model: clean(step.model).slice(0, 120) || undefined, atMs, durationMs,
+      name: name.slice(0, 120) || "step", kind: step.kind, failed: step.status === "error", error: error.slice(0, 2_000) || undefined,
+      model: model?.slice(0, 120) || undefined, atMs, durationMs,
       inputTokens: counted ? step.inputTokens : undefined, outputTokens: counted ? step.outputTokens : undefined,
       cacheReadTokens: step.cacheReadTokens, cacheWriteTokens: step.cacheWriteTokens,
-      input: clean(step.input) || undefined, output: clean(step.output) || undefined,
+      input: clean(step.input) || undefined, output: output || undefined,
     };
   });
   const run: KeptRun = { id, keptAt: Date.now(), loggedAt: startedAt > 1e11 && startedAt < 1e14 ? new Date(startedAt).toISOString() : undefined, steps: [], leftOut: analysis.steps.length - picked.length, hidden };

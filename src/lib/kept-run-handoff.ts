@@ -1,9 +1,9 @@
 import { readKeptRun, type KeptRun } from "./kept-run";
+import { KEPT_RUN_KEY } from "./kept-run-storage";
 
 /** The app's page that saves a kept run. The hash says that a run is on its way from the page that opened it. */
 export const KEEP_PATH = "/onboarding/keep";
 export const KEEP_ARRIVING = "#new";
-const STORAGE_KEY = "uncoil.keptRun";
 const READY = "uncoil:keep-ready";
 const RUN = "uncoil:kept-run";
 
@@ -34,7 +34,7 @@ export function receiveKeptRun(origin: string, onRun: (run: KeptRun) => void) {
 /** Holds the run in this browser while the person signs in, also when a confirmation email opens another tab. */
 export function holdKeptRun(run: KeptRun) {
   try {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(run));
+    window.localStorage.setItem(KEPT_RUN_KEY, JSON.stringify(run));
   } catch {
     // Storage can be blocked or full. The open page still has the run.
   }
@@ -42,18 +42,10 @@ export function holdKeptRun(run: KeptRun) {
 
 export function heldKeptRun(): KeptRun | null {
   try {
-    const run = readKeptRun(JSON.parse(window.localStorage.getItem(STORAGE_KEY) ?? "null"));
-    if (!run) window.localStorage.removeItem(STORAGE_KEY);
+    const run = readKeptRun(JSON.parse(window.localStorage.getItem(KEPT_RUN_KEY) ?? "null"));
+    if (!run) window.localStorage.removeItem(KEPT_RUN_KEY);
     return run;
   } catch {
     return null;
-  }
-}
-
-export function dropKeptRun() {
-  try {
-    window.localStorage.removeItem(STORAGE_KEY);
-  } catch {
-    // Nothing was stored.
   }
 }

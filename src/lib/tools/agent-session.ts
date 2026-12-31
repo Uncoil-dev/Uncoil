@@ -42,7 +42,7 @@ export function sessionMessages(list: unknown[]): Obj[] | undefined {
       // One reply is written as several lines that share an id and repeat its token counts.
       const same = typeof message.id === "string" ? byId.get(message.id) : undefined;
       if (same) {
-        same.content = [...(same.content as unknown[]), ...blocks];
+        for (const block of blocks) (same.content as unknown[]).push(block);
         same.usage = message.usage ?? same.usage;
         continue;
       }

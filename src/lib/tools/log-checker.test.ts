@@ -71,9 +71,11 @@ test("reads a plain text log with timestamps", () => {
 });
 
 test("detects a loop", () => {
-  const steps = Array.from({ length: 8 }, (_, i) => ({ name: i % 2 ? "read_file" : "search", type: "tool", input: { n: i } }));
-  const a = analyzeLog(JSON.stringify(steps));
-  assert.ok(a.findings.some((f) => f.id === "loop"));
+  const steps = Array.from({ length: 8 }, (_, i) => ({ name: i % 2 ? "read_file" : "search", type: "tool", input: { n: i % 2 } }));
+  const loops = (value: unknown) => analyzeLog(JSON.stringify(value)).findings.some((f) => f.id === "loop");
+  assert.ok(loops(steps));
+  assert.ok(loops(steps.map(({ name, type }) => ({ name, type }))));
+  assert.ok(!loops(steps.map((step, i) => ({ ...step, input: { path: `${"src/".repeat(200)}${i}.ts` } }))));
 });
 
 test("messy and hostile input never throws", () => {
@@ -171,4 +173,20 @@ test("never says all is well when the log marks an error it could not place", ()
   const a = analyzeLog(JSON.stringify([{ name: "a", type: "tool", data: { deep: { is_error: true } } }, { name: "b", type: "tool" }]));
   assert.equal(a.totals.errors, 0);
   assert.deepEqual(a.findings.map((f) => f.id), ["unplaced-error"]);
+});
+
+test("does not call a working session or a conversation a loop", () => {
+  const turn = (i: number) => [
+    { type: "assistant", message: { role: "assistant", content: [{ type: "text", text: "Next file" }, { type: "tool_use", id: `r${i}`, name: "Read", input: { file: `${i}.ts` } }] } },
+    { type: "assistant", message: { role: "assistant", content: [{ type: "tool_use", id: `e${i}`, name: "Edit", input: { file: `${i}.ts` } }] } },
+  ];
+  const chat = Array.from({ length: 4 }, (_, i) => [{ role: "user", content: `Question ${i}` }, { role: "assistant", content: `Answer ${i}` }]).flat();
+  for (const log of [jsonLines([0, 1, 2, 3, 4].flatMap(turn)), JSON.stringify(chat)]) assert.ok(!analyzeLog(log).findings.some((f) => f.id === "loop"));
+});
+
+test("reads a reply written over many lines quickly", () => {
+  const line = { type: "assistant", message: { id: "m1", role: "assistant", content: [{ type: "text", text: "a" }] } };
+  const started = performance.now();
+  assert.equal(analyzeLog(jsonLines(Array(20_000).fill(line))).steps.length, 1);
+  assert.ok(performance.now() - started < 3_000);
 });

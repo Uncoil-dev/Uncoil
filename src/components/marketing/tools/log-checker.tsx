@@ -128,7 +128,7 @@ export function LogChecker() {
                         <td className={`${dTd} tabular-nums text-[#eceae3]/55`}>{s.index + 1}</td>
                         <td className={`${dTd} max-w-[260px] break-words`}>{s.name}{s.model ? <span className="block text-[11px] text-[#eceae3]/55">{s.model}</span> : null}</td>
                         <td className={`${dTd} text-[#eceae3]/65`}>{s.kind}</td>
-                        <td className={`${dTd} max-w-[280px]`}>{s.status === "error" ? <><DTag tone="strong">Failed</DTag><span className="mt-1 block break-words text-[11px] leading-4 text-[#eceae3]/65">{s.error}</span></> : <span className="text-[#eceae3]/55">ok</span>}</td>
+                        <td className={`${dTd} max-w-[280px]`}>{s.status === "error" ? <><DTag tone="strong">Failed</DTag><span className="mt-1 block break-words text-[11px] leading-4 text-[#eceae3]/65">{s.error?.slice(0, 300)}</span></> : <span className="text-[#eceae3]/55">ok</span>}</td>
                         <td className={`${dTd} min-w-[150px]`}>
                           {s.durationMs !== undefined ? (
                             <>

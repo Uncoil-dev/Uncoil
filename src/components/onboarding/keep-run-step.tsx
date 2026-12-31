@@ -11,7 +11,8 @@ import { ActionBar, ActionLink, SETUP_BOX, SETUP_LINK, SetupFrame, SetupHeading 
 import { useConvexAuthReadiness } from "@/hooks/use-convex-auth-readiness";
 import { siteHref } from "@/lib/app-links";
 import type { KeptRun } from "@/lib/kept-run";
-import { dropKeptRun, heldKeptRun, holdKeptRun, KEEP_ARRIVING, KEEP_PATH, receiveKeptRun } from "@/lib/kept-run-handoff";
+import { heldKeptRun, holdKeptRun, KEEP_ARRIVING, KEEP_PATH, receiveKeptRun } from "@/lib/kept-run-handoff";
+import { dropKeptRun } from "@/lib/kept-run-storage";
 import { projectCreateError, projectNameError } from "@/lib/project-errors";
 
 const NEW_PROJECT = "new";
@@ -32,6 +33,8 @@ export function KeepRunStep() {
   const [name, setName] = useState(STARTER_PROJECT_NAME);
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
+  // Set when the run was saved, but without some of its steps.
+  const [partly, setPartly] = useState<{ href: string; missing: number } | null>(null);
 
   useEffect(() => {
     const arriving = window.location.hash === KEEP_ARRIVING;
@@ -72,21 +75,30 @@ export function KeepRunStep() {
       return setSaving(false);
     }
     const answer = await fetch(`/api/projects/${projectId}/kept-runs`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(run) })
-      .then(async (response) => ({ ok: response.ok, body: (await response.json()) as { error?: string } }))
-      .catch(() => ({ ok: false, body: { error: "The run could not be saved. Check your connection and try again." } }));
+      .then(async (response) => ({ ok: response.ok, body: (await response.json()) as { error?: string; notSaved?: number } }))
+      .catch(() => ({ ok: false, body: { error: "The run could not be saved. Check your connection and try again.", notSaved: 0 } }));
     if (!answer.ok) {
       setError(answer.body.error ?? "The run could not be saved. Try again in a moment.");
       return setSaving(false);
     }
     dropKeptRun();
     window.localStorage.setItem("uncoil.lastProjectId", projectId);
-    router.push(`/dashboard/${projectId}/runs/${run.id}`);
+    const href = `/dashboard/${projectId}/runs/${run.id}`;
+    if (answer.body.notSaved) return setPartly({ href, missing: answer.body.notSaved });
+    router.push(href);
   }
 
   const failed = run?.steps.findIndex((step) => step.failed) ?? -1;
   let body: ReactNode;
   if (run === undefined || auth.status === "loading") {
     body = <p role="status" className="mt-6 text-[16px] leading-6 text-[#ECEAE3]/70">Getting your run...</p>;
+  } else if (partly) {
+    body = (
+      <div className={`${SETUP_BOX} mt-[22px]`}>
+        <p role="status" className="px-6 py-6 text-[16px] leading-6">Your run is saved, but {partly.missing === 1 ? "1 step" : `${partly.missing} steps`} could not be stored and {partly.missing === 1 ? "is" : "are"} missing from it.</p>
+        <ActionLink href={partly.href} title="Open the run" icon={<ArrowRight />} />
+      </div>
+    );
   } else if (run === null) {
     body = (
       <div className={`${SETUP_BOX} mt-[22px]`}>
@@ -130,9 +142,9 @@ export function KeepRunStep() {
     );
   }
 
-  const line = !run ? "From a log you checked." : signedIn ? "It is sent when you press save." : "Your run waits in this browser while you sign in.";
+  const line = partly ? "Saved." : !run ? "From a log you checked." : signedIn ? "It is sent when you press save." : "Your run waits in this browser while you sign in.";
   return (
-    <SetupFrame exit={run ? <button type="button" onClick={() => { dropKeptRun(); setRun(null); }} className={SETUP_LINK}>Throw it away</button> : null}>
+    <SetupFrame exit={run && !partly ? <button type="button" onClick={() => { dropKeptRun(); setRun(null); }} className={SETUP_LINK}>Throw it away</button> : null}>
       <div className="@container max-w-[560px]">
         <SetupHeading title="Keep this run" line={line} />
         {body}

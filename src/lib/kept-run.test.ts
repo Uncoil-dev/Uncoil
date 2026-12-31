@@ -23,6 +23,24 @@ describe("a kept run", () => {
     expect(readKeptRun(JSON.parse(JSON.stringify(run)))).toEqual(JSON.parse(JSON.stringify(run)));
   });
 
+  it("never keeps half a secret, wherever it stands in a failed step", () => {
+    const hidden = ["ghp_QzXwVb12abQzXwVb12abQzXwVb12abQzXwVb", "postgres://admin:QzXwVbQzXwVb@db.example.com/app", "Bearer QzXwVb12abQzXwVb12abQzXwVb12ab", "QzXwVb.smith@example.com"];
+    for (const secret of hidden) {
+      for (let at = 40; at < 420; at += 5) {
+        const text = `Error: ${"no ".repeat(at / 3)}${secret} and more`;
+        const logs = [
+          session.replace(/refused for[^}]*}/, text),
+          `2026-12-30 10:00:00 ERROR ${text}`,
+          JSON.stringify([{ name: "a", type: "tool", error: text }, { name: text, type: "tool", error: { detail: text } }]),
+        ];
+        for (const log of logs) expect(JSON.stringify(buildKeptRun(analyzeLog(log), ID))).not.toContain("QzXw");
+      }
+    }
+    for (const line of ["action: QzXwVb.smith@example.com", "claude-QzXwVb@example.com asked", "INFO sent to QzXwVb.smith@example.com"]) {
+      expect(JSON.stringify(buildKeptRun(analyzeLog(`2026-12-30 10:00:00 ${line}`), ID))).not.toContain("QzXw");
+    }
+  });
+
   it("keeps the stretch with the first failure when a log is too long, and fits in one request", () => {
     const steps = Array.from({ length: 2_000 }, (_, i) => ({ name: `s${i}`, type: "tool", output: "é".repeat(1_500), ...(i === 1_500 ? { error: "boom" } : {}) }));
     const run = buildKeptRun(analyzeLog(JSON.stringify(steps)), ID);

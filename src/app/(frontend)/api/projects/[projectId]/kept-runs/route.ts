@@ -62,8 +62,10 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     await releaseClaim(claim);
     return overLimit;
   }
+  let notSaved = 0;
   try {
-    for (let at = 0; at < spans.length; at += MAX_SPANS_PER_WRITE) await persistSpans(spans.slice(at, at + MAX_SPANS_PER_WRITE));
+    for (let at = 0; at < spans.length; at += MAX_SPANS_PER_WRITE) notSaved += (await persistSpans(spans.slice(at, at + MAX_SPANS_PER_WRITE))).size;
+    if (notSaved === spans.length) throw new Error("Storage refused every step");
   } catch (error) {
     await refundPlanUsage(account, spans.length, countedAt, reserved);
     await releaseClaim(claim);
@@ -71,5 +73,6 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     return fail("The run could not be saved. Try again in a moment.", 503);
   }
   await extendClaim(claim, SAVED_SECONDS);
-  return NextResponse.json({ ok: true, runId: run.id });
+  await refundPlanUsage(account, notSaved, countedAt, reserved);
+  return NextResponse.json({ ok: true, runId: run.id, notSaved });
 }

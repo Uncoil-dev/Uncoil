@@ -17,8 +17,8 @@ export async function eraseRun(projectId: string, runId: string, confirmationWor
   return answer;
 }
 
-/** What goes and what stays, shown before the word is typed. */
-export function DeleteRunFacts({ preview }: { preview: Preview | null }) {
+/** What goes and what stays, shown before the word is typed. A `complete` run was saved from a log in one go, so no step can still arrive. */
+export function DeleteRunFacts({ preview, complete = false }: { preview: Preview | null; complete?: boolean }) {
   return (
     <div className="space-y-2 text-[13px] leading-5 text-[#C9CED6]">
       <p>
@@ -26,7 +26,7 @@ export function DeleteRunFacts({ preview }: { preview: Preview | null }) {
         everyone in the project, with its comments, scores, alerts, share links and AI summary. It cannot be undone.
       </p>
       <p className="text-[#8B93A1]">Copies you saved to a dataset or experiment stay, and so do files you downloaded. Backups are deleted after 14 days.</p>
-      {preview?.recent ? <p className="text-[#F4D44D]">This run has a step from the last 10 minutes. Wait until it has finished: steps that arrive after the deletion are saved again.</p> : null}
+      {preview?.recent && !complete ? <p className="text-[#F4D44D]">This run has a step from the last 10 minutes. Wait until it has finished: steps that arrive after the deletion are saved again.</p> : null}
     </div>
   );
 }
@@ -71,7 +71,7 @@ export function DeleteRunButton({ projectId, runId, className }: { projectId: st
         <DialogContent onKeyDown={(event) => event.stopPropagation()} className="border-[#262C35] bg-[#0B0D10] text-[#E6E9EE] sm:max-w-md [&_[data-slot=dialog-close]]:text-[#8B93A1]">
           <DialogTitle className="text-sm font-semibold">Delete this run?</DialogTitle>
           <DialogDescription className="break-all font-mono text-[11px] text-[#8B93A1]">{runId}</DialogDescription>
-          <DeleteRunFacts preview={preview} />
+          <DeleteRunFacts preview={preview} complete={runId.startsWith("kept_")} />
           <form onSubmit={(event) => { event.preventDefault(); void remove(); }} className="grid gap-3">
             <label className="grid gap-1.5 text-[12px] text-[#8B93A1]">
               <span>Type <span className="font-mono text-[#E6E9EE]">DELETE</span> to confirm</span>

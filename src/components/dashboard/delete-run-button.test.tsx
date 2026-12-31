@@ -30,9 +30,10 @@ it("counts without the word, deletes the exact id with it, and passes on why the
 });
 
 it("says what stays, and warns while the run may still be going", () => {
-  const html = (recent: number) => renderToStaticMarkup(<DeleteRunFacts preview={{ runs: 1, steps: 1, recent }} />);
+  const html = (recent: number, complete?: boolean) => renderToStaticMarkup(<DeleteRunFacts preview={{ runs: 1, steps: 1, recent }} complete={complete} />);
   expect(html(0)).toContain("its one step will be deleted");
   expect(html(0)).toContain("dataset or experiment stay");
   expect(html(0)).not.toContain("last 10 minutes");
   expect(html(1)).toContain("last 10 minutes");
+  expect(html(1, true)).not.toContain("last 10 minutes");
 });

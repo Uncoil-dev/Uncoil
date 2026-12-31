@@ -166,22 +166,22 @@ for (const [path, parts] of [
   });
 }
 
-test.describe("on an iPhone", () => {
-  test.use({ userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.5 Mobile/15E148 Safari/604.1", viewport: { width: 390, height: 664 }, hasTouch: true, isMobile: true });
-
-  test("tapping a field limits the zoom, and touching the page takes the limit off", async ({ page }) => {
-    await page.goto("/contact");
-    const viewport = page.locator('meta[name="viewport"]');
-    await expect(viewport).not.toHaveAttribute("content", /maximum-scale/);
-    const field = page.locator('input[name="email"]').first();
-    await expect(async () => {
-      await field.tap();
-      await expect(viewport).toHaveAttribute("content", /maximum-scale=1/, { timeout: 500 });
-    }).toPass({ timeout: 20_000 });
-    await page.locator("h1").first().tap();
-    await expect(viewport).not.toHaveAttribute("content", /maximum-scale/);
+// Chromium does not know the property that marks Safari on a phone, so the stylesheet is served with one it knows.
+for (const path of ["/contact", "/docs", "/demo/project/tracing", "/sign-up"]) {
+  test(`${path} has no field small enough for an iPhone to zoom in on`, async ({ page }) => {
+    await page.setViewportSize({ width: 360, height: 640 });
+    await page.route(/\.css(\?|$)/, async (route) => {
+      const response = await route.fetch();
+      await route.fulfill({ response, body: (await response.text()).replace(/-webkit-touch-callout:\s*none/g, "display:block") });
+    });
+    await page.goto(path);
+    const fields = page.locator("input, textarea, select").locator("visible=true");
+    await expect(fields.first()).toBeVisible({ timeout: 30_000 });
+    const small = await fields.evaluateAll((els) => els.filter((el) => parseFloat(getComputedStyle(el).fontSize) < 16).map((el) => el.outerHTML.slice(0, 80)));
+    expect(small).toEqual([]);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
   });
-});
+}
 
 test("failed runs in the demo keep their name clear of the red edge on a phone", async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 640 });

@@ -23,6 +23,33 @@ export function partialChunk(span: Pick<GroundingSpan, "isStreamChunk" | "stream
   return Boolean(Number(span.isStreamChunk)) && span.streamFinal != null && !Number(span.streamFinal);
 }
 
+const TEXT_BLOCK = /^(?:text|output_text|thinking|redacted_thinking|reasoning)$/;
+/** The words in a message's content, or null when it holds something else, such as a tool request. */
+function contentText(content: unknown): string | null {
+  if (typeof content === "string") return content;
+  if (content == null) return "";
+  if (!Array.isArray(content) || !content.every((block) => TEXT_BLOCK.test(String((block as { type?: unknown } | null)?.type)))) return null;
+  return content.map((block) => (block as { text?: unknown }).text).filter((text) => typeof text === "string").join("\n");
+}
+
+/**
+ * What the model said. The SDKs store a reply as the provider returned it: OpenAI's `choices`, a list of messages, or
+ * Anthropic's content blocks. A reply that asks for a tool becomes its bare message, which toolCallOnly reads.
+ */
+export function replyText(output: string): string {
+  let value: unknown;
+  try { value = JSON.parse(output); } catch { return output; }
+  const list = Array.isArray(value) ? value : (value as { choices?: unknown } | null)?.choices ?? [value];
+  if (!Array.isArray(list) || !list.length) return output;
+  type Message = { role?: unknown; content?: unknown; refusal?: unknown; tool_calls?: unknown; function_call?: unknown };
+  const messages: Array<Message | null> = list.map((item) => (item as { message?: Message } | null)?.message ?? (item as Message | null));
+  if (!messages.every((message) => message?.role === "assistant")) return Array.isArray(value) ? contentText(value) ?? output : output;
+  const asks = messages.find((message) => (Array.isArray(message!.tool_calls) && message!.tool_calls.length) || message!.function_call);
+  if (asks) return JSON.stringify(asks);
+  const texts = messages.map((message) => (typeof message!.refusal === "string" ? message!.refusal : contentText(message!.content)));
+  return texts.some((text) => text === null) ? output : texts.join("\n");
+}
+
 /** Model output that only asks for tool calls (OpenAI tool_calls, Anthropic tool_use blocks) and says nothing to the user. */
 export function toolCallOnly(output: string) {
   let value: unknown;

@@ -3,6 +3,7 @@ import test from "node:test";
 import { failedStepIds } from "../../../lib/failed-steps.ts";
 
 import {
+  hungStepId,
   imageDataUrl,
   missingImageNote,
   parseImageAttachments,
@@ -524,6 +525,11 @@ test("firstProblemSpan: finds the earliest step with an error or an error-shaped
   assert.equal(firstProblemSpan([span("t", "2026-01-01 10:00:00", { output: "plain text" })]), null);
   assert.equal(firstProblemSpan([span("l", "2026-01-01 10:00:00", { spanType: "llm", output: "" })]), null);
   assert.equal(firstProblemSpan([span("w", "2026-01-01 10:00:00", { output: "", metadata: '{"contentRecorded":false}' })]), null);
+  // A tool that hands its error back as a normal result, but not a result that is about errors.
+  for (const output of ['{"error":"order not found","id":7}', '{"status":"error","message":"card declined"}', "Error: permission denied", "<html><head><title>502 Bad Gateway</title></head></html>"])
+    assert.deepEqual(firstProblemSpan([span("x", "2026-01-01 10:00:00", { output })]), { spanId: "x", reason: "error-result" }, output);
+  for (const output of ['{"error":null,"balance":120}', '{"error":false}', '[{"level":"error","message":"Error: refused"}]', '{"status":"ok","last_error":"timeout"}', '{"job":9,"status":"failed"}', "Errors found: 0", "<html><head><title>502 ways to cook</title></head></html>"])
+    assert.equal(firstProblemSpan([span("y", "2026-01-01 10:00:00", { output })]), null, output);
 });
 
 test("agentPrefixedName: prefixes non-agent steps with the agent that ran them", () => {
@@ -744,4 +750,14 @@ test("a $0 says no tokens were sent only for an answered model call without toke
   assert.equal(runSentNoTokens(run, true), false);
   assert.equal(runSentNoTokens({ ...run, outputTokens: 5 }, false), false);
   assert.equal(runSentNoTokens({ ...run, unknownCostSteps: 1 }, false), false);
+});
+
+test("a killed run opens on the innermost step that never finished", () => {
+  const span = (spanId: string, createdAt: string) => ({ spanId, spanType: "llm_call", createdAt });
+  const steps = [span("model", "2026-01-01 10:00:00"), { ...span("agent:unfinished", "2026-01-01 10:00:00"), spanType: "unfinished" }, { ...span("export:unfinished", "2026-01-01 10:00:02"), spanType: "unfinished" }];
+  assert.equal(hungStepId(steps, { unfinished: 1 }), "export:unfinished");
+  assert.equal(hungStepId(steps, { unfinished: 0 }), undefined);
+  // Opened by its link, a run has no row.
+  assert.equal(hungStepId(steps), "export:unfinished");
+  assert.equal(hungStepId([...steps, { ...span("end", "2026-01-01 10:00:09"), spanType: "run_end" }]), undefined);
 });

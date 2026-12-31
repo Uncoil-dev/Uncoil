@@ -6,11 +6,12 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { ArrowRight, ArrowUpRight } from "lucide-react";
 import { motion, useScroll, useTransform } from "framer-motion";
 import { UncoilMark } from "@/components/brand/uncoil-mark";
+import { afterLoad } from "./after-load";
 import { CopyPromptButton } from "./copy-prompt";
 import { useCase } from "./case-state";
 import { sparkTags, type SparkTag as Tag } from "./cases";
 import { GRAIN } from "./paper";
-import { EASE, primary } from "./ui";
+import { primary } from "./ui";
 import { useCalm } from "./use-calm";
 
 // The homepage hero, drawn on a drafting sheet: a big plain headline, pencilled construction
@@ -65,6 +66,20 @@ export function LiveDashboard({ tabs = TABS }: { tabs?: readonly (readonly [stri
     return () => window.removeEventListener("keydown", onKey);
   }, [open]);
   const src = appHref(tabs[tab][1]);
+  // The demo is a whole app (over 1 MB), so it waits until the page itself has loaded (or 5 seconds)
+  // and a quarter of the frame is on screen. Unlocking it or picking a tab loads it at once, and it then stays.
+  const frame = useRef<HTMLDivElement>(null);
+  const [seen, setSeen] = useState(false);
+  useEffect(() => {
+    const el = frame.current;
+    if (!el || seen) return;
+    const io = new IntersectionObserver((entries) => entries.some((e) => e.isIntersecting) && setSeen(true), { threshold: 0.25 });
+    const cancel = afterLoad(() => io.observe(el));
+    return () => {
+      cancel();
+      io.disconnect();
+    };
+  }, [seen]);
   return (
     // It locks again as soon as the pointer leaves it, so the page always scrolls past it.
     <div onMouseLeave={() => setOpen(false)} className="border-2 border-[#090909] bg-[#0c0c0b] shadow-[10px_10px_0_0_#f4d44d] md:shadow-[14px_14px_0_0_#f4d44d]">
@@ -72,7 +87,7 @@ export function LiveDashboard({ tabs = TABS }: { tabs?: readonly (readonly [stri
         <div role="tablist" aria-label="Demo page" className="flex">
           <span className="flex items-center border-r-2 border-[#eceae3]/15 px-4" aria-hidden="true"><UncoilMark className="h-3" /></span>
           {tabs.map(([name], i) => (
-            <button key={name} type="button" role="tab" aria-selected={i === tab} onClick={() => setTab(i)} className={`relative min-h-11 px-3 font-mono text-[11px] uppercase tracking-[0.14em] transition-colors focus-visible:outline-2 focus-visible:-outline-offset-4 focus-visible:outline-[#f4d44d] sm:px-4 ${i === tab ? "text-[#eceae3]" : "text-[#eceae3]/50 hover:text-[#eceae3]"}`}>
+            <button key={name} type="button" role="tab" aria-selected={i === tab} onClick={() => { setTab(i); setSeen(true); }} className={`relative min-h-11 px-3 font-mono text-[11px] uppercase tracking-[0.14em] transition-colors focus-visible:outline-2 focus-visible:-outline-offset-4 focus-visible:outline-[#f4d44d] sm:px-4 ${i === tab ? "text-[#eceae3]" : "text-[#eceae3]/50 hover:text-[#eceae3]"}`}>
               {name}
               {i === tab && <span className="absolute inset-x-3 -bottom-[2px] h-[2px] bg-[#f4d44d]" />}
             </button>
@@ -88,12 +103,12 @@ export function LiveDashboard({ tabs = TABS }: { tabs?: readonly (readonly [stri
           </a>
         )}
       </div>
-      <div className="relative">
-        <iframe key={src} src={src} title="Uncoil live demo dashboard" loading="lazy" tabIndex={coarse || locked ? -1 : 0} className={`block h-[60svh] w-full md:h-[min(72svh,720px)] bg-[#090909] ${coarse || locked ? "pointer-events-none" : ""}`} />
+      <div ref={frame} className="relative h-[60svh] bg-[#090909] md:h-[min(72svh,720px)]">
+        {seen && <iframe key={src} src={src} title="Uncoil live demo dashboard" tabIndex={coarse || locked ? -1 : 0} className={`block size-full bg-[#090909] ${coarse || locked ? "pointer-events-none" : ""}`} />}
         {locked && (
           <button
             type="button"
-            onClick={() => setOpen(true)}
+            onClick={() => { setOpen(true); setSeen(true); }}
             className="group absolute inset-0 flex cursor-pointer items-center justify-center bg-[#090909]/25 transition-colors duration-300 hover:bg-[#090909]/45 focus-visible:outline-2 focus-visible:-outline-offset-4 focus-visible:outline-[#f4d44d]"
           >
             <span className="flex items-center gap-3 border-2 border-[#090909] bg-[#eceae3] px-5 py-3 font-mono text-[11px] uppercase tracking-[0.14em] text-[#090909] shadow-[6px_6px_0_0_#f4d44d] transition-transform duration-200 group-hover:-translate-x-0.5 group-hover:-translate-y-0.5">
@@ -273,7 +288,6 @@ export function Hero() {
   const grow = useRef<HTMLDivElement>(null);
   const { scrollYProgress } = useScroll({ target: grow, offset: ["start end", "start 0.15"] });
   const scale = useTransform(scrollYProgress, [0, 1], [0.8, 1]);
-  const fade = (d: number) => ({ initial: { opacity: 0, y: 18 }, animate: { opacity: 1, y: 0 }, transition: calm ? { duration: 0 } : { duration: 0.9, delay: d, ease: EASE } });
 
   return (
     <section className="relative isolate overflow-hidden text-[#090909]" style={PAPER} aria-labelledby="hero-title">
@@ -281,31 +295,26 @@ export function Hero() {
       <HeroMarks />
       <canvas ref={ref} className="pointer-events-none absolute inset-0 -z-10" aria-hidden="true" />
       <div className="relative mx-auto w-full max-w-[1360px] px-5 pt-16 md:px-10 md:pt-24">
-        <motion.h1 {...fade(0.05)} id="hero-title" className="max-w-[12ch] font-pixel text-[clamp(3rem,7vw,7rem)] normal-case leading-[0.88] tracking-[-0.07em]">
+        <h1 id="hero-title" className="hero-rise [--rise-delay:50ms] max-w-[12ch] font-pixel text-[clamp(3rem,7vw,7rem)] normal-case leading-[0.88] tracking-[-0.07em]">
           {/* The small line names the product for readers and search engines; the big line is the promise. */}
           <span className="mb-5 block font-mono text-[11px] uppercase leading-none tracking-[0.14em] text-[#090909]/70 md:text-xs">Uncoil · AI agent observability</span>
           See the step that broke<span className="text-[#f4d44d] [text-shadow:3px_3px_0_#090909]">.</span>
-        </motion.h1>
-        <motion.p {...fade(0.18)} className="mt-6 max-w-[34rem] text-base leading-7 text-[#090909]/75 md:text-lg md:leading-8">
+        </h1>
+        <p className="hero-rise [--rise-delay:180ms] mt-6 max-w-[34rem] text-base leading-7 text-[#090909]/75 md:text-lg md:leading-8">
           Uncoil records every step your AI agent takes. A failed run opens on the step that failed, with the error, the cost and a fix prompt.
-        </motion.p>
-        <motion.div {...fade(0.28)} className="mt-8 flex flex-col gap-4 sm:flex-row sm:items-center">
+        </p>
+        <div className="hero-rise [--rise-delay:280ms] mt-8 flex flex-col gap-4 sm:flex-row sm:items-center">
           <Link href={appHref("/sign-up")} className={`w-full sm:w-auto ${primary("cream")}`}>
             Start free <ArrowRight className="size-4 transition-transform group-hover:translate-x-1" aria-hidden="true" />
           </Link>
           <CopyPromptButton label="Or copy the setup prompt" className="inline-flex min-h-11 items-center gap-2 px-2 font-mono text-[11px] uppercase tracking-[0.14em] text-[#090909]/75 underline decoration-[#090909]/30 underline-offset-4 transition-colors hover:text-[#090909] focus-visible:outline-2 focus-visible:outline-[#090909]" />
-        </motion.div>
+        </div>
       </div>
-      <motion.div
-        initial={calm ? false : { opacity: 0, y: 60 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 1.1, delay: 0.45, ease: EASE }}
-        className="relative mx-auto mt-14 w-full px-5 pb-16 md:px-6 md:pb-24"
-      >
+      <div className="hero-rise relative mx-auto mt-14 w-full px-5 pb-16 [--rise:60px] [--rise-delay:450ms] [--rise-time:1.1s] md:px-6 md:pb-24">
         <motion.div ref={grow} style={calm ? undefined : { scale, transformOrigin: "50% 0%" }}>
           <LiveDashboard />
         </motion.div>
-      </motion.div>
+      </div>
     </section>
   );
 }

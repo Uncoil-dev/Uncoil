@@ -1,7 +1,8 @@
 "use client";
 
-import { useDeferredValue, useMemo, useState } from "react";
+import { useDeferredValue, useEffect, useMemo, useState } from "react";
 import { analyzeLog, formatMs, type Severity } from "@/lib/tools/log-checker";
+import { takePastedLog } from "@/lib/tools/pasted-log";
 import { callCost, getModel, models, money } from "@/lib/tools/models";
 import { DCaption, DStat, DStatGrid, DTableFrame, DTag, DTextArea, ToolPanel, dButton, dGhost, dTd, dTh, dLabel } from "./dark-widgets";
 import { KeepRun } from "./keep-run";
@@ -12,7 +13,15 @@ const toneLabel: Record<Severity, string> = { problem: "Problem", warning: "Warn
 const formatLabel = { "json-trace": "JSON trace", "json-lines": "JSON lines", messages: "Chat messages", "text-log": "Plain text log", empty: "Nothing read" } as const;
 
 export function LogChecker() {
+  // Opens with a log pasted on the homepage, once: coming back later starts empty.
   const [text, setText] = useState("");
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      const pasted = takePastedLog();
+      if (pasted) setText(pasted);
+    });
+    return () => window.clearTimeout(timer);
+  }, []);
   const [modelId, setModelId] = useState("gpt-6.2-sol");
   const [fileNote, setFileNote] = useState("");
   const deferred = useDeferredValue(text);

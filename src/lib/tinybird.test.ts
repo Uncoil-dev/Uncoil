@@ -179,6 +179,8 @@ test("findSubjectRuns lists every listed person's whole runs, and tells empty se
   });
   await findSubjectRuns("p", { kind: "session", values: ["s1"] });
   assert.match(String(calls[2].init.body), /WHERE projectId = 'p' AND sessionId IN \('s1'\)\)/);
+  await findSubjectRuns("p", { kind: "run", values: ["r'1"] });
+  assert.match(String(calls[3].init.body), /WHERE projectId = 'p' AND runId IN \('r''1'\)\)/);
   // ClickHouse reads a result column named like a filtered column as that result, and refuses the whole query.
   for (const call of calls) assert.doesNotMatch(String(call.init.body), /AS (sessionId|endUserId|runId)\b/);
   // An empty id matches every step without one, which is everybody.
@@ -374,7 +376,7 @@ test("costBreakdown ranks spend by coding session and by repo tag", async () => 
   const filters = { fromMs: Date.parse("2026-01-02"), toMs: Date.parse("2026-01-03") } as Parameters<typeof costBreakdown>[1];
   reply = (call) => {
     const sql = String(call.init.body);
-    if (!sql.includes("UNION ALL")) return Response.json({ data: [] });
+    if (!sql.includes("AS field")) return Response.json({ data: [] });
     return Response.json({ data: [
       { field: "session", key: "sess-a", calls: 4, traces: 2, costUsd: 3.5, inputTokens: 900, outputTokens: 80, avgLatencyMs: 500 },
       { field: "repo", key: "repo:shop-api", calls: 4, traces: 2, costUsd: 3.5, inputTokens: 900, outputTokens: 80, avgLatencyMs: 500 },
@@ -383,9 +385,22 @@ test("costBreakdown ranks spend by coding session and by repo tag", async () => 
   const result = await costBreakdown("proj_1", filters);
   assert.deepEqual(result.groups.session.map((row) => [row.key, row.costUsd]), [["sess-a", 3.5]]);
   assert.deepEqual(result.groups.repo.map((row) => [row.key, row.costUsd]), [["repo:shop-api", 3.5]]);
-  const sql = calls.map((call) => String(call.init.body)).find((body) => body.includes("UNION ALL")) ?? "";
+  const sql = calls.map((call) => String(call.init.body)).find((body) => body.includes("AS field")) ?? "";
   assert.ok(sql.includes("sessionId AS key"));
   assert.ok(sql.includes("arrayFirst(t -> startsWith(t, 'repo:'), tags) AS key"));
+});
+
+test("costBreakdown still answers when the cost inside tools cannot be read", async () => {
+  const filters = { fromMs: Date.parse("2026-01-02"), toMs: Date.parse("2026-01-03") } as Parameters<typeof costBreakdown>[1];
+  reply = (call) => {
+    const sql = String(call.init.body);
+    if (sql.includes("WITH RECURSIVE")) return new Response("Memory limit exceeded", { status: 500 });
+    return Response.json({ data: sql.includes("AS totalInput") ? [{ totalCost: 3.5, steps: 4 }] : sql.includes("AS field") ? [{ field: "tool", key: "check", calls: 4, traces: 2, costUsd: 0 }] : [] });
+  };
+  const result = await costBreakdown("proj_1", filters);
+  assert.equal(result.totals.costUsd, 3.5);
+  assert.deepEqual(result.groups.tool.map((row) => [row.key, row.insideUsd]), [["check", undefined]]);
+  assert.equal(result.insideKnown, false);
 });
 
 test("costBreakdown groups spend by a metadata key and keeps an (unset) bucket", async () => {

@@ -14,6 +14,7 @@ export const maxDuration = 300;
 const BATCH = 10;
 const GROUP_BATCH = 100;
 const MAX_IDS = 100;
+const MAX_RUN_ID = 1024;
 const PICK = `Pick end user or session and enter up to ${MAX_IDS} ids, one per line.`;
 
 /** Tries a step three times. Once the runs are gone from trace storage, a repeated request can no longer find them. */
@@ -39,6 +40,11 @@ function subjectHash(projectId: string, kind: string, value: string) {
 }
 
 function subjectFrom(kind: unknown, values: unknown): ErasureSubject | null {
+  // One run at a time, from its own page. Its id is used exactly as stored: trimmed, it could name another run.
+  if (kind === "run") {
+    const [id] = Array.isArray(values) && values.length === 1 ? values : [];
+    return typeof id === "string" && id && id.length <= MAX_RUN_ID ? { kind, values: [id] } : null;
+  }
   if (kind !== "endUser" && kind !== "session") return null;
   if (!Array.isArray(values) || values.some((value) => typeof value !== "string" || !value.trim() || value.length > 256)) return null;
   const ids = [...new Set((values as string[]).map((value) => value.trim()))];
@@ -52,7 +58,7 @@ async function adminClient(projectId: string) {
   try {
     await convex.query(api.projectData.exportProject, { projectId: projectId as Id<"projects"> });
   } catch {
-    return { error: NextResponse.json({ error: "Only project admins can delete someone's data." }, { status: 403 }) };
+    return { error: NextResponse.json({ error: "Only project admins can delete data." }, { status: 403 }) };
   }
   return { convex };
 }
@@ -81,7 +87,7 @@ async function look(convex: Client, projectId: Id<"projects">, subject: ErasureS
 type Body = { kind?: unknown; values?: unknown; preview?: unknown; confirmValue?: unknown; confirmRuns?: unknown; confirmationWord?: unknown };
 
 /**
- * Permanently deletes every run the listed end users or sessions appear in, from trace storage and the dashboard,
+ * Permanently deletes one run, or every run the listed end users or sessions appear in, from trace storage and the dashboard,
  * then records each request in the audit log. With `preview` it only counts, and says which ids were not found. The ids
  * travel in the body, never in the address, so they stay out of access logs. Deleting needs the word DELETE and the id
  * typed twice, or for a list the number of runs the preview showed: if that number is no longer right, nothing is deleted.
@@ -106,11 +112,12 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
   if (several && body.confirmRuns !== counts.runs) {
     return NextResponse.json({ error: `These ids now have ${counts.runs} runs, not ${body.confirmRuns}. This request deleted nothing. Find their runs again.` }, { status: 409 });
   }
-  const people = found.people.filter((person) => person.runs || person.feedback || person.other).map((person) => ({ ...person, hash: subjectHash(projectId, subject.kind, person.value) }));
+  const people = found.people.filter((person) => subject.kind === "run" || person.runs || person.feedback || person.other).map((person) => ({ ...person, hash: subjectHash(projectId, subject.kind, person.value) }));
   if (!people.length) return NextResponse.json({ error: "Nothing is left to find for this. This request deleted nothing." }, { status: 404 });
   if (people.some((person) => !person.hash)) return NextResponse.json({ error: "Deletion is not set up on this server." }, { status: 500 });
 
-  const runIds = found.runs.map((run) => run.runId);
+  // A run's id is known without trace storage, so what the dashboard keeps of it goes even when its steps are gone already.
+  const runIds = subject.kind === "run" ? [...subject.values] : found.runs.map((run) => run.runId);
   const eraseRuns = async (sessionIds: string[], sharedSessions: typeof found.sharedSessions) => {
     for (let i = 0; i < Math.max(runIds.length, sessionIds.length, sharedSessions.length); i += BATCH) {
       const batch = { projectId: id, runIds: runIds.slice(i, i + BATCH), sessionIds: sessionIds.slice(i, i + BATCH), sharedSessions: sharedSessions.slice(i, i + BATCH) };

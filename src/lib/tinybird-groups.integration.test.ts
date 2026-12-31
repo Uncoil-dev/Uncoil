@@ -154,7 +154,7 @@ describe.skipIf(!url)("sessions and users against ClickHouse", () => {
       { run: "a4", session: "", user: "anna", cost: 0, at: 5 },
       { run: "a5", session: "s3", user: "cy", cost: 0, at: 5 },
     ], project);
-    const ids = async (kind: "session" | "endUser", values: string[]) => {
+    const ids = async (kind: "session" | "endUser" | "run", values: string[]) => {
       const found = await findSubjectRuns(project, { kind, values });
       return { runs: found.runs.map((r) => `${r.runId}:${r.steps}:${r.subjects.sort().join("+")}`), recent: found.runs.map((r) => r.recent), empty: found.sessionIds.sort(), shared: found.sharedSessions };
     };
@@ -165,6 +165,7 @@ describe.skipIf(!url)("sessions and users against ClickHouse", () => {
       shared: [{ sessionId: "s1", endUserId: "bo", traceName: "Booking", tags: ["b"], traceCount: 1, spanCount: 1, totalCostUsd: 0.25 }],
     });
     expect((await ids("endUser", ["anna", "cy"])).runs).toEqual(["a1:2:anna", "a3:1:anna", "a4:1:anna", "a5:1:cy"]);
+    expect(await ids("run", ["a1"])).toMatchObject({ runs: ["a1:2:a1"], empty: [], shared: [{ sessionId: "s1", endUserId: "bo", spanCount: 1 }] });
     expect(await ids("session", ["nobody"])).toEqual({ runs: [], recent: [], empty: [], shared: [] });
 
     const errors = await findSubjectErrorGroups(project, { kind: "endUser", values: ["anna"] });
@@ -663,6 +664,32 @@ describe.skipIf(!url)("Costs page totals against ClickHouse", () => {
     const chart = stackSeries(costs.series, costs.bucketSeconds, costs.range);
     expect(cents(chart.buckets.reduce((sum, bucket) => sum + bucket.total, 0))).toBe(335);
     expect(costs.topTraces.map((trace) => [trace.runId, cents(trace.costUsd)])).toEqual([["c4", 200], ["c2", 100], ["c1", 30], ["c3", 5]]);
+  });
+
+  it("shows what the steps inside a tool cost over all its calls, without adding that money to the total", async () => {
+    const inside = "costs_inside_fixture";
+    await run(`ALTER TABLE spans DELETE WHERE projectId = '${inside}' SETTINGS mutations_sync = 2`);
+    const unpriced = '{"costSource":"none"}';
+    const step = (parent: string, extra: Partial<Step>) => ({ run: "i1", session: "", user: "", model: "", type: "tool", cost: 0, at: 5, parent, ...extra });
+    const call = (parent: string, cost: number, extra: Partial<Step> = {}) => step(parent, { type: "llm", model: "gpt-a", cost, ...extra });
+    const steps = [
+      step("", { type: "agent", tool: "whole run" }),
+      // Two tries of one check. The second holds a step that holds a call, and the same check again.
+      step("i1-0", { tool: "check" }), call("i1-1", 0.1),
+      step("i1-0", { tool: "check" }), step("i1-3", { tool: "lookup" }), call("i1-4", 0.2),
+      step("i1-3", { tool: "check" }), call("i1-6", 0.4),
+      // A tool with its own cost shows that one. The call beside the checks is in none of them.
+      step("i1-0", { tool: "paid search", cost: 1 }), call("i1-8", 0.5), call("i1-0", 2),
+      step("i1-0", { tool: "unpriced" }), call("i1-11", 0, { metadata: unpriced }), step("i1-0", { tool: "plain" }),
+    ];
+    await insert(steps, inside);
+    await insert(steps, inside);
+    const costs = await costBreakdown(inside, window(60));
+    expect(cents(costs.totals.costUsd)).toBe(420);
+    expect(costs.groups.tool.map((row) => [row.key, row.calls, cents(row.costUsd), cents(row.insideUsd ?? 0), row.insideUnknownSteps ?? 0])).toEqual([
+      ["paid search", 1, 100, 0, 0], ["check", 3, 0, 70, 0], ["lookup", 1, 0, 20, 0], ["plain", 1, 0, 0, 0], ["unpriced", 1, 0, 0, 1], ["whole run", 1, 0, 0, 0],
+    ]);
+    expect(cents(costs.groups.model.reduce((sum, row) => sum + row.costUsd, 0))).toBe(320);
   });
 
   it("narrows to a filter and a shorter window", async () => {

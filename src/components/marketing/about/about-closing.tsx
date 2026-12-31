@@ -24,7 +24,7 @@ export function AboutClosing({ profiles }: { profiles: readonly string[] }) {
       <span aria-hidden="true" className="pointer-events-none absolute inset-x-0 -bottom-[132px] h-[264px] overflow-hidden">
         <Band at="mid" seed={17} rows={22} />
       </span>
-      <div className="relative z-10 mx-auto grid w-full max-w-[1280px] gap-14 lg:grid-cols-[minmax(0,7fr)_minmax(0,5fr)] lg:gap-16">
+      <div className="relative z-10 mx-auto grid w-full max-w-[1280px] grid-cols-[minmax(0,1fr)] gap-14 lg:grid-cols-[minmax(0,7fr)_minmax(0,5fr)] lg:gap-16">
         <div>
           <h2 id="about-reach" className="font-pixel text-[clamp(2.6rem,5.6vw,5.5rem)] leading-[0.88] tracking-[-0.07em]">
             Write to me<span className="text-[#f4d44d]">.</span>
@@ -47,7 +47,7 @@ export function AboutClosing({ profiles }: { profiles: readonly string[] }) {
 
         <div className="lg:pt-4">
           <h3 className={`text-[#eceae3]/60 ${LABEL}`}>Find the code</h3>
-          <ul className="mt-4 grid gap-3">
+          <ul className="mt-4 grid grid-cols-[minmax(0,1fr)] gap-3">
             {PLACES.map(([where, name, cmd], i) => (
               <li key={where}>
                 <a href={profiles[i]} rel="noopener" className="group block border-2 border-[#eceae3]/30 px-5 py-4 transition-colors hover:border-[#eceae3] hover:bg-[#eceae3] hover:text-[#090909] focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#f4d44d]">

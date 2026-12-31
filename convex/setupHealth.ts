@@ -5,6 +5,7 @@ import { internalAction, internalMutation, internalQuery, query, type MutationCt
 import { escapeHtml, sendEmail } from "./notify";
 import { siteBase } from "./alertMessages";
 import { isInternalProject } from "../src/lib/internal-test";
+import { firstAgentRun } from "../src/lib/onboarding-runs";
 import { maskAddressesIn } from "../src/lib/mask-address";
 
 const HOUR = 60 * 60_000;
@@ -25,7 +26,7 @@ export type SetupProblem = { kind: "export_failed" | "evaluator_off" | "no_data"
 type Input = {
   automations: Pick<Doc<"automations">, "_id" | "name" | "active" | "lastStatus" | "lastError">[];
   evaluators: Pick<Doc<"evaluators">, "_id" | "name" | "active" | "deactivatedAt">[];
-  /** Time of the newest run, or undefined when the project never received one. */
+  /** Time of the newest run an agent sent, or undefined when the project never received one. */
   lastRunAt?: number;
   now: number;
 };
@@ -71,7 +72,7 @@ export const syncPage = internalMutation({
       const [automations, evaluators, lastRun, open] = await Promise.all([
         ctx.db.query("automations").withIndex("by_projectId", (q) => q.eq("projectId", project._id)).take(100),
         ctx.db.query("evaluators").withIndex("by_projectId", (q) => q.eq("projectId", project._id)).take(100),
-        ctx.db.query("agentRuns").withIndex("by_projectId_createdAt", (q) => q.eq("projectId", project._id)).order("desc").first(),
+        firstAgentRun(ctx.db.query("agentRuns").withIndex("by_projectId_createdAt", (q) => q.eq("projectId", project._id)).order("desc")),
         ctx.db.query("setupNotices").withIndex("by_projectId", (q) => q.eq("projectId", project._id)).take(200),
       ]);
       const problems = findSetupProblems({ automations, evaluators, lastRunAt: lastRun?.createdAt ? Date.parse(lastRun.createdAt) : undefined, now });
@@ -162,7 +163,7 @@ export const listOpen = query({
     const rows = await ctx.db.query("setupNotices").withIndex("by_projectId", (q) => q.eq("projectId", projectId)).order("desc").take(50);
     const open = rows.filter((row) => row.resolvedAt === undefined);
     const lastRun = open.some((row) => row.kind === "no_data")
-      ? await ctx.db.query("agentRuns").withIndex("by_projectId_createdAt", (q) => q.eq("projectId", projectId)).order("desc").first()
+      ? await firstAgentRun(ctx.db.query("agentRuns").withIndex("by_projectId_createdAt", (q) => q.eq("projectId", projectId)).order("desc"))
       : null;
     const lastRunAt = lastRun ? Date.parse(lastRun.lastSpanAt ?? lastRun.createdAt ?? lastRun.startedAt) : undefined;
     return withoutStaleSilence(open, Number.isNaN(lastRunAt) ? undefined : lastRunAt, Date.now()).map(({ _id, kind, message, createdAt }) => ({ _id, kind, message: maskAddressesIn(message), createdAt }));

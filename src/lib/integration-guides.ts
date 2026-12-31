@@ -112,7 +112,7 @@ uncoil.flush()  # last line of a script, so every step is sent`,
       { title: "Install", body: "Option A uses Google's own library. Option B uses the OpenAI library, because Gemini also speaks the OpenAI chat format.", language: "bash", code: `pip install uncoil-sdk google-genai
 pip install uncoil-sdk openai  # only for option B` },
       KEY_STEP,
-      { title: "Option A: Google's own google-genai library", body: "Wrap the client once. Then put observe above each tool and trace_agent above the function that answers, so one question becomes one run with every step in it. The function must return its answer, not yield it. Keep flush() in a finally block: without it, a script that crashes can lose its last steps.", language: "python", code: `import uncoil
+      { title: "Option A: Google's own google-genai library", body: "Wrap the client once. Then put observe above each tool and trace_agent above the function that answers, so one question becomes one run with every step in it. A function that yields its answer works too. Keep flush() in a finally block: without it, a script that crashes can lose its last steps.", language: "python", code: `import uncoil
 from google import genai
 
 client = uncoil.wrap_google_genai(genai.Client())  # reads GEMINI_API_KEY

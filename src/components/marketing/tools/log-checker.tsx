@@ -4,6 +4,7 @@ import { useDeferredValue, useMemo, useState } from "react";
 import { analyzeLog, formatMs, type Severity } from "@/lib/tools/log-checker";
 import { callCost, getModel, models, money } from "@/lib/tools/models";
 import { DCaption, DStat, DStatGrid, DTableFrame, DTag, DTextArea, ToolPanel, dButton, dGhost, dTd, dTh, dLabel } from "./dark-widgets";
+import { KeepRun } from "./keep-run";
 import { sampleLog, sampleTrace } from "./samples";
 
 const tone: Record<Severity, "strong" | "soft"> = { problem: "strong", warning: "soft", tip: "soft" };
@@ -47,7 +48,7 @@ export function LogChecker() {
           onChange={setText}
           rows={14}
           placeholder={'JSON trace, JSON lines, a chat message list with tool calls, an OpenTelemetry export or a plain text log.\n\n[{"name": "search", "type": "tool", "duration_ms": 420}, …]'}
-          hint="Nothing is uploaded. It is read in your browser and gone when you close the tab. Remove secrets first anyway."
+          hint="Read in your browser and gone when you close the tab. Nothing is sent unless you choose to keep the run."
         />
         <div className="flex flex-wrap items-center gap-3">
           <button type="button" className={dButton} onClick={() => setText(sampleTrace)}>Example: failing JSON trace</button>
@@ -104,6 +105,8 @@ export function LogChecker() {
             ) : null}
           </div>
 
+          {deferred === sampleTrace || deferred === sampleLog ? null : <KeepRun key={deferred} analysis={analysis} />}
+
           <div>
             <DCaption>Step by step</DCaption>
             <div className="mt-4">
@@ -125,7 +128,7 @@ export function LogChecker() {
                         <td className={`${dTd} tabular-nums text-[#eceae3]/55`}>{s.index + 1}</td>
                         <td className={`${dTd} max-w-[260px] break-words`}>{s.name}{s.model ? <span className="block text-[11px] text-[#eceae3]/55">{s.model}</span> : null}</td>
                         <td className={`${dTd} text-[#eceae3]/65`}>{s.kind}</td>
-                        <td className={`${dTd} max-w-[280px]`}>{s.status === "error" ? <><DTag tone="strong">Failed</DTag><span className="mt-1 block break-words text-[11px] leading-4 text-[#eceae3]/65">{s.error}</span></> : <span className="text-[#eceae3]/55">ok</span>}</td>
+                        <td className={`${dTd} max-w-[280px]`}>{s.status === "error" ? <><DTag tone="strong">Failed</DTag><span className="mt-1 block break-words text-[11px] leading-4 text-[#eceae3]/65">{s.error?.slice(0, 300)}</span></> : <span className="text-[#eceae3]/55">ok</span>}</td>
                         <td className={`${dTd} min-w-[150px]`}>
                           {s.durationMs !== undefined ? (
                             <>

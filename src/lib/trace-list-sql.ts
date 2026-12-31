@@ -159,6 +159,29 @@ export function uniqueSpans(where: string, columns = "*") {
   return `(SELECT ${columns} FROM spans WHERE ${where} LIMIT 1 BY runId, spanId, streamSequence, createdAt) AS spans`;
 }
 
+/** Parents followed above one step. Deeper nesting keeps the cost on the nearest ones. */
+const MAX_INSIDE_DEPTH = 20;
+
+/**
+ * What the steps inside each named step cost, added up per name over every run. A step counts once per name, however many
+ * steps of that name are around it, and not for its own name. A run's first step holds the whole run and a step with its
+ * own cost shows that one, so both are left out. Costs are grouped by parent before the walk up, to keep it small.
+ */
+export function insideCostSql(where: string) {
+  const steps = `spans WHERE ${where} AND parentSpanId != ''`;
+  return `WITH RECURSIVE
+    parents AS (SELECT DISTINCT runId, spanId, parentSpanId, toolName, costUsd FROM ${steps} AND spanId IN (SELECT parentSpanId FROM ${steps})),
+    walk AS (
+      SELECT runId, parentSpanId AS origin, parentSpanId AS up, toolName AS own, sum(costUsd) AS cost, countIf(${UNKNOWN_COST}) AS unknownSteps, 1 AS depth
+      FROM ${uniqueSpans(where)} WHERE parentSpanId != '' AND (spans.costUsd > 0 OR ${UNKNOWN_COST}) GROUP BY runId, origin, own
+      UNION ALL
+      SELECT w.runId, w.origin, p.parentSpanId, w.own, w.cost, w.unknownSteps, w.depth + 1 FROM walk AS w JOIN parents AS p ON p.runId = w.runId AND p.spanId = w.up WHERE w.depth < ${MAX_INSIDE_DEPTH})
+    SELECT key, sum(cost) AS insideUsd, sum(unknownSteps) AS insideUnknownSteps FROM (
+      SELECT DISTINCT w.runId, w.origin, w.own, w.cost AS cost, w.unknownSteps AS unknownSteps, p.toolName AS key
+      FROM walk AS w JOIN parents AS p ON p.runId = w.runId AND p.spanId = w.up WHERE p.toolName != '' AND p.toolName != w.own AND p.costUsd = 0
+    ) GROUP BY key ORDER BY insideUsd DESC LIMIT 1000`;
+}
+
 /**
  * Like uniqueSpans, but a step with no end user or session id takes its run's. Apps often set them on the run's
  * first step only (OpenTelemetry's enduser.id is usually on the root span), and a user's or session's cost must still

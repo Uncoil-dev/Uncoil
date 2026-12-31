@@ -47,7 +47,7 @@ export const dataLocations: readonly DataLocation[] = [
     where: "Our own Inngest server",
     place: OUR_SERVER,
     eu: "own",
-    note: "Spans wait here on the way in, after email, phone, card, SSN and API-key patterns in inputs and outputs are redacted.",
+    note: "Checks and alerts wait here. An entry holds the ids of a span and a short error text. Prompts and answers go straight to trace storage.",
   },
   {
     what: "Cache and rate limits",

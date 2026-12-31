@@ -70,3 +70,9 @@ describe("loadCustomerData alert scans", () => {
     expect(data.openAlertCount).toBe(1);
   });
 });
+
+it("does not take an uploaded log as data a customer's agent sent", async () => {
+  const run = (projectId: string, runId: string): Row => ({ _id: runId, projectId, runId, startedAt: "2026-12-20T10:00:00.000Z" });
+  const { ctx } = fakeCtx({ projects: [{ _id: "p1", ownerId: "o1" }, { _id: "p2", ownerId: "o2" }], agentRuns: [run("p1", "kept_1"), run("p2", "run_1")] });
+  expect([...(await loadCustomerData(ctx)).latestRunAt.keys()]).toEqual(["p2"]);
+});

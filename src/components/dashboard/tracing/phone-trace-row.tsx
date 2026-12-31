@@ -8,7 +8,7 @@ export const PHONE_IDS = ["name", "status", "startedAt", "latency", "cost"] as c
  * only the five identity cells are shown and the rest stay behind the Columns control and the open trace.
  */
 export function phoneRowClass(hasBox: boolean) {
-  const tracks = hasBox ? "max-sm:grid-cols-[2.5rem_minmax(0,1fr)_auto_auto]" : "max-sm:grid-cols-[minmax(0,1fr)_auto_auto]";
+  const tracks = hasBox ? "max-sm:grid-cols-[2.5rem_minmax(0,1fr)_auto_auto]" : "max-sm:grid-cols-[minmax(0,1fr)_auto_auto] max-sm:pl-3";
   return `max-sm:grid max-sm:min-h-16 ${tracks} max-sm:grid-rows-[auto_auto] max-sm:content-center max-sm:items-center max-sm:gap-x-3 max-sm:gap-y-0.5 max-sm:border-b max-sm:border-[#171B21] max-sm:py-1.5 max-sm:pr-1`;
 }
 

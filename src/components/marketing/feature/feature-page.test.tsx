@@ -38,15 +38,16 @@ describe("feature pages", () => {
 
   it("walks the sections in the order a buyer asks: what, the live demo, what is inside, how to read it, the code, questions, start", () => {
     const html = render("cost-dashboard");
-    const marks = ["Know where the money went", "<iframe", "A rising bill, turned into a short list.", "Write answer cost more than twice any other step.", "From a bigger bill to the reason.", "Rank what cost most", "Put a price on every call.", "Questions about it.", "More of the product"];
+    const marks = ["Know where the money went", "Live demo, click around", "A rising bill, turned into a short list.", "Write answer cost more than twice any other step.", "From a bigger bill to the reason.", "Rank what cost most", "Put a price on every call.", "Questions about it.", "More of the product"];
     const at = marks.map((m) => html.indexOf(m));
     expect(at.every((i) => i >= 0)).toBe(true);
     expect([...at].sort((a, b) => a - b)).toEqual(at);
   });
 
   it("opens the demo on the screen that shows the feature", () => {
-    expect(render("cost-dashboard")).toMatch(/<iframe[^>]+src="\/demo\/project\/costs"/);
-    expect(render("failures")).toMatch(/<iframe[^>]+src="\/demo\/project\/alerts"/);
+    // The frame itself loads later in the browser, from the same address as this link.
+    expect(render("cost-dashboard")).toMatch(/<a href="\/demo\/project\/costs"[^>]*><span[^>]*><\/span>Live demo/);
+    expect(render("failures")).toMatch(/<a href="\/demo\/project\/alerts"[^>]*><span[^>]*><\/span>Live demo/);
   });
 
   it("lists the page's questions and links on to the related features", () => {

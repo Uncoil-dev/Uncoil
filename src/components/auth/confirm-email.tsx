@@ -5,6 +5,7 @@ import { useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import { ArrowRight, MailCheck } from "lucide-react";
 import { authClient } from "@/lib/auth-client";
+import { withKeptRun } from "@/lib/kept-run-storage";
 import { friendlyAuthError } from "@/lib/auth-errors";
 import { EMAIL_CHECK_LIMIT_MS, emailCheckDelay, readEmailConfirmation } from "@/lib/email-confirmation";
 import { safeRelativePath } from "@/lib/navigation-context";
@@ -114,7 +115,7 @@ export function ConfirmEmail() {
 
   async function startOver() {
     setBusy(true);
-    await authClient.signOut().catch(() => undefined);
+    await withKeptRun(() => authClient.signOut().catch(() => undefined));
     window.location.assign(new URL(toSetup ? "/sign-up" : withDestination("/sign-up", destination), window.location.origin));
   }
 

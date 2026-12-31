@@ -2,7 +2,7 @@ import { SAMPLE_ENVIRONMENT, SAMPLE_RUN_PREFIX, SAMPLE_TAG } from "./demo/sample
 import { releaseFieldsFromRow } from "./error-group-release";
 import { validTraceSort, TRACE_SORT_FIELDS } from "./trace-sort";
 import { AGENT_TABLE_LIMIT, type AgentRow } from "./agent-table";
-import { DURATION_EXPR, ERROR_COUNT_EXPR, FAILED_RUN, INTERNAL_CALL, IS_ERROR, CLOSES_RUN, closedEarlierSql, leanAggregate, runOutcomeSql, runState, STEP_COUNT, withoutFinishedNotesSql, UNKNOWN_COST, UNKNOWN_COST_STEPS, failedRunIdsSql, errorStepsSql, inPageOrder, isLeanSort, leanCountSql, leanPageSql, pageRowsSql, spansWithRunIdentity, uniqueSpans } from "./trace-list-sql";
+import { DURATION_EXPR, ERROR_COUNT_EXPR, FAILED_RUN, INTERNAL_CALL, IS_ERROR, CLOSES_RUN, closedEarlierSql, leanAggregate, runOutcomeSql, runState, STEP_COUNT, withoutFinishedNotesSql, UNKNOWN_COST, UNKNOWN_COST_STEPS, failedRunIdsSql, errorStepsSql, inPageOrder, isLeanSort, leanCountSql, leanPageSql, pageRowsSql, spansWithRunIdentity, insideCostSql, uniqueSpans } from "./trace-list-sql";
 export { IS_ERROR };
 import { TYPE_ALIASES } from "@/components/dashboard/tracing/format";
 import { flowGraph, collapseFlowReturns, flowPairId, median, type FlowEdge, type FlowStep } from "./trace-flow";
@@ -1772,9 +1772,9 @@ export async function deleteProjectAnalytics(projectId: string) {
   }
 }
 
-/** The end users or sessions whose traces someone asked to have deleted. */
-export type ErasureSubject = { kind: "endUser" | "session"; values: readonly string[] };
-const SUBJECT_COLUMNS = { endUser: "endUserId", session: "sessionId" } as const;
+/** The end users, sessions or run whose traces someone asked to have deleted. */
+export type ErasureSubject = { kind: "endUser" | "session" | "run"; values: readonly string[] };
+const SUBJECT_COLUMNS = { endUser: "endUserId", session: "sessionId", run: "runId" } as const;
 // Lists of ids can pass ClickHouse's default 256 KiB query size.
 const LONG_QUERY = { max_query_size: "8388608" };
 const sqlList = (values: readonly string[]) => values.map((value) => `'${sqlString(value)}'`).join(",");
@@ -1920,7 +1920,14 @@ export const COST_DIMENSIONS = {
 export type CostDimension = keyof typeof COST_DIMENSIONS;
 /** A user's or session's spend includes the steps under their run that do not repeat the id. */
 const RUN_IDENTITY_DIMENSIONS = new Set<CostDimension>(["user", "session"]);
-export type CostGroup = { key: string; calls: number; traces: number; costUsd: number; unknownCostSteps?: number; inputTokens: number; outputTokens: number; avgLatencyMs: number };
+export type CostGroup = {
+  key: string; calls: number; traces: number; costUsd: number; unknownCostSteps?: number; inputTokens: number; outputTokens: number; avgLatencyMs: number;
+  /** Tools only: what the steps inside this tool's steps cost. That money is in the total through those steps, so never add it to one. */
+  insideUsd?: number; insideUnknownSteps?: number;
+};
+const RANKED_ROWS = 25;
+/** The page loads without the inside costs, and says so, when a very large project hits one of these. */
+const INSIDE_LIMITS = { max_execution_time: "5", max_memory_usage: "1000000000" };
 
 /**
  * Spend for every trace matching the filters: totals, the previous period of the same length, cost per bucket by model,
@@ -1941,7 +1948,7 @@ export async function costBreakdown(projectId: string, filters: TraceListFilters
   const dimensions = Object.entries(COST_DIMENSIONS) as Array<[CostDimension, string]>;
 
   const meta = metaKey ? metadataKey(metaKey) : null;
-  const [totals, perTrace, previous, series, groups, top, metaRows] = await Promise.all([
+  const [totals, perTrace, previous, series, groups, top, metaRows, inside] = await Promise.all([
     tinybirdRows<Record<string, number>>(`SELECT sum(costUsd) AS totalCost, sum(inputTokens) AS totalInput, sum(outputTokens) AS totalOutput, uniqExact(runId) AS traces, (SELECT countIf(${FAILED_RUN}) FROM (SELECT runId, ${runOutcomeSql(closedEarlier)} FROM ${uniqueSpans(scope)} GROUP BY runId)) AS erroredTraces, count() AS steps,
       countIf(modelId != '') AS modelCalls, ${UNKNOWN_COST_STEPS} FROM ${uniqueSpans(scope)}`),
     tinybirdRows<Record<string, number>>(`SELECT quantileExact(0.5)(cost) AS p50, quantileExact(0.95)(cost) AS p95, max(cost) AS maxCost FROM (SELECT runId, sum(costUsd) AS cost FROM ${uniqueSpans(scope)} GROUP BY runId)`),
@@ -1950,12 +1957,13 @@ export async function costBreakdown(projectId: string, filters: TraceListFilters
       FROM ${uniqueSpans(scope)} GROUP BY bucket, model HAVING costUsd > 0 ORDER BY bucket LIMIT 5000`),
     tinybirdRows<CostGroup & { field: CostDimension }>(dimensions.map(([field, column]) => `SELECT '${field}' AS field, key, calls, traces, costUsd, unknownCostSteps, inputTokens, outputTokens, avgLatencyMs FROM (
       SELECT ${column} AS key, count() AS calls, uniqExact(runId) AS traces, sum(costUsd) AS costUsd, ${UNKNOWN_COST_STEPS}, sum(inputTokens) AS inputTokens, sum(outputTokens) AS outputTokens, avg(latencyMs) AS avgLatencyMs
-      FROM ${RUN_IDENTITY_DIMENSIONS.has(field) ? spansWithRunIdentity(scope, rangeScope(projectId, filters), `${column} != ''`) : uniqueSpans(`${scope} AND ${column} != ''`)} GROUP BY key ORDER BY costUsd DESC, calls DESC, key LIMIT 25)`).join(" UNION ALL ")),
+      FROM ${RUN_IDENTITY_DIMENSIONS.has(field) ? spansWithRunIdentity(scope, rangeScope(projectId, filters), `${column} != ''`) : uniqueSpans(`${scope} AND ${column} != ''`)} GROUP BY key ORDER BY costUsd DESC, calls DESC, key LIMIT ${field === "tool" ? 1000 : RANKED_ROWS})`).join(" UNION ALL ")),
     listTraces(projectId, { ...filters, sort: "cost", direction: "desc", page: 0, pageSize: 10 }),
     // Each trace takes the first value its steps carry for the key; traces without one land in "(unset)".
     meta ? tinybirdRows<CostGroup>(`SELECT if(value = '', '(unset)', value) AS key, sum(stepCount) AS calls, count() AS traces, sum(costUsd) AS costUsd, sum(unknownCostSteps) AS unknownCostSteps, sum(inputTokens) AS inputTokens, sum(outputTokens) AS outputTokens, sum(latencySum) / greatest(sum(stepCount), 1) AS avgLatencyMs FROM (
       SELECT runId, ${metadataValueSql(meta)} AS value, count() AS stepCount, sum(costUsd) AS costUsd, ${UNKNOWN_COST_STEPS}, sum(inputTokens) AS inputTokens, sum(outputTokens) AS outputTokens, sum(latencyMs) AS latencySum
-      FROM ${uniqueSpans(scope)} GROUP BY runId) GROUP BY key ORDER BY costUsd DESC, calls DESC, key LIMIT 25`) : Promise.resolve([] as CostGroup[]),
+      FROM ${uniqueSpans(scope)} GROUP BY runId) GROUP BY key ORDER BY costUsd DESC, calls DESC, key LIMIT ${RANKED_ROWS}`) : Promise.resolve([] as CostGroup[]),
+    tinybirdRows<{ key: string; insideUsd: number; insideUnknownSteps: number }>(insideCostSql(scope), INSIDE_LIMITS).catch(() => null),
   ]);
 
   const total = totals[0] ?? {};
@@ -1963,6 +1971,13 @@ export async function costBreakdown(projectId: string, filters: TraceListFilters
   for (const row of groups) {
     ranked[row.field]?.push({ key: String(row.key), calls: num(row.calls), traces: num(row.traces), costUsd: num(row.costUsd), unknownCostSteps: num(row.unknownCostSteps), inputTokens: num(row.inputTokens), outputTokens: num(row.outputTokens), avgLatencyMs: num(row.avgLatencyMs) });
   }
+  // A tool that only holds model calls has no cost of its own, so it is ranked by what it holds as well.
+  const insideByTool = new Map((inside ?? []).map((row) => [String(row.key), row]));
+  const held = (row: CostGroup) => row.costUsd + (row.insideUsd ?? 0);
+  ranked.tool = ranked.tool.map((row) => {
+    const found = insideByTool.get(row.key);
+    return found ? { ...row, insideUsd: num(found.insideUsd), insideUnknownSteps: num(found.insideUnknownSteps) } : row;
+  }).sort((a, b) => held(b) - held(a)).slice(0, RANKED_ROWS);
   return {
     range: { from: filters.fromMs, to: filters.toMs },
     totals: {
@@ -1974,6 +1989,8 @@ export async function costBreakdown(projectId: string, filters: TraceListFilters
     bucketSeconds,
     series: series.map((row) => ({ bucket: String(row.bucket), model: String(row.model), costUsd: num(row.costUsd) })),
     groups: ranked,
+    /** False when the inside costs could not be read: a tool's $0 may then hold steps that did cost money. */
+    insideKnown: inside !== null,
     metadata: meta ? { key: meta, rows: metaRows.map((row) => ({ key: String(row.key), calls: num(row.calls), traces: num(row.traces), costUsd: num(row.costUsd), unknownCostSteps: num(row.unknownCostSteps), inputTokens: num(row.inputTokens), outputTokens: num(row.outputTokens), avgLatencyMs: num(row.avgLatencyMs) })) } : null,
     topTraces: top.rows.map((row) => ({
       runId: row.runId, traceName: row.traceName, startedAt: row.startedAt, costUsd: num(row.totalCostUsd), unknownCostSteps: num(row.unknownCostSteps), inputTokens: num(row.inputTokens), outputTokens: num(row.outputTokens),

@@ -83,7 +83,7 @@ describe("init --write", () => {
     expect(first.written).toEqual([".env.local", join("src", "uncoil.ts")]);
     expect(readFileSync(join(dir, ".env.local"), "utf8")).toBe("OTHER=1\nUNCOIL_API_KEY=\n");
     expect(readFileSync(join(dir, "src/uncoil.ts"), "utf8")).toContain("new UncoilClient()");
-    expect(first.next[0]).toBe("pnpm add @uncoil.dev/sdk");
+    expect(first.next[0]).toBe('pnpm add "@uncoil.dev/sdk"');
     const second = writeStarter(dir, info);
     expect(second.written).toEqual([]);
     expect(readFileSync(join(dir, ".env.local"), "utf8")).toBe("OTHER=1\nUNCOIL_API_KEY=\n");

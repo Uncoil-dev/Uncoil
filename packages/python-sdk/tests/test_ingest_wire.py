@@ -244,7 +244,8 @@ def test_spans_go_to_disk_only_when_the_app_asks_for_it(tmp_path, monkeypatch, e
     uncoil.tool_call("get_weather", {"city": "Oslo"}, {"tempC": 4}, 30, client=client)
     assert client.flush(10)
     assert len(os.listdir(tmp_path)) == files
-    assert ("sent the next time it starts" if files else "these spans are dropped") in str(errors[0])
+    assert ("sent at the next start" if files else "these spans are dropped") in str(errors[0])
+    assert ("set UNCOIL_SPOOL=on" in str(errors[0])) == (not files and spool is None)  # only when the app has not decided itself
 
 
 def test_old_files_are_deleted_whatever_key_or_crash_left_them(tmp_path):

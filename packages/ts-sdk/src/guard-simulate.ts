@@ -89,7 +89,7 @@ export interface SimulateOptions extends GuardRules {
 export async function runGuardSimulate(options: SimulateOptions): Promise<GuardSimulation> {
   if (options.maxCostUsd === undefined && options.maxSteps === undefined && options.maxRepeat === undefined) throw new Error("Give at least one rule: --max-cost <usd>, --max-steps <n> or --max-repeat <n>.");
   const apiKey = (options.apiKey || process.env.UNCOIL_API_KEY || "").trim();
-  if (!apiKey) throw new Error("No API key was found. Set UNCOIL_API_KEY, run `npx @uncoil.dev/sdk login`, or pass --key.");
+  if (!apiKey) throw new Error("No API key was found. Set UNCOIL_API_KEY, run `npx \"@uncoil.dev/sdk\" login`, or pass --key.");
   const region = options.region ?? (/^uncoil_sk_live_us_/.test(apiKey) ? "us" : "eu");
   const host = (options.host || process.env.UNCOIL_HOST || UNCOIL_REGION_HOSTS[region]).replace(/\/$/, "");
   const want = Math.min(Math.max(options.last ?? 100, 1), 500);

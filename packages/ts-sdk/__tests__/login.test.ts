@@ -162,7 +162,7 @@ describe("login flow", () => {
   it("prints the next step after connecting", async () => {
     server("approved");
     const { lines } = await run(tmp());
-    expect(lines.at(-1)).toBe("Next: call init() once at startup and run your agent, then run `npx @uncoil.dev/sdk doctor` to confirm its run arrived.");
+    expect(lines.at(-1)).toBe("Next: call init() once at startup and run your agent, then run `npx \"@uncoil.dev/sdk\" doctor` to confirm its run arrived.");
   });
   it("points coding agents at their plugin instead of init() when the key goes to ~/.uncoil/.env", async () => {
     server("approved");

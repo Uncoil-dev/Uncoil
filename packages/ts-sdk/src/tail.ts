@@ -40,7 +40,7 @@ export function formatRun(run: TailRun): string {
 /** Prints the newest runs, then polls and prints each new run once, until the signal aborts. Throws an Error with a plain message when the request is rejected. */
 export async function runTail(options: TailOptions, io: TailIo): Promise<void> {
   const apiKey = (options.apiKey || process.env.UNCOIL_API_KEY || "").trim();
-  if (!apiKey) throw new Error("No API key was found. Set UNCOIL_API_KEY, run `npx @uncoil.dev/sdk login`, or pass --key.");
+  if (!apiKey) throw new Error("No API key was found. Set UNCOIL_API_KEY, run `npx \"@uncoil.dev/sdk\" login`, or pass --key.");
   const region = options.region ?? (/^uncoil_sk_live_us_/.test(apiKey) ? "us" : "eu");
   const host = (options.host || process.env.UNCOIL_HOST || UNCOIL_REGION_HOSTS[region]).replace(/\/$/, "");
   const seen = new Set<string>();

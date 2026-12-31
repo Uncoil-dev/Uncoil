@@ -130,7 +130,7 @@ async function loadAgent({ file, name, path }: ReturnType<typeof findAgent>) {
   catch (error) {
     const code = (error as { code?: string }).code ?? "";
     const typescript = /\.[cm]?tsx?$/.test(path) && (/^ERR_(UNKNOWN_FILE_EXTENSION|UNSUPPORTED|MODULE_NOT_FOUND|INVALID_TYPESCRIPT)/.test(code) || error instanceof SyntaxError);
-    throw new Error(`Could not load ${file}: ${(error as Error).message}${typescript ? "\nNode cannot run this TypeScript file by itself. Add tsx: NODE_OPTIONS=\"--import tsx\" npx @uncoil.dev/sdk rerun ..." : ""}`);
+    throw new Error(`Could not load ${file}: ${(error as Error).message}${typescript ? "\nNode cannot run this TypeScript file by itself. Install tsx, set the environment variable NODE_OPTIONS to --import=tsx, and run the same command again." : ""}`);
   }
   // A CommonJS file has all its exports under `default` too.
   const inner = loaded.default as Record<string, unknown> | undefined;
@@ -153,7 +153,7 @@ async function finish(result: unknown): Promise<unknown> {
 function connect(options: AgentOptions) {
   const env = options.env ?? process.env;
   const apiKey = (options.apiKey || env.UNCOIL_API_KEY || "").trim();
-  if (!apiKey) throw new Error("No API key was found. Set UNCOIL_API_KEY, run `npx @uncoil.dev/sdk login`, or pass --key.");
+  if (!apiKey) throw new Error("No API key was found. Set UNCOIL_API_KEY, run `npx \"@uncoil.dev/sdk\" login`, or pass --key.");
   const region: UncoilRegion = options.region ?? (/^uncoil_sk_live_us_/.test(apiKey) ? "us" : env.UNCOIL_REGION?.toLowerCase() === "us" ? "us" : "eu");
   const host = (options.host || env.UNCOIL_HOST || UNCOIL_REGION_HOSTS[region]).replace(/\/+$/, "");
   /** Reads one path. `missing` is the error for a 404, or null to get null back. */

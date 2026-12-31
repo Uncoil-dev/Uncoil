@@ -37,7 +37,7 @@ export function formatRuns(runs: TailRun[]): string {
 /** Fetches recent runs, newest first. Throws an Error with a plain message when the request is rejected. */
 export async function fetchRuns(options: RunsOptions): Promise<TailRun[]> {
   const apiKey = (options.apiKey || process.env.UNCOIL_API_KEY || "").trim();
-  if (!apiKey) throw new Error("No API key was found. Set UNCOIL_API_KEY, run `npx @uncoil.dev/sdk login`, or pass --key.");
+  if (!apiKey) throw new Error("No API key was found. Set UNCOIL_API_KEY, run `npx \"@uncoil.dev/sdk\" login`, or pass --key.");
   const minutes = parseSince(options.since ?? "24h");
   if (minutes === null) throw new Error("--since must look like 30m, 24h or 7d (1 minute to 7 days).");
   const limit = options.limit ?? 20;

@@ -18,7 +18,7 @@ export interface TopicsResult {
 /** Reads the project's current topics with its API key. Throws an Error with a plain message on failure. */
 export async function fetchTopics(options: TopicsOptions = {}): Promise<TopicsResult> {
   const apiKey = (options.apiKey || process.env.UNCOIL_API_KEY || "").trim();
-  if (!apiKey) throw new Error("No API key was found. Set UNCOIL_API_KEY, run `npx @uncoil.dev/sdk login`, or pass --key.");
+  if (!apiKey) throw new Error("No API key was found. Set UNCOIL_API_KEY, run `npx \"@uncoil.dev/sdk\" login`, or pass --key.");
   const region = options.region ?? (/^uncoil_sk_live_us_/.test(apiKey) ? "us" : "eu");
   const host = (options.host || process.env.UNCOIL_HOST || UNCOIL_REGION_HOSTS[region]).replace(/\/$/, "");
   let response: Response;

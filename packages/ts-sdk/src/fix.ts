@@ -26,7 +26,7 @@ export const FIX_NOTE_LIMIT = 500;
 export async function runFix(runId: string, note: string, options: FixOptions = {}): Promise<FixResult> {
   const env = options.env ?? process.env;
   const apiKey = (options.apiKey || env.UNCOIL_API_KEY || "").trim();
-  if (!apiKey) throw new Error("No API key was found. Set UNCOIL_API_KEY, run `npx @uncoil.dev/sdk login`, or pass --key.");
+  if (!apiKey) throw new Error("No API key was found. Set UNCOIL_API_KEY, run `npx \"@uncoil.dev/sdk\" login`, or pass --key.");
   const trimmed = note.trim();
   if (!trimmed) throw new Error("The fix note is empty. Usage: uncoil fix <runId> \"what fixed it\"");
   if (trimmed.length > FIX_NOTE_LIMIT) throw new Error(`The fix note is ${trimmed.length} characters; the limit is ${FIX_NOTE_LIMIT}.`);
@@ -106,7 +106,7 @@ export interface VerifyResult {
 export async function runVerify(target: { runId?: string; group?: string; since?: string }, options: FixOptions = {}): Promise<VerifyResult> {
   const env = options.env ?? process.env;
   const apiKey = (options.apiKey || env.UNCOIL_API_KEY || "").trim();
-  if (!apiKey) throw new Error("No API key was found. Set UNCOIL_API_KEY, run `npx @uncoil.dev/sdk login`, or pass --key.");
+  if (!apiKey) throw new Error("No API key was found. Set UNCOIL_API_KEY, run `npx \"@uncoil.dev/sdk\" login`, or pass --key.");
   const region: UncoilRegion = options.region ?? (/^uncoil_sk_live_us_/.test(apiKey) ? "us" : env.UNCOIL_REGION?.toLowerCase() === "us" ? "us" : "eu");
   const host = (options.host || env.UNCOIL_HOST || UNCOIL_REGION_HOSTS[region]).replace(/\/$/, "");
   const query = new URLSearchParams(Object.entries(target).filter((entry): entry is [string, string] => Boolean(entry[1])));

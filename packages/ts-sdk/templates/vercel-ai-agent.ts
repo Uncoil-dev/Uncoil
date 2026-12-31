@@ -1,6 +1,6 @@
 // A Vercel AI SDK agent with one tool, traced in Uncoil as one run.
 //
-// npm install @uncoil.dev/sdk ai @ai-sdk/openai zod
+// npm install "@uncoil.dev/sdk" ai "@ai-sdk/openai" zod
 // Set UNCOIL_API_KEY and OPENAI_API_KEY, then run this file.
 import { generateText, stepCountIs, tool, wrapLanguageModel } from "ai";
 import { openai } from "@ai-sdk/openai";

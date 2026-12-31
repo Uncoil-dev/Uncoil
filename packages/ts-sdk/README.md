@@ -164,6 +164,21 @@ A response that is not a stream ends its run at once: text, HTML, JSON, bytes, a
 from JSON and an empty body, end their run when the body has been read. A body passed on from `fetch` counts as a stream when
 its type is an event stream or JSON lines.
 
+### Mark a returned failure as failed
+
+A run counts as failed when an error leaves the traced function. If your agent catches its errors and returns them, say
+what a failed result looks like with `failedWhen`:
+
+```ts
+const agent = traceAgent(refundOrder, {
+  failedWhen: (result) => result.status === "failed" && (result.error || true),
+});
+```
+
+Return `true`, a reason or an `Error` for a failure, and anything falsy for a good result. An empty reason counts as good,
+which is why the example ends with `|| true`. Your caller gets the same result as before, and the run shows both the result
+and the reason. Streamed answers are not checked: throw in the stream instead.
+
 ### Stop runaway loops
 
 Pass `maxSteps` to `traceAgent` to cap how many steps one run may start (nested steps count). When the

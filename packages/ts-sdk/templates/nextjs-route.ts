@@ -1,7 +1,7 @@
 // A Next.js route handler with one traced model call.
 //
 // Save as app/api/chat/route.ts.
-// npm install @uncoil.dev/sdk openai
+// npm install "@uncoil.dev/sdk" openai
 // Set UNCOIL_API_KEY and OPENAI_API_KEY in .env.local, then POST { "question": "..." } to /api/chat.
 import OpenAI from "openai";
 import { UncoilClient, wrapOpenAI, traceAgent, flush } from "@uncoil.dev/sdk";

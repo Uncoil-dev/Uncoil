@@ -298,7 +298,7 @@ async function runOtlpImport(file: string, options: ImportOptions): Promise<Impo
   const summary: ImportSummary = { rows: spans, sent: 0, failed: 0, skipped: 0, dryRun: Boolean(options.dryRun), traces };
   if (options.dryRun) return summary;
   const apiKey = (options.apiKey || process.env.UNCOIL_API_KEY || "").trim();
-  if (!apiKey) throw new Error("No API key was found. Set UNCOIL_API_KEY, run `npx @uncoil.dev/sdk login`, or pass --key. Use --dry-run to check the file without one.");
+  if (!apiKey) throw new Error("No API key was found. Set UNCOIL_API_KEY, run `npx \"@uncoil.dev/sdk\" login`, or pass --key. Use --dry-run to check the file without one.");
   const region = options.region ?? (/^uncoil_sk_live_us_/.test(apiKey) ? "us" : "eu");
   const host = (options.host || process.env.UNCOIL_HOST || UNCOIL_REGION_HOSTS[region]).replace(/\/$/, "");
   for (const batch of batchOtlp(doc)) {
@@ -336,7 +336,7 @@ export async function runImport(file: string, options: ImportOptions = {}): Prom
   const summary: ImportSummary = { rows: rows.length, sent: 0, failed: 0, skipped: spans.length - valid.length, dryRun: Boolean(options.dryRun) };
   if (options.dryRun) return summary;
   const apiKey = (options.apiKey || process.env.UNCOIL_API_KEY || "").trim();
-  if (!apiKey) throw new Error("No API key was found. Set UNCOIL_API_KEY, run `npx @uncoil.dev/sdk login`, or pass --key. Use --dry-run to check the file without one.");
+  if (!apiKey) throw new Error("No API key was found. Set UNCOIL_API_KEY, run `npx \"@uncoil.dev/sdk\" login`, or pass --key. Use --dry-run to check the file without one.");
   const region = options.region ?? (/^uncoil_sk_live_us_/.test(apiKey) ? "us" : "eu");
   const host = (options.host || process.env.UNCOIL_HOST || UNCOIL_REGION_HOSTS[region]).replace(/\/$/, "");
   const capturesContent = resolveCaptureContent();

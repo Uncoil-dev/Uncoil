@@ -123,7 +123,9 @@ describe("crash-safe spool", () => {
     await client.flush(5_000);
     vi.unstubAllEnvs();
     expect(readdirSync(dir)).toHaveLength(files);
-    expect(errors.join()).toContain(files ? "sent the next time it starts" : "these spans are dropped");
+    expect(errors.join()).toContain(files ? "sent at the next start" : "these spans are dropped");
+    // The tip is only for apps that have not decided about it themselves.
+    expect(errors.join().includes("set UNCOIL_SPOOL=on")).toBe(!files && spool === undefined);
   }, 10_000);
 
   it("says that steps are dropped when the folder cannot be used", async () => {

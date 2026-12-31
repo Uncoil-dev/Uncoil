@@ -109,6 +109,54 @@ describe("traceAgent", () => {
   });
 });
 
+describe("traceAgent failedWhen", () => {
+  type Refund = { status: "ok" | "failed"; error?: string };
+  const refund = async (result: Refund) => result;
+
+  it("records a returned failure as a failed run and gives the caller the same result", async () => {
+    const sent = recordFetch();
+    const failed: Refund = { status: "failed", error: "Order 404 not found" };
+    const agent = traceAgent(refund, { apiKey, name: "refund", failedWhen: (r) => r.status === "failed" && r.error });
+    await expect(agent(failed)).resolves.toBe(failed);
+    await agent({ status: "ok" });
+    expect(sent.map((s) => s.spanType)).toEqual(["error", "run_end"]);
+    expect(sent[0]).toMatchObject({ errorType: "AgentFailed", errorMessage: "Order 404 not found" });
+    expect(String(JSON.stringify(sent[0]!.output))).toContain("failed");
+    expect(sent[0]!.stackTrace).toBeUndefined();
+    expect(sent[1]!.errorMessage).toBeUndefined();
+  });
+
+  it("takes true or an Error as the answer", async () => {
+    const sent = recordFetch();
+    await traceAgent(refund, { apiKey, failedWhen: () => true })({ status: "failed" });
+    await traceAgent(refund, { apiKey, failedWhen: () => new TypeError("bad order") })({ status: "failed" });
+    expect(sent.map((s) => [s.spanType, s.errorType, s.errorMessage])).toEqual([
+      ["error", "AgentFailed", "The agent reported that it failed."], ["error", "TypeError", "bad order"]]);
+  });
+
+  it("marks only the inner agent when the outer one goes on", async () => {
+    const sent = recordFetch();
+    const inner = traceAgent(refund, { apiKey, name: "inner", failedWhen: (r) => r.status === "failed" });
+    await traceAgent(async () => { await inner({ status: "failed" }); return "done"; }, { apiKey, name: "outer" })();
+    expect(sent.map((s) => [s.toolName, s.spanType, s.errorType])).toEqual([["inner", "agent", "AgentFailed"], ["outer", "run_end", undefined]]);
+  });
+
+  it("never breaks the agent when the check throws, is async or meets a stream", async () => {
+    const sent = recordFetch();
+    const codes: string[] = [];
+    const onError = (error: { code: string }) => { codes.push(error.code); };
+    const ok: Refund = { status: "ok" };
+    await expect(traceAgent(refund, { apiKey, onError, failedWhen: () => { throw new Error("oops"); } })(ok)).resolves.toBe(ok);
+    await expect(traceAgent(refund, { apiKey, onError, failedWhen: (async () => false) as never })(ok)).resolves.toBe(ok);
+    const stream = traceAgent(async function* () { yield 1; }, { apiKey, onError, failedWhen: () => true });
+    const items: number[] = [];
+    for await (const item of stream()) items.push(item);
+    expect(items).toEqual([1]);
+    expect(sent.map((s) => s.spanType)).toEqual(["run_end", "run_end", "run_end"]);
+    expect(codes).toEqual(["bad_failed_when", "bad_failed_when", "failed_when_stream"]);
+  });
+});
+
 describe("traceAgent maxSteps", () => {
   it("records a loop_aborted span and fails the run when the step budget is spent", async () => {
     const sent = recordFetch();

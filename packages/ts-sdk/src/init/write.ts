@@ -13,10 +13,10 @@ export interface WriteResult {
 }
 
 const INSTALL: Record<PackageManager, string> = {
-  npm: "npm install @uncoil.dev/sdk",
-  pnpm: "pnpm add @uncoil.dev/sdk",
-  yarn: "yarn add @uncoil.dev/sdk",
-  bun: "bun add @uncoil.dev/sdk",
+  npm: 'npm install "@uncoil.dev/sdk"',
+  pnpm: 'pnpm add "@uncoil.dev/sdk"',
+  yarn: 'yarn add "@uncoil.dev/sdk"',
+  bun: 'bun add "@uncoil.dev/sdk"',
 };
 
 /** True when .env.local-style text already has a UNCOIL_API_KEY line, whatever its value. */
@@ -70,7 +70,7 @@ export function writeStarter(dir: string, project: ProjectInfo): WriteResult {
     written.push(starter);
   }
 
-  const next = [INSTALL[project.packageManager], "npx @uncoil.dev/sdk login", "npx @uncoil.dev/sdk doctor", "npx @uncoil.dev/sdk test-trace"];
+  const next = [INSTALL[project.packageManager], "npx \"@uncoil.dev/sdk\" login", "npx \"@uncoil.dev/sdk\" doctor", "npx \"@uncoil.dev/sdk\" test-trace"];
   return { written, skipped, next };
 }
 

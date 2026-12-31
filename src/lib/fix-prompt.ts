@@ -23,7 +23,7 @@ export const FIX_PROMPT_MAX_CHARS = 5600;
 // Grok Build takes a link of 10,000 characters after encoding, and the section about the run needs part of that.
 // JSON grows the most when encoded, so a prompt full of it is built again at a shorter length.
 const MAX_ENCODED_CHARS = 8200;
-const SHORTER_MAX_CHARS = [FIX_PROMPT_MAX_CHARS, 5000, 4600, 4200];
+const SHORTER_MAX_CHARS = [5000, 4600, 4200];
 // Room kept for the steps before the failure when the other sections are long.
 const STEPS_MIN_CHARS = 2600;
 const FIELD_MAX_CHARS = 1200;
@@ -211,12 +211,14 @@ export function buildFixPrompt(spans: FixPromptSpan[], selectedStepId?: string):
     const at = rest.indexOf(`${SEPARATOR}## Models used\n`);
     return `${rest.slice(0, at)}${SEPARATOR}${steps}${rest.slice(at)}`;
   };
-  let prompt = "";
+  const longest = within(FIX_PROMPT_MAX_CHARS);
+  if (encodedLength(longest) <= MAX_ENCODED_CHARS) return longest;
   for (const max of SHORTER_MAX_CHARS) {
-    prompt = within(max);
-    if (encodedLength(prompt) <= MAX_ENCODED_CHARS) break;
+    const shorter = within(max);
+    if (encodedLength(shorter) <= MAX_ENCODED_CHARS) return shorter;
   }
-  return prompt;
+  // Some languages take far more room in a link. Then no length here fits, and a shorter text would gain nothing.
+  return longest;
 }
 
 /**

@@ -280,7 +280,7 @@ function squeeze(text: string, max: number): { text: string; cut: boolean } {
  * should have used is often in the middle. Texts are cleaned before they are cut, so a secret is never cut in half.
  */
 function shortValue(value: unknown, items: number, chars: number, room = { left: READ_CHARS }): unknown {
-  if (room.left <= 0) return "…";
+  if (room.left <= 0 && value && (typeof value === "object" || (typeof value === "string" && value.length > chars))) return "[not read]";
   room.left -= 20;
   if (typeof value === "string") {
     // Tool servers and web calls often return JSON as text.

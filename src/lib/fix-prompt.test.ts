@@ -845,6 +845,11 @@ describe("long recorded results", () => {
     expect(buildFixPrompt(failedRefund(asText))!).toContain('"amount":129');
   });
 
+  it("keeps short values that come after more text than it reads", () => {
+    const long = Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`page_${i}`, `row ${i} `.repeat(1200)]));
+    expect(buildFixPrompt(failedRefund({ ...long, total_amount: 129, currency: "NOK" }))!).toContain('"total_amount":129,"currency":"NOK"');
+  });
+
   it("still fits in the Grok Build link when the steps are full of JSON", () => {
     const records = Array.from({ length: 12 }, (_, i) => ({ id: i, sku: `S-${i}`, q: 2, p: { a: 10, c: "EUR" }, t: ["x", "y"], ok: true, n: null }));
     const steps = Array.from({ length: 4 }, (_, i) => span({ spanId: `g${i}`, spanType: "tool_call", toolName: `get_${i}`, input: `{"page":${i}}`, output: JSON.stringify(Object.fromEntries(records.map((record) => [`r${i}_${record.id}`, record]))), createdAt: `2026-01-01T00:00:01.00${i}Z` }));

@@ -145,7 +145,7 @@ export async function persistSpan(span: SpanEvent) {
       if (run.created || !isUnfinishedNote(span)) await recordSessionSummary(span, run.created);
       return run;
     }
-    await recordSessionSummary(span, done === "new-run");
+    if (done === "new-run" || !isUnfinishedNote(span)) await recordSessionSummary(span, done === "new-run");
     return { created: done === "new-run" };
   } catch (error) {
     await setStrings([[progressKey, done]], SPAN_PROGRESS_TTL_SECONDS);
@@ -194,7 +194,8 @@ export async function persistSpans(spans: SpanEvent[], onRowStored?: (span: Span
       uncounted.forEach((span, index) => progress.set(span, created[index] ? "new-run" : "run"));
       await remember(uncounted, CUT_OFF_TTL_SECONDS);
     }
-    const inSession = saved.filter((span) => span.sessionId);
+    // A note about an open step only counts for the session when it opened the run, as in `persistSpan`.
+    const inSession = saved.filter((span) => span.sessionId && (progress.get(span) === "new-run" || !isUnfinishedNote(span)));
     if (inSession.length > 0) {
       await retryOnConflict(() => getConvexClient().mutation(api.sessions.upsertFromSpans, { serverSecret, steps: inSession.map((span) => sessionStepOf(span, progress.get(span) === "new-run")) }), BATCH_WRITE_ATTEMPTS);
     }

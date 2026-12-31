@@ -1,23 +1,23 @@
 import { after, type NextRequest } from "next/server";
 import { recordKeyUse } from "@/lib/api-key-last-used";
-import { keyAccessError, pausedKeyResponse } from "@/lib/api-key-auth";
+import { keyAccessError, pausedKeyResponse, tryAgainResponse } from "@/lib/api-key-auth";
 import { reportHandledError } from "@/lib/crash-report";
 import { api } from "convex/_generated/api";
 import type { FunctionReturnType } from "convex/server";
 import type { Id } from "convex/_generated/dataModel";
 
 import { getConvexClient } from "@/lib/convex";
-import { inngest } from "@/lib/inngest";
 import { getWrongRegionApiKeyResponse, hashApiKey, isUncoilApiKey } from "@/lib/api-keys";
 import { DEFAULT_REDACTION_RULES, encodedLimit, redactErrorText, redactPayload, redactRecord } from "@/lib/redaction";
 import { planLimitResponse, recordRateLimitStrike, refundPlanUsage } from "@/lib/plan-limits-server";
 import { FREE_MAX_SPAN_BYTES, ingestLimitPerMinute, trimOversizedSpan } from "@/lib/plan-limits";
-import { claimOnce, consumeRateLimit, extendClaim, releaseClaim, shareRunCost } from "@/lib/redis-cache";
+import { claimOnce, consumeRateLimit, extendClaim, getStrings, releaseClaim, shareRunCost } from "@/lib/redis-cache";
 import { apiKeyProjectCache, cachedProjectForKey, noEvaluatorsCache } from "@/lib/ingest-cache";
 import { cacheTokensFrom, isFastMode, isOneModelCall, resolveCost, withCostSource } from "convex/modelPricing";
 import { currentListPrices, withLivePrice } from "@/lib/live-prices";
-import { persistSpan, type SpanEvent } from "@/lib/span-pipeline";
-import { followUpEventData } from "@/lib/span-follow-up";
+import type { SpanEvent } from "@/lib/span-pipeline";
+import { persistSpanInTurn } from "@/lib/span-groups";
+import { queueFollowUp } from "@/lib/queue-follow-up";
 import { withRequestId } from "@/lib/request-id";
 import { isUnfinishedNote, noteOnly, validatePayload } from "@/lib/ingest-payload";
 import { anotherTryFollows, withoutFalseRunFailure } from "@/lib/orchestrate-tries";
@@ -45,6 +45,8 @@ const SEEN_SPAN_TTL_SECONDS = 24 * 60 * 60;
 
 /** A claim taken before storage lapses this fast, so a request killed mid-store does not block the retry for a day. */
 const PENDING_SPAN_TTL_SECONDS = 60;
+/** Value of a claim whose span is not saved yet; `extendClaim` replaces it with "1". */
+const STORING = "storing";
 /** How soon a client that was refused because the plan is used up may try again. */
 const PLAN_LIMIT_RECHECK_SECONDS = 60;
 
@@ -117,9 +119,15 @@ async function handlePost(request: NextRequest) {
   const convex = getConvexClient();
   const apiKeyHash = hashApiKey(apiKey);
   // Valid keys are remembered for 30 seconds, so a deleted key can keep working for up to 30 seconds.
-  const project = await cachedProjectForKey<FunctionReturnType<typeof api.projects.getProjectByApiKey>>(apiKeyProjectCache, apiKeyHash, () =>
-    convex.query(api.projects.getProjectByApiKey, { apiKeyHash }),
-  );
+  let project: FunctionReturnType<typeof api.projects.getProjectByApiKey>;
+  try {
+    project = await cachedProjectForKey<FunctionReturnType<typeof api.projects.getProjectByApiKey>>(apiKeyProjectCache, apiKeyHash, () =>
+      convex.query(api.projects.getProjectByApiKey, { apiKeyHash }),
+    );
+  } catch (error) {
+    await reportHandledError("POST /api/ingest key lookup", error);
+    return tryAgainResponse("Uncoil could not check the API key right now. Retry this span.");
+  }
 
   if (!project) {
     const paused = await pausedKeyResponse(apiKeyHash);
@@ -136,7 +144,7 @@ async function handlePost(request: NextRequest) {
     quota = await consumeRateLimit(`ingest:${project._id}`, 1, ingestLimit, 60);
   } catch (error) {
     if (process.env.NODE_ENV === "production") {
-      return Response.json({ error: "Ingestion quota service unavailable" }, { status: 503 });
+      return tryAgainResponse("Ingestion quota service unavailable. Retry this span.");
     }
     console.warn("Ingestion quota service unavailable in development; accepting with a local fallback:", error);
     quota = {
@@ -250,9 +258,11 @@ async function handlePost(request: NextRequest) {
   const seenKey = `ingest-seen:${projectDocId}:${payload.spanId}:${spanEvent.streamSequence}:${payload.createdAt}`;
   let claimed = false;
   try {
-    claimed = await claimOnce(seenKey, PENDING_SPAN_TTL_SECONDS);
+    claimed = await claimOnce(seenKey, PENDING_SPAN_TTL_SECONDS, STORING);
     if (!claimed) {
       await refundPlanUsage(project, billedSpans, countedAt, reserved);
+      // An earlier request is still saving this span and can still fail, so it is not answered as saved.
+      if ((await getStrings([seenKey]))[0] !== "1") return tryAgainResponse("This span is still being saved. Retry this span.");
       return Response.json({ ok: true, spanId: payload.spanId, duplicate: true }, { status: 202, headers: rateLimitHeaders(ingestLimit, quota) });
     }
   } catch {
@@ -271,7 +281,7 @@ async function handlePost(request: NextRequest) {
     }
   }
   try {
-    await persistSpan(spanEvent);
+    await persistSpanInTurn(spanEvent);
   } catch (error) {
     // The span was not stored, so the SDK's retry must not be taken for a duplicate.
     if (claimed) await releaseClaim(seenKey);
@@ -361,7 +371,7 @@ async function handlePost(request: NextRequest) {
   const needsFollowUp = !isNote && (payload.spanType === "error" || (project.hasOnlineEvaluators !== false && !noEvaluatorsCache.get(String(projectDocId))));
   if (needsFollowUp) after(async () => {
     try {
-      await inngest.send({ name: "uncoil/span.received", data: followUpEventData(spanEvent) });
+      await queueFollowUp(spanEvent);
     } catch (err) {
       console.warn("Background follow-up for a stored span could not be queued:", err);
     }

@@ -70,8 +70,10 @@ test("the setup prompt covers plain fetch calls, the wait for sign-in and the ho
   assert.equal(step("instrumentation.ts"), 4);
   assert.equal(step("await span("), 5);
   assert.equal(step("UncoilClaudeAgent"), 5);
-  assert.equal(step("Model calls with plain fetch or requests"), 5);
-  assert.equal(step("must return its answer, not yield it"), 5);
+  assert.equal(step("Model calls with plain fetch, requests or a library init() does not see"), 5);
+  assert.match(SETUP_STEPS[2], /check every few seconds until the command ends by itself, then go on without a message from me/);
+  assert.match(SETUP_STEPS[4], /returns a stream made elsewhere, [^.]*the run ends before the answer does[^.]*wrap an `async function\*`/);
+  assert.match(SETUP_STEPS[5], /normal model calls are fine.*Ask me first only if a tool could send a message/);
   const langChain = /LangChain in my own loop: [^.]*remove init\(\)[^.]*UncoilLangGraphHandler\(\)\]` or [^.]*\.langgraph_callback\(\)[^.]*\. Put no span on tools made with LangChain/;
   assert.match(SETUP_STEPS[4], langChain, "no init(), or each model call is recorded twice");
   for (const text of ["wrapGoogleGenAI(client)", "uncoil.wrap_google_genai(client)", ".finally(() => flush())", "atexit.register(uncoil.flush)"]) assert.equal(step(text), 5, text);

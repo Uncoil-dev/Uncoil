@@ -99,6 +99,13 @@ describe("buildAgentPrompt", () => {
     expect(prompt).toMatch(/llm spans?, as below/);
   });
 
+  it.each(["python", "typescript", "both"] as const)("goes on by itself after the %s sign-in and asks only about tools with side effects", (lang) => {
+    const prompt = buildAgentPrompt({ lang, region: "eu", projectId: "p1" });
+    expect(prompt).toContain("check every few seconds until the command ends by itself, then go on without a message from me");
+    expect(prompt).toContain("Ask me first only if a tool could send a message, buy something or change live data.");
+    expect(prompt).not.toContain("spend money");
+  });
+
   it("signs in to the US region when the dashboard runs there", () => {
     expect(buildAgentPrompt({ lang: "typescript", region: "us", projectId: "p1" })).toContain("npx \"@uncoil.dev/sdk\" login --region us");
   });
@@ -111,7 +118,7 @@ describe("buildAgentPrompt", () => {
   });
 
   it.each([
-    ["typescript", ["traceAgent(fn", "uncoilMiddleware()", "traceTools(tools)", "UncoilLangGraphHandler()", "UncoilTracingProcessor()"]],
+    ["typescript", ["traceAgent(fn", "uncoilMiddleware()", "traceTools(tools)", 'UncoilLangGraphHandler({ name: "my-agent" })', "UncoilTracingProcessor()"]],
     ["python", ["@uncoil.trace_agent(", "uncoil.span(", "openai_agents_processor()"]],
   ] as const)("names the wrapper each %s framework needs and ends only on the agent's own run", (lang, names) => {
     const prompt = buildAgentPrompt({ lang, region: "eu", projectId: "p1" });
@@ -132,7 +139,7 @@ describe("buildAgentPrompt", () => {
   it("keeps init() next to a callback or trace processor, which SDK 0.9.0 no longer counts twice", () => {
     const python = buildAgentPrompt({ lang: "python", region: "eu", projectId: "p1" });
     const typescript = buildAgentPrompt({ lang: "typescript", region: "eu", projectId: "p1" });
-    expect(python).toContain("- LangGraph: uncoil.init() already groups the run. Change nothing.");
+    expect(python).toContain("- LangGraph, or create_agent from LangChain: uncoil.init() already groups the run. Change nothing.");
     expect(python).toMatch(/- LangChain in my own loop: put @uncoil\.trace_agent.*no span on tools made with @tool/);
     expect(typescript).toMatch(/- LangChain or LangGraph: .*In my own loop, .*also use traceAgent\./);
     for (const prompt of [python, typescript]) {

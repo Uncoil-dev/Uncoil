@@ -4,6 +4,7 @@ import { actionableFailures, failedOrTimedOut, recoveredFailures } from "./step-
 type StepLike = {
   spanId: string; parentSpanId?: string; spanType: string; createdAt: string;
   toolName?: string; input?: string | null; errorType?: string; errorMessage?: string; timedOut?: boolean; latencyMs?: number;
+  metadata?: unknown; causeStepId?: string;
 };
 
 const byTime = (a: StepLike, b: StepLike) => a.createdAt.localeCompare(b.createdAt);
@@ -25,6 +26,43 @@ const CANCELLED = /cancel|abort/i;
 /** The run ended on a time limit or a cancel of its own, which cuts off whatever step was busy. */
 const cutOff = (root: StepLike) => root.timedOut || /timeout/i.test(root.errorType ?? "") || CANCELLED.test(root.errorType ?? "");
 
+const startOf = (span: StepLike) => Date.parse(span.createdAt.replace(" ", "T"));
+const endOf = (span: StepLike) => startOf(span) + (Number(span.latencyMs) || 0);
+
+/** A cancelled step ends just before the run does. */
+const LIMIT_SLACK_MS = 100;
+
+/** The id of the step that raised the error this step's own error was made from, as the SDKs record it. */
+function causeOf(step: StepLike): string | undefined {
+  if (step.causeStepId) return step.causeStepId;
+  const { metadata } = step;
+  if (typeof metadata === "string" && !metadata.includes('"causeStepId"')) return undefined;
+  try {
+    const id = (typeof metadata === "string" ? JSON.parse(metadata) : metadata)?.causeStepId;
+    return typeof id === "string" ? id : undefined;
+  } catch { return undefined; }
+}
+
+/** The failed step at the end of the recorded causes. Each agent on the way up can have wrapped the error once more. */
+function recordedCause<T extends StepLike>(spans: T[], root: T): T | undefined {
+  const byId = new Map(spans.map((span) => [span.spanId, span]));
+  const seen = new Set([root]);
+  let at = root;
+  for (let next = byId.get(causeOf(at) ?? ""); next && !seen.has(next) && failedOrTimedOut(next); next = byId.get(causeOf(at) ?? "")) seen.add(at = next);
+  // A step that was cancelled is where a stop was noticed, not what caused it.
+  return at === root || CANCELLED.test(at.errorType ?? "") ? undefined : at;
+}
+
+/**
+ * The step that used up a time limit set around the whole run. The limit cuts off every step that is busy, also one
+ * that only just began, so a step is named only when it is the one step cut off and took most of the run's time.
+ */
+export function usedUpTime<T extends StepLike>(spans: T[], root: T): T | undefined {
+  if (!failedOrTimedOut(root) || CANCELLED.test(root.errorType ?? "") || !cutOff(root)) return undefined;
+  const origins = failedStepIds(spans, failedOrTimedOut);
+  const cut = spans.filter((span) => span !== root && origins.has(span.spanId) && CANCELLED.test(span.errorType ?? "") && endOf(span) >= endOf(root) - LIMIT_SLACK_MS);
+  return cut.length === 1 && Number(cut[0].latencyMs) > Number(root.latencyMs) / 2 ? cut[0] : undefined;
+}
 /**
  * The step behind a run's error that has other words than any step's, such as "gave up after 3 tries". Agents wrap a
  * tool's error in their own, so it is the step that failed last, with nothing started after it. Among steps that ran
@@ -32,20 +70,20 @@ const cutOff = (root: StepLike) => root.timedOut || /timeout/i.test(root.errorTy
  */
 function wrappedFailure<T extends StepLike>(spans: T[], root: T, recovered: Set<string>): T | undefined {
   if (!root.errorMessage?.trim() || OWN_CRASH.test(root.errorType ?? "") || cutOff(root)) return undefined;
-  const start = (span: T) => Date.parse(span.createdAt.replace(" ", "T"));
-  const end = (span: T) => start(span) + (Number(span.latencyMs) || 0);
   const origins = failedStepIds(spans, failedOrTimedOut);
   const failed = spans.filter((span) => origins.has(span.spanId) && span !== root && !recovered.has(span.spanId) && !CANCELLED.test(span.errorType ?? ""));
-  const wentOnAt = Math.max(...spans.filter((span) => !failedOrTimedOut(span)).map(start));
-  const last = failed.filter((span) => wentOnAt <= end(span)).sort((a, b) => start(a) - start(b)).at(-1);
-  return last && failed.filter((span) => span === last || end(span) > start(last)).sort((a, b) => end(a) - end(b))[0];
+  const worked = spans.filter((span) => !failedOrTimedOut(span));
+  // Times are whole milliseconds, so a step that starts within one of a failure's end came after it.
+  const wentOn = (span: T) => worked.some((other) => startOf(other) >= endOf(span) - 1 && byTime(other, span) > 0);
+  const last = failed.filter((span) => !wentOn(span)).sort((a, b) => startOf(a) - startOf(b)).at(-1);
+  return last && failed.filter((span) => span === last || endOf(span) > startOf(last)).sort((a, b) => endOf(a) - endOf(b))[0];
 }
 
 /**
  * The step whose error ended the run. An agent can catch one error and die on another, so the error on the failed
- * root decides: the step that raised it, the step whose error the agent wrapped in its own, or the root itself when the
- * agent's own code did. Without a failed root (not sent, or not stored yet), or when the root does not say why it
- * failed, it is the first failure that no retry got past, and `endedRun` is false.
+ * root decides: the step that raised it, the step whose error the agent wrapped in its own, the step that used up the
+ * run's time limit, or the root itself when the agent's own code did. Without a failed root (not sent, or not stored
+ * yet), or when the root does not say why it failed, it is the first failure that no retry got past, and `endedRun` is false.
  * Times must share one format, because they are compared as text.
  */
 export function endingFailure<T extends StepLike>(spans: T[]): { step: T; endedRun: boolean } | undefined {
@@ -67,7 +105,7 @@ export function endingFailure<T extends StepLike>(spans: T[]): { step: T; endedR
   const lengthOf = (span: T) => span.errorMessage?.trim().length ?? 0;
   const shared = (span: T) => Math.min(lengthOf(span), lengthOf(root));
   const parents = new Set(raised.map((span) => span.parentSpanId));
-  return { step: raised.filter((span) => !parents.has(span.spanId)).sort((a, b) => shared(a) - shared(b) || byTime(a, b)).at(-1) ?? wrappedFailure(spans, root, recovered) ?? root, endedRun };
+  return { step: raised.filter((span) => !parents.has(span.spanId)).sort((a, b) => shared(a) - shared(b) || byTime(a, b)).at(-1) ?? recordedCause(spans, root) ?? usedUpTime(spans, root) ?? wrappedFailure(spans, root, recovered) ?? root, endedRun };
 }
 
 /** True when `step` only repeats the error of `problem`, a step somewhere inside it. Advice about the error then belongs to `problem`. */

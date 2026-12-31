@@ -1780,13 +1780,34 @@ class Span:
 _FAILED_STEP = "_uncoil_failed_step"
 
 
-def _mark_failed_step(error: BaseException, name: str) -> None:
+_FAILED_STEP_ID = "_uncoil_failed_step_id"
+# Code raises these by accident. One raised while another error was handled is a bug in the handler, not a new name for that error.
+_ACCIDENTS = (ArithmeticError, AssertionError, AttributeError, LookupError, NameError, TypeError, ValueError)
+
+
+def _mark_failed_step(error: BaseException, name: str, step_id: Optional[str] = None) -> None:
     """The innermost step that raised tags the error, so the run's root can say where it failed."""
     if not hasattr(error, _FAILED_STEP):
         try:
             setattr(error, _FAILED_STEP, name)
+            setattr(error, _FAILED_STEP_ID, step_id)
         except Exception:
             pass
+
+
+def _cause_step_id(error: BaseException) -> Optional[str]:
+    """The step that raised the error this one was made from, when an agent raises its own error over a step's."""
+    try:
+        if hasattr(error, _FAILED_STEP_ID): return None  # it only passed through here, a step inside already said so
+        for _ in range(10):
+            before = error.__cause__ or (None if error.__suppress_context__ or isinstance(error, _ACCIDENTS) else error.__context__)
+            if before is None: return None
+            step_id = getattr(before, _FAILED_STEP_ID, None)
+            if step_id: return str(step_id)
+            error = before
+    except Exception:  # an error class that cannot be read must not replace the error being recorded
+        pass
+    return None
 
 
 def _start_guard(policy: GuardPolicy, run_id: str, agent: str, span_id: str, client: UncoilClient, scope: _AgentScope, outer: Optional[SpendGuard]) -> SpendGuard:
@@ -1943,10 +1964,12 @@ def span(name: str, type: str = "span", input: Any = None, metadata: Optional[Di
             payload["errorMessage"] = _payload(message)
             payload["stackTrace"] = stack_trace(error, current.all_text)
             payload["metadata"] = with_error_code(payload["metadata"], error)
+            cause_id = _cause_step_id(error)
+            if cause_id: payload["metadata"]["causeStepId"] = cause_id
             if root:
                 _client(client)._announce_failed_run(current_run_id(), getattr(error, _FAILED_STEP, None) or name)
             else:
-                _mark_failed_step(error, name)
+                _mark_failed_step(error, name, current.id)
         # A client of one's own may only have ingest().
         elif root and hasattr(step_client, "_announce_finished_run"):
             step_client._announce_finished_run(current_run_id())

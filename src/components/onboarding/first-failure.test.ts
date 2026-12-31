@@ -63,6 +63,32 @@ describe("firstFailure", () => {
     expect(endingFailure([{ ...root, errorMessage: text }, cache, { ...refund, errorMessage: text }])).toMatchObject({ step: { spanId: "s2" } });
   });
 
+  const wrapped = { ...root, errorType: "AgentError", errorMessage: "booking could not be completed" };
+  const cleanUp = { ...search, spanId: "s3", toolName: "release_table", createdAt: at(3) };
+
+  it("follows the recorded cause past a clean-up step, through each agent that wrapped the error", () => {
+    const inner = { ...wrapped, spanId: "inner", parentSpanId: "root", errorMessage: "research did not work out", createdAt: at(1), metadata: '{"causeStepId":"s2"}' };
+    expect(firstFailure([{ ...wrapped, metadata: '{"causeStepId":"inner"}' }, inner, { ...refund, parentSpanId: "inner" }, cleanUp])?.stepId).toBe("s2");
+    // A stop that a step noticed is not its fault, and a cause that is not stored says nothing.
+    expect(firstFailure([{ ...wrapped, metadata: '{"causeStepId":"s2"}' }, { ...refund, errorType: "CancelledError" }, cleanUp])?.stepId).toBe("root");
+    expect(firstFailure([{ ...wrapped, metadata: '{"causeStepId":"gone"}' }, refund, cleanUp])?.stepId).toBe("root");
+  });
+
+  it("does not blame a caught error when the next step started as soon as it failed", () => {
+    expect(firstFailure([wrapped, { ...refund, latencyMs: 1000 }, cleanUp])?.stepId).toBe("root");
+    expect(firstFailure([wrapped, { ...refund, latencyMs: 1000 }])?.stepId).toBe("s2");
+  });
+
+  it("names the step that used up a time limit around the run, and only when one step did", () => {
+    const limit = { ...root, errorType: "TimeoutError", errorMessage: "", latencyMs: 5000 };
+    const cut = { ...search, spanId: "slow", toolName: "slow_export", errorType: "CancelledError", errorMessage: "CancelledError", createdAt: at(1), latencyMs: 3990 };
+    expect(firstFailure([limit, cut])?.stepId).toBe("slow");
+    expect(firstFailure([limit, { ...cut, createdAt: at(4), latencyMs: 990 }])?.stepId).toBe("root");
+    expect(firstFailure([limit, cut, { ...cut, spanId: "other" }])?.stepId).toBe("root");
+    // Cancelled long before the limit: the agent went on without it.
+    expect(firstFailure([{ ...limit, latencyMs: 7000 }, cut])?.stepId).toBe("root");
+  });
+
   it("explains a failed step that has no message", () => {
     expect(firstFailure([{ ...refund, errorMessage: "", metadata: '{"errorCode":422}' }])).toMatchObject({ errorType: "ApiError 422", message: "This step failed without an error message." });
     expect(firstFailure([{ ...refund, errorType: "TimeoutError", errorMessage: "" }])?.message).toBe("This step timed out.");

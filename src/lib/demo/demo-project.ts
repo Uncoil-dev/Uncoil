@@ -484,6 +484,7 @@ export function demoRuns(nowMs = Date.now()): DemoRun[] {
   const currentSlot = Math.floor(nowMs / SLOT_MS);
   const today = storyDay(nowMs);
   if (cache?.today !== today) cache = { runs: [], lastSlot: (today - (HISTORY_DAYS + 1) * DAY) / SLOT_MS - 1, today };
+  const hasNewSlots = cache.lastSlot < currentSlot;
   for (let slot = cache.lastSlot + 1; slot <= currentSlot; slot++) {
     const slotStart = slot * SLOT_MS;
     const random = rng(hashString(`demo-slot:${slot}`));
@@ -495,7 +496,7 @@ export function demoRuns(nowMs = Date.now()): DemoRun[] {
     }
     cache.lastSlot = slot;
   }
-  cache.runs.sort((a, b) => a.startMs - b.startMs);
+  if (hasNewSlots) cache.runs.sort((a, b) => a.startMs - b.startMs);
   const runs = cache.runs.filter((run) => run.startMs <= nowMs);
   const retry = demoRetryRun(nowMs);
   runs.splice(runs.findLastIndex((run) => run.startMs <= retry.startMs) + 1, 0, retry);

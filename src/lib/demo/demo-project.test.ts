@@ -68,18 +68,20 @@ describe("public demo project", () => {
     [/first trace/, /trace shows up/], [/Python agent/, /pip install uncoil-sdk,/], [/put my API key/, /UNCOIL_API_KEY/], [/first run shows up/, /few seconds/],
   ];
 
-  // Builds the steps of a few hundred runs, which takes about 4 seconds on a fast computer.
+  // Builds every demo run and the steps of a few hundred, which can take several seconds on a busy computer.
   it("answers the question that was asked, in every healthy run", () => {
     const newest = new Map<string, DemoRun[]>();
     for (const run of demoRuns(NOW).filter((item) => !item.errorCount && item.runId !== DEMO_RETRY_RUN_ID).reverse()) {
       const question = run.input.replace(/ORD-\d+/, "{order}");
-      newest.set(question, [...(newest.get(question) ?? []), run]);
+      const asked = newest.get(question);
+      if (asked) asked.push(run);
+      else newest.set(question, [run]);
     }
     expect([...newest.keys()].sort()).toEqual(Object.values(DEMO_CONVERSATIONS).flat().map((item) => item.question).sort());
     for (const [question, runs] of newest) {
       const subject = SUBJECTS.filter(([asked]) => asked.test(question));
       expect(subject, question).toHaveLength(1);
-      for (const run of runs) expect(run.output, question).toMatch(subject[0]![1]);
+      expect(runs.filter((run) => !subject[0]![1].test(run.output)).map((run) => run.output), question).toEqual([]);
       for (const run of runs.slice(0, 8)) {
         const { spans } = demoSpans(run.runId, NOW)!;
         const order = /ORD-\d+/.exec(run.input)?.[0];

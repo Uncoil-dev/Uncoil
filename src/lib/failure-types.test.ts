@@ -33,6 +33,10 @@ describe("classifyRun", () => {
     expect(classifyRun(spans, { status: "failed" })).toMatchObject({ type: "timed_out", stepId: "slow" });
   });
 
+  it("counts a framework's own step limit as stopped by a limit", () => {
+    expect(classifyRun([{ spanId: "root", spanType: "error", toolName: "graph", errorType: "GraphRecursionError", errorMessage: "Recursion limit of 8 reached" }], { status: "failed" })).toMatchObject({ type: "stopped_by_limit" });
+  });
+
   it("needs five identical calls to call a run without errors Looped", () => {
     const calls = (n: number) => Array.from({ length: n }, (_, i) => tool(`r${i}`, "read_file"));
     expect(classifyRun(calls(4), { status: "completed" })).toBeNull();

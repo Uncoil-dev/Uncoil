@@ -69,9 +69,18 @@ describe("firstFailure", () => {
   it("follows the recorded cause past a clean-up step, through each agent that wrapped the error", () => {
     const inner = { ...wrapped, spanId: "inner", parentSpanId: "root", errorMessage: "research did not work out", createdAt: at(1), metadata: '{"causeStepId":"s2"}' };
     expect(firstFailure([{ ...wrapped, metadata: '{"causeStepId":"inner"}' }, inner, { ...refund, parentSpanId: "inner" }, cleanUp])?.stepId).toBe("s2");
+    // The node passes its error on unchanged, and the cause is recorded on the node.
+    const node = { ...wrapped, spanId: "node", parentSpanId: "root", createdAt: at(1), metadata: '{"causeStepId":"s2"}' };
+    expect(firstFailure([wrapped, node, { ...refund, parentSpanId: "node" }, { ...cleanUp, parentSpanId: "node" }])?.stepId).toBe("s2");
     // A stop that a step noticed is not its fault, and a cause that is not stored says nothing.
     expect(firstFailure([{ ...wrapped, metadata: '{"causeStepId":"s2"}' }, { ...refund, errorType: "CancelledError" }, cleanUp])?.stepId).toBe("root");
     expect(firstFailure([{ ...wrapped, metadata: '{"causeStepId":"gone"}' }, refund, cleanUp])?.stepId).toBe("root");
+  });
+
+  it("names the agent when its own code crashed on a value, not the lookup that failed before it", () => {
+    const crash = { ...root, errorType: "ValueError", errorMessage: "invalid literal for int() with base 10: 'n/a'" };
+    expect(firstFailure([crash, refund])?.stepId).toBe("root");
+    expect(firstFailure([{ ...crash, errorMessage: "no refund today" }, refund])?.stepId).toBe("s2");
   });
 
   it("does not blame a caught error when the next step started as soon as it failed", () => {

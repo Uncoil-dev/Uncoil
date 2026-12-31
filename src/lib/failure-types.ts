@@ -63,6 +63,8 @@ export type FailureLabel = {
 };
 
 const EVIDENCE_LIMIT = 200;
+/** What the SDKs, LangGraph, the OpenAI Agents SDK and Pydantic AI raise when an agent uses up its steps. */
+const STEP_LIMIT = new Set(["StepLimitError", "GraphRecursionError", "MaxTurnsExceeded", "MaxTurnsExceededError", "UsageLimitExceeded"]);
 const LLM_TYPES = new Set(["llm", "llm_call", "generation", "chat", "model"]);
 const TOOL_TYPES = new Set(["tool", "tool_call", "function"]);
 const TIMEOUT = /timed?[\s_-]?out|timeout|deadline|ETIMEDOUT/i;
@@ -140,7 +142,7 @@ export function classifyRun(spans: ClassifySpan[], run: ClassifyRun = {}): Failu
   const name = nameOf(firstFailed);
   const error = `${firstFailed.errorType ?? ""} ${firstFailed.errorMessage ?? ""}`;
   const because = firstFailed.errorType ? ` (${firstFailed.errorType})` : "";
-  if (firstFailed.errorType === "StepLimitError") return label("stopped_by_limit", recovered, firstFailed.spanId, "The run reached its step limit");
+  if (STEP_LIMIT.has(firstFailed.errorType ?? "")) return label("stopped_by_limit", recovered, firstFailed.spanId, "The run reached its step limit");
   if (ending && dated.some((span) => !span.parentSpanId && usedUpTime(dated, span) === ending)) {
     return label("timed_out", recovered, firstFailed.spanId, `${name} was still running when the time limit was hit`);
   }

@@ -1,6 +1,7 @@
 import { wasAborted } from './aborted';
 import { AsyncLocalStorage } from "node:async_hooks";
 import { extractImages, hideImageData, IMAGE_NOTE, withoutImage, withoutImageData } from "./images";
+import { causeStepId } from "./cause";
 import { mapToolArguments, maskFeedbackContent, resolveCaptureAllText, resolveCaptureContent, resolveCaptureImages, resolveEnabled, stripFeedbackContent, withErrorCode, stripSpanContent } from "./privacy";
 import { regionOfHost } from "./region";
 import { resolveRelease } from "./release";
@@ -1618,9 +1619,9 @@ export async function span<T>(name: string, fn: (step: Step) => T | Promise<T>, 
     const endsOwnRun = ownRunRoot !== undefined && (step.type === 'span' || step.type === 'agent') && Object.keys(step.fields).length === 0;
     const endsRun = options.root || endsOwnRun;
     if (failed && options.root) client.announceFailedRun(runId, failedStepName(error) ?? name);
-    else if (failed) markFailedStep(error, name, step.id);
+    else if (failed) markFailedStep(error, name);
     else if (options.root) client.announceFinishedRun(runId);
-    const causeStepId = failed ? causeOfError(error) : undefined;
+    const causeId = failed ? causeStepId(error, step.id) : undefined;
     const sent: SpanData = {
       spanId: step.id,
       runId,
@@ -1633,7 +1634,7 @@ export async function span<T>(name: string, fn: (step: Step) => T | Promise<T>, 
       latencyMs: Date.now() - started,
       costUsd: 0,
       createdAt: new Date(started).toISOString(),
-      metadata: withErrorCode({ ...step.metadata, ...(endsRun ? { stepType: step.type } : {}), ...(causeStepId ? { causeStepId } : {}) }, failed ? error : undefined),
+      metadata: withErrorCode({ ...step.metadata, ...(endsRun ? { stepType: step.type } : {}), ...(causeId ? { causeStepId: causeId } : {}) }, failed ? error : undefined),
       ...step.fields,
       ...(failed ? {
         errorType: error instanceof Error ? error.name : 'Error',
@@ -1744,26 +1745,10 @@ function startGuard(policy: GuardPolicy, agent: string, context: StepContext, cl
 
 // The innermost step that threw tags the error with its name, so the run's root can say where it failed.
 const FAILED_STEP = Symbol('uncoil.failedStep');
-const failedStepIds = new WeakMap<object, string>();
-function markFailedStep(error: unknown, name: string, id?: string) {
+function markFailedStep(error: unknown, name: string) {
   if (error && typeof error === 'object' && !(FAILED_STEP in error)) {
-    if (id && !failedStepIds.has(error)) failedStepIds.set(error, id);
     try { Object.defineProperty(error, FAILED_STEP, { value: name }); } catch { /* frozen errors keep the root name */ }
   }
-}
-/** The step that raised the error in `cause`, when an agent throws its own error over a step's. */
-function causeOfError(error: unknown): string | undefined {
-  try {
-    // An error that a step inside already threw only passes through here.
-    if (!error || typeof error !== 'object' || failedStepIds.has(error)) return undefined;
-    let at = (error as { cause?: unknown }).cause;
-    for (let depth = 0; at && typeof at === 'object' && depth < 10; depth++) {
-      const id = failedStepIds.get(at);
-      if (id) return id;
-      at = (at as { cause?: unknown }).cause;
-    }
-  } catch { /* an error that cannot be read has no known cause */ }
-  return undefined;
 }
 function failedStepName(error: unknown): string | undefined {
   return error && typeof error === 'object' ? (error as Record<symbol, string | undefined>)[FAILED_STEP] : undefined;

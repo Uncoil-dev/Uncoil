@@ -56,6 +56,19 @@ describe("steps", () => {
     expect((await causeWhen((error) => error)).cause).toBeUndefined();
   });
 
+  it("records the cause at each agent that throws its own error", async () => {
+    const sent: Array<Record<string, any>> = [], config = { apiKey: "uncoil_sk_live_eu_test" };
+    vi.stubGlobal("fetch", async (_url: string, init: { body: string }) => { sent.push(JSON.parse(init.body)); return new Response("{}"); });
+    onTestFinished(() => { vi.unstubAllGlobals(); });
+    const load = observe(async () => { throw new Error("403"); }, { type: "tool", name: "load" });
+    const over = (name: string, inner: () => Promise<unknown>) => traceAgent(async () => { try { await inner(); } catch (cause) { throw new Error(`${name} stopped`, { cause }); } }, { ...config, name });
+    await expect(over("office", over("reader", load))()).rejects.toThrow("office stopped");
+    await vi.waitFor(() => expect(sent).toHaveLength(3));
+    const spans = byName(sent);
+    expect(spans.office.metadata.causeStepId).toBe(spans.reader.spanId);
+    expect(spans.reader.metadata.causeStepId).toBe(spans.load.spanId);
+  });
+
   it("links nested steps to their parent and root", async () => {
     const client = new Recorder();
     const answer = traceAgent(async (question: string) => {

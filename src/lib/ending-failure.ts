@@ -22,6 +22,9 @@ const saysNothing = (step: StepLike) =>
 
 /** Errors that code raises by accident. The agent's own code crashed, whatever its steps did before. */
 const OWN_CRASH = /^(?:Type|Key|Attribute|Name|Reference|Index|UnboundLocal|Range|Syntax|JSONDecode|Assertion|ZeroDivision|Recursion)Error$/;
+/** The same, told by the words Python itself uses. A ValueError can also be raised on purpose. */
+const OWN_CRASH_WORDS = /^(?:invalid literal for int\(\)|could not convert string to float|(?:not enough|too many) values to unpack|substring not found|Invalid isoformat string|time data .* does not match format|unconverted data remains)/;
+const crashed = (root: StepLike) => OWN_CRASH.test(root.errorType ?? "") || OWN_CRASH_WORDS.test(root.errorMessage ?? "");
 const CANCELLED = /cancel|abort/i;
 /** The run ended on a time limit or a cancel of its own, which cuts off whatever step was busy. */
 const cutOff = (root: StepLike) => root.timedOut || /timeout/i.test(root.errorType ?? "") || CANCELLED.test(root.errorType ?? "");
@@ -44,13 +47,13 @@ function causeOf(step: StepLike): string | undefined {
 }
 
 /** The failed step at the end of the recorded causes. Each agent on the way up can have wrapped the error once more. */
-function recordedCause<T extends StepLike>(spans: T[], root: T): T | undefined {
+function recordedCause<T extends StepLike>(spans: T[], from: T): T | undefined {
   const byId = new Map(spans.map((span) => [span.spanId, span]));
-  const seen = new Set([root]);
-  let at = root;
+  const seen = new Set([from]);
+  let at = from;
   for (let next = byId.get(causeOf(at) ?? ""); next && !seen.has(next) && failedOrTimedOut(next); next = byId.get(causeOf(at) ?? "")) seen.add(at = next);
   // A step that was cancelled is where a stop was noticed, not what caused it.
-  return at === root || CANCELLED.test(at.errorType ?? "") ? undefined : at;
+  return at === from || CANCELLED.test(at.errorType ?? "") ? undefined : at;
 }
 
 /**
@@ -69,7 +72,7 @@ export function usedUpTime<T extends StepLike>(spans: T[], root: T): T | undefin
  * side by side it is the one that failed first. An error that the agent went on from is not the one that ended the run.
  */
 function wrappedFailure<T extends StepLike>(spans: T[], root: T, recovered: Set<string>): T | undefined {
-  if (!root.errorMessage?.trim() || OWN_CRASH.test(root.errorType ?? "") || cutOff(root)) return undefined;
+  if (!root.errorMessage?.trim() || crashed(root) || cutOff(root)) return undefined;
   const origins = failedStepIds(spans, failedOrTimedOut);
   const failed = spans.filter((span) => origins.has(span.spanId) && span !== root && !recovered.has(span.spanId) && !CANCELLED.test(span.errorType ?? ""));
   const worked = spans.filter((span) => !failedOrTimedOut(span));
@@ -105,7 +108,9 @@ export function endingFailure<T extends StepLike>(spans: T[]): { step: T; endedR
   const lengthOf = (span: T) => span.errorMessage?.trim().length ?? 0;
   const shared = (span: T) => Math.min(lengthOf(span), lengthOf(root));
   const parents = new Set(raised.map((span) => span.parentSpanId));
-  return { step: raised.filter((span) => !parents.has(span.spanId)).sort((a, b) => shared(a) - shared(b) || byTime(a, b)).at(-1) ?? recordedCause(spans, root) ?? usedUpTime(spans, root) ?? wrappedFailure(spans, root, recovered) ?? root, endedRun };
+  const raisedBy = raised.filter((span) => !parents.has(span.spanId)).sort((a, b) => shared(a) - shared(b) || byTime(a, b)).at(-1);
+  // A step can wrap the error of a step inside it as well.
+  return { step: recordedCause(spans, raisedBy ?? root) ?? raisedBy ?? usedUpTime(spans, root) ?? wrappedFailure(spans, root, recovered) ?? root, endedRun };
 }
 
 /** True when `step` only repeats the error of `problem`, a step somewhere inside it. Advice about the error then belongs to `problem`. */

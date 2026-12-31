@@ -190,3 +190,81 @@ test("reads a reply written over many lines quickly", () => {
   assert.equal(analyzeLog(jsonLines(Array(20_000).fill(line))).steps.length, 1);
   assert.ok(performance.now() - started < 3_000);
 });
+
+const crash = `Traceback (most recent call last):
+  File "/app/agent.py", line 84, in <module>
+    main()
+  File "/app/agent.py", line 48, in run_agent
+    args = json.loads(call.function.arguments)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.12/json/decoder.py", line 337, in decode
+    obj, end = self.raw_decode(s, idx=_w(s, 0).end())
+json.decoder.JSONDecodeError: Unterminated string starting at: line 1 column 15 (char 14)`;
+
+test("reads a Python crash as one step, with its last line and the place in the person's own code", () => {
+  const a = analyzeLog(crash);
+  assert.equal(a.steps.length, 1);
+  assert.equal(a.firstFailure?.name, "run_agent, agent.py line 48");
+  assert.match(a.firstFailure?.error ?? "", /^json\.decoder\.JSONDecodeError: Unterminated/);
+
+  const logged = analyzeLog(`2026-12-30 14:02:13 INFO calling tool lookup_order\n2026-12-30 14:02:43 ERROR tool lookup_order failed\n${crash}\n\nThe above exception was the direct cause of the following exception:\n\nTraceback (most recent call last):\n  File "/app/tools.py", line 22, in lookup_order\n    raise ToolError("bad arguments") from exc\nToolError: bad arguments\n2026-12-30 14:02:44 INFO run finished`);
+  assert.deepEqual(logged.steps.map((s) => s.status), ["ok", "error", "ok"]);
+  assert.equal(logged.firstFailure?.name, "lookup_order");
+  assert.match(logged.firstFailure?.error ?? "", /^ToolError: bad arguments \(first error: json\.decoder/);
+
+  const group = analyzeLog(`  + Exception Group Traceback (most recent call last):\n  |   File "/app/mcp.py", line 30, in <module>\n  |     asyncio.run(main())\n  | ExceptionGroup: unhandled errors in a TaskGroup (1 sub-exception)\n  +-+---------------- 1 ----------------\n    | Traceback (most recent call last):\n    |   File "/app/mcp.py", line 22, in main\n    |     await session.initialize()\n    | mcp.shared.exceptions.McpError: Connection closed\n    +------------------------------------`);
+  assert.equal(group.steps.length, 1);
+  assert.equal(group.firstFailure?.error, "mcp.shared.exceptions.McpError: Connection closed");
+});
+
+test("reads a Node crash as one step", () => {
+  const a = analyzeLog(`calling tool: searchDocs\nfile:///app/node_modules/ai/dist/index.mjs:300\n      throw new InvalidToolArgumentsError({\n            ^\n\nAI_InvalidToolArgumentsError: Invalid arguments for tool createTicket: Type validation failed\nError message: body is required\n    at executeTools (file:///app/node_modules/ai/dist/index.mjs:4012:13)\n    at async main (file:///app/agent.mjs:9:3) {\n  toolName: 'createTicket'\n}\n\nNode.js v22.11.0`);
+  assert.deepEqual(a.steps.map((s) => [s.name, s.status]), [["searchDocs", "ok"], ["createTicket", "error"]]);
+});
+
+test("names the failed step inside nested runs, not the run around it", () => {
+  const nested = { name: "agent", run_type: "chain", error: "run failed", child_runs: [{ name: "tools", run_type: "chain", error: null, child_runs: [{ name: "run_sql", run_type: "tool", error: "relation churn does not exist", child_runs: [] }] }] };
+  const a = analyzeLog(JSON.stringify(nested));
+  assert.equal(a.firstFailure?.name, "run_sql");
+  assert.equal(a.totals.errors, 2);
+  const flat = [{ span_id: "a", name: "agent", status: "error", error: "refund failed" }, { span_id: "b", parent_id: "a", name: "refund", type: "tool", error: "HTTP 500" }];
+  assert.equal(analyzeLog(JSON.stringify(flat)).firstFailure?.name, "refund");
+});
+
+test("reads LangGraph messages, saved or printed", () => {
+  const saved = [{ type: "human", content: "Who churned?" }, { type: "ai", content: "", tool_calls: [{ name: "run_sql", args: { q: 1 }, id: "c1" }] }, { type: "tool", name: "run_sql", tool_call_id: "c1", status: "error", content: "no such table" }];
+  assert.equal(analyzeLog(JSON.stringify({ messages: saved })).firstFailure?.error, "no such table");
+
+  const block = (id: string) => `================================== Ai Message ==================================\nTool Calls:\n  run_sql (${id})\n Call ID: ${id}\n  Args:\n    query: SELECT 1\n================================= Tool Message =================================\nName: run_sql\n\nError: no such table\n`;
+  const printed = analyzeLog(`${block("c1")}${block("c2")}Traceback (most recent call last):\n  File "/app/graph.py", line 40, in <module>\n    graph.invoke(inputs)\nlanggraph.errors.GraphRecursionError: Recursion limit of 25 reached`);
+  assert.deepEqual(printed.steps.filter((s) => s.kind === "tool").map((s) => [s.name, s.status, s.inputKey]), [["run_sql", "error", "query: SELECT 1"], ["run_sql", "error", "query: SELECT 1"]]);
+  assert.equal(classifyError(printed.steps.at(-1)?.error)?.id, "steps");
+});
+
+test("reads a copied coding agent screen", () => {
+  const a = analyzeLog(`● I'll run the tests.\n\n● Bash(npm test)\n  ⎿  Error: Exit code 1\n     TypeError: price is undefined\n\n● Read(src/cart.ts)\n  ⎿  Read 84 lines of error handling`);
+  assert.deepEqual(a.steps.map((s) => [s.name, s.status]), [["assistant reply", "ok"], ["Bash", "error"], ["Read", "ok"]]);
+});
+
+test("reads single OpenAI replies, error bodies and message lists printed by Python", () => {
+  const cut = { choices: [{ message: { role: "assistant", content: "The" }, finish_reason: "length" }], model: "gpt-4o" };
+  assert.equal(classifyError(analyzeLog(JSON.stringify(cut)).firstFailure?.error)?.id, "cut");
+  assert.equal(classifyError(analyzeLog('{"error":{"message":"maximum context length is 128000 tokens"}}').firstFailure?.error)?.id, "context");
+  const printed = analyzeLog(`[{'role': 'assistant', 'content': None, 'tool_calls': [{'id': 'c1', 'function': {'name': 'refund', 'arguments': '{"id": 1}'}}]}, {'role': 'tool', 'tool_call_id': 'c1', 'content': "{'error': 'can\\'t refund'}"}]`);
+  assert.equal(printed.firstFailure?.name, "refund");
+});
+
+test("does not call settings, row counts and empty error fields failures", () => {
+  const calm = analyzeLog(`INFO agent started, timeout=30s max_retries=3\nINFO tool read_errors ok: 502 rows\nINFO answer sent: "There were 3 failed payments"\nINFO tool search returned 500 results`);
+  assert.equal(calm.totals.errors, 0);
+  const messages = [{ role: "assistant", tool_calls: [{ id: "c", function: { name: "lookup", arguments: "{}" } }] }, { role: "tool", tool_call_id: "c", content: '{"error": null, "rows": 3}' }];
+  assert.equal(analyzeLog(JSON.stringify(messages)).totals.errors, 0);
+  assert.equal(analyzeLog('INFO:httpx:HTTP Request: POST /v1 "HTTP/1.1 500 Internal Server Error"').totals.errors, 1);
+  assert.equal(analyzeLog("ValueError: amount must be greater than 0\ndone").totals.errors, 1);
+});
+
+test("gives advice that fits the error", () => {
+  assert.equal(classifyError("Error code: 429 - insufficient_quota")?.id, "quota");
+  assert.equal(classifyError("tool failed: connection refused")?.id, "connection");
+  assert.equal(classifyError("'tool_calls' must be followed by tool messages")?.id, "history");
+});

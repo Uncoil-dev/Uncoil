@@ -1,0 +1,148 @@
+/**
+ * Puts the many lines of a crash back together, so a Python traceback or a JavaScript stack
+ * is read as one failed step with its real error, not as one step per line.
+ */
+
+const LOG_LINE = /^\s*\[?(?:\d{4}-\d{2}-\d{2}[T ]|\d{2}:\d{2}:\d{2}|(?:DEBUG|INFO|WARN(?:ING)?|ERROR|CRITICAL|FATAL)\b)/;
+const PY_HEAD = /Traceback \(most recent call last\):?\s*$/;
+const PY_CHAIN = /^\s*(?:The above exception was the direct cause of|During handling of the above exception)/;
+const JS_FRAME = /^\s+at (?:.+[:(]|<anonymous>|new |async )/;
+/** A line that names an exception, such as "openai.RateLimitError: ..." or "Uncaught TypeError: ...". */
+const EXCEPTION = /^\s*(?:Uncaught |Unhandled )?(?:\(in promise\) )?(?:[\w$]+\.)*[A-Za-z_$][\w$]*(?:Error|Exception|Interrupt|Timeout|Exit|Group)(?: \[\w+\])?(?::|\s*$)/;
+const LIBRARY = /site-packages|dist-packages|node_modules|[\\/]lib[\\/]python|[\\/]Lib[\\/]|<frozen|<string>|node:/;
+/** The bars and corners that Python draws around grouped exceptions. */
+const GROUP_EDGE = /^\s*[|+][-+|\s\d]*/;
+
+export const namesException = (line: string) => EXCEPTION.test(line);
+export const isStack = (entry: string) => /\n/.test(entry) && (/^.*Traceback \(most recent call last\)/m.test(entry) || /^\s+at /m.test(entry));
+
+/** Joins the lines of each crash into one entry. Every other line stays an entry of its own. */
+export function foldStacks(raw: string[]): string[] {
+  const lines = openBoxes(raw);
+  const out: string[] = [];
+  let i = 0;
+  while (i < lines.length) {
+    const line = lines[i];
+    // Node prints the source line and a caret above the error itself.
+    if (/^(?:file:\/\/|node:|\/|[A-Za-z]:\\)\S*:\d+$/.test(line)) {
+      const caret = lines.slice(i, i + 6).findIndex((l) => /^\s*\^+\s*$/.test(l));
+      if (caret > 0) {
+        i += caret + 1;
+        continue;
+      }
+    }
+    if (PY_HEAD.test(line)) {
+      const end = pythonEnd(lines, i);
+      const crash = lines.slice(i, end).join("\n");
+      // A logged exception prints its own line first, then the traceback right below it.
+      const before = i > 0 && lines[i - 1].trim() ? out[out.length - 1] : undefined;
+      if (before && !isStack(before) && /\b(?:ERROR|CRITICAL|FATAL|exception|failed|error)\b/i.test(before)) out[out.length - 1] = `${before}\n${crash}`;
+      else out.push(crash);
+      i = end;
+      continue;
+    }
+    if (JS_FRAME.test(line) && out.length > 0) {
+      let end = i;
+      while (end < lines.length && JS_FRAME.test(lines[end])) end++;
+      // Extra fields of the error object follow its last frame in braces.
+      if (/\{\s*$/.test(lines[end - 1])) {
+        const close = lines.slice(end, end + 200).findIndex((l) => /^\}/.test(l));
+        if (close >= 0) end += close + 1;
+      }
+      // A message can run over several lines before the first frame.
+      const near = out.slice(-10);
+      const named = near.findLastIndex((l) => !isStack(l) && namesException(l));
+      const from = out.length - (named >= 0 ? near.length - named : 1);
+      out.push([...out.splice(from), ...lines.slice(i, end)].join("\n"));
+      i = end;
+      continue;
+    }
+    if (line.trim() && !/^Node\.js v\d/.test(line)) out.push(line);
+    i++;
+  }
+  return out;
+}
+
+/** Reads what terminal tools draw in a box: one entry with its title first. The error itself is printed under a boxed traceback. */
+function openBoxes(lines: string[]): string[] {
+  const out: string[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    const title = lines[i].match(/^\s*[╭┌]([^╮┐]*)[╮┐]\s*$/)?.[1].replace(/─/g, "").trim();
+    const size = title === undefined ? -1 : lines.slice(i, i + 400).findIndex((l) => /^\s*[╰└]/.test(l));
+    if (size < 0) {
+      out.push(lines[i]);
+      continue;
+    }
+    const inside = lines.slice(i + 1, i + size).map((l) => l.replace(/^\s*│\s?|\s*│\s*$/g, "").trim()).filter(Boolean);
+    if (!/^Traceback/.test(title ?? "")) out.push([title, ...inside].filter(Boolean).join("\n"));
+    i += size;
+  }
+  return out;
+}
+
+/** The line after a traceback, with the message under it and any further traceback it led to. */
+function pythonEnd(lines: string[], head: number): number {
+  let i = head + 1;
+  if (/Exception Group Traceback/.test(lines[head])) {
+    while (i < lines.length && /^\s*[|+]/.test(lines[i])) i++;
+  } else {
+    const indent = /^\s*Traceback/.test(lines[head]) ? lines[head].search(/\S/) : 0;
+    const deeper = (l: string) => l.trim() !== "" && l.search(/\S/) > indent;
+    while (i < lines.length && deeper(lines[i])) i++;
+    if (i < lines.length && lines[i].trim() && !LOG_LINE.test(lines[i])) i++;
+    // The rest of a long message is indented, or sits above a line that is.
+    while (i < lines.length && lines[i].trim() && !LOG_LINE.test(lines[i]) && !PY_HEAD.test(lines[i]) && (deeper(lines[i]) || deeper(lines[i + 1] ?? "") || /^During task with name/.test(lines[i]))) i++;
+  }
+  let next = i;
+  while (next < lines.length && !lines[next].trim()) next++;
+  if (next < lines.length && PY_CHAIN.test(lines[next])) {
+    next++;
+    while (next < lines.length && !lines[next].trim()) next++;
+    if (next < lines.length && PY_HEAD.test(lines[next])) return pythonEnd(lines, next);
+  }
+  return i;
+}
+
+/** What went wrong, read from a crash: the last exception, and the one that led to it when that says more. */
+export function stackError(entry: string): string | undefined {
+  const lines = entry.split("\n").map((l) => (/^\s*[|+]/.test(l) ? l.replace(GROUP_EDGE, (edge) => " ".repeat(Math.max(0, edge.length - edge.trimEnd().length - 1))) : l));
+  const python = lines.some((l) => PY_HEAD.test(l));
+  if (!python) {
+    const at = lines.findIndex((l) => JS_FRAME.test(l));
+    return lines.slice(0, at).map((l) => l.trim()).join(" ") || undefined;
+  }
+  const found: string[] = [];
+  let inside = false;
+  let message = -1;
+  for (const line of lines) {
+    if (PY_HEAD.test(line)) {
+      inside = true;
+      message = -1;
+    } else if (PY_CHAIN.test(line)) {
+      inside = false;
+      message = -1;
+    } else if (inside && line.trim() && !/^\s/.test(line)) {
+      message = found.push(line.trim()) - 1;
+      inside = false;
+    } else if (message >= 0 && line.trim() && !/^During task with name/.test(line)) {
+      found[message] += ` ${line.trim()}`;
+    }
+  }
+  const last = found[found.length - 1];
+  const cause = found[0];
+  if (!last || last === cause || /^\S*ExceptionGroup:/.test(cause)) return last;
+  const said = cause.slice(cause.indexOf(":") + 1).trim();
+  return said && last.includes(said) ? last : `${last} (first error: ${cause})`;
+}
+
+/** Where a crash happened, in the person's own code when a line of it is in the stack. */
+export function stackPlace(entry: string): string | undefined {
+  const part = entry.slice(Math.max(0, entry.lastIndexOf("Traceback (most recent call last)")));
+  const python = [...part.matchAll(/File "([^"]+)", line (\d+)(?:, in ([^\n]+))?/g)].map((m) => ({ file: m[1], line: m[2], fn: m[3]?.trim() }));
+  const js = [...part.matchAll(/^\s+at (?:async )?(?:(.+?) \()?((?:file:\/\/|node:|[A-Za-z]:\\|\/|\.)[^\s()]*?):(\d+)(?::\d+)?\)?/gm)].map((m) => ({ file: m[2], line: m[3], fn: m[1] }));
+  const own = python.length > 0 ? python.reverse() : js;
+  const place = own.find((f) => !LIBRARY.test(f.file)) ?? own[0];
+  if (!place) return undefined;
+  const file = `${place.file.split(/[\\/]/).pop()} line ${place.line}`;
+  return place.fn && !/^<.*>$/.test(place.fn) ? `${place.fn}, ${file}` : file;
+}

@@ -208,6 +208,7 @@ export function observation(
           cancelled
             ? "Stream cancelled before completion"
             : (errorField(error, "message") ?? String(error)),
+          { cut: false },
         );
       }
       data.metadata = { ...withErrorCode(data.metadata, error), cancelled };

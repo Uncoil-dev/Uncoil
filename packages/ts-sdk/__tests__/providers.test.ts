@@ -145,6 +145,16 @@ describe("wrap clients", () => {
     expect(sent[0].ttftMs).toBeGreaterThanOrEqual(0);
   });
 
+  it("hands over a long streamed answer with its end, which is cut to size when it is sent", async () => {
+    const { sent, client } = telemetry();
+    async function* events() {
+      for (let i = 0; i < 4_000; i++) yield { type: "content_block_delta", delta: { text: `word${i} ` } };
+    }
+    const wrapped = wrapAnthropic({ messages: { create: async () => events() } }, { client });
+    for await (const _ of (await wrapped.messages.create({ model: "c", messages: [], stream: true })) as any) void _;
+    expect(sent[0].output).toMatch(/^word0 .* word3999 $/);
+  });
+
   it("records anthropic tool_use blocks from a reply and from a stream", async () => {
     const { sent, client } = telemetry();
     const reply = { model: "c", usage: { input_tokens: 1, output_tokens: 2 }, content: [{ type: "tool_use", id: "toolu_1", name: "get_weather", input: { city: "Paris" } }] };

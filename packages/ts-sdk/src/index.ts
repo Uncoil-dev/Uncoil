@@ -1,6 +1,7 @@
 import { wasAborted } from './aborted';
 import { AsyncLocalStorage } from "node:async_hooks";
 import { extractImages, hideImageData, IMAGE_NOTE, withoutImage, withoutImageData } from "./images";
+import { cutText, MAX_STREAM_CHARS } from "./cut";
 import { mapToolArguments, maskFeedbackContent, resolveCaptureAllText, resolveCaptureContent, resolveCaptureImages, resolveEnabled, stripFeedbackContent, withErrorCode, stripSpanContent } from "./privacy";
 import { regionOfHost } from "./region";
 import { resolveRelease } from "./release";
@@ -293,7 +294,8 @@ function outerRun(runId?: string): AgentScope | undefined {
 export function currentTraceContext() { return activeStep(); }
 /** The Spend Guard of the run in progress, if it has one: use it to `checkpoint(state)` or pass `signal` to your own calls. */
 export function currentGuard() { return stepContext.getStore()?.guard; }
-export function integrationPayload(value: unknown) { return payload(value); }
+/** `cut: false` is for text that still goes through `ingest`, which cuts it to size after the caller's own redaction. */
+export function integrationPayload(value: unknown, options?: { cut?: boolean }) { return options?.cut === false ? cleanText(value) : payload(value); }
 
 export function currentSpanId() {
   return activeStep()?.spanId;
@@ -309,6 +311,8 @@ const SECRET_PATTERNS: RegExp[] = [
   /\b(?:sk|pk|rk)[-_](?:live|test|proj|ant)?[-_]?[A-Za-z0-9_-]{16,}/g,
   // It looks once per word whether the word has the three parts. Trying every "eyJ" in a long word takes a time that grows with the square of its length.
   new RegExp(LONG_WORD + String.raw`\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}`, "g"),
+  // A whole private key: its last lines are not recognised as one when the first line is left out at a cut.
+  /-----BEGIN [A-Z ]{0,30}PRIVATE KEY-----(?:(?!-----BEGIN)[^"])*?-----END [A-Z ]{0,30}PRIVATE KEY-----/g,
   // Provider token formats with a fixed prefix: GitHub, AWS access key ids, Slack, Google API keys and npm.
   /\b(?:gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{22,}|AKIA[0-9A-Z]{16}|xox[abposr]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{35}|npm_[A-Za-z0-9]{36})(?![A-Za-z0-9_])/g,
 ];
@@ -372,8 +376,8 @@ function safeReplacer(keepImages = false): (this: unknown, key: string, value: u
   };
 }
 
-/** Serialise an input or output, remove obvious secrets and image data and cap its size. Images that may be sent travel as attachments. */
-function payload(value: unknown): string {
+/** Serialise an input or output and remove obvious secrets and image data. Images that may be sent travel as attachments. */
+function cleanText(value: unknown): string {
   if (value === undefined || value === null) return '';
   let text: string;
   if (typeof value === 'string') text = hideImageData(value);
@@ -385,8 +389,11 @@ function payload(value: unknown): string {
   for (const pattern of SECRET_PATTERNS) text = text.replace(pattern, hide);
   text = text.replace(SECRET_FIELD, '$1[redacted]');
   for (const pattern of MORE_SECRET_PATTERNS) text = text.replace(pattern, hide);
-  return text.length > MAX_PAYLOAD_CHARS ? `${text.slice(0, MAX_PAYLOAD_CHARS)}… [truncated ${text.length - MAX_PAYLOAD_CHARS} chars]` : text;
+  return text;
 }
+
+/** An input or output as it is sent: cleaned and cut to size. */
+const payload = (value: unknown) => cutText(cleanText(value), MAX_PAYLOAD_CHARS);
 
 /** Leave image data out of metadata and cut values longer than the payload cap so one oversized value cannot push the span past the server's body limit. */
 function capMetadata(metadata: Record<string, unknown>): Record<string, unknown> {
@@ -398,7 +405,7 @@ function capMetadata(metadata: Record<string, unknown>): Record<string, unknown>
       try { text = JSON.stringify(value, safeReplacer()); } catch { text = undefined; }
     }
     capped[key] = text !== undefined && text.length > MAX_PAYLOAD_CHARS
-      ? `${text.slice(0, MAX_PAYLOAD_CHARS)}… [truncated ${text.length - MAX_PAYLOAD_CHARS} chars]`
+      ? cutText(text, MAX_PAYLOAD_CHARS)
       : text?.includes(IMAGE_NOTE) || text?.includes(' bytes not sent]') ? (typeof value === 'string' ? text : JSON.parse(text)) : value;
   }
   return capped;
@@ -752,16 +759,17 @@ export class UncoilClient {
     }
   }
 
-  /** Text cleaned of secrets, cut to size and passed through the caller's own redaction. `cleaned` text skips the first two. */
-  private mask(value: unknown, cleaned = false): string {
-    const text = cleaned && typeof value === 'string' ? value : payload(value);
+  /** Text cleaned of secrets, passed through the caller's own redaction and then cut to size, so no half of a secret is left at a cut. `cleaned` text only gets the redaction. */
+  private mask(value: unknown, cleaned = false, max = MAX_PAYLOAD_CHARS): string {
+    const isSaved = cleaned && typeof value === 'string';
+    const text = isSaved ? value : cleanText(value);
     const masked = this.redactor && text ? this.redactor(text) : text;
     if (typeof masked !== 'string') {
       // An async function: its promise is not used, and nobody else would handle its rejection, which ends the process.
       Promise.resolve(masked).catch(() => {});
       throw new TypeError("redact did not return a string");
     }
-    return masked;
+    return isSaved ? masked : cutText(masked, max);
   }
 
   private reportRedactFailed(error: unknown, what: "span" | "feedback") {
@@ -788,7 +796,8 @@ export class UncoilClient {
         input: mask(scan.value),
         output: mask(span.output),
         errorMessage: span.errorMessage === undefined ? undefined : mask(span.errorMessage),
-        stackTrace: span.stackTrace === undefined ? undefined : mask(span.stackTrace),
+        // The lines nearest to the failure come first.
+        stackTrace: span.stackTrace === undefined ? undefined : this.mask(span.stackTrace, saved, Infinity).slice(0, MAX_PAYLOAD_CHARS),
       };
     } catch (error) {
       // A failing redaction hook must not break the caller's agent or let unredacted text through.
@@ -1451,7 +1460,7 @@ export class UncoilClient {
             // An `error` step ends the run as failed, so it is only right when no model is left to try.
             spanType: isLastTry && !rootEndsRun ? "error" : "llm_call",
             errorType: error instanceof Error ? error.name : "Error",
-            errorMessage: payload(errorText(error)),
+            errorMessage: cleanText(errorText(error)),
             input,
             output: errorText(error),
             modelId: currentModel,
@@ -1636,8 +1645,8 @@ export async function span<T>(name: string, fn: (step: Step) => T | Promise<T>, 
       ...step.fields,
       ...(failed ? {
         errorType: error instanceof Error ? error.name : 'Error',
-        errorMessage: payload(message),
-        ...(error instanceof Error && error.stack && !hidesError ? { stackTrace: payload(error.stack).slice(0, MAX_STACK_TRACE_CHARS) } : {}),
+        errorMessage: cleanText(message),
+        ...(error instanceof Error && error.stack && !hidesError ? { stackTrace: cleanText(error.stack).slice(0, MAX_STACK_TRACE_CHARS) } : {}),
       } : {}),
     };
     client.ingest(sent);
@@ -1902,8 +1911,8 @@ function traceResponse(response: Response, step: Step, args: unknown[], finished
   const keep = (chunk: unknown) => {
     if (!(chunk instanceof Uint8Array)) return;
     bytes += chunk.byteLength;
-    // Twice the recorded size, so a secret at the cut is still seen whole and a long answer is not kept in memory.
-    if (isText && text.length < 2 * MAX_PAYLOAD_CHARS) text += decoder.decode(chunk, { stream: true });
+    // Cut to size when the step is sent. A very long answer is not kept in memory.
+    if (isText && text.length < MAX_STREAM_CHARS) text += decoder.decode(chunk, { stream: true });
   };
 
   const body = new ReadableStream<Uint8Array>({

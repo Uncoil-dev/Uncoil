@@ -1,0 +1,149 @@
+// Fits a text that is too long to send within the cap. The start and the end stay, because a prompt starts with its instructions
+// and ends with its newest message. Mask secrets first: half a secret is not recognised by any rule.
+
+/** Text kept while a streamed answer arrives. It is cut to the cap when the step is sent. */
+export const MAX_STREAM_CHARS = 200_000;
+/** Share of a text that is kept from its start. The rest is kept from its end. */
+const START_SHARE = 0.4;
+/** Most of the room that the first message, the newest question and the last message can each count on. */
+const KEPT_SHARE = 0.3;
+/** Room for a note, with what JSON puts around it. */
+const NOTE_CHARS = 90;
+/** A shorter piece of a value says too little to be worth its place. */
+const MIN_PIECE_CHARS = 80;
+/** How far a cut may move to a new line or field. */
+const MAX_MOVE_CHARS = 500;
+const BOUNDARY = /\n|\\n|,\s?\\*"|\{/g;
+const BIG_NUMBER = /[:,[\s]-?\d{16}/;
+const JSON_STRING = /"[^"\\]*(?:\\.[^"\\]*)*"/g;
+
+const cutNote = (chars: number) => `… [truncated ${chars} chars] …`;
+const sizeOf = (value: unknown) => JSON.stringify(value).length;
+
+/**
+ * Leaves the middle out of a text. Both cuts move to a new line or field where one is near, so neither part holds half a value, or
+ * a value without the name that shows it is a secret.
+ */
+function cutMiddle(text: string, max: number): string {
+  if (text.length <= max) return text;
+  const room = Math.max(0, max - cutNote(text.length).length);
+  let head = Math.floor(room * START_SHARE);
+  let tail = text.length - (room - head);
+  const move = Math.min(MAX_MOVE_CHARS, head >> 1);
+  const before = text.slice(head - move, head);
+  const after = text.slice(tail, tail + move);
+  const last = [...before.matchAll(BOUNDARY)].pop() ?? [...before.matchAll(/\s/g)].pop();
+  const first = [...after.matchAll(BOUNDARY)][0] ?? [...after.matchAll(/\s/g)][0];
+  if (last) head += last.index - move;
+  if (first) tail += first.index;
+  // Never half of a character that JavaScript stores as two.
+  if (/[\uD800-\uDBFF]/.test(text[head - 1] ?? "")) head--;
+  if (/[\uDC00-\uDFFF]/.test(text[tail] ?? "")) tail++;
+  return text.slice(0, head) + cutNote(tail - head) + text.slice(tail);
+}
+
+/** Cuts a string inside JSON, where quotes and line breaks take more room than in the text itself. */
+function shrinkText(text: string, max: number): string {
+  for (let room = max - 2; ; room = Math.floor(room * 0.85)) {
+    const short = cutMiddle(text, room);
+    if (sizeOf(short) <= max || room < MIN_PIECE_CHARS) return short;
+  }
+}
+
+/** True for JSON with a number that JavaScript would round when it reads it. */
+const hasBigNumber = (json: string) => BIG_NUMBER.test(json) && BIG_NUMBER.test(json.replace(JSON_STRING, '""'));
+
+const roleOf = (item: unknown) => (item && typeof item === "object" ? (item as { role?: unknown }).role : undefined);
+const TOOL_RESULT = /"(?:tool_result|functionResponse|function_response)"/;
+
+/** Leaves items out of the middle of a list. A chat keeps its first message, the newest question, and as many of the newest messages as fit. */
+function shrinkList(items: unknown[], max: number): unknown[] {
+  const costs = items.map((item) => sizeOf(item) + 1);
+  if (items.length > 1 && max < 4 * NOTE_CHARS) return [`${cutNote(costs.reduce((sum, cost) => sum + cost, 0))} ${items.length} items left out`];
+  const isChat = items.some((item) => typeof roleOf(item) === "string");
+  let question = items.length - 1;
+  while (question >= 0 && !(roleOf(items[question]) === "user" && !TOOL_RESULT.test(JSON.stringify(items[question])))) question--;
+  // The most telling one first: it is also the first to get what is left over.
+  const kept = [...new Set([items.length - 1, question, 0])].filter((index) => index >= 0);
+  let room = max - 2 - (items.length > 1 ? 2 * NOTE_CHARS : 0);
+  const given = new Map<number, number>();
+  const give = (index: number, chars: number) => {
+    given.set(index, (given.get(index) ?? 0) + chars);
+    room -= chars;
+  };
+  const share = Math.floor(room * KEPT_SHARE);
+  for (const index of kept) give(index, Math.min(costs[index]!, share));
+  // The first results of a search matter as much as the last ones.
+  const endRoom = isChat ? 0 : room * (1 - START_SHARE);
+  for (let index = 1; index < items.length && room - costs[index]! >= endRoom; index++) if (!given.has(index)) give(index, costs[index]!);
+  for (let index = items.length - 1; index >= 0; index--) {
+    if (given.has(index)) continue;
+    if (costs[index]! > room) {
+      if (room > 2 * MIN_PIECE_CHARS) give(index, room);
+      break;
+    }
+    give(index, costs[index]!);
+  }
+  for (const index of kept) give(index, Math.min(costs[index]! - given.get(index)!, Math.max(0, room)));
+
+  const result: unknown[] = [];
+  let left = 0, chars = 0;
+  items.forEach((item, index) => {
+    const budget = given.get(index);
+    if (budget === undefined) {
+      left++;
+      chars += costs[index]!;
+      if (given.get(index + 1) === undefined && index + 1 < items.length) return;
+      const note = `${cutNote(chars)} ${left} ${isChat ? "messages" : "items"} left out`;
+      // Shaped like a message, so the list can still be read as a chat.
+      result.push(isChat ? { role: "truncated", content: note } : note);
+      left = chars = 0;
+    } else result.push(shrink(item, budget - 1));
+  });
+  return result;
+}
+
+/** Keeps the short fields of an object whole, such as a role or a name, and shares the rest of the room among the long ones. */
+function shrinkFields(value: object, max: number): object {
+  const fields = Object.entries(value).map(([key, item]) => ({ key, item, name: sizeOf(key) + 2, size: sizeOf(item) }));
+  const kept = new Map<string, unknown>();
+  let room = max - 2 - NOTE_CHARS;
+  let left = 0, chars = 0;
+  [...fields].sort((a, b) => a.size - b.size).forEach(({ key, item, name, size }, index) => {
+    const share = Math.floor(room / (fields.length - index)) - name;
+    // Of very many fields the shortest are kept, until half of the room that is left is not enough.
+    if (size <= share || (share < MIN_PIECE_CHARS && size + name <= room / 2)) kept.set(key, item);
+    else if (share >= MIN_PIECE_CHARS) kept.set(key, shrink(item, share));
+    else {
+      left++;
+      chars += size + name;
+      return;
+    }
+    room -= name + sizeOf(kept.get(key));
+  });
+  const entries = fields.filter(({ key }) => kept.has(key)).map(({ key }) => [key, kept.get(key)]);
+  return Object.fromEntries(left ? [...entries, ["…", `${cutNote(chars)} ${left} fields left out`]] : entries);
+}
+
+function shrink(value: unknown, max: number): unknown {
+  if (sizeOf(value) <= max) return value;
+  if (typeof value === "string") return shrinkText(value, max);
+  if (Array.isArray(value)) return shrinkList(value, max);
+  return value && typeof value === "object" ? shrinkFields(value, max) : value;
+}
+
+/** The text within `max` characters. A JSON object or list stays valid JSON, so a long prompt can still be read as messages. */
+export function cutText(text: string, max: number): string {
+  if (text.length <= max) return text;
+  if (/^\s*[{[]/.test(text)) {
+    try {
+      const value: unknown = hasBigNumber(text) ? undefined : JSON.parse(text);
+      // Many small pieces with a note each can come out a little too long, so it tries again with less room.
+      for (let room = max; value !== undefined && room > max / 2; room = Math.floor(room * 0.9)) {
+        const short = JSON.stringify(shrink(value, room));
+        if (short.length <= max) return short;
+      }
+    } catch { /* Not JSON, or nested too deep to walk. */ }
+  }
+  return cutMiddle(text, max);
+}

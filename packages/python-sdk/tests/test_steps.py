@@ -1,6 +1,8 @@
 import asyncio
 import os
 import contextvars
+import json
+import re
 import sys
 import threading
 from concurrent.futures import ThreadPoolExecutor
@@ -130,6 +132,67 @@ def test_payloads_are_redacted_and_capped(client):
     sent = client.sent[-1]
     assert "hunter2" not in sent["input"] and secret not in sent["input"] and "x" * 40 not in sent["input"]
     assert len(sent["output"]) < 10_100 and "truncated" in sent["output"]
+
+
+SYSTEM = {"role": "system", "content": "RULES " + "r " * 15_000}
+
+
+def messages_of(value):
+    result = uncoil._payload(value)
+    assert len(result) <= uncoil.MAX_PAYLOAD_CHARS
+    return json.loads(result)
+
+
+def test_a_long_text_keeps_its_start_and_its_end():
+    text = "first words\n" + "a" * 20_000 + "\nlast words"
+    result = uncoil._payload(text)
+    head, dropped, tail = re.fullmatch(r"(first words\na+)… \[truncated (\d+) chars\] …(a+\nlast words)", result).groups()
+    assert len(head) + int(dropped) + len(tail) == len(text) and len(result) <= uncoil.MAX_PAYLOAD_CHARS
+    assert uncoil._payload(result) == result
+
+
+@pytest.mark.parametrize("question", ["Why was order 7 refused?", "Hvorfor ble ordre 7 avslått? 😀"])
+def test_the_newest_message_stays_whole_behind_long_instructions(question):
+    messages = messages_of([SYSTEM, {"role": "user", "content": question}])
+    assert messages[0]["role"] == "system" and re.match(r"RULES .*… \[truncated \d+ chars\] …", messages[0]["content"])
+    assert messages[1:] == [{"role": "user", "content": question}]
+
+
+def test_a_long_chat_keeps_the_newest_question_and_the_last_messages():
+    work = [{"role": "tool" if i % 2 else "assistant", "content": f"step {i} " + "d " * 400} for i in range(60)]
+    messages = messages_of([SYSTEM, {"role": "user", "content": "older"}, {"role": "assistant", "content": "ok"}, {"role": "user", "content": "THE QUESTION"}, *work])
+    assert [m["content"] for m in messages if m["role"] == "user"][-1] == "THE QUESTION" and messages[-1] == work[-1]
+    assert re.fullmatch(r"… \[truncated \d+ chars\] … \d+ messages left out", next(m["content"] for m in messages if m["role"] == "truncated"))
+
+
+def test_a_long_result_keeps_its_first_and_last_rows_and_the_short_fields():
+    result = messages_of({"ok": False, "error": "no stock", "rows": [{"id": i} for i in range(5_000)], "page": "p " * 20_000})
+    assert (result["ok"], result["error"], result["rows"][1], result["rows"][-1]) == (False, "no stock", {"id": 1}, {"id": 4_999})
+
+
+@pytest.mark.parametrize("before,after", [("\n", "\n"), ("\\n", "\\n"), (', "a": "', '", "b": "')])
+def test_no_part_keeps_half_a_value_or_a_value_without_its_name(before, after):
+    line = "deploy_note = abcdefghijklmnopqrstuvwxyz0123456789"
+    for shift in range(len(line)):
+        tail = uncoil._payload("x" * 20_000 + before + line + after + "y" * (5_930 + shift)).split("chars] …")[1]
+        assert line in tail or not re.search(r"[a-z0-9]{4}", tail.rstrip("y"))
+        head = uncoil._payload("x" * (3_930 + shift) + before + line + after + "y" * 20_000).split("… [")[0]
+        assert line in head or not re.search(r"[a-z0-9]{4}", head.lstrip("x").rstrip("y"))
+
+
+def test_a_private_key_is_masked_whole_so_a_cut_cannot_leave_its_last_lines():
+    body = "\n".join(f"Line{i}" + "k" * 58 for i in range(25))
+    text = "x" * 20_000 + f"\n{'-----BEGIN '}PRIVATE KEY-----\n{body}\n-----END PRIVATE KEY-----\n" + "y" * 5_000
+    assert "kkkk" not in uncoil._payload(text) and "kkkk" not in uncoil._payload([{"role": "user", "content": text}])
+
+
+def test_the_redact_option_runs_before_the_cut():
+    client, hidden = Recorder(redact={"pii": False, "patterns": ["CUSTOMER-abcdefghijklmnop"]}), "CUSTOMER-abcdefghijklmnop "
+    for shift in range(len(hidden)):
+        text = "x" * shift + hidden * 1_000
+        client.ingest(spanType="tool", runId="r", input=text, output=[{"role": "user", "content": text}], errorMessage=text)
+    assert len(client.sent) == len(hidden)
+    assert not any(re.search("CUST|mnop", span["input"] + span["output"] + span["errorMessage"]) for span in client.sent)
 
 
 def test_run_id_falls_back_to_environment_outside_a_step(monkeypatch):

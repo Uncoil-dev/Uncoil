@@ -1,3 +1,4 @@
+import { MAX_STREAM_CHARS } from "../cut";
 import { currentTraceContext } from "../index";
 import { wasAborted } from "../aborted";
 import { errorField, observation, type IntegrationOptions } from "./observation";
@@ -132,7 +133,7 @@ export function uncoilMiddleware(options: IntegrationOptions = {}): AiSdkMiddlew
         transform(part: Value, controller) {
           if (part?.type === "text-delta") {
             obs.token();
-            text = (text + (part.delta ?? part.textDelta ?? "")).slice(0, 10000);
+            text = (text + (part.delta ?? part.textDelta ?? "")).slice(0, MAX_STREAM_CHARS);
           } else if (part?.type === "tool-call") {
             if (typeof part.toolName === "string") toolCalls.push(part.toolName);
           } else if (part?.type === "finish") {

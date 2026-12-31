@@ -261,7 +261,20 @@ describe("error message size", () => {
     const message: string = sent[0].errorMessage;
     expect(message).not.toContain("jane.doe@example.com");
     expect(message.length).toBeLessThan(10_100);
-    expect(message).toMatch(/\[truncated \d+ chars\]$/);
+    expect(message).toMatch(/e… \[truncated \d+ chars\] …e+$/);
+  });
+
+  it("applies the redact option before the cut, so no part of a hidden value is left beside it", async () => {
+    mockFetch();
+    const client = new UncoilClient({ apiKey: KEY, redact: { pii: false, patterns: ["CUSTOMER-abcdefghijklmnop"] } });
+    const hidden = "CUSTOMER-abcdefghijklmnop ";
+    for (let shift = 0; shift < hidden.length; shift++) {
+      const text = "x".repeat(shift) + hidden.repeat(1_000);
+      await client.ingest({ spanType: "tool", runId: "r", input: text, output: [{ role: "user", content: text }], errorMessage: text });
+    }
+    await flush();
+    expect(sent).toHaveLength(hidden.length);
+    for (const span of sent) expect(span.input + span.output + span.errorMessage).not.toMatch(/CUST|mnop/);
   });
 });
 
@@ -681,8 +694,8 @@ describe("unserialisable metadata", () => {
     await client.ingest({ spanType: "tool_call", runId: "r-big", metadata: { page: "x".repeat(2_000_000), rows: Array.from({ length: 50_000 }, (_, i) => i), small: "ok" } });
     await flush();
     expect(sent).toHaveLength(1);
-    expect(sent[0].metadata.page).toMatch(/\[truncated 1990000 chars\]$/);
-    expect(typeof sent[0].metadata.rows).toBe("string");
+    expect(sent[0].metadata.page).toMatch(/^x+… \[truncated 199\d{4} chars\] …x+$/);
+    expect(JSON.parse(sent[0].metadata.rows)).toEqual(expect.arrayContaining([0, 49_999]));
     expect(sent[0].metadata.small).toBe("ok");
     expect(JSON.stringify(sent[0]).length).toBeLessThan(100_000);
   });

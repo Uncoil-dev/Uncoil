@@ -4,6 +4,7 @@ import {
   type IntegrationOptions,
 } from "./observation";
 export type { IntegrationOptions } from "./observation";
+import { MAX_STREAM_CHARS } from "../cut";
 import { currentTraceContext } from "../index";
 type Value = Record<string, any>; // Provider objects vary across official SDK versions; wrappers retain the caller's generic type.
 const wrapped = new WeakSet<object>();
@@ -19,7 +20,7 @@ function captureAnthropicTools(obs: Observation, value: Value, result: Value) {
   if (Array.isArray(result.content))
     for (const block of result.content)
       if (block?.type === "tool_use")
-        add({ id: block.id, name: block.name, arguments: JSON.stringify(block.input ?? {}).slice(0, 10000) });
+        add({ id: block.id, name: block.name, arguments: JSON.stringify(block.input ?? {}).slice(0, MAX_STREAM_CHARS) });
   if (value.type === "content_block_start" && value.content_block?.type === "tool_use") {
     obs.token();
     const slots = toolBlockSlots.get(obs) ?? new Map<number, number>();
@@ -30,7 +31,7 @@ function captureAnthropicTools(obs: Observation, value: Value, result: Value) {
     const slot = toolBlockSlots.get(obs)?.get(value.index);
     if (slot === undefined) return;
     const calls: Value[] = [...(obs.data.metadata?.toolCalls ?? [])];
-    calls[slot] = { ...calls[slot], arguments: (calls[slot].arguments + (value.delta.partial_json ?? "")).slice(0, 10000) };
+    calls[slot] = { ...calls[slot], arguments: (calls[slot].arguments + (value.delta.partial_json ?? "")).slice(0, MAX_STREAM_CHARS) };
     obs.data.metadata = { ...obs.data.metadata, toolCalls: calls };
   }
 }
@@ -55,7 +56,7 @@ function capture(obs: Observation, value: Value, partial = "") {
       if (part.id) call.id = part.id;
       if (part.function?.name) call.name += part.function.name;
       if (part.function?.arguments)
-        call.arguments = (call.arguments + part.function.arguments).slice(0, 10000);
+        call.arguments = (call.arguments + part.function.arguments).slice(0, MAX_STREAM_CHARS);
     }
     obs.data.metadata = { ...obs.data.metadata, toolCalls: calls };
   }
@@ -65,7 +66,7 @@ function capture(obs: Observation, value: Value, partial = "") {
   if (value.type === "response.completed" && Array.isArray(result.output)) {
     const calls = result.output.filter((item: Value) => item?.type === "function_call");
     if (calls.length)
-      obs.data.metadata = { ...obs.data.metadata, toolCalls: calls.map((item: Value) => ({ id: item.call_id, name: item.name, ...(obs.allText && { arguments: String(item.arguments ?? "").slice(0, 10000) }) })) };
+      obs.data.metadata = { ...obs.data.metadata, toolCalls: calls.map((item: Value) => ({ id: item.call_id, name: item.name, ...(obs.allText && { arguments: String(item.arguments ?? "").slice(0, MAX_STREAM_CHARS) }) })) };
   }
   if (value.type === "message_start")
     obs.usage(value.message?.usage, value.message?.model);
@@ -115,7 +116,7 @@ function observeStream<T extends object>(
   let text = "";
   const collect = (event: Value) => {
     const delta = capture(obs, event, text);
-    if (typeof delta === "string") text = (text + delta).slice(0, 10000);
+    if (typeof delta === "string") text = (text + delta).slice(0, MAX_STREAM_CHARS);
   };
   // SDK event-emitter helpers consume their own stream. Observe events without iterating it twice.
   if (typeof (stream as Value).on === "function") {
@@ -284,7 +285,7 @@ function observeBody(response: Response, obs: Observation) {
       for (const line of lines) {
         if (!line.startsWith("data:")) continue;
         const event: Value = JSON.parse(line.slice(5));
-        text = (text + capture(obs, event, text)).slice(0, 10000);
+        text = (text + capture(obs, event, text)).slice(0, MAX_STREAM_CHARS);
         // Readers may let go of the body here, which is not a cancelled call.
         if (event.type === "message_stop") obs.finish(text);
       }

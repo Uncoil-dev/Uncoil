@@ -42,6 +42,8 @@ describe.skipIf(!url)("prompt versions against ClickHouse", () => {
     await insertRun("s4", "support", 30, [["mini", chat("Classify the request.")], ["gpt-x", [{ role: "system", content: [{ type: "text", text: "You are support. Be brief." }] }]], ["judge", chat("Grade the answer.")]]);
     // A responses-style call carries its prompt as instructions; an agent with no prompt at all has no versions.
     await insertRun("w1", "writer", 20, [["gpt-x", { instructions: "Write a short reply.", input: "hi" }]]);
+    // The SDK shortened the same long prompt in two ways. That is no new version.
+    for (const [i, kept] of ["Long rules. … [truncated 900 chars] … Be kind.", "Long … [truncated 1200 chars] … kind."].entries()) for (const run of [1, 2]) await insertRun(`l${i}${run}`, "long", 15 - i * 5 - run, [["gpt-x", chat(kept)]]);
     await insertRun("b1", "billing", 10, [["gpt-x", [{ role: "user", content: "hi" }]]]);
   });
   const filters = (extra: Record<string, string> = {}) => parseTraceFilters(new URLSearchParams({ from: String(NOW - 3_600_000), to: String(NOW), ...extra }), NOW);

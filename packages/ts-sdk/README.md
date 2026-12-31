@@ -118,8 +118,9 @@ export const answer = traceAgent(async (question: string) => {
 
 `type` is one of `agent`, `llm`, `tool`, `retrieval` or `span`. Errors are recorded with their type and
 message. Concurrent runs stay in separate traces (Node's AsyncLocalStorage). Inputs and outputs have obvious
-secrets (bearer tokens, API keys, JWTs, `password=` values) removed and are capped at 10,000 characters;
-avoid sending anything else you would not want stored.
+secrets (bearer tokens, API keys, JWTs, `password=` values) removed and are capped at 10,000 characters.
+A longer text keeps its start and its end, with a note in between that says how much was left out. A long prompt keeps its first
+message and its newest ones. Avoid sending anything else you would not want stored.
 
 ### Agents that stream
 

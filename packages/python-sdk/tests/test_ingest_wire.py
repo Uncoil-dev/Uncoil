@@ -1,4 +1,5 @@
 import json
+import re
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
@@ -172,9 +173,9 @@ def test_long_metadata_values_are_trimmed_like_the_ts_sdk(ingest_server):
 
     assert rejected == []
     meta = received[0]["metadata"]
-    assert meta["doc"] == "x" * 10_000 + f"… [truncated {2_000_000 - 10_000} chars]"
-    rows = json.dumps([{"id": 1}] * 2_000, separators=(",", ":"))
-    assert meta["rows"] == rows[:10_000] + f"… [truncated {len(rows) - 10_000} chars]"
+    assert re.fullmatch(r"x+… \[truncated 199\d{4} chars\] …x+", meta["doc"]) and len(meta["doc"]) <= 10_000
+    rows = json.loads(meta["rows"])
+    assert rows[0] == rows[-1] == {"id": 1} and "items left out" in str(rows) and len(meta["rows"]) <= 10_000
     assert meta["n"] == 7 and meta["team"] == "search"
 
 

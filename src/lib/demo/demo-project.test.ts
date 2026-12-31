@@ -68,6 +68,7 @@ describe("public demo project", () => {
     [/first trace/, /trace shows up/], [/Python agent/, /pip install uncoil-sdk,/], [/put my API key/, /UNCOIL_API_KEY/], [/first run shows up/, /few seconds/],
   ];
 
+  // Builds the steps of a few hundred runs, which takes about 4 seconds on a fast computer.
   it("answers the question that was asked, in every healthy run", () => {
     const newest = new Map<string, DemoRun[]>();
     for (const run of demoRuns(NOW).filter((item) => !item.errorCount && item.runId !== DEMO_RETRY_RUN_ID).reverse()) {
@@ -89,7 +90,7 @@ describe("public demo project", () => {
         expect(run.output.split(/[.!?] (?=[A-Z])/).length, run.output).toBeLessThanOrEqual(2);
       }
     }
-  });
+  }, 20_000);
 
   it("shows the facts an answer is based on in the steps above it", () => {
     const find = (question: RegExp) => {

@@ -21,7 +21,7 @@ export const shelves: readonly { group: ToolEntry["group"]; line: string }[] = [
 
 /** What each part of a number rests on, so a visitor knows how far to trust it. */
 export const sources: readonly { what: string; basis: string; when: string }[] = [
-  { what: "Stays in your tab", basis: "Tools that read your paste run as code in this browser tab. Nothing is uploaded or saved.", when: "Every tool" },
+  { what: "Stays in your tab", basis: "Tools that read your paste run as code in this browser tab. Nothing is sent unless you choose to keep a run.", when: "Every tool" },
   { what: "No sign-up", basis: "Open a tool and use it. No account and no email needed.", when: "Free" },
   { what: "Dated prices", basis: "Public list prices, and each vendor's own pricing page for tracing bills.", when: `Checked ${PRICES_CHECKED_LABEL}` },
   { what: "Live status", basis: "Read from each AI provider's own status page.", when: "Every minute" },
@@ -54,7 +54,7 @@ export function ToolsHero() {
             Free tools for agent builders<span className="text-[#f4d44d] [text-shadow:3px_3px_0_#090909]">.</span>
           </h1>
           <p className={`text-[#090909]/75 ${BODY}`}>
-            Debug a log, count tokens, compare prices, check a prompt, fix JSON. {tools.length} tools, no sign-up, and nothing you paste leaves your browser.
+            Debug a log, count tokens, compare prices, check a prompt, fix JSON. {tools.length} tools, no sign-up. What you paste stays in your browser unless you choose to keep a run.
           </p>
         </div>
         <div className="mt-10 md:mt-14">

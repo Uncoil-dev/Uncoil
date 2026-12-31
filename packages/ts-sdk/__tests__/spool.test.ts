@@ -123,7 +123,7 @@ describe("crash-safe spool", () => {
     await client.flush(5_000);
     vi.unstubAllEnvs();
     expect(readdirSync(dir)).toHaveLength(files);
-    expect(errors.join()).toContain(files ? "sent at the next start" : "these spans are dropped");
+    expect(errors.join()).toContain(files ? "sent at the next start" : "are dropped");
     // The tip is only for apps that have not decided about it themselves.
     expect(errors.join().includes("set UNCOIL_SPOOL=on")).toBe(spool === undefined && env === undefined);
   }, 10_000);
@@ -136,7 +136,7 @@ describe("crash-safe spool", () => {
     const client = new UncoilClient({ apiKey: KEY, spool: join(file, "spool"), onError: (error) => { errors.push(error.message); } });
     await client.ingest({ spanId: "x", spanType: "tool_call" });
     await client.flush(5_000);
-    expect(errors.join()).toContain("these spans are dropped");
+    expect(errors.join()).toContain("are dropped");
   }, 10_000);
 
   it("deletes every file older than 7 days, also of another key or left by a crash in a replay or rewrite", () => {

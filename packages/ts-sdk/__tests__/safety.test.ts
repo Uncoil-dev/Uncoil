@@ -211,7 +211,9 @@ describe("clear errors", () => {
     await client.ingest({ spanType: "llm_call", runId: "r1" });
     await client.flush(5_000);
     expect(seen[0].code).toBe("network");
-  });
+    mockFetch();
+    expect(await client.flush()).toBe(true);
+  }, 15_000);
   it("gives up on a hung request and reports it as a network problem", async () => {
     vi.spyOn(AbortSignal, "timeout").mockImplementation(() => AbortSignal.abort(new DOMException("timed out", "TimeoutError")));
     vi.stubGlobal("fetch", vi.fn((_url: string, init: RequestInit) => new Promise((_resolve, reject) => {
@@ -223,6 +225,82 @@ describe("clear errors", () => {
     await client.ingest({ spanType: "llm_call", runId: "r1" });
     await flush();
     expect(seen[0]?.code).toBe("network");
+    mockFetch();
+    expect(await client.flush()).toBe(true);
+  }, 15_000);
+});
+
+describe("while Uncoil is unreachable", () => {
+  afterEach(async () => {
+    mockFetch();
+    await vi.advanceTimersByTimeAsync(60_000); // nothing is left to send during the next tests
+    vi.useRealTimers();
+  });
+
+  /** An Uncoil that is down until `up` is set, and always fails for the span named `broken`. */
+  function outage(kind: "refused" | number) {
+    vi.useFakeTimers();
+    const state = { up: false, requests: 0, stored: new Set<string>(), errors: [] as UncoilError[] };
+    vi.stubGlobal("fetch", vi.fn(async (_url: string, init: RequestInit) => {
+      state.requests++;
+      const { toolName } = JSON.parse(String(init.body));
+      if (!state.up && kind === "refused") throw new TypeError("fetch failed");
+      if (!state.up || toolName === "broken") return new Response("{}", { status: kind === "refused" ? 503 : kind });
+      state.stored.add(toolName);
+      return new Response("{}", { status: 202 });
+    }));
+    const client = new UncoilClient({ apiKey: KEY, onError: (e) => state.errors.push(e), spool: false });
+    const step = (toolName: string, input?: string) => client.ingest({ spanType: "tool_call", runId: "r1", toolName, input });
+    return { state, client, step };
+  }
+
+  it.each(["refused", 503, 502, 522] as const)("keeps every step through a three minute outage (%s) with few requests", async (kind) => {
+    const { state, client, step } = outage(kind);
+    for (let i = 0; i < 200; i++) { await step(`s${i}`); await vi.advanceTimersByTimeAsync(900); }
+    expect(state.stored.size).toBe(0);
+    expect(state.requests).toBeLessThan(120);
+    // A web request that flushes is not held up once the outage has lasted a while.
+    expect(await client.flush(1_000)).toBe(false);
+    state.up = true;
+    await vi.advanceTimersByTimeAsync(40_000);
+    expect(state.stored.size).toBe(200);
+    expect(state.errors).toHaveLength(1);
+    expect(state.errors[0].hint).toContain("tried again");
+  });
+
+  it("gives up after ten minutes, and sends new steps once Uncoil is back", async () => {
+    const { state, client, step } = outage(503);
+    await step("old");
+    const flushed = client.flush(Infinity);
+    await vi.advanceTimersByTimeAsync(2 * 60_000);
+    expect(await flushed).toBe(false); // it does not wait out a long outage
+    await vi.advanceTimersByTimeAsync(9 * 60_000);
+    expect(await client.flush(0)).toBe(true);
+    expect(state.errors.map((e) => e.code)).toEqual(["server_error", "outage"]);
+    state.up = true;
+    await step("new");
+    await vi.advanceTimersByTimeAsync(40_000);
+    expect([...state.stored]).toEqual(["new"]);
+  });
+
+  it("does not let one step that always fails hold back the others", async () => {
+    const { state, client, step } = outage(503);
+    state.up = true;
+    await step("broken");
+    for (let i = 0; i < 60; i++) { await step(`s${i}`); await vi.advanceTimersByTimeAsync(1_000); }
+    await vi.advanceTimersByTimeAsync(40_000);
+    expect(state.stored.size).toBe(60);
+    expect(await client.flush(0)).toBe(true);
+  });
+
+  it("keeps a limited amount of text in memory", async () => {
+    const { state, client } = outage(503);
+    const metadata = Object.fromEntries(Array.from({ length: 40 }, (_, i) => [`k${i}`, "x".repeat(9_000)]));
+    await client.ingest({ spanType: "tool_call", runId: "r2", toolName: "first" });
+    await vi.advanceTimersByTimeAsync(3_000);
+    for (let i = 0; i < 200; i++) await client.ingest({ spanType: "tool_call", runId: "r2", toolName: `s${i}`, metadata });
+    expect(state.errors.map((e) => e.code)).toContain("queue_full");
+    expect((client as unknown as { pendingChars: number }).pendingChars).toBeLessThanOrEqual(32 * 1024 * 1024);
   });
 });
 
@@ -790,6 +868,12 @@ describe("a process that ends early", () => {
 
   it("keeps steps on disk when Uncoil asks to try again later", async () => {
     expect(await runScript("process.exit(3)", { status: 503 })).toMatchObject({ code: 3, onDisk: 2 });
+  }, 15_000);
+
+  it("holds a script that runs out of work for a few seconds at most while Uncoil is down", async () => {
+    const result = await runScript("", { status: 503 });
+    expect(result).toMatchObject({ code: 0, onDisk: 2 });
+    expect(result.tookMs).toBeLessThan(9_000);
   }, 15_000);
 
   it("does not hold the exit longer when many steps are waiting", async () => {

@@ -199,6 +199,7 @@ Every pull request description has a Changelog section: one ticked category and 
 - TypeScript and Python SDKs, from version 0.11.0: `step.set({ metadata: { ... } })` puts those fields straight into the step's metadata. They used to end up one level too deep, under `metadata.metadata`.
 - TypeScript SDK, from version 0.11.0: every command it prints works in PowerShell, which needs quotes around `"@uncoil.dev/sdk"`. In Python, `uncoil init` prints the PowerShell form of the key line on Windows.
 - TypeScript and Python SDKs, from version 0.11.0: the warning about steps that could not be sent says how to keep them for the next start (`UNCOIL_SPOOL=on`), and no longer says they are dropped when they are kept.
+- TypeScript and Python SDKs, from the version after 0.11.0: steps are kept while Uncoil cannot be reached and sent when it is back, for up to 10 minutes. Before, an outage of more than a few seconds left holes in a run. Your agent does not wait for it. Steps still unsent when the program ends are lost unless `UNCOIL_SPOOL=on` keeps them.
 - TypeScript and Python SDKs, from version 0.11.0: `uncoil doctor` says when a proxy or sandbox refuses the connection to Uncoil, and names the address to allow.
 - TypeScript and Python SDKs, from version 0.10.0: an OpenAI Agents SDK trace inside a traced function is part of that function's run. It used to be a second run, with the cost on that one.
 - TypeScript and Python SDKs, from version 0.10.0: `uncoil doctor` also looks for a run from your own agent. See Breaking changes.

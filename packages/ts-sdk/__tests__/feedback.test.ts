@@ -228,7 +228,10 @@ it.each([403, 422, 500, "abort"])("releases signals after failed ingestion %s", 
   await sdk.ingest({ runId: "failed", spanId: "root", spanType: "run_end" });
   sdk.score("failed", "ok", false);
   sdk.score("failed", "ok", true);
+  if (status === "abort") vi.useFakeTimers();
   release();
+  if (status === "abort") await vi.advanceTimersByTimeAsync(11 * 60_000); // an unreachable Uncoil is given up on after ten minutes
+  vi.useRealTimers();
   expect(await sdk.flush(2000)).toBe(true);
   expect(sent).toHaveLength(0);
   expect(errors.filter(e => e.code === "score_failed")).toHaveLength(2);

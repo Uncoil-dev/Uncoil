@@ -149,3 +149,45 @@ test("the demo's sign-up links leave its next step clear on a phone", async ({ p
   expect(await coveredParts(page, "See the failing traces")).toEqual([]);
   expect(await coveredParts(page, "Start your own free")).toEqual([]);
 });
+
+// These pages cut off everything past the screen edge, so a part that is too wide can't be scrolled to.
+for (const [path, parts] of [
+  ["/integrations", "section[aria-labelledby='five-title'] :is(button, pre)"],
+  ["/docs", "#docs-find-results > li"],
+  ["/about", "section[aria-labelledby='about-reach'] :is(h2, p, li)"],
+  ["/roadmap", "main :is(h3, p, li)"],
+] as const) {
+  test(`${path} keeps its text and buttons on the screen of a phone`, async ({ page }) => {
+    await page.setViewportSize({ width: 360, height: 640 });
+    await page.goto(path);
+    await expect(page.locator(parts).first()).toBeAttached();
+    const cut = await page.locator(parts).evaluateAll((els) => els.filter((el) => el.getBoundingClientRect().right > innerWidth).map((el) => el.textContent?.trim().slice(0, 40)));
+    expect(cut).toEqual([]);
+  });
+}
+
+test.describe("on an iPhone", () => {
+  test.use({ userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.5 Mobile/15E148 Safari/604.1", viewport: { width: 390, height: 664 }, hasTouch: true, isMobile: true });
+
+  test("tapping a field limits the zoom, and touching the page takes the limit off", async ({ page }) => {
+    await page.goto("/contact");
+    const viewport = page.locator('meta[name="viewport"]');
+    await expect(viewport).not.toHaveAttribute("content", /maximum-scale/);
+    const field = page.locator('input[name="email"]').first();
+    await expect(async () => {
+      await field.tap();
+      await expect(viewport).toHaveAttribute("content", /maximum-scale=1/, { timeout: 500 });
+    }).toPass({ timeout: 20_000 });
+    await page.locator("h1").first().tap();
+    await expect(viewport).not.toHaveAttribute("content", /maximum-scale/);
+  });
+});
+
+test("failed runs in the demo keep their name clear of the red edge on a phone", async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 640 });
+  await page.goto("/demo/project/tracing?status=error");
+  const row = page.locator("tr[aria-label]").first();
+  await expect(row).toBeVisible({ timeout: 30_000 });
+  const gap = await row.evaluate((el) => el.querySelector("td")!.getBoundingClientRect().left - el.getBoundingClientRect().left);
+  expect(gap).toBeGreaterThanOrEqual(8);
+});

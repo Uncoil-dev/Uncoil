@@ -10,6 +10,7 @@ import { Geist, Geist_Mono } from "next/font/google";
 import localFont from "next/font/local";
 import { ConsentBanner } from "@/components/privacy/consent-banner-lazy";
 import { ReferralCapture } from "@/components/marketing/referral-capture";
+import { FieldZoomGuard } from "@/components/field-zoom-guard";
 import { CloudPrewarm } from "@/components/marketing/cloud-prewarm";
 import { UpdatePrompt } from "@/components/update-prompt";
 import { GoogleTagManager } from "@/components/analytics/google-tag-manager";
@@ -67,6 +68,7 @@ export async function SiteRoot({ lang = "en", children }: Readonly<{ lang?: stri
           <TooltipProvider><SiteChrome>{children}</SiteChrome><ConsentBanner /></TooltipProvider>
         </ConvexClientProvider>
         {isCloudDeployment ? null : <CloudPrewarm />}
+        <FieldZoomGuard />
         <ReferralCapture />
         {isCloudDeployment ? <UpdatePrompt /> : null}
         <GoogleTagManager />

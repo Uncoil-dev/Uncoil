@@ -805,3 +805,73 @@ describe("steps before the failure", () => {
   });
 
 });
+
+describe("long recorded results", () => {
+  const lines = Array.from({ length: 9 }, (_, i) => ({ sku: `SKU-${i}`, name: "Trail jacket", note: `Packed by hand. ${"Handle with care. ".repeat(20)}`, tax_rate: 0.25 }));
+  const order = { id: "A-1042", lines, totals: { paid: { amount: 129, currency: "NOK" } }, events: lines };
+  const failedRefund = (output: unknown, stackTrace?: string) => [
+    span({ spanId: "root", parentSpanId: "", spanType: "agent", input: "Refund A-1042" }),
+    span({ spanId: "o1", spanType: "tool_call", toolName: "get_order", input: "A-1042", output: JSON.stringify(output), createdAt: "2026-01-01T00:00:01.000Z" }),
+    span({ spanId: "o2", spanType: "tool_call", toolName: "get_order", input: "A-1042", output: JSON.stringify(output), createdAt: "2026-01-01T00:00:02.000Z" }),
+    span({ spanId: "r", spanType: "tool_call", toolName: "issue_refund", input: "{}", errorType: "ServiceError", errorMessage: "422 amount is required", stackTrace, createdAt: "2026-01-01T00:00:03.000Z" }),
+  ];
+
+  it("keeps the fields in the middle and shortens lists and texts instead", () => {
+    const prompt = buildFixPrompt(failedRefund(order))!;
+    expect(prompt).toContain('"totals":{"paid":{"amount":129,"currency":"NOK"}}');
+    expect(prompt).toMatch(/"\.\.\. \d more"\],"totals"/);
+    expect(prompt).toContain("don't guess what was there");
+    expect(prompt.length).toBeLessThanOrEqual(FIX_PROMPT_MAX_CHARS);
+  });
+
+  it("shows a result that came back twice only once", () => {
+    const prompt = buildFixPrompt(failedRefund(order))!;
+    expect(prompt.split('"totals"')).toHaveLength(2);
+    expect(prompt).toContain("output: (the same as the output of get_order above)");
+  });
+
+  it("never calls two results the same when only a hidden or cut part differs", () => {
+    const sent = (email: string, total: number) => JSON.stringify({ user: { email }, rows: "word ".repeat(1500), total });
+    for (const other of [sent("bob@example.com", 111), sent("alice@example.com", 999)]) {
+      const steps = failedRefund(order);
+      steps[1] = { ...steps[1], output: sent("alice@example.com", 111) };
+      steps[2] = { ...steps[2], output: other };
+      expect(buildFixPrompt(steps)!).not.toContain("the same as");
+    }
+  });
+
+  it("keeps the fields of JSON that a tool returned as text", () => {
+    const asText = { content: [{ type: "text", text: JSON.stringify(order) }] };
+    expect(buildFixPrompt(failedRefund(asText))!).toContain('"amount":129');
+  });
+
+  it("keeps short values that come after more text than it reads", () => {
+    const long = Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`page_${i}`, `row ${i} `.repeat(1200)]));
+    expect(buildFixPrompt(failedRefund({ ...long, total_amount: 129, currency: "NOK" }))!).toContain('"total_amount":129,"currency":"NOK"');
+  });
+
+  it("still fits in the Grok Build link when the steps are full of JSON", () => {
+    const records = Array.from({ length: 12 }, (_, i) => ({ id: i, sku: `S-${i}`, q: 2, p: { a: 10, c: "EUR" }, t: ["x", "y"], ok: true, n: null }));
+    const steps = Array.from({ length: 4 }, (_, i) => span({ spanId: `g${i}`, spanType: "tool_call", toolName: `get_${i}`, input: `{"page":${i}}`, output: JSON.stringify(Object.fromEntries(records.map((record) => [`r${i}_${record.id}`, record]))), createdAt: `2026-01-01T00:00:01.00${i}Z` }));
+    const failed = failedRefund(order, "ServiceError: 422\n    at call (file:///app/src/services.ts:18:27)");
+    const prompt = buildFixPrompt([failed[0], ...steps, { ...failed[3], input: JSON.stringify(records) }])!;
+    const text = fixPromptText(prompt, { runId: "4a1f0c52-8f0e-4b8e-9d55-0a1b2c3d4e5f", url: "https://www.uncoil.dev/dashboard/j57abcdefghijklmnopqrstuvwxyz012/tracing/4a1f0c52-8f0e-4b8e-9d55-0a1b2c3d4e5f?step=4a1f0c52-8f0e-4b8e-9d55-0a1b2c3d4e5f" });
+    expect(toolLink(findTool("grok-build")!, text).cut).toBe(false);
+  });
+
+  it("still hides a secret in a text that gets shortened, and in a wide object", () => {
+    const wide = Object.fromEntries(Array.from({ length: 90 }, (_, i) => [`field_${i}`, i]));
+    const prompt = buildFixPrompt(failedRefund({ ...order, log: `${"x ".repeat(30)}${FAKE_KEY}${" y".repeat(400)}`, auth: { apiKey: "SECRETshort99" }, wide }))!;
+    expect(prompt).not.toContain("abcdef");
+    expect(prompt).not.toContain("SECRETshort99");
+    expect(prompt.length).toBeLessThanOrEqual(FIX_PROMPT_MAX_CHARS);
+  });
+
+  it("leaves package and runtime lines out of a JavaScript stack trace, unless there are no others", () => {
+    const own = "    at call (file:///app/src/services.ts:18:27)";
+    const foreign = "    at async /app/node_modules/@uncoil.dev/sdk/dist/index.js:1569:28\n    at process.processTicksAndRejections (node:internal/process/task_queues:103:5)";
+    const mixed = buildFixPrompt(failedRefund(order, `ServiceError: 422\n${foreign}\n${own}`))!;
+    expect(mixed).toContain(`## Stack trace\nServiceError: 422\n${own}\n`);
+    expect(buildFixPrompt(failedRefund(order, `ServiceError: 422\n${foreign}`))!).toContain("node_modules");
+  });
+});

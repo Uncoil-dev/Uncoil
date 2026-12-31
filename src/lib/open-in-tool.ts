@@ -1,6 +1,6 @@
 import { copyText } from "./clipboard.ts";
 
-const LONE_SURROGATE = new RegExp("[\\uD800-\\uDBFF](?![\\uDC00-\\uDFFF])|(?<![\\uD800-\\uDBFF])[\\uDC00-\\uDFFF]", "g");
+export const LONE_SURROGATE = new RegExp("[\\uD800-\\uDBFF](?![\\uDC00-\\uDFFF])|(?<![\\uD800-\\uDBFF])[\\uDC00-\\uDFFF]", "g");
 
 /**
  * Coding tools a link can open on a computer with a text typed in. In each of them the person presses Enter.

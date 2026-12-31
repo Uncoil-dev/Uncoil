@@ -151,6 +151,19 @@ export const createAuthOptions = (ctx: GenericCtx<DataModel>) => {
     maxPasswordLength: 128,
     resetPasswordTokenExpiresIn: 60 * 60,
     revokeSessionsOnPasswordReset: true,
+    // Every other reset link sent to this account stops working too, so an older email cannot change the password again.
+    onPasswordReset: async ({ user }) => {
+      if (!("runMutation" in ctx)) return;
+      try {
+        await ctx.runMutation(components.betterAuth.adapter.deleteMany, {
+          input: { model: "verification", where: [{ field: "value", value: user.id }, { field: "identifier", operator: "starts_with", value: "reset-password:" }] },
+          paginationOpts: { cursor: null, numItems: 100 },
+        });
+      } catch (error) {
+        // The password is already changed, so the person must not be told that it failed.
+        console.error("[auth] could not end the other reset links", error);
+      }
+    },
     sendResetPassword: async ({ user, url }) => sendAuthEmail(user.email, renderResetPasswordEmail({ url })),
   },
   emailVerification: {

@@ -192,3 +192,12 @@ test("retries of one model call that all fail with the same error add no other-f
   ]);
   assert.ok(!/Also failed|steps failed/.test(r?.sentence1 ?? ""));
 });
+
+test("an agent that failed at its end does not claim a model answered after it", () => {
+  const at = (s: number) => new Date(Date.UTC(2026, 0, 2, 0, 0, s)).toISOString();
+  const r = explainFailure([
+    span({ spanId: "root", spanType: "error", toolName: "docs-helper", errorType: "Error", errorMessage: "Agent stopped after 8 steps", latencyMs: 9000, createdAt: at(0) }),
+    span({ modelId: "gpt-4o", createdAt: at(3) }),
+  ]);
+  assert.match(r?.sentence1 ?? "", /failed with "Agent stopped after 8 steps"\.$/);
+});

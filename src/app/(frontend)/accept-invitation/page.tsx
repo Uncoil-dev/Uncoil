@@ -7,7 +7,7 @@ import { ArrowRight } from "lucide-react";
 import { AuthFrame } from "@/components/auth/auth-frame";
 import { AuthNightPanel } from "@/components/auth/auth-scene-shell";
 import type { AuthPanel } from "@/components/auth/auth-panels";
-import { acceptInvitationAndOpen } from "@/lib/accept-invitation";
+import { acceptInvitationAndOpen, invitationProblem, WRONG_ACCOUNT } from "@/lib/accept-invitation";
 import { authClient } from "@/lib/auth-client";
 
 const TEAM_PANEL: AuthPanel = {
@@ -34,9 +34,12 @@ export default function AcceptInvitationPage() {
   const [pending, setPending] = useState(false);
   const userId = session?.user.id;
   const [found, setFound] = useState<{ key: string; workspace: string; from: string } | null>(null);
+  const [refused, setRefused] = useState<{ key: string; why: string } | null>(null);
   const lookupKey = `${invitationId}:${userId}`;
   // A name looked up for another account or invitation is never shown.
   const invite = found?.key === lookupKey ? found : null;
+
+  const problem = refused?.key === lookupKey ? refused.why : "";
 
   // Names the workspace and who sent the invite once the invited person is signed in. Display only:
   // accepting checks the invitation again on its own.
@@ -44,7 +47,9 @@ export default function AcceptInvitationPage() {
     if (!invitationId || !userId) return;
     let live = true;
     void authClient.organization.getInvitation({ query: { id: invitationId } }).then((result) => {
-      if (live && result.data) setFound({ key: `${invitationId}:${userId}`, workspace: result.data.organizationName, from: result.data.inviterEmail });
+      if (!live) return;
+      if (result.error) return setRefused({ key: `${invitationId}:${userId}`, why: invitationProblem(result.error) });
+      if (result.data) setFound({ key: `${invitationId}:${userId}`, workspace: result.data.organizationName, from: result.data.inviterEmail });
     });
     return () => {
       live = false;
@@ -65,6 +70,14 @@ export default function AcceptInvitationPage() {
     }
   }
 
+  async function switchAccount() {
+    setPending(true);
+    const result = await authClient.signOut().catch(() => ({ error: true }));
+    if (!result.error) return window.location.assign(new URL(signInUrl, window.location.origin));
+    setPending(false);
+    setMessage("We could not sign you out. Try again.");
+  }
+
   const signInUrl = `/sign-in?redirect=${encodeURIComponent(`/accept-invitation?id=${invitationId || ""}`)}`;
   return (
     <AuthFrame
@@ -74,7 +87,7 @@ export default function AcceptInvitationPage() {
       line={invite ? `${invite.from} invited you to share runs, failures and costs in this workspace.` : "You were invited to a workspace on Uncoil, to share runs, failures and costs with the team."}
       form={
         <div>
-          {!invitationId ? <Notice>This invitation link is incomplete.</Notice> : isPending ? <Notice>Checking your account…</Notice> : !session ? <><Notice>Sign in with the invited email address, then come back here to accept.</Notice><ActionLink href={signInUrl}>Sign in to continue</ActionLink></> : accepted ? null : <button disabled={pending} onClick={() => void accept()} className={BUTTON}><span>{pending ? "Accepting…" : "Accept invitation"}</span><ArrowRight className="size-4" aria-hidden="true" /></button>}
+          {!invitationId ? <Notice>This invitation link is incomplete.</Notice> : isPending ? <Notice>Checking your account…</Notice> : !session ? <><Notice>Sign in with the invited email address, then come back here to accept.</Notice><ActionLink href={signInUrl}>Sign in to continue</ActionLink></> : accepted ? null : problem === WRONG_ACCOUNT ? <><Notice>This invitation is for another email address. You are signed in as {session.user.email}.</Notice><button disabled={pending} onClick={() => void switchAccount()} className={BUTTON}><span>{pending ? "Signing out…" : "Use another account"}</span><ArrowRight className="size-4" aria-hidden="true" /></button></> : problem ? <><Notice>{problem}</Notice><ActionLink href="/dashboard">Open dashboard</ActionLink></> : <button disabled={pending} onClick={() => void accept()} className={BUTTON}><span>{pending ? "Accepting…" : "Accept invitation"}</span><ArrowRight className="size-4" aria-hidden="true" /></button>}
           {message ? <Notice>{message}</Notice> : null}
           {session && accepted ? <ActionLink href="/dashboard">Open dashboard</ActionLink> : null}
         </div>

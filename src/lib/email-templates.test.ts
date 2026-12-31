@@ -106,6 +106,12 @@ test("failure email says when a resolved error came back", () => {
   assert.match(email.subject, /came back/);
 });
 
+test("a text email says \"Error:\" once, also when the error starts with it", () => {
+  const text = (message: string) => renderFailureEmail({ projectName: "Bot", projectId: "p1", runId: "r1", message, cameBack: false, unsubscribe: "https://x", origin }).text;
+  assert.ok(text("Error: boom").includes("\n\nError: boom\n"));
+  assert.ok(text("boom").includes("\n\nError: boom\n"));
+});
+
 test("failure email carries the likely cause and fix when the error matches a known one", () => {
   const email = renderFailureEmail({ projectName: "Bot", projectId: "p1", runId: "r1", message: "OpenAI 429: rate limit reached for gpt-4o", cameBack: false, unsubscribe: "https://x", origin });
   assert.ok(email.html.includes("Why it failed") && email.html.includes("rate-limited"));

@@ -1,4 +1,4 @@
-export type LoopSpan = { spanId: string; spanType: string; toolName?: string; input?: string; output?: string };
+export type LoopSpan = { spanId: string; spanType: string; toolName?: string; input?: string; output?: string; errorType?: string; timedOut?: boolean };
 export type RepeatedToolCall = { toolName: string; count: number; spanIds: string[] };
 
 // Canonical form of a payload: JSON is re-serialised with sorted keys so key order and whitespace do not matter.
@@ -41,18 +41,23 @@ function sortKeys(value: unknown): unknown {
 }
 
 // Finds tool calls repeated at least `minRepeats` times with the same tool, input and output. Calls that return
-// something new each time (polling, pagination) are not loops, so they are left out.
+// something new each time (polling, pagination) are not loops, so they are left out, and so is waiting for a job that
+// answers "pending" until it is done. Steps come in start order.
 export function findRepeatedToolCalls(spans: LoopSpan[], minRepeats = 3): RepeatedToolCall[] {
-  const groups = new Map<string, RepeatedToolCall>();
+  const groups = new Map<string, RepeatedToolCall & { call: string }>();
+  const lastResult = new Map<string, string>();
   for (const span of spans) {
     if (!span.toolName || (span.spanType !== "tool_call" && span.spanType !== "tool")) continue;
     // Without any text there is no telling whether two calls were the same.
     if (!span.input && !span.output) continue;
-    const key = JSON.stringify([span.toolName, canonicalPayload(span.input), canonicalPayload(span.output)]);
-    const group = groups.get(key) ?? { toolName: span.toolName, count: 0, spanIds: [] };
+    const call = JSON.stringify([span.toolName, canonicalPayload(span.input)]);
+    const key = JSON.stringify([call, canonicalPayload(span.output)]);
+    if (!span.errorType && !span.timedOut) lastResult.set(call, key);
+    const group = groups.get(key) ?? { toolName: span.toolName, count: 0, spanIds: [], call };
     group.count += 1;
     group.spanIds.push(span.spanId);
     groups.set(key, group);
   }
-  return [...groups.values()].filter((group) => group.count >= minRepeats).sort((a, b) => b.count - a.count);
+  return [...groups].filter(([key, group]) => group.count >= minRepeats && (lastResult.get(group.call) ?? key) === key)
+    .map(([, { toolName, count, spanIds }]) => ({ toolName, count, spanIds })).sort((a, b) => b.count - a.count);
 }

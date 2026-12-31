@@ -291,6 +291,18 @@ test("a failed-run alert whose run stays failed is posted once after the grace p
   expect(await stateOf()).toBe("active");
 });
 
+test("quiet hours hold back a failed run's Slack message and email, and history says so", async () => {
+  const { t, waitOut, fetchMock } = await slackProjectWithFailedRun();
+  await t.run(async (ctx) => {
+    const project = await ctx.db.query("projects").first();
+    await ctx.db.insert("alertQuietHours", { projectId: project!._id, enabled: true, startMinute: 0, endMinute: 1439, timezone: "UTC", updatedAt: 0 });
+  });
+  vi.setSystemTime(new Date("2026-01-01T12:00:00Z"));
+  await waitOut();
+  expect(fetchMock).not.toHaveBeenCalled();
+  expect((await t.run((ctx) => ctx.db.query("alerts").first()))?.silencedBy).toBe("quiet_hours");
+});
+
 test("a missing alert is not delivered", async () => {
   const { t, projectId } = await setup();
   const alertId = await t.run(async (ctx) => {

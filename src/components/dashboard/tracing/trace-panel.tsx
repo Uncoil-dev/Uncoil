@@ -11,7 +11,7 @@ import { buildSpanTree, type SpanTreeNode } from "@/lib/uncoil-ports/treeBuildin
 import { criticalSteps, slowestStep, timeOutsideSteps } from "@/lib/trace-critical-path";
 import { failedStepIds } from "@/lib/failed-steps";
 import { endingFailure, passesOnError } from "@/lib/ending-failure";
-import { runRecovered, runRunning, runUnfinished, runEndedFailed, argKeyDrift, type ArgKeyDrift, chatMessages, compactNumber, costNote, costText, imageDataUrl, missingImageNote, parseImageAttachments, type ImageAttachment, contentNotRecorded, listPriced, LIST_PRICE_NOTE, unknownCostStep, NO_PRICE_NOTE, NO_PRICE, NO_TOKENS, NO_TOKENS_NOTE, sentNoTokens, runSentNoTokens, hiddenErrorReason, outputRepeatsError, downloadFile, formatCost, formatDuration, formatTime, callInput, parsePayload, traceJson, traceLinkUrl, editorRunUrl, isMalformedJson, finishReason, costShareLabel, firstProblemSpan, type ProblemReason, agentPrefixedName, unchangedPrefix, toolSchemaEstimate, detectPersonalData, tokenSplit, runTokenSplit } from "./format";
+import { runRecovered, runRunning, runUnfinished, hungStepId, runEndedFailed, argKeyDrift, type ArgKeyDrift, chatMessages, compactNumber, costNote, costText, imageDataUrl, missingImageNote, parseImageAttachments, type ImageAttachment, contentNotRecorded, listPriced, LIST_PRICE_NOTE, unknownCostStep, NO_PRICE_NOTE, NO_PRICE, NO_TOKENS, NO_TOKENS_NOTE, sentNoTokens, runSentNoTokens, hiddenErrorReason, outputRepeatsError, downloadFile, formatCost, formatDuration, formatTime, callInput, parsePayload, traceJson, traceLinkUrl, editorRunUrl, isMalformedJson, finishReason, costShareLabel, firstProblemSpan, type ProblemReason, agentPrefixedName, unchangedPrefix, toolSchemaEstimate, detectPersonalData, tokenSplit, runTokenSplit } from "./format";
 
 
 import { STATUS_LABELS } from "./status-cell";
@@ -102,8 +102,8 @@ export function stripFailure(spans: FixPromptSpan[], problem: { spanId: string; 
   if (!step) return null;
   const name = { step: step.spanId, name: run.nameOf(step.spanId) };
   if (problem.reason !== "error") {
-    const empty = problem.reason === "empty-output";
-    return { title: [name, empty ? " came back empty" : " returned broken JSON"], line: ["It didn't report an error, so the agent may have gone on without noticing."], others: 0, calm: true };
+    const what = { "empty-output": " came back empty", "invalid-json": " returned broken JSON", "error-result": " gave back an error as its result" }[problem.reason];
+    return { title: [name, what], line: ["It didn't report an error, so the agent may have gone on without noticing."], others: 0, calm: true };
   }
   const prompt = buildFixPrompt(spans, step.spanId);
   // An agent can report the error at the end and still do other things first.
@@ -442,7 +442,9 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
     return firstProblemSpan(normalized.filter((span) => !recoveredIds.has(span.spanId) && !failures.has(span.spanId) && !isFailed(span)));
   }, [shownSpans, failures]);
   // A run opens on the step the banner names. When every failure was retried past, it opens on the first of them.
-  const openingFailure = problem?.reason === "error" ? problem.spanId : earliestFailure;
+  // A killed run opens on the innermost step that never finished.
+  const hungStep = useMemo(() => hungStepId(shownSpans.map((span) => ({ ...span, createdAt: toIso(span.createdAt) })), summary), [summary, shownSpans]);
+  const openingFailure = problem?.reason === "error" ? problem.spanId : earliestFailure ?? hungStep;
   const selectedId = visibleStepId(requestedId, bySpanId, openingFailure);
   const selected = selectedId ? bySpanId.get(selectedId) : undefined;
   const previousLlmInput = useMemo(() => {

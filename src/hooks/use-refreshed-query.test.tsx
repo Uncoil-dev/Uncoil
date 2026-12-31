@@ -26,6 +26,12 @@ const { AlertsWorkspace } = await import("@/components/dashboard/alerts/alerts-w
 const { BudgetsPanel } = await import("@/components/dashboard/alerts/budgets-panel");
 const { DashboardAssistant } = await import("@/components/dashboard/assistant/assistant-panel");
 
+const { useMonthlyUsage } = await import("./use-monthly-usage");
+function MonthlyUsageProbe() {
+  useMonthlyUsage("p1");
+  return null;
+}
+
 /** Queries that add up many runs. Pages refresh them about once a minute instead of keeping them live. */
 const READS_MANY_RUNS = ["alertRules:overview", "projects:getProjectManagementSummary", "projects:getHubSummaries", "billing:getDailyUsage", "budgets:overview"];
 
@@ -41,4 +47,10 @@ it.each<[string, ReactNode]>([
   live.length = 0;
   renderToStaticMarkup(page);
   expect(live.filter((name) => READS_MANY_RUNS.includes(name))).toEqual([]);
+});
+
+it("the monthly usage follows the project's plan, so an upgrade clears a paused notice while no data comes in", () => {
+  live.length = 0;
+  renderToStaticMarkup(<MonthlyUsageProbe />);
+  expect(live).toContain("projects:getProjectById");
 });

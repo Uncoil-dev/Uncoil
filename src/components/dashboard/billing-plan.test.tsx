@@ -3,7 +3,7 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { CheckoutButton, buildPlanCards, requestCheckoutUrl, subscriptionLine } from "./billing-plan";
+import { CheckoutButton, buildPlanCards, planLine, requestCheckoutUrl, subscriptionLine } from "./billing-plan";
 import { addedFeatures, dueLines, planAction, planTiles } from "./change-plan-dialog";
 import { countFrame } from "./count-to";
 
@@ -67,15 +67,25 @@ describe("buildPlanCards", () => {
 
 describe("subscriptionLine", () => {
   const end = Date.UTC(2026, 11, 19);
-  it("shows when a trial ends and when a cancelled plan stops, and nothing for a plain active plan", () => {
-    expect(subscriptionLine("Pro", { stripeSubscriptionStatus: "trialing", cancelAtPeriodEnd: false, subscriptionCurrentPeriodEnd: end })).toBe("Trial ends Dec 19");
-    expect(subscriptionLine("Pro", { stripeSubscriptionStatus: "trialing", cancelAtPeriodEnd: true, subscriptionCurrentPeriodEnd: end })).toBe("Cancelled, Pro until Dec 19");
-    expect(subscriptionLine("Pro", { stripeSubscriptionStatus: "active", cancelAtPeriodEnd: false, subscriptionCurrentPeriodEnd: end })).toBeNull();
+  it("shows when a trial ends, when a cancelled plan stops and when a paid plan renews, with the year", () => {
+    expect(subscriptionLine("Pro", { stripeSubscriptionStatus: "trialing", cancelAtPeriodEnd: false, subscriptionCurrentPeriodEnd: end })).toBe("Trial ends Dec 19, 2026");
+    expect(subscriptionLine("Pro", { stripeSubscriptionStatus: "trialing", cancelAtPeriodEnd: true, subscriptionCurrentPeriodEnd: end })).toBe("Cancelled, Pro until Dec 19, 2026");
+    expect(subscriptionLine("Pro", { stripeSubscriptionStatus: "active", cancelAtPeriodEnd: false, subscriptionCurrentPeriodEnd: end })).toBe("Renews Dec 19, 2026");
     expect(subscriptionLine("Pro", { stripeSubscriptionStatus: "canceled", cancelAtPeriodEnd: true, subscriptionCurrentPeriodEnd: end })).toBeNull();
   });
 
   it("says the payment failed instead of promising the plan until the end of an unpaid period", () => {
     for (const cancelAtPeriodEnd of [false, true]) expect(subscriptionLine("Pro", { stripeSubscriptionStatus: "past_due", cancelAtPeriodEnd, subscriptionCurrentPeriodEnd: end })).toBe("Payment failed");
+  });
+
+  it("never names a price, since a yearly or discounted plan costs less than the list price", () => {
+    const paying = { stripeSubscriptionStatus: "active", cancelAtPeriodEnd: false, subscriptionCurrentPeriodEnd: end, hasSubscription: true };
+    expect(planLine("pro", paying, true)).toBe("Renews Dec 19, 2026");
+    // A plan we gave away has no subscription.
+    expect(planLine("pro", { ...paying, stripeSubscriptionStatus: null, subscriptionCurrentPeriodEnd: null, hasSubscription: false }, true)).toBe("Nothing to pay");
+    // Another admin's own subscription says nothing about this project's plan.
+    expect(planLine("pro", paying, false)).toBeNull();
+    expect(planLine("free", null, true)).toBe("$0, no card needed");
   });
 });
 

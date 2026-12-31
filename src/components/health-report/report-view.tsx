@@ -118,8 +118,8 @@ export function ReportView({ report, sample = false }: { report: HealthReport; s
             <div>
               <h3 className={`text-black/55 ${LABEL}`}>By model</h3>
               <ul className="mt-4 grid gap-4">
-                {report.costByModel.length === 0 ? <li className="text-sm text-black/60">No model names in this data.</li> : report.costByModel.map((m) => (
-                  <li key={m.model}>
+                {report.costByModel.length === 0 ? <li className="text-sm text-black/60">No model names in this data.</li> : report.costByModel.map((m, i) => (
+                  <li key={i}>
                     <div className="flex justify-between gap-3 text-sm"><span className="font-mono">{m.model}</span><span>{formatUsd(m.costUsd)} · {pct(m.share, 0)}</span></div>
                     <div className="mt-1"><Bar value={m.share} /></div>
                     <p className="mt-1 font-mono text-[10px] uppercase tracking-[0.1em] text-black/50">{m.calls.toLocaleString("en-US")} calls · {formatUsd(m.avgCostPerCallUsd)} each</p>
@@ -130,23 +130,23 @@ export function ReportView({ report, sample = false }: { report: HealthReport; s
             <div>
               <h3 className={`text-black/55 ${LABEL}`}>By agent</h3>
               <div className="mt-2 overflow-x-auto"><table className="w-full"><thead><tr><th className={th}>Agent</th><th className={th}>Runs</th><th className={th}>Spend</th><th className={th}>Failed</th></tr></thead>
-                <tbody className="divide-y divide-black/15">{report.costByAgent.map((a) => (
-                  <tr key={a.name}><td className={`${td} font-mono`}>{a.name}</td><td className={td}>{a.runs.toLocaleString("en-US")}</td><td className={td}>{formatUsd(a.costUsd)}</td><td className={td}>{pct(a.failureRate)}</td></tr>
+                <tbody className="divide-y divide-black/15">{report.costByAgent.map((a, i) => (
+                  <tr key={i}><td className={`${td} font-mono`}>{a.name}</td><td className={td}>{a.runs.toLocaleString("en-US")}</td><td className={td}>{formatUsd(a.costUsd)}</td><td className={td}>{pct(a.failureRate)}</td></tr>
                 ))}</tbody></table></div>
             </div>
           </div>
           <h3 className={`mt-10 text-black/55 ${LABEL}`}>Five most expensive runs</h3>
           <div className="mt-2 overflow-x-auto"><table className="w-full"><thead><tr><th className={th}>Run</th><th className={th}>Agent</th><th className={th}>Steps</th><th className={th}>Cost</th><th className={th}>Result</th></tr></thead>
-            <tbody className="divide-y divide-black/15">{report.costliestRuns.map((r) => (
-              <tr key={r.runId}><td className={`${td} font-mono`}>{r.runId}</td><td className={td}>{r.name}</td><td className={td}>{r.spans}</td><td className={td}>{formatUsd(r.costUsd)}</td><td className={td}>{r.failed ? "Failed" : "Finished"}</td></tr>
+            <tbody className="divide-y divide-black/15">{report.costliestRuns.map((r, i) => (
+              <tr key={i}><td className={`${td} font-mono`}>{r.runId}</td><td className={td}>{r.name}</td><td className={td}>{r.spans}</td><td className={td}>{formatUsd(r.costUsd)}</td><td className={td}>{r.failed ? "Failed" : "Finished"}</td></tr>
             ))}</tbody></table></div>
         </Section>
 
         <Section title="What breaks, and where">
           {report.errors.length === 0 ? <p className="text-sm text-black/70">No errors in this data.</p> : (
             <div className="overflow-x-auto"><table className="w-full"><thead><tr><th className={th}>Error</th><th className={th}>Step</th><th className={th}>Times</th><th className={th}>Last seen</th></tr></thead>
-              <tbody className="divide-y divide-black/15">{report.errors.map((e) => (
-                <tr key={e.label}><td className={td}><span className="font-mono text-xs">{e.label}</span><br /><span className="text-black/55">e.g. {e.example}</span></td><td className={`${td} font-mono`}>{e.step}</td><td className={td}>{e.count}</td><td className={td}>{dateText(e.lastSeen)}</td></tr>
+              <tbody className="divide-y divide-black/15">{report.errors.map((e, i) => (
+                <tr key={i}><td className={td}><span className="font-mono text-xs">{e.label}</span><br /><span className="text-black/55">e.g. {e.example}</span></td><td className={`${td} font-mono`}>{e.step}</td><td className={td}>{e.count}</td><td className={td}>{dateText(e.lastSeen)}</td></tr>
               ))}</tbody></table></div>
           )}
           <p className="mt-4 text-sm text-black/60">{t.failedRuns} runs ended on an error. {t.recoveredRuns} more hit an error but recovered by the end of the run.</p>
@@ -154,8 +154,8 @@ export function ReportView({ report, sample = false }: { report: HealthReport; s
 
         <Section title="Slow steps">
           <div className="overflow-x-auto"><table className="w-full"><thead><tr><th className={th}>Step</th><th className={th}>Calls</th><th className={th}>Typical</th><th className={th}>Slowest 5%</th><th className={th}>Share of time</th></tr></thead>
-            <tbody className="divide-y divide-black/15">{report.steps.map((s) => (
-              <tr key={s.step}><td className={`${td} font-mono`}>{s.step}<br /><span className="font-sans text-[11px] uppercase tracking-[0.1em] text-black/45">{s.kind}{s.errors ? ` · ${s.errors} errors` : ""}</span></td><td className={td}>{s.calls.toLocaleString("en-US")}</td><td className={td}>{formatMs(s.p50Ms)}</td><td className={td}>{formatMs(s.p95Ms)}</td><td className={`${td} w-40`}>{pct(s.shareOfTime, 0)}<Bar value={s.shareOfTime} /></td></tr>
+            <tbody className="divide-y divide-black/15">{report.steps.map((s, i) => (
+              <tr key={i}><td className={`${td} font-mono`}>{s.step}<br /><span className="font-sans text-[11px] uppercase tracking-[0.1em] text-black/45">{s.kind}{s.errors ? ` · ${s.errors} errors` : ""}</span></td><td className={td}>{s.calls.toLocaleString("en-US")}</td><td className={td}>{formatMs(s.p50Ms)}</td><td className={td}>{formatMs(s.p95Ms)}</td><td className={`${td} w-40`}>{pct(s.shareOfTime, 0)}<Bar value={s.shareOfTime} /></td></tr>
             ))}</tbody></table></div>
         </Section>
 

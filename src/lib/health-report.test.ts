@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildHealthReport, errorLabel, formatMs, formatUsd, parseSpans, percentile } from "./health-report";
+import { buildHealthReport, errorLabel, maskReport, formatMs, formatUsd, parseSpans, percentile } from "./health-report";
 import { sampleSpans } from "./health-report-sample";
 
 describe("parseSpans", () => {
@@ -76,5 +76,46 @@ describe("buildHealthReport", () => {
     const r = buildHealthReport([span(1, "Boom"), span(2)]);
     expect(r.totals.failedRuns).toBe(0);
     expect(r.totals.recoveredRuns).toBe(1);
+  });
+});
+
+describe("names and stored reports", () => {
+  const email = "ana@example.com";
+  const key = `sk-${"proj"}-${"a1B2c3D4".repeat(5)}`;
+  const row = (n: number, over: Record<string, unknown>) => ({ spanId: `s${n}`, runId: `run_${n}`, spanType: "tool", createdAt: `2026-11-01T10:00:${String(n % 60).padStart(2, "0")}Z`, latencyMs: 10, costUsd: 1, ...over });
+
+  it("masks emails and keys in names without merging runs, and keeps model dates and run numbers", () => {
+    const rows = [
+      row(1, { runId: `chat-${email}`, traceName: `agent ${email}`, toolName: `mail ${key}` }),
+      row(2, { runId: "chat-bo@example.com", traceName: `agent ${email}`, modelId: `ft:${email}` }),
+      row(3, { runId: "run_1761234567890", modelId: "claude-haiku-4-5-20251001" }),
+      row(4, { runId: `r ${key}`, spanType: `kind ${email}` }),
+    ];
+    const report = buildHealthReport(parseSpans(JSON.stringify(rows)).spans);
+    const shown = JSON.stringify(report);
+    expect(shown).not.toContain("@example.com");
+    expect(shown).not.toContain(key);
+    expect(report.totals.runs).toBe(4);
+    expect(report.costliestRuns).toHaveLength(4);
+    expect(shown).toContain("claude-haiku-4-5-20251001");
+    expect(shown).toContain("run_1761234567890");
+  });
+
+  it("masks a stored report when it is opened", () => {
+    const clean = buildHealthReport(sampleSpans());
+    const label = `Error: no user ${email}`;
+    const opened = maskReport({
+      ...clean,
+      errors: [{ ...clean.errors[0], label, step: `mail ${email}`, example: `no user ${email}, call 415-555-0134` }],
+      findings: [{ severity: "high", title: "Runs end in an error", detail: `The most common error is "${label}" in mail ${email}.`, fix: `Start with mail ${email}.` }],
+    });
+    expect(JSON.stringify(opened)).not.toContain(email);
+    expect(JSON.stringify(opened)).not.toContain("555-0134");
+    expect(maskReport(clean)).toEqual(clean);
+  });
+
+  it("reads an error made of millions of digits", () => {
+    const { spans } = parseSpans(JSON.stringify([row(1, { errorMessage: "7".repeat(6_000_000) })]));
+    expect(buildHealthReport(spans).errors).toHaveLength(1);
   });
 });

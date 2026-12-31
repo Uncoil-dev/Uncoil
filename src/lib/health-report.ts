@@ -77,10 +77,32 @@ const ALIASES: Record<string, string> = {
   promptTokens: "inputTokens", completionTokens: "outputTokens", retries: "retryCount", error: "errorMessage",
 };
 
-/** Error text is the only free text a report keeps, so it is masked with the same rules as a trace. */
+/** Far more than a report shows, and short enough that one huge value cannot stop the masking. */
+const MASKED_CHARACTERS = 5_000;
+
+/** Error text is the only free text a report keeps, so it is masked with every rule. */
 function errorText(value: unknown, limit: EncodedLimit) {
-  const message = text(value);
+  const message = text(value)?.slice(0, MASKED_CHARACTERS);
   return message && redactString(message, undefined, limit);
+}
+
+/** Names keep their numbers: the phone and card rules would also hide a model date or a run number. */
+const maskName = (value: string) => redactString(value.slice(0, MASKED_CHARACTERS), ["email", "api_key"]);
+const maskError = (value: string) => redactString(value.slice(0, MASKED_CHARACTERS));
+
+/** Masks every text a report shows. It runs on the finished report, so two names that look alike once masked are never counted as one. */
+export function maskReport(report: HealthReport): HealthReport {
+  const errors = report.errors.map((e) => ({ ...e, label: maskError(e.label), step: maskName(e.step), example: maskError(e.example) }));
+  const maskFinding = (value: string) => maskName(report.errors.reduce((all, e, i) => all.replaceAll(e.label, () => errors[i].label), value));
+  return {
+    ...report,
+    errors,
+    costByModel: report.costByModel.map((m) => ({ ...m, model: maskName(m.model) })),
+    costByAgent: report.costByAgent.map((a) => ({ ...a, name: maskName(a.name) })),
+    costliestRuns: report.costliestRuns.map((r) => ({ ...r, runId: maskName(r.runId), name: maskName(r.name) })),
+    steps: report.steps.map((s) => ({ ...s, step: maskName(s.step), kind: maskName(s.kind) })),
+    findings: report.findings.map((f) => ({ ...f, title: maskFinding(f.title), detail: maskFinding(f.detail), fix: maskFinding(f.fix) })),
+  };
 }
 
 function normalize(raw: unknown, limit: EncodedLimit): ReportSpan | undefined {
@@ -316,7 +338,7 @@ export function buildHealthReport(spans: ReportSpan[], options: { skippedRows?: 
   const order = { high: 0, medium: 1, low: 2 } as const;
   findings.sort((a, b) => order[a.severity] - order[b.severity] || (b.monthlyUsd ?? 0) - (a.monthlyUsd ?? 0));
 
-  return {
+  return maskReport({
     version: 1,
     generatedAt: (options.now ?? new Date()).toISOString(),
     period: { from: from.toISOString(), to: to.toISOString(), days },
@@ -324,7 +346,7 @@ export function buildHealthReport(spans: ReportSpan[], options: { skippedRows?: 
     totals: { runs, spans: spans.length, failedRuns, recoveredRuns, failureRate: round(failureRate), costUsd: round(totalCost, 4), avgCostPerRunUsd: round(totalCost / runs, 5), p50RunMs: Math.round(percentile(runMs, 50)), p95RunMs: Math.round(percentile(runMs, 95)), inputTokens, outputTokens, retriedSpans, retryCostUsd: round(retryCostUsd, 4) },
     costByModel, costByAgent, costliestRuns, errors, steps, daily,
     findings: findings.slice(0, 6),
-  };
+  });
 }
 
 export const HEALTH_REPORT_PRICE_USD = 79;

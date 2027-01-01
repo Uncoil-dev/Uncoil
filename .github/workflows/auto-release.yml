@@ -1,19 +1,21 @@
 name: Auto release
 
-# Twice a day, publish a GitHub Release when main has changes since the newest
+# Every two hours, publish a GitHub Release when main has changes since the newest
 # vX.Y.Z tag. The version follows the squash-merged PR titles: a "!" type or a
 # BREAKING CHANGE footer bumps major, feat bumps minor, fix/perf/security/revert
 # bump patch. Runs with only chores, tests or docs make no release.
 #
-# Minor and patch releases publish straight away. A major release is only saved
-# as a draft; it publishes when this workflow is run by hand with approve_major.
+# Minor and patch releases publish straight away. Before 1.0.0 a breaking change
+# is a minor release. From 1.0.0 on, a major release is only saved as a draft and
+# holds back later releases until this workflow is run by hand with approve_major.
+# The same input moves 0.x to 1.0.0.
 on:
   schedule:
-    - cron: "0 6,18 * * *"
+    - cron: "17 */2 * * *"
   workflow_dispatch:
     inputs:
       approve_major:
-        description: "Publish a pending major (x.0.0) release"
+        description: "Publish a major (x.0.0) release, including the first 1.0.0"
         type: boolean
         default: false
 
@@ -39,8 +41,12 @@ jobs:
           fetch-tags: true
       - name: Pick the next version
         id: version
+        env:
+          APPROVED: ${{ inputs.approve_major == true }}
         run: |
-          picked=$(node scripts/ci/release-version.mjs)
+          flag=""
+          if [ "$APPROVED" = "true" ]; then flag="--leave-zero"; fi
+          picked=$(node scripts/ci/release-version.mjs ${flag:+"$flag"})
           read -r previous next <<< "$picked" || true
           major=false
           if [ -n "$next" ] && [ "${next%%.*}" != "$(echo "${previous#v}" | cut -d. -f1)" ]; then major=true; fi

@@ -88,6 +88,8 @@ interface OtlpSpan {
     code?: number; // 0=UNSET, 1=OK, 2=ERROR
     message?: string;
   };
+  /** Set by failDeadRuns: the id of the model call that ended the run. */
+  failedBy?: string;
 }
 
 interface OtlpScopeSpans {
@@ -825,6 +827,9 @@ async function handlePost(request: NextRequest) {
             ? nanoToIso(otelSpan.endTimeUnixNano, otelSpan.startTimeUnixNano)
             : nanoToIso(otelSpan.startTimeUnixNano, otelSpan.endTimeUnixNano),
         };
+
+        // Added after redaction, which could take the digits of an id for a card or phone number.
+        if (otelSpan.failedBy) payload.metadata = { ...(payload.metadata as Record<string, unknown>), causeStepId: otelSpan.failedBy };
 
         // A step the export holds twice is stored and counted once.
         const seenKey = seenKeyOf(payload);

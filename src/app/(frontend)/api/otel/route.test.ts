@@ -1258,6 +1258,8 @@ test("a run that got past a failed agent stays completed", async () => {
   assert.deepEqual(await outcomeOf([model, agent, plainCall, session()]), completed);
   const mainAgent = [ran("question", "main", "chat", 0, 1), ran("main", "session", "invoke_agent", 0, 9)];
   assert.deepEqual(await outcomeOf([model, { ...agent, parentSpanId: "tool" }, ...mainAgent, session()]), completed);
+  const helper = [ran("question", "session", "chat", -2, -1), model, { ...agent, parentSpanId: "ask-helper" }];
+  assert.deepEqual(await outcomeOf([...helper, ran("send-email", "session", "execute_tool", 4, 5), session()]), completed);
   const besideIt = [ran("model-3", "agent-3", "chat", 0, 1), ran("agent-3", "session", "invoke_agent", 0, 2)];
   assert.deepEqual(await outcomeOf([model, agent, ...besideIt, session()]), completed);
 });
@@ -1265,7 +1267,8 @@ test("a run that got past a failed agent stays completed", async () => {
 test("a stopped agent, a step marked as OK and a run read without the cache are left as they were sent", async () => {
   const stopped = { status: { code: 2, message: "error receiving from stream: context canceled" } };
   const cancelled = { status: { code: 2 }, events: [{ name: "exception", attributes: [{ key: "exception.type", value: { stringValue: "asyncio.exceptions.CancelledError" } }] }] };
-  for (const end of [stopped, cancelled]) {
+  const aborted = { status: { code: 2, message: "Request was aborted." } };
+  for (const end of [stopped, cancelled, aborted]) {
     assert.deepEqual(await outcomeOf([ran("model", "agent", "chat", 1, 2, end), ran("agent", "session", "invoke_agent", 0, 3, end), session()]), completed);
   }
   const failed = [ran("model", "agent", "chat", 1, 2, down), ran("agent", "session", "invoke_agent", 0, 3, down)];
@@ -1277,10 +1280,13 @@ test("a stopped agent, a step marked as OK and a run read without the cache are 
 test("a run failed for its dead model names the model call, also when a step ran after it", async () => {
   const text = { attributes: [{ key: "ai.input", value: { stringValue: "notes" } }] };
   const tool = ran("tool", "agent", "execute_tool", 1, 2, down);
-  const steps = [ran("first", "agent", "chat", 0, 1), tool, ran("second", "agent", "chat", 2, 3, down), ran("agent", "session", "invoke_agent", 0, 3, down)];
+  const id = "1234567890123456";
+  const steps = [ran("first", "agent", "chat", 0, 1), tool, ran(id, "agent", "chat", 2, 3, down), ran("agent", "session", "invoke_agent", 0, 3, down)];
   const saved = ran("save", "session", "", 5, 6, text);
-  for (const list of [[...steps, saved, session()], [steps[2], saved, session()]]) {
+  const caught = { events: [{ name: "exception", attributes: [{ key: "exception.type", value: { stringValue: "CacheMiss" } }] }] };
+  for (const list of [[...steps, saved, session()], [steps[2], saved, session(caught)]]) {
     assert.equal((await outcomeOf(list))[0], "error");
-    assert.equal(endingFailure(g.__sent.map(({ data }) => data) as never)?.step.spanId, "second");
+    assert.equal(g.__sent.find(({ data }) => data.spanId === "session")!.data.errorType, "run_failed");
+    assert.equal(endingFailure(g.__sent.map(({ data }) => data) as never)?.step.spanId, id);
   }
 });

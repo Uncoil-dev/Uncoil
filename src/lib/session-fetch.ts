@@ -1,3 +1,4 @@
+import { dropKeptRun } from "@/lib/kept-run-storage";
 import { clearSignedInHint } from "@/lib/signed-in-hint";
 
 /**
@@ -26,7 +27,11 @@ export function sessionFetch(hostname: string | undefined, embeddedDemo = false)
     // A finished sign-out also tells the public site, so its menu stops offering the dashboard.
     if (path.endsWith("/sign-out")) {
       return fetch(input, init).then((response) => {
-        if (response.ok) clearSignedInHint();
+        if (response.ok) {
+          clearSignedInHint();
+          // The next person at this computer must not find a run that was waiting to be saved.
+          dropKeptRun();
+        }
         return response;
       });
     }

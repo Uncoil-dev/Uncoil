@@ -68,11 +68,11 @@ export function FiveMinutes() {
     <Code key="run" label="Terminal" text={RUN[lang]} />,
     <Shot
       key="trace"
-      src="/images/product-screens/tracing-3.webp"
+      src="/images/product-screens/tracing-4.webp"
       w={2000}
       h={985}
       crop={{ x: 0, y: 0, w: 1120, h: 620 }}
-      mark={{ x: 10, y: 276, w: 345, h: 186 }}
+      mark={{ x: 10, y: 244, w: 302, h: 172 }}
       alt="Uncoil's Tracing page: each agent listed by name with how many runs it has, over the run count, error rate, cost and tokens."
     />,
   ];
@@ -135,7 +135,7 @@ export function FiveMinutes() {
           </ol>
 
           {/* Every view sits in the same cell, so the band keeps one height whichever step is lit. */}
-          <div className="grid min-w-0 items-center">
+          <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] items-center">
             {views.map((v, i) => (
               <div key={i} aria-hidden={i !== on} className={`[grid-area:1/1] transition-opacity duration-300 motion-reduce:transition-none ${i === on ? "" : "invisible opacity-0"} ${i === 3 ? "shadow-[10px_10px_0_0_#f4d44d]" : ""}`}>
                 {v}

@@ -46,7 +46,7 @@ export const LIMITS = `${MIN_REPORT_SPANS} to ${MAX_REPORT_SPANS.toLocaleString(
 
 export const KEPT = {
   read: ["Run ids and times", "Cost, tokens and model", "Tool names and latency", "Error types and messages"],
-  kept: ["Totals per run, model, agent and day", "Error groups and step timings", "The ranked fixes"],
+  kept: ["Totals per run, model, agent and day", "Step timings and the ranked fixes", "Short error messages, with emails, numbers and keys masked"],
   never: ["Prompt text", "Answer text"],
 } as const;
 

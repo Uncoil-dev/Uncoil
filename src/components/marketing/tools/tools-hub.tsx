@@ -21,7 +21,7 @@ export const shelves: readonly { group: ToolEntry["group"]; line: string }[] = [
 
 /** What each part of a number rests on, so a visitor knows how far to trust it. */
 export const sources: readonly { what: string; basis: string; when: string }[] = [
-  { what: "Stays in your tab", basis: "Tools that read your paste run as code in this browser tab. Nothing is uploaded or saved.", when: "Every tool" },
+  { what: "Stays in your tab", basis: "Tools that read your paste run as code in this browser tab. Nothing is sent unless you choose to keep a run.", when: "Every tool" },
   { what: "No sign-up", basis: "Open a tool and use it. No account and no email needed.", when: "Free" },
   { what: "Dated prices", basis: "Public list prices, and each vendor's own pricing page for tracing bills.", when: `Checked ${PRICES_CHECKED_LABEL}` },
   { what: "Live status", basis: "Read from each AI provider's own status page.", when: "Every minute" },
@@ -32,9 +32,9 @@ const limitSlugs = ["agent-log-checker", "token-counter", "rate-limit-calculator
 
 /** A real Uncoil screen for each shelf: the part of the product that does that job on every run. */
 const SCREENS: Record<ToolEntry["group"], { src: string; w: number; h: number; alt: string; name: string }> = {
-  Debug: { src: "/images/product-screens/tracing-3.webp", w: 2000, h: 985, alt: "Uncoil Tracing page listing agent runs with failed runs marked", name: "Tracing" },
+  Debug: { src: "/images/product-screens/tracing-4.webp", w: 2000, h: 985, alt: "Uncoil Tracing page listing agent runs with failed runs marked", name: "Tracing" },
   Cost: { src: "/images/product-screens/costs-3.webp", w: 2000, h: 1101, alt: "Uncoil Costs page with spend per model and per day", name: "Costs" },
-  Build: { src: "/images/product-screens/trace-3.webp", w: 2000, h: 958, alt: "Uncoil trace view showing every step of one agent run", name: "Trace view" },
+  Build: { src: "/images/product-screens/trace-4.webp", w: 2000, h: 958, alt: "Uncoil trace view showing every step of one agent run", name: "Trace view" },
   Live: { src: "/images/product-screens/alerts-3.webp", w: 2000, h: 952, alt: "Uncoil Alerts page with failure, speed and cost alerts", name: "Alerts" },
 };
 
@@ -54,7 +54,7 @@ export function ToolsHero() {
             Free tools for agent builders<span className="text-[#f4d44d] [text-shadow:3px_3px_0_#090909]">.</span>
           </h1>
           <p className={`text-[#090909]/75 ${BODY}`}>
-            Debug a log, count tokens, compare prices, check a prompt, fix JSON. {tools.length} tools, no sign-up, and nothing you paste leaves your browser.
+            Debug a log, count tokens, compare prices, check a prompt, fix JSON. {tools.length} tools, no sign-up. What you paste stays in your browser unless you choose to keep a run.
           </p>
         </div>
         <div className="mt-10 md:mt-14">

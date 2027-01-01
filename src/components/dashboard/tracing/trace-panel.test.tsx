@@ -63,6 +63,32 @@ describe("a fast run recorded by the Python SDK", () => {
   });
 });
 
+describe("a check that is tried more than once", () => {
+  const step = (spanId: string, parentSpanId: string, second: number, extra: object) => ({ spanId, parentSpanId, createdAt: `2026-12-31T04:00:0${second}.000Z`, latencyMs: 100, costUsd: 0, ...extra });
+  const attempt = (n: number, costUsd: number, extra: object = {}) => [
+    step(`check${n}`, "root", n, { spanType: "agent", toolName: "check_invoice" }),
+    step(`ledger${n}`, `check${n}`, n, { spanType: "tool", toolName: "fetch_ledger" }),
+    step(`call${n}`, `check${n}`, n, { spanType: "llm_call", modelId: "gpt-5-mini", inputTokens: 100, outputTokens: 10, costUsd, ...extra }),
+  ];
+  const root = step("root", "", 0, { spanType: "run_end", traceName: "invoices" });
+  const rows = (...tries: object[][]) => {
+    rememberSpans("p1", "run_tries", [root, ...tries.flat()] as never);
+    const html = renderToStaticMarkup(createElement(TracePanel, { projectId: "p1", runId: "run_tries", summary: undefined, initialStepId: "check1", view: "tree", onView: () => {}, onClose: () => {}, onFilter: () => {}, onStep: () => {} }));
+    return { names: [...html.matchAll(/aria-label="((?:check_invoice|invoices|fetch_ledger)[^"]*)"/g)].map((match) => match[1]), html };
+  };
+
+  it("shows on each try what the steps inside it cost, and on nothing else", () => {
+    const { names, html } = rows(attempt(1, 0.01), attempt(2, 0.03));
+    expect(names).toEqual(["invoices, run_end, 100 ms", "check_invoice, agent, 100 ms, $0.0100 inside · 25%", "fetch_ledger, tool, 100 ms", "check_invoice, agent, 100 ms, $0.0300 inside · 75%", "fetch_ledger, tool, 100 ms"]);
+    expect(html.match(/\$0\.0100 inside · 25%/g)).toHaveLength(3); // its name for screen readers, its row and its details
+  });
+
+  it("marks the sum as incomplete when a call inside has no price", () => {
+    const { names } = rows([...attempt(1, 0.01), { ...attempt(1, 0, { metadata: '{"costSource":"none"}' })[2], spanId: "unpriced" }]);
+    expect(names[1]).toMatch(/\$0\.0100\+ inside$/);
+  });
+});
+
 describe("TracePanel navigation", () => {
   it("falls back to the visible failure when the selected call is hidden", () => {
     const visible = new Map([["root", {}], ["lookup", {}]]);

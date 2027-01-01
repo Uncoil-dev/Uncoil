@@ -8,7 +8,7 @@ import { useCalm } from "../use-calm";
 import { Shot } from "./shot";
 import { DarkField } from "./dark-field";
 
-const TRACE = "/images/product-screens/trace-3.webp";
+const TRACE = "/images/product-screens/trace-4.webp";
 const COSTS = "/images/product-screens/costs-3.webp";
 const ALERTS = "/images/product-screens/alerts-3.webp";
 
@@ -18,9 +18,9 @@ const ALERTS = "/images/product-screens/alerts-3.webp";
  */
 const VIEWS: readonly ReactNode[] = [
   <div key="run" className="relative">
-    <Shot src={TRACE} w={2000} h={958} crop={{ x: 0, y: 0, w: 1070, h: 800 }} mark={{ x: 360, y: 82, w: 108, h: 40 }} alt="A run in the trace view: its total cost in the header and the cost of each model call under its step." className="border-2 border-[#eceae3]/25" />
+    <Shot src={TRACE} w={2000} h={958} crop={{ x: 0, y: 0, w: 1070, h: 800 }} mark={{ x: 354, y: 72, w: 112, h: 40 }} alt="A run in the trace view: its total cost in the header and the cost of each model call under its step." className="border-2 border-[#eceae3]/25" />
     <div className="absolute -bottom-8 -right-3 w-[68%] border-2 border-[#090909] shadow-[8px_8px_0_0_#f4d44d] md:-right-8">
-      <Shot src={TRACE} w={2000} h={958} crop={{ x: 40, y: 462, w: 520, h: 320 }} mark={{ x: 170, y: 734, w: 108, h: 40 }} alt="Two model calls with their cost: $0.00023 for claude-haiku-5-5 and $0.00970 for gpt-6.2-sol." />
+      <Shot src={TRACE} w={2000} h={958} crop={{ x: 40, y: 462, w: 520, h: 320 }} mark={{ x: 164, y: 722, w: 108, h: 40 }} alt="Two model calls with their cost: $0.00023 for claude-haiku-5-5 and $0.00970 for gpt-6.2-sol." />
     </div>
   </div>,
   <div key="agents" className="relative">
@@ -48,7 +48,7 @@ const VIEWS: readonly ReactNode[] = [
 const QUESTIONS = [
   { tag: "Per run", q: "What did this run cost?", a: "Every model call is priced as it happens and added to its run, so a run's cost sits next to its steps." },
   { tag: "Per agent", q: "Which agent eats the bill?", a: "Split spend by agent, model or day, with what one run costs in each." },
-  { tag: "Spend guard", q: "Can it stop a run that loops?", a: "Yes, with the guard on. A run that repeats itself or reaches its cap is stopped before its next step. Dollar caps need your prices. OpenAI Agents and Mastra need a few extra lines, and LlamaIndex only gets a warning. A spend rule tells you when a day costs too much." },
+  { tag: "Spend guard", q: "Can it stop a run that loops?", a: "Yes, with the guard on. A run that repeats the same step in a row, or reaches its step, time or cost cap, is stopped before its next step. To also stop a run that keeps making the same tool call with other steps in between, set a limit for tool repeats. Dollar caps need your prices. OpenAI Agents and Mastra need a few extra lines, and LlamaIndex only gets a warning. A spend rule tells you when a day costs too much." },
 ] as const;
 
 /** Drafting dots on the dark block behind the window, fading toward the left. */

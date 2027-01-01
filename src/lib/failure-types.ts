@@ -1,5 +1,5 @@
 import { findEmptySearchAnswer, findMadeUpReference, findMissingTool, findValueMismatch, replyText } from "./answer-grounding.ts";
-import { endingFailure } from "./ending-failure.ts";
+import { endingFailure, usedUpTime } from "./ending-failure.ts";
 import { failedStepIds } from "./failed-steps.ts";
 import { findDeliveryDateMismatch } from "./delivery-date.ts";
 import { falseDoneClaim, ruleFacets } from "./trace-facets.ts";
@@ -43,6 +43,7 @@ export type ClassifySpan = {
   timedOut?: boolean;
   createdAt?: string;
   latencyMs?: number;
+  metadata?: unknown;
 };
 
 export type ClassifyRun = { status?: string; guardStop?: string; errorCount?: number };
@@ -62,6 +63,8 @@ export type FailureLabel = {
 };
 
 const EVIDENCE_LIMIT = 200;
+/** What the SDKs, LangGraph, the OpenAI Agents SDK and Pydantic AI raise when an agent uses up its steps. */
+const STEP_LIMIT = new Set(["StepLimitError", "GraphRecursionError", "MaxTurnsExceeded", "MaxTurnsExceededError", "UsageLimitExceeded"]);
 const LLM_TYPES = new Set(["llm", "llm_call", "generation", "chat", "model"]);
 const TOOL_TYPES = new Set(["tool", "tool_call", "function"]);
 const TIMEOUT = /timed?[\s_-]?out|timeout|deadline|ETIMEDOUT/i;
@@ -117,8 +120,9 @@ export function classifyRun(spans: ClassifySpan[], run: ClassifyRun = {}): Failu
   // failure started there: the one that ended the run, as on the run's page. Without that, or when no step has a
   // parent and so none closes the run, it is the earliest.
   const origins = failedStepIds(ordered, failed);
-  const ending = run.status === "completed" || !ordered.some((span) => span.parentSpanId) ? undefined : endingFailure(ordered.map((span) => ({ ...span, createdAt: new Date(timeMs(span.createdAt)).toISOString() })))?.step.spanId;
-  const firstFailed = ordered.find((span) => span.spanId === ending) ?? ordered.find((span) => origins.has(span.spanId));
+  const dated = ordered.map((span) => ({ ...span, createdAt: new Date(timeMs(span.createdAt)).toISOString() }));
+  const ending = run.status === "completed" || !ordered.some((span) => span.parentSpanId) ? undefined : endingFailure(dated)?.step;
+  const firstFailed = ordered.find((span) => span.spanId === ending?.spanId) ?? ordered.find((span) => origins.has(span.spanId));
   const recovered = run.status === "completed" && Boolean(firstFailed);
 
   if (run.guardStop && GUARD_REASONS[run.guardStop]) {
@@ -138,7 +142,10 @@ export function classifyRun(spans: ClassifySpan[], run: ClassifyRun = {}): Failu
   const name = nameOf(firstFailed);
   const error = `${firstFailed.errorType ?? ""} ${firstFailed.errorMessage ?? ""}`;
   const because = firstFailed.errorType ? ` (${firstFailed.errorType})` : "";
-  if (firstFailed.errorType === "StepLimitError") return label("stopped_by_limit", recovered, firstFailed.spanId, "The run reached its step limit");
+  if (STEP_LIMIT.has(firstFailed.errorType ?? "")) return label("stopped_by_limit", recovered, firstFailed.spanId, "The run reached its step limit");
+  if (ending && dated.some((span) => !span.parentSpanId && usedUpTime(dated, span) === ending)) {
+    return label("timed_out", recovered, firstFailed.spanId, `${name} was still running when the time limit was hit`);
+  }
   if (firstFailed.timedOut || TIMEOUT.test(error)) {
     return label("timed_out", recovered, firstFailed.spanId, `${name} ran out of time`);
   }

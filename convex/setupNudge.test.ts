@@ -94,9 +94,10 @@ test("setup checks and test traces do not cancel the reminder, a run from the ag
   await mk("checked", ["doctor_1", "doctor_2"]);
   await mk("tested", ["test_trace_1"]);
   await mk("onboarded", ["onboarding-1"]);
+  await mk("uploaded", ["kept_1"]);
   await mk("busy", Array.from({ length: 20 }, (_, index) => `doctor_${index}`));
   await mk("real", ["doctor_3", "test_trace_2", "run_1"]);
-  expect((await t.query(internal.setupNudge.due, { now })).map((item) => item.name).sort()).toEqual(["checked", "onboarded", "tested"]);
+  expect((await t.query(internal.setupNudge.due, { now })).map((item) => item.name).sort()).toEqual(["checked", "onboarded", "tested", "uploaded"]);
 });
 
 test("an owner who unsubscribed through a signed link is never selected", async () => {

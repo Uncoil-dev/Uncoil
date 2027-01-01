@@ -201,6 +201,7 @@ def test_failed_ingest_releases_waiting_signal_once(status):
             return SimpleNamespace(status_code=201)
     sdk = UncoilClient(api_key=KEY, project_id="p", spool=False, on_error=errors.append)
     sdk._http = Transport()
+    sdk.MAX_OUTAGE_WAIT_SECONDS = 0  # give up after the first timeout
     sdk.ingest(runId="failed", spanId="root", spanType="run_end")
     try:
         assert entered.wait(2)

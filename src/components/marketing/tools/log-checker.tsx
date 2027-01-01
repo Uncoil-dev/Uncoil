@@ -1,9 +1,11 @@
 "use client";
 
-import { useDeferredValue, useMemo, useState } from "react";
+import { useDeferredValue, useEffect, useMemo, useState } from "react";
 import { analyzeLog, formatMs, type Severity } from "@/lib/tools/log-checker";
+import { takePastedLog } from "@/lib/tools/pasted-log";
 import { callCost, getModel, models, money } from "@/lib/tools/models";
 import { DCaption, DStat, DStatGrid, DTableFrame, DTag, DTextArea, ToolPanel, dButton, dGhost, dTd, dTh, dLabel } from "./dark-widgets";
+import { KeepRun } from "./keep-run";
 import { sampleLog, sampleTrace } from "./samples";
 
 const tone: Record<Severity, "strong" | "soft"> = { problem: "strong", warning: "soft", tip: "soft" };
@@ -11,13 +13,22 @@ const toneLabel: Record<Severity, string> = { problem: "Problem", warning: "Warn
 const formatLabel = { "json-trace": "JSON trace", "json-lines": "JSON lines", messages: "Chat messages", "text-log": "Plain text log", empty: "Nothing read" } as const;
 
 export function LogChecker() {
+  // Opens with a log pasted on the homepage, once: coming back later starts empty.
   const [text, setText] = useState("");
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      const pasted = takePastedLog();
+      if (pasted) setText(pasted);
+    });
+    return () => window.clearTimeout(timer);
+  }, []);
   const [modelId, setModelId] = useState("gpt-6.2-sol");
   const [fileNote, setFileNote] = useState("");
   const deferred = useDeferredValue(text);
   const analysis = useMemo(() => analyzeLog(deferred), [deferred]);
   const model = getModel(modelId) ?? models[0];
   const t = analysis.totals;
+  const unclear = analysis.findings.some((f) => f.id === "mentioned-failure" || f.id === "unplaced-error");
   const hasInput = text.trim().length > 0;
   const maxDuration = Math.max(1, ...analysis.steps.map((s) => s.durationMs ?? 0));
   const cost = callCost(model, t.inputTokens, t.outputTokens);
@@ -47,7 +58,7 @@ export function LogChecker() {
           onChange={setText}
           rows={14}
           placeholder={'JSON trace, JSON lines, a chat message list with tool calls, an OpenTelemetry export or a plain text log.\n\n[{"name": "search", "type": "tool", "duration_ms": 420}, …]'}
-          hint="Nothing is uploaded. It is read in your browser and gone when you close the tab. Remove secrets first anyway."
+          hint="Read in your browser and gone when you close the tab. Nothing is sent unless you choose to keep the run."
         />
         <div className="flex flex-wrap items-center gap-3">
           <button type="button" className={dButton} onClick={() => setText(sampleTrace)}>Example: failing JSON trace</button>
@@ -71,7 +82,7 @@ export function LogChecker() {
       ) : (
         <>
           <DStatGrid label="Summary of the run">
-            <DStat focus={t.errors > 0} label="Result" value={t.errors > 0 ? `${t.errors} failed` : "No failures"} note={`${t.steps} steps read as ${formatLabel[analysis.format].toLowerCase()}${t.llmCalls ? `, ${t.llmCalls} model calls, ${t.toolCalls} tool calls` : ""}`} />
+            <DStat focus={t.errors > 0} label="Result" value={t.errors > 0 ? `${t.errors} failed` : unclear ? "Nothing clear" : "No failures"} note={`${t.steps} steps read as ${formatLabel[analysis.format].toLowerCase()}${t.llmCalls ? `, ${t.llmCalls} model calls, ${t.toolCalls} tool calls` : ""}`} />
             <DStat label="Total time" value={t.wallMs !== undefined ? formatMs(t.wallMs) : "Unknown"} note={t.wallMs === undefined ? "No timestamps or durations found" : undefined} />
             <DStat label={`Tokens${t.tokensEstimated ? " (partly estimated)" : ""}`} value={(t.inputTokens + t.outputTokens).toLocaleString("en-US")} note={t.inputTokens + t.outputTokens ? `${t.inputTokens.toLocaleString("en-US")} in, ${t.outputTokens.toLocaleString("en-US")} out, about ${money(cost)} on ${model.name}` : "No token counts found"} />
             <DStat label="Wasted tokens" value={t.wastedTokens.toLocaleString("en-US")} note={t.wastedTokens ? `Repeats and failed calls, about ${money(wasteCost)} on ${model.name}` : "No model tokens were lost to repeats or failed calls"} />
@@ -104,6 +115,8 @@ export function LogChecker() {
             ) : null}
           </div>
 
+          {deferred === sampleTrace || deferred === sampleLog ? null : <KeepRun key={deferred} analysis={analysis} />}
+
           <div>
             <DCaption>Step by step</DCaption>
             <div className="mt-4">
@@ -125,7 +138,7 @@ export function LogChecker() {
                         <td className={`${dTd} tabular-nums text-[#eceae3]/55`}>{s.index + 1}</td>
                         <td className={`${dTd} max-w-[260px] break-words`}>{s.name}{s.model ? <span className="block text-[11px] text-[#eceae3]/55">{s.model}</span> : null}</td>
                         <td className={`${dTd} text-[#eceae3]/65`}>{s.kind}</td>
-                        <td className={`${dTd} max-w-[280px]`}>{s.status === "error" ? <><DTag tone="strong">Failed</DTag><span className="mt-1 block break-words text-[11px] leading-4 text-[#eceae3]/65">{s.error}</span></> : <span className="text-[#eceae3]/55">ok</span>}</td>
+                        <td className={`${dTd} max-w-[280px]`}>{s.status === "error" ? <><DTag tone="strong">Failed</DTag><span className="mt-1 block break-words text-[11px] leading-4 text-[#eceae3]/65">{s.error?.slice(0, 300)}</span></> : <span className="text-[#eceae3]/55">ok</span>}</td>
                         <td className={`${dTd} min-w-[150px]`}>
                           {s.durationMs !== undefined ? (
                             <>

@@ -4,7 +4,7 @@ import { query, type QueryCtx } from "./functions";
 import { components } from "./_generated/api";
 import { adminAccountEmail, passedAdminCode, requireAdmin, type AuthUser } from "./adminGuard";
 import { attentionItems, followUpLists, noContactReason } from "./adminAttention";
-import { isSetupCheckRun, minutesToFirstTrace } from "../src/lib/onboarding-runs";
+import { firstAgentRun, minutesToFirstTrace } from "../src/lib/onboarding-runs";
 import { projectPlanTier } from "../src/lib/past-due-grace";
 import { CAP, loadCustomerData } from "./adminCustomers";
 import { preferencesFor } from "./notificationPreferences";
@@ -82,8 +82,7 @@ export const overview = query({
     const firstRunAt = new Map<string, number>();
     const shownInternal = internalDocs.slice(0, 100);
     for (const p of [...projectDocs, ...shownInternal]) {
-      const early = await ctx.db.query("agentRuns").withIndex("by_projectId_createdAt", (q) => q.eq("projectId", p._id)).order("asc").take(5);
-      const first = early.find((r) => !isSetupCheckRun(r.runId));
+      const first = await firstAgentRun(ctx.db.query("agentRuns").withIndex("by_projectId_createdAt", (q) => q.eq("projectId", p._id)).order("asc"));
       if (first) firstRunAt.set(p._id, Date.parse(first.createdAt ?? first.startedAt));
     }
     const toRow = (p: (typeof projectDocs)[number]) => ({

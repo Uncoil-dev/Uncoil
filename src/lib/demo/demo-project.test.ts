@@ -68,17 +68,20 @@ describe("public demo project", () => {
     [/first trace/, /trace shows up/], [/Python agent/, /pip install uncoil-sdk,/], [/put my API key/, /UNCOIL_API_KEY/], [/first run shows up/, /few seconds/],
   ];
 
+  // Builds every demo run and the steps of a few hundred, which can take several seconds on a busy computer.
   it("answers the question that was asked, in every healthy run", () => {
     const newest = new Map<string, DemoRun[]>();
     for (const run of demoRuns(NOW).filter((item) => !item.errorCount && item.runId !== DEMO_RETRY_RUN_ID).reverse()) {
       const question = run.input.replace(/ORD-\d+/, "{order}");
-      newest.set(question, [...(newest.get(question) ?? []), run]);
+      const asked = newest.get(question);
+      if (asked) asked.push(run);
+      else newest.set(question, [run]);
     }
     expect([...newest.keys()].sort()).toEqual(Object.values(DEMO_CONVERSATIONS).flat().map((item) => item.question).sort());
     for (const [question, runs] of newest) {
       const subject = SUBJECTS.filter(([asked]) => asked.test(question));
       expect(subject, question).toHaveLength(1);
-      for (const run of runs) expect(run.output, question).toMatch(subject[0]![1]);
+      expect(runs.filter((run) => !subject[0]![1].test(run.output)).map((run) => run.output), question).toEqual([]);
       for (const run of runs.slice(0, 8)) {
         const { spans } = demoSpans(run.runId, NOW)!;
         const order = /ORD-\d+/.exec(run.input)?.[0];
@@ -89,7 +92,7 @@ describe("public demo project", () => {
         expect(run.output.split(/[.!?] (?=[A-Z])/).length, run.output).toBeLessThanOrEqual(2);
       }
     }
-  });
+  }, 20_000);
 
   it("shows the facts an answer is based on in the steps above it", () => {
     const find = (question: RegExp) => {
@@ -98,7 +101,7 @@ describe("public demo project", () => {
       return { run, output: (tool: string) => spans.find((span) => span.toolName === tool)!.output, lastInput: spans.at(-1)!.input };
     };
     const twoFactor = find(/two-factor/);
-    expect(twoFactor.output("search_kb")).toContain("Set up two-factor sign in");
+    expect(twoFactor.output("search_docs")).toContain("Set up two-factor sign in");
     expect(twoFactor.lastInput).toContain("Scan the QR code");
     const tracking = find(/tracking link/);
     expect(tracking.run.output).toContain((JSON.parse(tracking.output("lookup_order")) as { tracking_url: string }).tracking_url);

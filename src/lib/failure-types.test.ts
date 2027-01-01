@@ -24,6 +24,19 @@ describe("classifyRun", () => {
     expect(result).toMatchObject({ type: "looped", stepId: "c", evidence: "search_orders returned the same result 3 times for the same input" });
   });
 
+  it("calls a run Timed out at the step that used up its time limit", () => {
+    const at = "2026-12-31T10:00:00.000Z";
+    const spans = [
+      { spanId: "root", spanType: "error", toolName: "agent", errorType: "TimeoutError", createdAt: at, latencyMs: 1500 },
+      { spanId: "slow", parentSpanId: "root", spanType: "tool", toolName: "slow_export", errorType: "CancelledError", createdAt: at, latencyMs: 1499 },
+    ];
+    expect(classifyRun(spans, { status: "failed" })).toMatchObject({ type: "timed_out", stepId: "slow" });
+  });
+
+  it("counts a framework's own step limit as stopped by a limit", () => {
+    expect(classifyRun([{ spanId: "root", spanType: "error", toolName: "graph", errorType: "GraphRecursionError", errorMessage: "Recursion limit of 8 reached" }], { status: "failed" })).toMatchObject({ type: "stopped_by_limit" });
+  });
+
   it("needs five identical calls to call a run without errors Looped", () => {
     const calls = (n: number) => Array.from({ length: n }, (_, i) => tool(`r${i}`, "read_file"));
     expect(classifyRun(calls(4), { status: "completed" })).toBeNull();
@@ -168,15 +181,15 @@ describe("classifyRun, answers that contradict a tool result", () => {
     classifyRun([tool("t", toolName, { output: toolOutput }), llm("a", { output: answer })], { status: "completed" });
 
   it("flags a return window that differs from the policy the tool returned, without confirming it", () => {
-    const result = run("search_kb", "Return policy: items can be returned within 14 days of delivery.", "You can return your item within 90 days of delivery.");
+    const result = run("search_docs", "Return policy: items can be returned within 14 days of delivery.", "You can return your item within 90 days of delivery.");
     expect(result).toMatchObject({ type: "possible_wrong_answer", stepId: "a", relatedStepIds: ["t"], certainty: "suspected", recovered: false });
-    expect(result?.evidence).toBe("Not confirmed: search_kb returned one time limit and the final answer states a different one");
+    expect(result?.evidence).toBe("Not confirmed: search_docs returned one time limit and the final answer states a different one");
   });
 
   it("compares months with years, but never days with months", () => {
-    expect(run("search_kb", "Warranty: items are covered for 12 months.", "Your item is covered for 2 years.")?.type).toBe("possible_wrong_answer");
-    expect(run("search_kb", "Warranty: items are covered for 12 months.", "Your item is covered for 1 year.")).toBeNull();
-    expect(run("search_kb", "Warranty: items are covered for 1 month.", "Your item is covered for 30 days.")).toBeNull();
+    expect(run("search_docs", "Warranty: items are covered for 12 months.", "Your item is covered for 2 years.")?.type).toBe("possible_wrong_answer");
+    expect(run("search_docs", "Warranty: items are covered for 12 months.", "Your item is covered for 1 year.")).toBeNull();
+    expect(run("search_docs", "Warranty: items are covered for 1 month.", "Your item is covered for 30 days.")).toBeNull();
   });
 
   it("flags a price that differs from the price field a tool returned, and reads $49 as $49.00", () => {
@@ -237,12 +250,12 @@ describe("classifyRun, answers that contradict a tool result", () => {
   it("leaves fees, discounts, quantities and narrowed rules alone", () => {
     expect(run("get_price", '{"price":"$49.00"}', "With shipping it costs $54.")).toBeNull();
     expect(run("get_price", '{"price":"$49.00"}', "Two of them cost $98.")).toBeNull();
-    expect(run("search_kb", "Items can be returned within 14 days of delivery.", "Premium members can return items within 90 days of delivery.")).toBeNull();
+    expect(run("search_docs", "Items can be returned within 14 days of delivery.", "Premium members can return items within 90 days of delivery.")).toBeNull();
   });
 
   it("needs recorded, unmasked tool text that came before the answer", () => {
-    expect(run("search_kb", "Return policy: [redacted]", "You can return your item within 90 days of delivery.")).toBeNull();
-    const late = [llm("a", { output: "You can return your item within 90 days of delivery." }), tool("t", "search_kb", { output: "Return policy: items can be returned within 14 days of delivery." })];
+    expect(run("search_docs", "Return policy: [redacted]", "You can return your item within 90 days of delivery.")).toBeNull();
+    const late = [llm("a", { output: "You can return your item within 90 days of delivery." }), tool("t", "search_docs", { output: "Return policy: items can be returned within 14 days of delivery." })];
     expect(classifyRun(late, { status: "completed" })).toBeNull();
   });
 });

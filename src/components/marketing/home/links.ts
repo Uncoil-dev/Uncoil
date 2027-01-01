@@ -26,6 +26,9 @@ export const KIT_LINKS: Record<string, string> = {
   search: "/product/trace-viewer",
 };
 
+/** The free log checker, at the checker itself rather than the top of its page. */
+export const LOG_CHECKER = "/tools/agent-log-checker#tool";
+
 /** The links that close a section of the story. */
 export const SECTION_LINKS = {
   where: [{ href: "/product/failures", label: "How Uncoil finds the failing step" }],
@@ -43,5 +46,6 @@ export const HOME_LINKS: readonly string[] = [
   "/integrations",
   "/how-we-work",
   "/product/cost-dashboard",
+  LOG_CHECKER,
   ...Object.values(SECTION_LINKS).flatMap((links) => links.map((l) => l.href)),
 ];

@@ -35,6 +35,55 @@ describe("steps", () => {
     }
   });
 
+  it("records which step raised the error an agent throws its own error over", async () => {
+    let sent: Array<Record<string, any>> = [];
+    vi.stubGlobal("fetch", async (_url: string, init: { body: string }) => { sent.push(JSON.parse(init.body)); return new Response("{}"); });
+    onTestFinished(() => { vi.unstubAllGlobals(); });
+    const causeWhen = async (rethrow: (error: Error) => Error) => {
+      sent = [];
+      const client = new UncoilClient({ apiKey: "uncoil_sk_live_eu_test" });
+      const charge = observe(async () => { throw new Error("gateway unreachable"); }, { type: "tool", name: "charge_card", client });
+      await expect(traceAgent(async () => { try { await charge(); } catch (error) { throw rethrow(error as Error); } }, { name: "book", apiKey: "uncoil_sk_live_eu_test" })()).rejects.toThrow();
+      await vi.waitFor(() => expect(sent).toHaveLength(2));
+      const { charge_card, book } = byName(sent);
+      return { step: charge_card.spanId, cause: book.metadata?.causeStepId };
+    };
+    const direct = await causeWhen((cause) => new Error("no booking", { cause }));
+    expect(direct.cause).toBe(direct.step);
+    const deeper = await causeWhen((cause) => new Error("no booking", { cause: new Error("pool closed", { cause }) }));
+    expect(deeper.cause).toBe(deeper.step);
+    expect((await causeWhen(() => new Error("no booking"))).cause).toBeUndefined();
+    expect((await causeWhen((error) => error)).cause).toBeUndefined();
+  });
+
+  it("records the cause at each agent that throws its own error", async () => {
+    const sent: Array<Record<string, any>> = [], config = { apiKey: "uncoil_sk_live_eu_test" };
+    vi.stubGlobal("fetch", async (_url: string, init: { body: string }) => { sent.push(JSON.parse(init.body)); return new Response("{}"); });
+    onTestFinished(() => { vi.unstubAllGlobals(); });
+    const load = observe(async () => { throw new Error("403"); }, { type: "tool", name: "load" });
+    const over = (name: string, inner: () => Promise<unknown>) => traceAgent(async () => { try { await inner(); } catch (cause) { throw new Error(`${name} stopped`, { cause }); } }, { ...config, name });
+    await expect(over("office", over("reader", load))()).rejects.toThrow("office stopped");
+    await vi.waitFor(() => expect(sent).toHaveLength(3));
+    const spans = byName(sent);
+    expect(spans.office.metadata.causeStepId).toBe(spans.reader.spanId);
+    expect(spans.reader.metadata.causeStepId).toBe(spans.load.spanId);
+  });
+
+  it("names the step that threw a shared error object last", async () => {
+    const sent: Array<Record<string, any>> = [], shared = new Error("not found");
+    vi.stubGlobal("fetch", async (_url: string, init: { body: string }) => { sent.push(JSON.parse(init.body)); return new Response("{}"); });
+    onTestFinished(() => { vi.unstubAllGlobals(); });
+    const fails = (name: string) => span(name, async () => { throw shared; }, { type: "tool" });
+    const agent = traceAgent(async () => {
+      await fails("first").catch(() => {});
+      try { await span("around", () => fails("second")); } catch (cause) { throw new Error("gave up", { cause }); }
+    }, { name: "agent", apiKey: "uncoil_sk_live_eu_test" });
+    await expect(agent()).rejects.toThrow("gave up");
+    await vi.waitFor(() => expect(sent).toHaveLength(4));
+    const spans = byName(sent);
+    expect(spans.agent.metadata.causeStepId).toBe(spans.second.spanId);
+  });
+
   it("links nested steps to their parent and root", async () => {
     const client = new Recorder();
     const answer = traceAgent(async (question: string) => {

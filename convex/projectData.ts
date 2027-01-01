@@ -262,8 +262,8 @@ const sharedSession = v.object({
 });
 
 /**
- * Deletes what the dashboard stores for a few runs and sessions after a deletion request for one end user or one
- * session. Kept runs go too: a deletion request outranks keeping a run. Each call stays within a read budget and
+ * Deletes what the dashboard stores for a few runs and sessions after a deletion request for one end user, one
+ * session or one run. Kept runs go too: a deletion request outranks keeping a run. Each call stays within a read budget and
  * returns hasMore until nothing is left, so the caller repeats it with the same ids. `sharedSessions` stay, with
  * their person, name, tags and totals taken from the runs that are left. Their dates and last status are not worked out again.
  * With `emptySessionsOnly`, a session that has a run again is left alone: someone started it after the deletion.
@@ -422,17 +422,18 @@ export const eraseLeftovers = mutation({
  * a web server from before signing sends real ones too, but the entry says the deletion is not confirmed.
  */
 export const recordErasure = mutation({
-  args: { projectId: v.id("projects"), kind: v.union(v.literal("endUser"), v.literal("session")), subjectHash: v.string(), runs: v.number(), steps: v.number(), started: v.optional(v.boolean()), proof: v.optional(v.string()) },
+  args: { projectId: v.id("projects"), kind: v.union(v.literal("endUser"), v.literal("session"), v.literal("run")), subjectHash: v.string(), runs: v.number(), steps: v.number(), started: v.optional(v.boolean()), proof: v.optional(v.string()) },
   handler: async (ctx, { projectId, kind, subjectHash, runs, steps, started, proof }) => {
     const identity = await requireAdmin(ctx, projectId);
     const cached = await ctx.db.query("analyticsStatsCache").withIndex("by_projectId_and_rangeDays", (q) => q.eq("projectId", projectId)).take(100);
     for (const row of cached) await ctx.db.delete(row._id);
     const confirmed = proof !== undefined && proof === await hmacSha256(erasureProofText({ projectId, kind, subjectHash, runs, steps, started }));
     const verb = started ? "Started deleting" : "Deleted";
-    const what = kind === "endUser" ? "end user" : "session";
+    const what = kind === "endUser" ? "end user" : kind;
+    const gone = kind === "run" ? `one run with ${steps} ${steps === 1 ? "step" : "steps"}` : `${runs} runs and ${steps} steps for one ${what}`;
     await ctx.db.insert("auditLogs", {
       projectId, actorId: identity.subject, actorEmail: identity.email, action: "data.erase", resource: what,
-      summary: `${confirmed ? "" : "Not confirmed by the server: "}${confirmed ? verb : verb.toLowerCase()} ${runs} runs and ${steps} steps for one ${what} on request`,
+      summary: `${confirmed ? "" : "Not confirmed by the server: "}${confirmed ? verb : verb.toLowerCase()} ${gone} on request`,
       metadata: { kind, subjectHash, runs: String(runs), steps: String(steps), confirmed: String(confirmed) },
       createdAt: Date.now(),
     });

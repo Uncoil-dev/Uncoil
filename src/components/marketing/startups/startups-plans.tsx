@@ -5,31 +5,31 @@ import { DarkField } from "@/components/marketing/home/rounds/dark-field";
 import { Shot } from "@/components/marketing/home/rounds/shot";
 import { planAnswers } from "./startups-data";
 
-const TRACING = "/images/product-screens/tracing-3.webp";
+const TRACING = "/images/product-screens/tracing-4.webp";
 const ALERTS = "/images/product-screens/alerts-3.webp";
-const ASK = "/images/product-screens/ask-cause-3.webp";
-const TRACE = "/images/product-screens/trace-3.webp";
+const ASK = "/images/product-screens/ask-cause-5.webp";
+const TRACE = "/images/product-screens/trace-4.webp";
 
 const FRONT = "relative -mb-8 ml-auto mt-[-4%] w-[78%] border-2 border-[#090909] shadow-[8px_8px_0_0_#f4d44d] md:-mr-6";
 
 /** Each answer as real screens, layered: the wide screen at the back, the part that answers in front, marked in yellow. */
 const VIEWS: readonly ReactNode[] = [
   <div key="limits" className="relative">
-    <Shot src={TRACING} w={2000} h={985} crop={{ x: 370, y: 0, w: 1630, h: 540 }} mark={{ x: 1501, y: 14, w: 239, h: 56 }} alt="The Tracing page set to show the last 90 days of runs." className="border-2 border-[#eceae3]/25" />
+    <Shot src={TRACING} w={2000} h={985} crop={{ x: 330, y: 0, w: 1670, h: 553 }} mark={{ x: 1547, y: 14, w: 219, h: 48 }} alt="The Tracing page set to show the last 90 days of runs." className="border-2 border-[#eceae3]/25" />
     <div className={FRONT}>
-      <Shot src={TRACING} w={2000} h={985} crop={{ x: 398, y: 176, w: 900, h: 122 }} mark={{ x: 400, y: 178, w: 222, h: 118 }} alt="42.1K traces, a 6.3% error rate and the latency of each run." />
+      <Shot src={TRACING} w={2000} h={985} crop={{ x: 350, y: 143, w: 900, h: 110 }} mark={{ x: 352, y: 145, w: 229, h: 106 }} alt="41.7K traces, a 6.1% error rate and the latency of each run." />
     </div>
   </div>,
   <div key="features" className="relative">
     <Shot src={ALERTS} w={2000} h={952} crop={{ x: 26, y: 108, w: 1948, h: 332 }} mark={{ x: 1430, y: 216, w: 220, h: 218 }} alt="Alert rules that send to Slack, email and a webhook." className="border-2 border-[#eceae3]/25" />
     <div className={FRONT}>
-      <Shot src={ASK} w={2000} h={813} crop={{ x: 1072, y: 280, w: 928, h: 460 }} mark={{ x: 1098, y: 376, w: 874, h: 347 }} alt="Ask AI on a failed run: it names search_kb as the first step to fail." />
+      <Shot src={ASK} w={2000} h={813} crop={{ x: 1072, y: 346, w: 928, h: 400 }} mark={{ x: 1090, y: 438, w: 890, h: 282 }} alt="Ask AI on a failed run: it names search_docs as the first step to fail." />
     </div>
   </div>,
   <div key="free" className="relative">
-    <Shot src={TRACE} w={2000} h={958} crop={{ x: 0, y: 0, w: 1070, h: 540 }} mark={{ x: 360, y: 82, w: 108, h: 40 }} alt="A run in the trace view with its total cost in the header." className="border-2 border-[#eceae3]/25" />
+    <Shot src={TRACE} w={2000} h={958} crop={{ x: 0, y: 0, w: 1070, h: 540 }} mark={{ x: 354, y: 72, w: 112, h: 40 }} alt="A run in the trace view with its total cost in the header." className="border-2 border-[#eceae3]/25" />
     <div className={FRONT}>
-      <Shot src={TRACE} w={2000} h={958} crop={{ x: 40, y: 462, w: 520, h: 320 }} mark={{ x: 170, y: 734, w: 108, h: 40 }} alt="Two model calls with their cost: $0.00023 for claude-haiku-5-5 and $0.00970 for gpt-6.2-sol." />
+      <Shot src={TRACE} w={2000} h={958} crop={{ x: 40, y: 462, w: 520, h: 320 }} mark={{ x: 164, y: 722, w: 108, h: 40 }} alt="Two model calls with their cost: $0.00023 for claude-haiku-5-5 and $0.00970 for gpt-6.2-sol." />
     </div>
   </div>,
 ];

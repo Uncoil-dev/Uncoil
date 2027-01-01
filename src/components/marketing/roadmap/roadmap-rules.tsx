@@ -60,7 +60,7 @@ function Dates({ play }: { play: boolean }) {
     ...roadmapStages[2].items.slice(0, 2).map((name) => ({ name, when: "No date yet" })),
   ];
   return (
-    <ul className="grid w-full gap-0 border-t-2 border-[#090909]">
+    <ul className="grid w-full grid-cols-[minmax(0,1fr)] gap-0 border-t-2 border-[#090909]">
       {rows.map((r, i) => (
         <li key={r.name} className="flex items-center justify-between gap-4 border-b border-[#090909]/20 py-2.5 text-[13px] leading-5">
           <span className="truncate">{r.name}</span>
@@ -125,7 +125,7 @@ export function RoadmapRules() {
           <h2 id="rules-title" className={H2}>Three rules decide what moves up.</h2>
           <p className="max-w-[34ch] text-base leading-7 text-[#090909]/75 md:text-lg md:leading-8 lg:pb-2">The list follows real agent teams, not a launch calendar.</p>
         </div>
-        <div className="mt-10 grid gap-5 md:mt-12 md:gap-6 lg:grid-cols-3">
+        <div className="mt-10 grid grid-cols-[minmax(0,1fr)] gap-5 md:mt-12 md:gap-6 lg:grid-cols-3">
           <Card n={0}>{(p) => <Queue {...p} />}</Card>
           <Card n={1}>{(p) => <Dates {...p} />}</Card>
           <Card n={2}>{(p) => <Optin {...p} />}</Card>

@@ -1,10 +1,12 @@
 import { wasAborted } from './aborted';
 import { AsyncLocalStorage } from "node:async_hooks";
 import { extractImages, hideImageData, IMAGE_NOTE, withoutImage, withoutImageData } from "./images";
+import { causeStepId, nextMoment } from "./cause";
+import { addText, cutText, withRule } from "./cut";
 import { mapToolArguments, maskFeedbackContent, resolveCaptureAllText, resolveCaptureContent, resolveCaptureImages, resolveEnabled, stripFeedbackContent, withErrorCode, stripSpanContent } from "./privacy";
 import { regionOfHost } from "./region";
 import { resolveRelease } from "./release";
-import { MASKED_KEY_FIX, isMaskedKey, loadUncoilEnv, whereEnvWasLookedFor } from "./env-file";
+import { MASKED_KEY_FIX, ODD_KEY_FIX, isMaskedKey, keyUnderAnotherName, loadUncoilEnv, whereEnvWasLookedFor } from "./env-file";
 import { readEnv, workingDirectory } from "./env";
 import { countStep, createStepLimit, StepLimitError, type StepLimit } from "./step-limit";
 import { nodeModules, Spool } from "./spool";
@@ -293,7 +295,8 @@ function outerRun(runId?: string): AgentScope | undefined {
 export function currentTraceContext() { return activeStep(); }
 /** The Spend Guard of the run in progress, if it has one: use it to `checkpoint(state)` or pass `signal` to your own calls. */
 export function currentGuard() { return stepContext.getStore()?.guard; }
-export function integrationPayload(value: unknown) { return payload(value); }
+/** `cut: false` is for text that still goes through `ingest`, which cuts it to size after the caller's own redaction. */
+export function integrationPayload(value: unknown, options?: { cut?: boolean }) { return options?.cut === false ? cleanText(value) : payload(value); }
 
 export function currentSpanId() {
   return activeStep()?.spanId;
@@ -309,6 +312,8 @@ const SECRET_PATTERNS: RegExp[] = [
   /\b(?:sk|pk|rk)[-_](?:live|test|proj|ant)?[-_]?[A-Za-z0-9_-]{16,}/g,
   // It looks once per word whether the word has the three parts. Trying every "eyJ" in a long word takes a time that grows with the square of its length.
   new RegExp(LONG_WORD + String.raw`\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}`, "g"),
+  // A whole private key: its last lines are not recognised as one when the first line is left out at a cut.
+  /-----BEGIN [A-Z ]{0,30}PRIVATE KEY-----(?:(?!-----BEGIN)[^"])*?-----END [A-Z ]{0,30}PRIVATE KEY-----/g,
   // Provider token formats with a fixed prefix: GitHub, AWS access key ids, Slack, Google API keys and npm.
   /\b(?:gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{22,}|AKIA[0-9A-Z]{16}|xox[abposr]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{35}|npm_[A-Za-z0-9]{36})(?![A-Za-z0-9_])/g,
 ];
@@ -372,8 +377,8 @@ function safeReplacer(keepImages = false): (this: unknown, key: string, value: u
   };
 }
 
-/** Serialise an input or output, remove obvious secrets and image data and cap its size. Images that may be sent travel as attachments. */
-function payload(value: unknown): string {
+/** Serialise an input or output and remove obvious secrets and image data. Images that may be sent travel as attachments. */
+function cleanText(value: unknown): string {
   if (value === undefined || value === null) return '';
   let text: string;
   if (typeof value === 'string') text = hideImageData(value);
@@ -385,8 +390,11 @@ function payload(value: unknown): string {
   for (const pattern of SECRET_PATTERNS) text = text.replace(pattern, hide);
   text = text.replace(SECRET_FIELD, '$1[redacted]');
   for (const pattern of MORE_SECRET_PATTERNS) text = text.replace(pattern, hide);
-  return text.length > MAX_PAYLOAD_CHARS ? `${text.slice(0, MAX_PAYLOAD_CHARS)}… [truncated ${text.length - MAX_PAYLOAD_CHARS} chars]` : text;
+  return text;
 }
+
+/** An input or output as it is sent: cleaned and cut to size. */
+const payload = (value: unknown) => cutText(cleanText(value), MAX_PAYLOAD_CHARS);
 
 /** Leave image data out of metadata and cut values longer than the payload cap so one oversized value cannot push the span past the server's body limit. */
 function capMetadata(metadata: Record<string, unknown>): Record<string, unknown> {
@@ -398,7 +406,7 @@ function capMetadata(metadata: Record<string, unknown>): Record<string, unknown>
       try { text = JSON.stringify(value, safeReplacer()); } catch { text = undefined; }
     }
     capped[key] = text !== undefined && text.length > MAX_PAYLOAD_CHARS
-      ? `${text.slice(0, MAX_PAYLOAD_CHARS)}… [truncated ${text.length - MAX_PAYLOAD_CHARS} chars]`
+      ? cutText(text, MAX_PAYLOAD_CHARS)
       : text?.includes(IMAGE_NOTE) || text?.includes(' bytes not sent]') ? (typeof value === 'string' ? text : JSON.parse(text)) : value;
   }
   return capped;
@@ -443,6 +451,10 @@ function passesLuhn(digits: string): boolean {
 
 /** Build the clean-up for `redact`. Emails, phone numbers and card numbers are masked unless `pii: false`. */
 export function buildRedactor(options?: RedactionOptions): ((text: string) => string) | undefined {
+  return redactorFor(options, (text, rule) => rule(text));
+}
+
+function redactorFor(options: RedactionOptions | undefined, run: (text: string, rule: (text: string) => string) => string): ((text: string) => string) | undefined {
   const replacement = options?.replacement ?? "[redacted]";
   const patterns: RegExp[] = [];
   const maskPii = options?.pii !== false;
@@ -454,6 +466,10 @@ export function buildRedactor(options?: RedactionOptions): ((text: string) => st
   }
   if (!patterns.length && !maskPii && !options.fn) return undefined;
   const maskCard = (m: string) => { const d = m.replace(/\D/g, ""); return d.length >= 13 && passesLuhn(d) ? replacement + m.slice(trailingEnd(m, " -")) : m; };
+  const ownRules = (text: string) => {
+    for (const pattern of patterns) text = text.replace(pattern, replacement);
+    return options!.fn ? options!.fn(text) : text;
+  };
   return (text: string) => {
     if (maskPii) {
       text = redactNumericParts(text, (part) => part.replace(CARD_NUMBER, maskCard).replace(CARD_GROUPS, maskCard));
@@ -464,8 +480,7 @@ export function buildRedactor(options?: RedactionOptions): ((text: string) => st
       text = redactNumericParts(text, (part) => part.replace(MORE_PHONES, replacement));
       text = redactNumericParts(text, (part) => part.replace(MORE_CARDS, maskCard));
     }
-    for (const pattern of patterns) text = text.replace(pattern, replacement);
-    return options!.fn ? options.fn(text) : text;
+    return patterns.length || options!.fn ? run(text, ownRules) : text;
   };
 }
 
@@ -511,11 +526,34 @@ const SMALL_LIMIT_PER_MINUTE = 1_000;
 const MAX_RATE_LIMIT_RETRIES = 10;
 /** The rate limit is counted per minute, so no pause for it needs to be longer. */
 const MAX_RATE_LIMIT_PAUSE_MS = 60_000;
+/** While Uncoil is unreachable: the first pause between tries (it doubles up to the longest), and how many requests try at once. */
+const FIRST_OUTAGE_PAUSE_MS = 2_000;
+const MAX_OUTAGE_PAUSE_MS = 30_000;
+const MAX_OPEN_REQUESTS_IN_OUTAGE = 8;
+/** How long a span is kept for another try, and how much text may wait meanwhile, so a long outage cannot fill the app's memory. */
+const MAX_OUTAGE_WAIT_MS = 10 * 60_000;
+const MAX_OUTAGE_CHARS = 32 * 1024 * 1024;
+/** A span that keeps failing while Uncoil takes others is given up on after this many times, so it cannot hold the rest back. */
+const MAX_FAILURES_WHILE_UP = 5;
+/** How long a finished script waits for an outage to end. */
+const OUTAGE_EXIT_WAIT_MS = 3_000;
+/** After this much outage a flush no longer waits for the next try, whatever its timeout. */
+const OUTAGE_FLUSH_WAIT_MS = 60_000;
+/** A flush of up to this long waits for the tries under way in an outage, not for the next one, so a web request that flushes stays quick. */
+const DEFAULT_FLUSH_MS = 10_000;
+/** After a request that got no answer in time, how long all clients leave the process without one, so a finished script can end. */
+const QUIET_AFTER_TIMEOUT_MS = 5_000;
+const TIMEOUT_RECHECK_MS = 1_000;
 /** Most tags, and longest tag, the ingest route accepts on one span. */
 const MAX_TAGS = 20;
 const MAX_TAG_LENGTH = 64;
 
-/** Delay before the single ingest retry: Retry-After as seconds or an HTTP date, defaulting to 1s and capped at 5s. */
+/** Statuses of a gateway in front of Uncoil that gets no answer (502, 504, Cloudflare's 52x), and of a route whose storage is briefly unavailable (503). */
+function isOutageStatus(status: number) {
+  return (status >= 502 && status <= 504) || (status >= 520 && status <= 530);
+}
+
+/** Delay before the quick second try of an ingest request: Retry-After as seconds or an HTTP date, defaulting to 1s and capped at 5s. */
 function retryAfterMs(header: string | null): number {
   const value = header?.trim();
   let seconds = value ? Number(value) : NaN;
@@ -557,19 +595,19 @@ function isRetryableError(error: unknown, retryableErrors: string[]): boolean {
 }
 
 /** A span that waits for its turn to be sent. `done` is called once, when Uncoil took it or it was given up on. */
-type WaitingSpan = { body: string; spanId: string; runId: string; name: string; refusals: number; accepted?: boolean; done: (accepted: boolean) => void };
+type WaitingSpan = { body: string; spanId: string; runId: string; name: string; refusals: number; queuedAt: number; failuresWhileUp: number; acceptedAtStart: number; acceptedAtFailure?: number; failures: number; notBefore: number; accepted?: boolean; done: (accepted: boolean) => void };
 
 const pendingSends = new Set<Promise<unknown>>();
 /** Counts flush() calls, so a streamed answer can tell that its route sends its spans before it returns. */
 let flushCalls = 0;
 /** How long the end of such an answer may wait for the run's last spans. */
 const STREAM_END_WAIT_MS = 2_000;
-/** For each span send, the time before which its client sends nothing because Uncoil asked for a pause (0 when it is sending). */
-const heldUntil = new WeakMap<Promise<unknown>, () => number>();
+/** For each span send, the time before which its client sends nothing because of a pause (0 when it is sending, Infinity when a caller that does not want to wait for the next try in an outage should go on). */
+const heldUntil = new WeakMap<Promise<unknown>, (waitsForNextTry: boolean) => number>();
 /** Waiting flushes, called when a client starts such a pause. */
 const pauseListeners = new Set<() => void>();
 
-async function waitFor(sends: Set<Promise<unknown>>, timeoutMs: number): Promise<boolean> {
+async function waitFor(sends: Set<Promise<unknown>>, timeoutMs: number, waitsForNextTry = timeoutMs > DEFAULT_FLUSH_MS): Promise<boolean> {
   if (sends.size === 0) return true;
   const deadline = Date.now() + timeoutMs;
   let onPause = () => {};
@@ -585,7 +623,7 @@ async function waitFor(sends: Set<Promise<unknown>>, timeoutMs: number): Promise
     })();
     // When nothing more can be sent before the deadline, waiting for it would only hold up the app.
     const held = new Promise<false>((resolve) => {
-      onPause = () => { if (sends.size > 0 && [...sends].every((send) => (heldUntil.get(send)?.() ?? 0) > deadline)) resolve(false); };
+      onPause = () => { if (sends.size > 0 && [...sends].every((send) => (heldUntil.get(send)?.(waitsForNextTry) ?? 0) >= deadline)) resolve(false); };
     });
     pauseListeners.add(onPause);
     onPause();
@@ -599,7 +637,7 @@ async function waitFor(sends: Set<Promise<unknown>>, timeoutMs: number): Promise
 /**
  * Wait until every span sent by any Uncoil client so far has finished sending.
  * Call it before a short script or serverless request handler returns.
- * Resolves to false if sends are still in flight after `timeoutMs`, or at once when Uncoil asked for a longer pause than that.
+ * Resolves to false if sends are still in flight after `timeoutMs`, or at once when Uncoil asked for a longer pause than that. While Uncoil is unreachable, only a timeout over 10 seconds waits for the next try, for up to a minute.
  */
 export function flush(timeoutMs = 10_000): Promise<boolean> {
   flushCalls++;
@@ -607,6 +645,12 @@ export function flush(timeoutMs = 10_000): Promise<boolean> {
 }
 
 let exitFlushInstalled = false;
+/** When the script first ran out of work. */
+let finishedAt: number | undefined;
+/** Over all clients: requests under way, and when the last one ran out of time and the last one was accepted. */
+let openInProcess = 0;
+let lastTimeoutAt = 0;
+let lastAcceptedAt = 0;
 
 // Node.js emits beforeExit when the event loop empties, so a short script finishes its sends before it ends.
 // process.exit() and uncaught errors skip beforeExit and only emit exit, where nothing asynchronous runs any more.
@@ -615,7 +659,7 @@ function installExitFlush() {
   const proc = (globalThis as { process?: { on?: (event: string, listener: () => void) => unknown } }).process;
   if (typeof proc?.on !== "function") return;
   exitFlushInstalled = true;
-  proc.on("beforeExit", () => flush());
+  proc.on("beforeExit", () => { finishedAt ??= Date.now(); return waitFor(pendingSends, DEFAULT_FLUSH_MS, true); });
   proc.on("exit", () => sendUnsentSpans());
 }
 
@@ -681,12 +725,12 @@ export class UncoilClient {
     }
     this.sampleRate = config.sampleRate ?? 1;
     this.keepErrors = config.keepErrors ?? true;
-    this.redactor = buildRedactor(config.redact);
+    this.redactor = redactorFor(config.redact, (text, rule) => withRule(text, MAX_PAYLOAD_CHARS, rule));
     if (enabled && !this.apiKey) {
-      this.report(new UncoilError("missing_key", "No Uncoil API key was found, so nothing will be recorded.", `Pass { apiKey } to the client, set the UNCOIL_API_KEY environment variable, or add it to .env or .env.local. You can create a key on the API keys page of your dashboard.${whereEnvWasLookedFor(cwd)}`));
+      this.report(new UncoilError("missing_key", "No Uncoil API key was found, so nothing will be recorded.", `Pass { apiKey } to the client, set the UNCOIL_API_KEY environment variable, or add it to .env or .env.local. You can create a key on the API keys page of your dashboard.${whereEnvWasLookedFor(cwd)}${keyUnderAnotherName()}`));
     } else if (enabled && !/^uncoil_sk_live_/.test(this.apiKey)) {
       const stray = /^(["'`]|Bearer\s)/i.test(this.apiKey) ? " The value starts with a quote or \"Bearer \"; paste only the key itself." : "";
-      this.report(new UncoilError("odd_key", "That API key does not look like an Uncoil key (they start with uncoil_sk_live_).", `Copy the key again from the API keys page of your dashboard; make sure no other service's key was pasted by mistake.${stray}`));
+      this.report(new UncoilError("odd_key", "That API key does not look like an Uncoil key (they start with uncoil_sk_live_).", `${ODD_KEY_FIX}${stray}`));
     }
     // With no region set, the key's own region picks the host, so a US key works without extra config.
     const keyRegion = apiKeyRegion(this.apiKey);
@@ -752,16 +796,17 @@ export class UncoilClient {
     }
   }
 
-  /** Text cleaned of secrets, cut to size and passed through the caller's own redaction. `cleaned` text skips the first two. */
-  private mask(value: unknown, cleaned = false): string {
-    const text = cleaned && typeof value === 'string' ? value : payload(value);
+  /** Text cleaned of secrets, passed through the caller's own redaction and then cut to size, so no half of a secret is left at a cut. `cleaned` text only gets the redaction. */
+  private mask(value: unknown, cleaned = false, max = MAX_PAYLOAD_CHARS): string {
+    const isSaved = cleaned && typeof value === 'string';
+    const text = isSaved ? value : cleanText(value);
     const masked = this.redactor && text ? this.redactor(text) : text;
     if (typeof masked !== 'string') {
       // An async function: its promise is not used, and nobody else would handle its rejection, which ends the process.
       Promise.resolve(masked).catch(() => {});
       throw new TypeError("redact did not return a string");
     }
-    return masked;
+    return isSaved ? masked : cutText(masked, max);
   }
 
   private reportRedactFailed(error: unknown, what: "span" | "feedback") {
@@ -788,7 +833,8 @@ export class UncoilClient {
         input: mask(scan.value),
         output: mask(span.output),
         errorMessage: span.errorMessage === undefined ? undefined : mask(span.errorMessage),
-        stackTrace: span.stackTrace === undefined ? undefined : mask(span.stackTrace),
+        // The lines nearest to the failure come first.
+        stackTrace: span.stackTrace === undefined ? undefined : this.mask(span.stackTrace, saved, Infinity).slice(0, MAX_PAYLOAD_CHARS),
       };
     } catch (error) {
       // A failing redaction hook must not break the caller's agent or let unredacted text through.
@@ -856,12 +902,21 @@ export class UncoilClient {
 
   /** Spans are dropped without a request until this time, after a 429 that said the plan is used up. */
   private planUsedUpUntil = 0;
-  /** Spans wait until this time, after a 429 that said too many arrived this minute. */
+  /** Spans wait until this time, after a 429 that said too many arrived this minute, or while Uncoil is unreachable. */
   private pausedUntil = 0;
   /** Requests that may be open at once: fewer after such a pause, growing again while spans are taken. */
   private maxOpen = MAX_OPEN_REQUESTS;
   private takenSinceGrowth = 0;
   private wakeTimer: ReturnType<typeof setTimeout> | undefined;
+  /** Tries in a row that found Uncoil unreachable; 0 while it answers. */
+  private outageTries = 0;
+  /** When Uncoil was first unreachable since it last answered, and for which span last. */
+  private failingSince: number | undefined;
+  private lastFailed: WaitingSpan | undefined;
+  /** The last request that failed got no answer in time, so another one could take as long. */
+  private hangs = false;
+  private acceptedSpans = 0;
+  private pendingChars = 0;
   private waiting: WaitingSpan[] = [];
   private openRequests = 0;
   private openRequestsByRun = new Map<string, number>();
@@ -904,7 +959,7 @@ export class UncoilClient {
     else if (status === 403) this.report(new UncoilError("forbidden", `This API key is not allowed to send data (403${reason}).`, "Check that the key belongs to the project you expect and has not been disabled.", status));
     else if (status === 413) this.report(new UncoilError("payload_too_large", "Uncoil did not accept a span because it was too large (413).", "Shorten very large inputs or outputs, or set captureContent: false to send only metadata.", status));
     else if (status === 429) this.report(new UncoilError("rate_limited", "This project reached its spans per minute limit (429), so Uncoil is getting the rest more slowly.", "Waiting spans are sent again when the minute is over. To stay under the limit, lower the volume with sampleRate (for example 0.2) or upgrade your plan.", status));
-    else if (status >= 500) this.report(new UncoilError("server_error", `Uncoil had a problem on its side (${status}).`, "Your app is not affected; data from this moment may be missing. Check the status page if it keeps happening.", status));
+    else if (status >= 500) this.report(new UncoilError("server_error", `Uncoil had a problem on its side (${status}).`, isOutageStatus(status) ? `Your app keeps running. ${this.outageFate()}` : "Your app is not affected; data from this moment may be missing. Check the status page if it keeps happening.", status));
     else this.report(new UncoilError("rejected", `Uncoil did not accept a span (${status}${reason}).`, "Update the SDK to the latest version; if it still happens, contact support.", status));
     return status === 429;
   }
@@ -983,31 +1038,37 @@ export class UncoilClient {
     return `${which} are dropped.${this.canTurnOnSpool ? " To keep unsent spans on this machine and send them at the next start, set UNCOIL_SPOOL=on. The files can hold prompts and answers." : ""}`;
   }
 
+  private outageFate() {
+    return `Uncoil is tried again for up to ${MAX_OUTAGE_WAIT_MS / 60_000} minutes; ${this.unsentFate("spans not sent by then, or before the program ends,")}`;
+  }
+
   private send(span: SpanData & { spanId: string }) {
     let body: string;
     try { body = JSON.stringify(span, safeReplacer(true)); } catch { return; } // telemetry must never throw into the app
     this.spool?.write(span.spanId, body);
-    if (this.pending.size >= MAX_IN_FLIGHT_SPANS) {
+    if (this.pending.size >= MAX_IN_FLIGHT_SPANS || (this.failingSince !== undefined && this.pendingChars + body.length > MAX_OUTAGE_CHARS)) {
       this.log(`dropped span "${span.toolName ?? span.spanType}": ${this.pending.size} sends already in flight`);
-      this.report(new UncoilError("queue_full", `${MAX_IN_FLIGHT_SPANS} spans are still waiting to be sent to Uncoil.`, `Uncoil is slow or unreachable. Your app keeps running; until sends finish, ${this.unsentFate("new spans")}`));
+      this.report(new UncoilError("queue_full", `${this.pending.size} spans are still waiting to be sent to Uncoil.`, `Uncoil is slow or unreachable. Your app keeps running; until sends finish, ${this.unsentFate("new spans")}`));
       return;
     }
 
     const settle = signals.register(signals.scope(this.host, this.projectId, this.apiKey, span.runId ?? ""), span.spanId, !span.parentSpanId && (span.spanType === "run_end" || span.spanType === "error"));
-    const unsent: UnsentSpan = { url: this.ingestUrl, apiKey: this.apiKey, body, spanId: span.spanId, spool: this.spool, heldUntil: () => this.pausedUntil };
+    const unsent: UnsentSpan = { url: this.ingestUrl, apiKey: this.apiKey, body, spanId: span.spanId, spool: this.spool, heldUntil: () => (this.outageTries > 0 ? 0 : this.pausedUntil) };
     if (this.flushOnExit) unsentSpans.add(unsent);
     let finish = () => {};
     const send = new Promise<void>((resolve) => { finish = resolve; });
     this.pending.add(send);
+    this.pendingChars += body.length;
     this.pendingAll.add(send);
     pendingSends.add(send);
-    heldUntil.set(send, () => this.sendsHeldUntil());
+    heldUntil.set(send, (waitsForNextTry) => this.sendsHeldUntil(waitsForNextTry));
     this.waiting.push({
-      body, spanId: span.spanId, runId: span.runId ?? "", name: String(span.toolName ?? span.spanType), refusals: 0,
+      body, spanId: span.spanId, runId: span.runId ?? "", name: String(span.toolName ?? span.spanType), refusals: 0, queuedAt: Date.now(), failuresWhileUp: 0, acceptedAtStart: 0, failures: 0, notBefore: 0,
       done: (accepted) => {
         settle(accepted);
         unsentSpans.delete(unsent);
         this.pending.delete(send);
+        this.pendingChars -= body.length;
         this.pendingAll.delete(send);
         pendingSends.delete(send);
         if (this.pending.size === 0) this.spool?.compact();
@@ -1017,8 +1078,56 @@ export class UncoilClient {
     this.sendWaiting();
   }
 
-  private sendsHeldUntil() {
-    return this.waiting.length > 0 && this.openRequests === 0 ? this.pausedUntil : 0;
+  private sendsHeldUntil(waitsForNextTry: boolean) {
+    if (this.waiting.length === 0 || this.openRequests > 0) return 0;
+    const now = Date.now();
+    const nextTry = Math.max(this.pausedUntil, Math.min(...this.waiting.map((span) => span.notBefore)));
+    if (this.mayHangAgain(now) && (finishedAt !== undefined || !waitsForNextTry)) return Infinity;
+    // A pause Uncoil asked for ends at a known time, and what waits is then taken.
+    if (nextTry <= now || (this.outageTries === 0 && this.pausedUntil > now)) return nextTry;
+    // Uncoil was unreachable for these. A finished script does not stay for a try that is far off or could hang again, and
+    // flush(Infinity) does not hang on a blocked network.
+    if (!waitsForNextTry || now - (this.failingSince ?? now) > OUTAGE_FLUSH_WAIT_MS) return Infinity;
+    if (finishedAt !== undefined && (this.hangs || nextTry > finishedAt + OUTAGE_EXIT_WAIT_MS)) return Infinity;
+    return nextTry;
+  }
+
+  /** While requests run out of time, a new one starts only when no other is open and after a quiet moment. Otherwise they would overlap and keep a finished script running. */
+  private mayHangAgain(now: number) {
+    return this.hangs && lastAcceptedAt <= lastTimeoutAt && (openInProcess > 0 || now < lastTimeoutAt + QUIET_AFTER_TIMEOUT_MS);
+  }
+
+  private wakeAt(time: number) {
+    clearTimeout(this.wakeTimer);
+    this.wakeTimer = setTimeout(() => this.sendWaiting(), time - Date.now());
+    // The timer alone does not keep a finished script running for up to a minute.
+    (this.wakeTimer as { unref?: () => void }).unref?.();
+  }
+
+  /** Uncoil could not be reached: hold all sends back for a while, longer each time. Requests that failed together count once. */
+  private pauseForOutage(span: WaitingSpan, retryAfter: number, mayBeTheSpan: boolean) {
+    const now = Date.now();
+    this.failingSince ??= now;
+    const another = this.lastFailed !== undefined && this.lastFailed !== span;
+    this.lastFailed = span;
+    // When others got through meanwhile, or none but this one failed yet, it may be about this span, so only that one is held back.
+    if (now < this.pausedUntil || this.acceptedSpans > span.acceptedAtStart || (mayBeTheSpan && !another && this.outageTries === 0)) return;
+    const pause = Math.min(FIRST_OUTAGE_PAUSE_MS * 2 ** this.outageTries++, MAX_OUTAGE_PAUSE_MS);
+    // The random part keeps many apps from coming back at the same moment.
+    this.pausedUntil = now + Math.max(pause * (1 + Math.random() / 4), retryAfter);
+  }
+
+  /** Whether a span that found Uncoil unreachable is kept for another try. Also gives up on waiting spans that are too old. */
+  private keepForOutage(span: WaitingSpan): boolean {
+    if (span.acceptedAtFailure !== undefined && this.acceptedSpans > span.acceptedAtFailure) span.failuresWhileUp++;
+    span.acceptedAtFailure = this.acceptedSpans;
+    if (this.outageTries === 0) span.notBefore = Date.now() + Math.min(FIRST_OUTAGE_PAUSE_MS * 2 ** span.failures++, MAX_OUTAGE_PAUSE_MS);
+    const oldest = Date.now() - MAX_OUTAGE_WAIT_MS;
+    const tooOld = this.waiting.filter((other) => other.queuedAt < oldest);
+    if (tooOld.length > 0) this.waiting = this.waiting.filter((other) => other.queuedAt >= oldest);
+    for (const other of tooOld) other.done(false);
+    if (tooOld.length > 0 || span.queuedAt < oldest) this.report(new UncoilError("outage", `Uncoil could not be reached for ${MAX_OUTAGE_WAIT_MS / 60_000} minutes.`, `Your app keeps running, and new spans are still tried. ${this.unsentFate("Older ones")}`));
+    return span.queuedAt >= oldest && span.failuresWhileUp < MAX_FAILURES_WHILE_UP;
   }
 
   /** Starts as many waiting spans as may be open at once, oldest first. During a pause it only sets a timer for the end of it. */
@@ -1031,32 +1140,47 @@ export class UncoilClient {
     }
     if (now < this.pausedUntil) {
       if (this.openRequests === 0) for (const listener of [...pauseListeners]) listener();
-      clearTimeout(this.wakeTimer);
-      this.wakeTimer = setTimeout(() => this.sendWaiting(), this.pausedUntil - now);
-      // The timer alone does not keep a finished script running for up to a minute.
-      (this.wakeTimer as { unref?: () => void }).unref?.();
+      this.wakeAt(this.pausedUntil);
       return;
     }
-    for (let i = 0; i < this.waiting.length && this.openRequests < this.maxOpen;) {
+    if (this.waiting.length > 0 && this.mayHangAgain(now)) {
+      if (this.openRequests === 0) for (const listener of [...pauseListeners]) listener();
+      this.wakeAt(now + TIMEOUT_RECHECK_MS);
+      return;
+    }
+    // Waits for the last answers of the try before, so a finished script is not kept running by one slow request after another.
+    if (this.outageTries > 0 && this.openRequests > 0) return;
+    const maxOpen = this.outageTries > 0 ? Math.min(this.maxOpen, MAX_OPEN_REQUESTS_IN_OUTAGE) : this.maxOpen;
+    for (let i = 0; i < this.waiting.length && this.openRequests < maxOpen;) {
       const open = this.openRequestsByRun.get(this.waiting[i].runId) ?? 0;
-      if (open >= MAX_OPEN_REQUESTS_PER_RUN) { i++; continue; }
+      if (open >= MAX_OPEN_REQUESTS_PER_RUN || this.waiting[i].notBefore > now) { i++; continue; }
       const [span] = this.waiting.splice(i, 1);
       this.openRequests++;
+      openInProcess++;
+      span.acceptedAtStart = this.acceptedSpans;
       this.openRequestsByRun.set(span.runId, open + 1);
-      void this.post(span).catch(() => false).then((again) => {
+      void this.post(span).catch(() => "done" as const).then((result) => {
         this.openRequests--;
+        openInProcess--;
         const left = (this.openRequestsByRun.get(span.runId) ?? 1) - 1;
         if (left > 0) this.openRequestsByRun.set(span.runId, left);
         else this.openRequestsByRun.delete(span.runId);
-        if (again && ++span.refusals <= MAX_RATE_LIMIT_RETRIES) this.waiting.unshift(span);
+        const again = result === "refused" ? ++span.refusals <= MAX_RATE_LIMIT_RETRIES : result === "unreachable" && this.keepForOutage(span);
+        // One that found Uncoil unreachable goes to the back, so a few that always fail do not take every try.
+        if (again && result === "refused") this.waiting.unshift(span);
+        else if (again) this.waiting.push(span);
         else span.done(span.accepted === true);
         this.sendWaiting();
       });
     }
+    if (this.openRequests === 0 && this.waiting.length > 0) {
+      this.wakeAt(Math.min(...this.waiting.map((span) => span.notBefore)));
+      for (const listener of [...pauseListeners]) listener();
+    }
   }
 
-  /** Sends one span. Resolves to true when it should be sent again after a pause. */
-  private async post(span: WaitingSpan): Promise<boolean> {
+  /** Sends one span. "refused" (too many this minute) and "unreachable" mean it should be sent again after a pause. */
+  private async post(span: WaitingSpan): Promise<"done" | "refused" | "unreachable"> {
     this.log(`sending span "${span.name}" to ${this.ingestUrl} (${this.openRequests} in flight)`);
     const doFetch = async () => fetch(this.ingestUrl, {
       method: 'POST',
@@ -1070,12 +1194,12 @@ export class UncoilClient {
     try {
       // A dropped connection (reset, DNS blip) is retried once; a timeout is not, so a hung host cannot hold a span for two full timeouts.
       let response = await doFetch().catch(async (err) => {
-        if (err?.name === "TimeoutError" || err?.name === "AbortError") throw err;
+        if (err?.name === "TimeoutError" || err?.name === "AbortError" || this.outageTries > 0) throw err;
         await sleep(1000);
         return doFetch();
       });
-      // A 503 means storage is briefly unavailable and the route asks for a retry; a 502 or 504 is a gateway hiccup in front of it. Try once more after Retry-After (at most 5s).
-      if (response.status === 502 || response.status === 503 || response.status === 504) {
+      // Most of these are over in a moment, so try once more after Retry-After (at most 5s) before holding everything back.
+      if (isOutageStatus(response.status) && this.outageTries === 0) {
         await sleep(retryAfterMs(response.headers.get("Retry-After")));
         response = await doFetch();
       }
@@ -1083,16 +1207,31 @@ export class UncoilClient {
       // After a final answer the span leaves the disk copy; the others are tried again on the next start.
       if (isFinalStatus(response.status)) this.spool?.done(span.spanId);
       span.accepted = response.ok;
-      return await this.checkIngestResponse(response);
+      if (isOutageStatus(response.status)) {
+        this.hangs = false;
+        this.pauseForOutage(span, retryAfterMs(response.headers.get("Retry-After")), true);
+      } else {
+        if (this.outageTries > 0) this.outageTries = this.pausedUntil = 0;
+        this.failingSince = this.lastFailed = undefined;
+      }
+      if (response.ok) {
+        this.acceptedSpans++;
+        lastAcceptedAt = Date.now();
+      }
+      const refused = await this.checkIngestResponse(response);
+      return isOutageStatus(response.status) ? "unreachable" : refused ? "refused" : "done";
     } catch (err) {
-      this.report(new UncoilError("network", `Could not reach Uncoil (${(err as Error)?.message ?? err}).`, `Check your internet connection and the host setting. Your app keeps running; ${this.unsentFate("these spans")}`));
-      return false;
+      this.hangs = (err as Error)?.name === "TimeoutError";
+      if (this.hangs) lastTimeoutAt = Date.now();
+      this.pauseForOutage(span, 0, this.hangs);
+      this.report(new UncoilError("network", `Could not reach Uncoil (${(err as Error)?.message ?? err}).`, `Check your internet connection and the host setting. Your app keeps running. ${this.outageFate()}`));
+      return "unreachable";
     }
   }
 
   /**
    * Wait until the spans this client has sent have finished sending.
-   * Resolves to false if sends are still in flight after `timeoutMs`, or at once when Uncoil asked for a longer pause than that.
+   * Resolves to false if sends are still in flight after `timeoutMs`, or at once when Uncoil asked for a longer pause than that. While Uncoil is unreachable, only a timeout over 10 seconds waits for the next try, for up to a minute.
    */
   flush(timeoutMs = 10_000): Promise<boolean> {
     flushCalls++;
@@ -1187,7 +1326,7 @@ export class UncoilClient {
     this.pendingAll.add(work);
     pendingSends.add(work);
     // A score waits for its spans, so a pause that holds them back holds it back too.
-    heldUntil.set(work, () => (sending ? 0 : this.sendsHeldUntil()));
+    heldUntil.set(work, (waitsForNextTry) => (sending ? 0 : this.sendsHeldUntil(waitsForNextTry)));
     const cleanup = () => {
       this.pendingAll.delete(work);
       pendingSends.delete(work);
@@ -1451,7 +1590,7 @@ export class UncoilClient {
             // An `error` step ends the run as failed, so it is only right when no model is left to try.
             spanType: isLastTry && !rootEndsRun ? "error" : "llm_call",
             errorType: error instanceof Error ? error.name : "Error",
-            errorMessage: payload(errorText(error)),
+            errorMessage: cleanText(errorText(error)),
             input,
             output: errorText(error),
             modelId: currentModel,
@@ -1582,6 +1721,7 @@ export async function span<T>(name: string, fn: (step: Step) => T | Promise<T>, 
   // A step outside any run gets a run of its own, which has to end with it.
   const ownRunRoot = !options.root && inheritedRun === "unknown" ? createId() : undefined;
   const started = Date.now();
+  const startedAt = nextMoment();
   const outer = !options.root && parent?.runId === runId ? parent : undefined;
   const isAgent = options.root || options.nested;
   const context: StepContext = { runId, spanId: step.id, traceName: options.root || ownRunRoot ? name : outer?.traceName, client: options.client ?? parent?.client, brokenStream: isAgent ? {} : outer?.brokenStream, chainId: currentChainId() };
@@ -1620,6 +1760,7 @@ export async function span<T>(name: string, fn: (step: Step) => T | Promise<T>, 
     if (failed && options.root) client.announceFailedRun(runId, failedStepName(error) ?? name);
     else if (failed) markFailedStep(error, name);
     else if (options.root) client.announceFinishedRun(runId);
+    const causeId = failed ? causeStepId(error, step.id, startedAt) : undefined;
     const sent: SpanData = {
       spanId: step.id,
       runId,
@@ -1632,12 +1773,12 @@ export async function span<T>(name: string, fn: (step: Step) => T | Promise<T>, 
       latencyMs: Date.now() - started,
       costUsd: 0,
       createdAt: new Date(started).toISOString(),
-      metadata: withErrorCode(endsRun ? { ...step.metadata, stepType: step.type } : step.metadata, failed ? error : undefined),
+      metadata: withErrorCode({ ...step.metadata, ...(endsRun ? { stepType: step.type } : {}), ...(causeId ? { causeStepId: causeId } : {}) }, failed ? error : undefined),
       ...step.fields,
       ...(failed ? {
         errorType: error instanceof Error ? error.name : 'Error',
-        errorMessage: payload(message),
-        ...(error instanceof Error && error.stack && !hidesError ? { stackTrace: payload(error.stack).slice(0, MAX_STACK_TRACE_CHARS) } : {}),
+        errorMessage: cleanText(message),
+        ...(error instanceof Error && error.stack && !hidesError ? { stackTrace: cleanText(error.stack).slice(0, MAX_STACK_TRACE_CHARS) } : {}),
       } : {}),
     };
     client.ingest(sent);
@@ -1902,8 +2043,8 @@ function traceResponse(response: Response, step: Step, args: unknown[], finished
   const keep = (chunk: unknown) => {
     if (!(chunk instanceof Uint8Array)) return;
     bytes += chunk.byteLength;
-    // Twice the recorded size, so a secret at the cut is still seen whole and a long answer is not kept in memory.
-    if (isText && text.length < 2 * MAX_PAYLOAD_CHARS) text += decoder.decode(chunk, { stream: true });
+    // Cut to size when the step is sent. A very long answer is not kept in memory.
+    if (isText) text = addText(text, decoder.decode(chunk, { stream: true }));
   };
 
   const body = new ReadableStream<Uint8Array>({

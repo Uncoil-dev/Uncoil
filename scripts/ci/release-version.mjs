@@ -1,9 +1,10 @@
 // Picks the next release version from the conventional commit messages merged
 // since the newest vX.Y.Z tag: a "!" type or a BREAKING CHANGE footer is major,
 // feat is minor, fix/perf/security/revert are patch, anything else releases nothing.
+// Before 1.0.0 a breaking change is a minor release, as semver allows for 0.x.
 //
 // Run from a checkout with tags: prints "<previous tag> <next version>", or
-// nothing when no release is due.
+// nothing when no release is due. Pass --leave-zero to go from 0.x to 1.0.0.
 
 import { execFileSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
@@ -31,8 +32,11 @@ export function releaseBump(messages) {
   return best;
 }
 
-export function nextVersion(version, bump) {
+/** The version after `version`. Only `leaveZero` moves 0.x to 1.0.0. */
+export function nextVersion(version, bump, { leaveZero = false } = {}) {
   const [major, minor, patch] = version.split(".").map(Number);
+  if (major === 0 && leaveZero) return "1.0.0";
+  if (major === 0 && bump === "major") return `0.${minor + 1}.0`;
   if (bump === "major") return `${major + 1}.0.0`;
   if (bump === "minor") return `${major}.${minor + 1}.0`;
   return `${major}.${minor}.${patch + 1}`;
@@ -53,5 +57,6 @@ if (import.meta.url === pathToFileURL(process.argv[1]).href) {
   if (!tag) throw new Error("No vX.Y.Z tag found");
   const messages = git("log", "--format=%B%x00", `${tag}..HEAD`).split("\0").map((m) => m.trim()).filter(Boolean);
   const bump = releaseBump(messages);
-  if (bump) console.log(`${tag} ${nextVersion(tag.slice(1), bump)}`);
+  const leaveZero = process.argv.includes("--leave-zero");
+  if (bump) console.log(`${tag} ${nextVersion(tag.slice(1), bump, { leaveZero })}`);
 }

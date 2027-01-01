@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { addText } from "../src/cut";
 import { integrationPayload, MAX_PAYLOAD_CHARS } from "../src/index";
 
 describe("integrationPayload", () => {
@@ -110,11 +111,90 @@ describe("integrationPayload", () => {
     expect(integrationPayload(text)).toBe(text);
   });
 
-  it("cuts text over the cap and notes how many chars were dropped", () => {
-    const extra = 37;
-    const result = integrationPayload("a".repeat(MAX_PAYLOAD_CHARS + extra));
-    expect(result.startsWith("a".repeat(MAX_PAYLOAD_CHARS))).toBe(true);
-    expect(result.slice(MAX_PAYLOAD_CHARS)).toBe(`… [truncated ${extra} chars]`);
+  it("keeps the start and the end of a long text and notes how many chars were left out", () => {
+    const text = `first words\n${"a".repeat(20_000)}\nlast words`;
+    const result = integrationPayload(text);
+    const [, head, dropped, tail] = /^(first words\na+)… \[truncated (\d+) chars\] …(a+\nlast words)$/.exec(result)!;
+    expect(head.length + Number(dropped) + tail.length).toBe(text.length);
+    expect(result.length).toBeLessThanOrEqual(MAX_PAYLOAD_CHARS);
+    expect(integrationPayload(result)).toBe(result);
+  });
+
+  const system = { role: "system", content: `RULES ${"r ".repeat(15_000)}` };
+  const messagesOf = (value: unknown): Array<{ role: string; content: string }> => {
+    const result = integrationPayload(value);
+    expect(result.length).toBeLessThanOrEqual(MAX_PAYLOAD_CHARS);
+    return JSON.parse(result);
+  };
+
+  it("keeps the newest message whole behind long instructions, as readable JSON", () => {
+    const messages = messagesOf([system, { role: "user", content: "Why was order 7 refused?" }]);
+    expect(messages[0]).toEqual({ role: "system", content: expect.stringMatching(/^RULES .*… \[truncated \d+ chars\] …/) });
+    expect(messages[1]).toEqual({ role: "user", content: "Why was order 7 refused?" });
+  });
+
+  it("leaves out the middle of a long chat, and keeps the newest question and the last messages", () => {
+    const work = Array.from({ length: 60 }, (_, i) => ({ role: i % 2 ? "tool" : "assistant", content: `step ${i} ${"d ".repeat(400)}` }));
+    const messages = messagesOf([system, { role: "user", content: "older" }, { role: "assistant", content: "ok" }, { role: "user", content: "THE QUESTION" }, ...work]);
+    expect(messages.filter((message) => message.role === "user").at(-1)!.content).toBe("THE QUESTION");
+    expect(messages.at(-1)).toEqual(work.at(-1));
+    expect(messages.find((message) => message.role === "truncated")!.content).toMatch(/^… \[truncated \d+ chars\] … \d+ messages left out$/);
+  });
+
+  it("keeps the first and last rows of a long result, and the short fields beside a long one", () => {
+    const result = JSON.parse(integrationPayload({ ok: false, error: "no stock", rows: Array.from({ length: 5_000 }, (_, id) => ({ id })), page: "p ".repeat(20_000) }));
+    expect(result).toMatchObject({ ok: false, error: "no stock" });
+    expect(result.rows[1]).toEqual({ id: 1 });
+    expect(result.rows.at(-1)).toEqual({ id: 4_999 });
+  });
+
+  it("does not round long numbers in JSON text", () => {
+    expect(integrationPayload(`{"id":12345678901234567890,"text":"${"t".repeat(20_000)}"}`)).toContain("12345678901234567890");
+  });
+
+  it("cuts at a new line or field, so no part keeps half a value or a value without its name", () => {
+    const line = "deploy_note = abcdefghijklmnopqrstuvwxyz0123456789";
+    for (const [before, after] of [["\n", "\n"], ["\\n", "\\n"], [', "a": "', '", "b": "']]) {
+      for (let shift = 0; shift < line.length; shift++) {
+        const tail = integrationPayload("x".repeat(20_000) + before + line + after + "y".repeat(5_930 + shift)).split("chars] …")[1];
+        expect(tail.includes(line) || !/[a-z0-9]{4}/.test(tail.replace(/y+$/, ""))).toBe(true);
+        const head = integrationPayload("x".repeat(3_930 + shift) + before + line + after + "y".repeat(20_000)).split("… [")[0];
+        expect(head.includes(line) || !/[a-z0-9]{4}/.test(head.replace(/^x+/, "").replace(/y+$/, ""))).toBe(true);
+      }
+    }
+  });
+
+  it("masks a private key whole, so a cut cannot leave its last lines", () => {
+    const body = Array.from({ length: 25 }, (_, i) => `Line${i}${"k".repeat(58)}`).join("\n");
+    const text = `${"x".repeat(20_000)}\n${"-----BEGIN "}PRIVATE KEY-----\n${body}\n-----END PRIVATE KEY-----\n${"y".repeat(5_000)}`;
+    expect(integrationPayload(text)).not.toContain("kkkk");
+    expect(integrationPayload([{ role: "user", content: text }])).not.toContain("kkkk");
+  });
+
+  it("stays fast on a long unfinished JSON string next to a long number", () => {
+    const start = performance.now();
+    expect(integrationPayload(`[12345678901234567890,"${'\\"\\a'.repeat(50_000)}`)!.length).toBeLessThanOrEqual(10_000);
+    expect(performance.now() - start).toBeLessThan(2_000);
+  });
+
+  it("stays fast on a long text inside very deep JSON", () => {
+    const start = performance.now();
+    const text = integrationPayload("[".repeat(3_000) + JSON.stringify("x ".repeat(100_000)) + "]".repeat(3_000))!;
+    expect(text.length).toBeLessThanOrEqual(10_000);
+    expect(text).toContain("chars] …");
+    expect(performance.now() - start).toBeLessThan(1_000);
+  });
+
+  it("ends a very long stream before the word it stopped in, so half a key is not kept", () => {
+    const key = ["sk", "proj", "QzXwAbCdEfGhIjKlMnOpQrSt"].join("-");
+    for (const before of ["word ".repeat(39_998), "word\n".repeat(39_998), "x".repeat(199_980) + '"']) {
+      let text = "";
+      for (const part of [before, key.slice(0, 12), key.slice(12), " and more text"]) text = addText(text, part);
+      expect(text).toMatch(/… \[truncated after 200000 chars\]$/);
+      expect(text.length).toBeLessThan(200_100);
+      expect(integrationPayload(text)).not.toMatch(/sk-proj|QzXw|and more/);
+    }
+    expect(addText("a", "b")).toBe("ab");
   });
 
   it("keeps readable JSON for circular references and BigInt values", () => {

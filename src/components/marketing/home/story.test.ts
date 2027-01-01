@@ -70,8 +70,10 @@ test("the setup prompt covers plain fetch calls, the wait for sign-in and the ho
   assert.equal(step("instrumentation.ts"), 4);
   assert.equal(step("await span("), 5);
   assert.equal(step("UncoilClaudeAgent"), 5);
-  assert.equal(step("Model calls with plain fetch or requests"), 5);
-  assert.equal(step("must return its answer, not yield it"), 5);
+  assert.equal(step("Model calls with plain fetch, requests or a library init() does not see"), 5);
+  assert.match(SETUP_STEPS[2], /until the command ends\. Go on without a message from me only if it says it connected to a project\. If I cancelled, stop and ask me\. If the code ran out, run it again/);
+  assert.match(SETUP_STEPS[4], /returns a stream made elsewhere, [^.]*the run ends before the answer does[^.]*wrap an `async function\*`/);
+  assert.match(SETUP_STEPS[5], /stop the one you started\. .*one normal run are fine without asking\. Ask me first if a tool, or starting the app, could send a message, change live data or spend money beyond that/);
   const langChain = /LangChain in my own loop: [^.]*remove init\(\)[^.]*UncoilLangGraphHandler\(\)\]` or [^.]*\.langgraph_callback\(\)[^.]*\. Put no span on tools made with LangChain/;
   assert.match(SETUP_STEPS[4], langChain, "no init(), or each model call is recorded twice");
   for (const text of ["wrapGoogleGenAI(client)", "uncoil.wrap_google_genai(client)", ".finally(() => flush())", "atexit.register(uncoil.flush)"]) assert.equal(step(text), 5, text);
@@ -534,6 +536,7 @@ test("every link the homepage sections end on leads to a page that exists", () =
     if (!slug) assert.ok(existsSync(`src/app/(frontend)/${area}/page.tsx`), `${href}: no such page`);
     else if (area === "product") assert.ok(features.includes(slug), `${href}: not a feature page`);
     else if (area === "integrations") assert.ok(integrationGuides.some((g) => g.slug === slug), `${href}: not an integration guide`);
+    else if (area === "tools") assert.ok(existsSync(`src/app/(frontend)/tools/${slug.split("#")[0]}/page.tsx`), `${href}: no such tool`);
     else if (area === "docs") assert.ok(guide.includes(`https://www.uncoil.dev${href})`), `${href}: not a listed docs page`);
     else assert.fail(`${href}: unknown area`);
   }

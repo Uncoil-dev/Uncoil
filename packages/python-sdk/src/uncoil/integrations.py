@@ -9,11 +9,13 @@ import weakref
 from types import SimpleNamespace
 from typing import Any, Set
 from urllib.parse import urlsplit
-from . import _client, _current_trace_name, current_run_id, current_span_id, _payload
+from . import _client, _current_trace_name, current_run_id, current_span_id, _clean_text
 from ._collecting import Var
 from ._streams import elapsed_ms
+from .cut import add_text
 from .guard import GuardStep, GuardStopError, _current as _current_guard
 from .privacy import ALL_PARTS, hold_back, with_error_code
+from .cause import cause_step_id, next_moment
 from .stack import stack_trace
 from ._unfinished import step_closed, step_opened
 
@@ -29,6 +31,7 @@ class Observation:
         self.options = options
         self.client = _client(options.get("client"))
         self.started = time.time()
+        self.started_at = next_moment()
         self.ended = False
         self.reported = False  # A tracing processor records this call and reads what it needs from here, so nothing is sent.
         self.error = None
@@ -138,7 +141,7 @@ class Observation:
         slots = self.__dict__.setdefault("_tool_slots", {})
         whole = [block for block in map(_dict, result["content"]) if block.get("type") == "tool_use"] if isinstance(result.get("content"), list) else []
         # A stream's final message repeats the calls that arrived in pieces.
-        if whole: calls[:] = [dict(id=block.get("id"), name=block.get("name"), arguments=json.dumps(block.get("input") or {})[:10000]) for block in whole]
+        if whole: calls[:] = [dict(id=block.get("id"), name=block.get("name"), arguments=add_text("", json.dumps(block.get("input") or {}))) for block in whole]
         block = _dict(event.get("content_block") or {})
         if event.get("type") == "content_block_start" and block.get("type") == "tool_use":
             self.data.setdefault("ttftMs", int((time.time() - self.started) * 1000))
@@ -147,7 +150,7 @@ class Observation:
         delta = event.get("delta")
         if event.get("type") == "content_block_delta" and isinstance(delta, dict) and delta.get("type") == "input_json_delta" and event.get("index") in slots:
             call = calls[slots[event["index"]]]
-            call["arguments"] = (call["arguments"] + (delta.get("partial_json") or ""))[:10000]
+            call["arguments"] = add_text(call["arguments"], delta.get("partial_json") or "")
         if not calls: self.data["metadata"].pop("toolCalls")
 
     def collect(self, value):
@@ -160,7 +163,7 @@ class Observation:
         text = (choices[0].get("delta", {}).get("content") if choices else None) or (delta.get("text") if isinstance(delta, dict) else delta if event.get("type") == "response.output_text.delta" else "") or ""
         if text:
             self.data.setdefault("ttftMs", int((time.time() - self.started) * 1000))
-            self.text = (self.text + text)[:10000]
+            self.text = add_text(self.text, text)
         self._anthropic_tools(event, result)
         for call in (choices[0].get("delta") or {}).get("tool_calls") or [] if choices else []:
             # Chat completion streams send each tool call in pieces keyed by index; the arguments string arrives in fragments.
@@ -168,7 +171,7 @@ class Observation:
             entry["id"] = call.get("id") or entry["id"]
             function = call.get("function") or {}
             entry["function"]["name"] += function.get("name") or ""
-            entry["function"]["arguments"] = (entry["function"]["arguments"] + (function.get("arguments") or ""))[:10000]
+            entry["function"]["arguments"] = add_text(entry["function"]["arguments"], function.get("arguments") or "")
         if event.get("type") == "message_delta" and event.get("usage"):
             self.usage(dict(self.data["metadata"].get("usage", {}), **{key: value for key, value in event["usage"].items() if value is not None}))
         reason = (choices[0].get("finish_reason") if choices else None) or (delta.get("stop_reason") if isinstance(delta, dict) else None) or result.get("stop_reason") or (result.get("incomplete_details") or {}).get("reason")
@@ -204,9 +207,11 @@ class Observation:
             self.data["tags"] = [*(getattr(self.client, "tags", None) or []), "truncated"]
         if error is not None or cancelled:
             self.data["errorType"] = "AbortError" if cancelled else error.__class__.__name__
-            self.data["errorMessage"] = _payload("Stream cancelled before completion" if cancelled else str(error) or error.__class__.__name__)
+            self.data["errorMessage"] = _clean_text("Stream cancelled before completion" if cancelled else str(error) or error.__class__.__name__)
             if error is not None:
                 self.data["metadata"] = with_error_code(self.data["metadata"], error)
+                cause_id = cause_step_id(error, self.data["spanId"], self.started_at)
+                if cause_id: self.data["metadata"]["causeStepId"] = cause_id
                 self.data["stackTrace"] = stack_trace(error, self.all_text)
         if self.guard and self.report_only and error is None and not cancelled: self.guard.note_outran(*([self.how_to_stop] if self.how_to_stop else []))
         self.count(result, error if error is not None else RuntimeError("cancelled") if cancelled else None, vague_error)

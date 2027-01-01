@@ -1,4 +1,5 @@
 import { convexTest } from "convex-test";
+import { getDocumentSize, type Value } from "convex/values";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { api, internal } from "./_generated/api";
 import { FAILURE_ANNOUNCE_DELAY_MS, NEXT_TRY_WAIT_MS } from "./agentRuns";
@@ -58,6 +59,22 @@ test("a note about a step that is still open opens a run but is never counted as
   await send("b:unfinished", "unfinished");
   expect(await t.run((ctx) => ctx.db.query("agentRuns").first())).toMatchObject({ status: "completed", spanCount: 2 });
   expect((await t.withIdentity({ subject: "owner", orgId: "org" }).query(api.billing.getMonthlyUsage, { projectId }))?.spans).toBe(2);
+});
+
+test("a long run stays small, and still knows a step again whether its id was stored whole or short", async () => {
+  const t = convexTest(schema, modules);
+  const projectId = await t.run((ctx) => ctx.db.insert("projects", { name: "Test", clerkOrgId: "org", clerkUserId: "owner" }));
+  const send = (spanId: string) => t.mutation(api.agentRuns.upsertRunFromSpan, { serverSecret, runId: "r1", projectId, costUsd: 0, spanType: "llm", createdAt: "2026-01-02T00:00:00.000Z", spanId });
+  const run = () => t.run(async (ctx) => (await ctx.db.query("agentRuns").first())!);
+  await send("stored-whole");
+  await t.run(async (ctx) => ctx.db.patch((await ctx.db.query("agentRuns").first())!._id, { recentSpanIds: ["stored-whole"] }));
+  expect((await send("stored-whole")).created).toBe(true);
+  const ids = Array.from({ length: 120 }, () => crypto.randomUUID());
+  for (const id of ids) await send(id);
+  for (const id of ids.slice(-100)) expect((await send(id)).created).toBe(false);
+  expect((await run()).spanCount).toBe(121);
+  // Every step reads this document twice and writes it once.
+  expect(getDocumentSize(await run() as unknown as Record<string, Value>)).toBeLessThan(2_000);
 });
 
 test("the unchecked run lookup is not callable by clients", async () => {
@@ -586,6 +603,7 @@ describe("steps written in groups", () => {
         projectId, sessionId, spanId, createdAt, costUsd, tags: [spanType], isNewTrace: created[index],
         status: spanType === "error" ? "failed" as const : spanType === "run_end" ? "completed" as const : "running" as const,
       }] : []);
+      await t.run((ctx) => ctx.db.insert("alertStatsState", { projectId, since: "2026-01-01T00:00:00.000Z", complete: true }));
       // The month's counter starts with a backfill, so it is finished before the steps that are compared.
       await t.mutation(api.agentRuns.upsertRunFromSpan, { serverSecret, projectId, runId: "earlier", spanId: "e1", spanType: "run_end", costUsd: 0, createdAt: "2026-01-01T00:00:00.000Z" });
       vi.advanceTimersByTime(1);
@@ -612,6 +630,7 @@ describe("steps written in groups", () => {
           created,
           runs: plain(await ctx.db.query("agentRuns").collect()),
           sessions: plain(await ctx.db.query("sessions").collect()),
+          alertEvents: plain(await ctx.db.query("alertEvents").collect()),
           monthlySpans: (await ctx.db.query("monthlySpans").collect()).map((row) => [row.spans, row.complete]),
           failureChecks: checks.map((job) => job.state.kind),
           runsWithCheck: (await ctx.db.query("agentRuns").collect()).filter((run) => run.failureCheck !== undefined).map((run) => run.runId),
@@ -628,8 +647,44 @@ describe("steps written in groups", () => {
       ["earlier", "completed", 1, undefined], ["recovered", "completed", 3, 1], ["failed", "failed", 3, 2], ["sample", "completed", 1, undefined], ["open", "running", 1, undefined],
     ]);
     expect(single.monthlySpans).toEqual([[8, true]]);
+    expect(single.alertEvents.length).toBeGreaterThan(5);
     expect(single.failureChecks.length).toBeGreaterThan(0);
     for (const groupSize of [2, 4, 50]) expect(await totalsAfter(groupSize)).toEqual(single);
+  });
+
+  test("that are the month's first ones are all counted by the backfill they start", async () => {
+    vi.useFakeTimers({ now: new Date("2026-01-15T00:00:00.000Z") });
+    try {
+      const t = convexTest(schema, modules);
+      const projectId = await t.run((ctx) => ctx.db.insert("projects", { name: "Test", clerkOrgId: "org", clerkUserId: "owner" }));
+      const group = (ids: string[]) => t.mutation(api.agentRuns.upsertRunsFromSpans, { serverSecret, steps: ids.map((id) => ({ projectId, runId: id[0], spanId: id, spanType: "llm", costUsd: 0, createdAt: "2026-01-02T00:00:00.000Z" })) });
+      await group(["a1", "a2", "b1"]);
+      await group(["a3", "b2", "c1", "c1"]);
+      vi.advanceTimersByTime(1);
+      await t.finishInProgressScheduledFunctions();
+      await group(["a4", "d1"]);
+      expect(await t.run((ctx) => ctx.db.query("monthlySpans").collect())).toMatchObject([{ spans: 8, complete: true }]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test("are counted by where the run stood before the group, also when a late step moves its start to last month", async () => {
+    vi.useFakeTimers({ now: new Date("2026-02-15T00:00:00.000Z") });
+    try {
+      const t = convexTest(schema, modules);
+      const projectId = await t.run((ctx) => ctx.db.insert("projects", { name: "Test", clerkOrgId: "org", clerkUserId: "owner" }));
+      // Runs stored long ago have no createdAt, so their start says which month they count for.
+      await t.run(async (ctx) => {
+        await ctx.db.insert("agentRuns", { projectId, runId: "old", status: "running", spanCount: 1, totalCostUsd: 0, startedAt: "2026-02-02T00:00:00.000Z" });
+        await ctx.db.insert("monthlySpans", { projectId, monthStart: "2026-02-01T00:00:00.000Z", spans: 1, complete: true });
+      });
+      const step = (spanId: string, createdAt: string) => ({ projectId, runId: "old", spanId, spanType: "llm", costUsd: 0, createdAt });
+      await t.mutation(api.agentRuns.upsertRunsFromSpans, { serverSecret, steps: [step("s1", "2026-02-03T00:00:00.000Z"), step("s2", "2026-01-31T00:00:00.000Z")] });
+      expect(await t.run((ctx) => ctx.db.query("monthlySpans").collect())).toMatchObject([{ spans: 3 }]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   test("sent again after a lost answer still say which step opened the run", async () => {

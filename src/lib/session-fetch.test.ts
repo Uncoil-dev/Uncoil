@@ -30,16 +30,19 @@ describe("sessionFetch", () => {
     expect(network).toHaveBeenCalledTimes(1);
   });
 
-  it("drops the public site's signed-in hint once signing out succeeds", async () => {
+  it("drops the public site's signed-in hint and a run waiting to be saved once signing out succeeds", async () => {
     const written: string[] = [];
     vi.stubGlobal("fetch", vi.fn(async () => new Response("{}")));
-    vi.stubGlobal("window", { location: { hostname: "eu.cloud.uncoil.dev" } });
+    const removed: string[] = [];
+    vi.stubGlobal("window", { location: { hostname: "eu.cloud.uncoil.dev" }, localStorage: { removeItem: (key: string) => removed.push(key) } });
     vi.stubGlobal("document", { set cookie(value: string) { written.push(value); } });
     await sessionFetch("eu.cloud.uncoil.dev")("https://eu.cloud.uncoil.dev/api/auth/sign-out", { method: "POST" });
     expect(written).toContain("uncoil_signed_in=; Max-Age=0; Path=/; SameSite=Lax; Domain=.uncoil.dev");
+    expect(removed).toEqual(["uncoil.keptRun"]);
     written.length = 0;
     vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status: 500 })));
     await sessionFetch("eu.cloud.uncoil.dev")("https://eu.cloud.uncoil.dev/api/auth/sign-out", { method: "POST" });
     expect(written).toEqual([]);
+    expect(removed).toHaveLength(1);
   });
 });

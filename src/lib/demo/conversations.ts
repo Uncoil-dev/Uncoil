@@ -8,7 +8,7 @@
 
 export type DemoReply = {
   answer: string;
-  /** The help article search_kb finds first, with the text the answer is based on. */
+  /** The help article search_docs finds first, with the text the answer is based on. */
   article?: { title: string; text: string };
   /** What lookup_order returns next to the order number. */
   order?: Record<string, string | number | boolean>;
@@ -25,7 +25,7 @@ export type DemoConversation = { question: string; replies: DemoReply[] };
 const REFUND_TIME = "The money should be back on your card within 5 business days.";
 
 export const DEMO_CONVERSATIONS: Record<string, DemoConversation[]> = {
-  kb_question: [
+  help_question: [
     { question: "How do I change the email address on my account?", replies: [{
       answer: "Go to Settings → Account, enter the new address and save. We'll send a confirmation link to it, and the change takes effect when you open that link.",
       article: { title: "Change your email address", text: "Settings → Account → Email. The change takes effect when the confirmation link sent to the new address is opened." },

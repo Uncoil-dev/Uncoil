@@ -1,5 +1,5 @@
 /** Decides everything the live window beside the setup steps says. Facts in, words out: no queries and no drawing here. */
-import { isSetupCheckRun } from "@/lib/onboarding-runs";
+import { isSetupCheckRun, KEPT_RUN_PREFIX } from "@/lib/onboarding-runs";
 import type { CloudHealth } from "@/components/onboarding/connection-check";
 
 export type LiveRun = { runId: string; status: "running" | "completed" | "failed" | "cancelled"; startedAt: string; finishedAt?: string };
@@ -72,11 +72,12 @@ export function clockText(at: number | undefined | null, now: number) {
 const time = (value: string | undefined) => (value ? Date.parse(value) : NaN);
 
 /**
- * When the agent's key first worked, as far as this page can tell, or null. A run or an SDK setup check proves it.
+ * When the agent's key first worked, as far as this page can tell, or null. A run or an SDK setup check proves it, a run kept from
+ * the log checker does not: it is saved without a key.
  * The page's own test run uses the key too, so after one of those a used key alone proves nothing.
  */
 export function connectedAt({ runs, run, keyUsedAt, probe }: Pick<LiveFacts, "runs" | "run" | "keyUsedAt" | "probe">): number | null {
-  const sent = run ?? runs.find((item) => !item.runId.startsWith("onboarding-"));
+  const sent = run ?? runs.find((item) => !item.runId.startsWith("onboarding-") && !item.runId.startsWith(KEPT_RUN_PREFIX));
   if (sent) return time(sent.startedAt);
   const ownTest = probe.state !== "idle" || runs.some((item) => item.runId.startsWith("onboarding-"));
   return keyUsedAt && !ownTest ? keyUsedAt : null;

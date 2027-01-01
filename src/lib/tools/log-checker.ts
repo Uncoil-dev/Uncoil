@@ -3,10 +3,14 @@
  * slow and where tokens were wasted. Everything runs in the browser.
  *
  * Accepted input: a JSON trace (a list of steps or spans, OpenTelemetry export,
- * a chat message list with tool calls), JSON lines, or plain text logs with or
- * without timestamps.
+ * a chat message list with tool calls), JSON lines, a saved coding agent
+ * session, or plain text logs with or without timestamps.
  */
 
+import { sessionMessages } from "./agent-session.ts";
+import { cleanLines, namesException, TS_RE } from "./log-lines.ts";
+import { foldStacks, isStack, stackError, stackPlace } from "./log-stacks.ts";
+import { completionMessages, copiedScreen, jsonFromPython, langChainMessages, prettyPrinted, saysItFailed } from "./pasted-chat.ts";
 import { heuristicTokens } from "./tokens.ts";
 
 export type StepKind = "llm" | "tool" | "retrieval" | "agent" | "other";
@@ -14,9 +18,14 @@ export type StepKind = "llm" | "tool" | "retrieval" | "agent" | "other";
 export type Step = {
   index: number;
   name: string;
+  /** The whole name, when `name` is a cut version of it. */
+  fullName?: string;
   kind: StepKind;
   status: "ok" | "error";
+  /** The whole text, never cut: a cut can leave half a secret that masking no longer recognises. Shorten it where it is shown. */
   error?: string;
+  /** True when a step inside this one failed too. */
+  failedInside?: boolean;
   model?: string;
   startMs?: number;
   durationMs?: number;
@@ -26,6 +35,12 @@ export type Step = {
   tokensEstimated?: boolean;
   /** Short fingerprint of the input, used to spot identical repeated calls. */
   inputKey?: string;
+  /** What went in and came out, as the log had it. Only read when the person chooses to keep the run. */
+  input?: unknown;
+  output?: unknown;
+  /** Prompt tokens served from or written to a cache, which `inputTokens` leaves out. */
+  cacheReadTokens?: number;
+  cacheWriteTokens?: number;
 };
 
 export type Severity = "problem" | "warning" | "tip";
@@ -60,6 +75,8 @@ export type Analysis = {
 };
 
 const MAX_STEPS = 5000;
+/** An error says what it is at its start. Further on, a long tool result can mention anything. */
+const ERROR_START = 400;
 const MAX_INPUT = 4_000_000;
 
 // ---------------------------------------------------------------- helpers
@@ -132,7 +149,7 @@ function parseTime(v: unknown): number | undefined {
 function fingerprint(v: unknown): string | undefined {
   if (v === undefined || v === null || v === "") return undefined;
   const text = typeof v === "string" ? v : safeStringify(v);
-  return text.replace(/\s+/g, " ").trim().slice(0, 400);
+  return text.replace(/\s+/g, " ").trim();
 }
 
 function safeStringify(v: unknown): string {
@@ -184,8 +201,35 @@ function findStepList(root: unknown, depth = 0): unknown[] | undefined {
     }
   }
   // A single step object.
-  if (first(root, ["name", "tool", "span_name", "type", "role"]) !== undefined) return [root];
+  if (first(root, ["name", "tool", "span_name", "type", "role", "error", "errorMessage", "error_message", "exception.message", "level"]) !== undefined) return [root];
   return undefined;
+}
+
+const CHILD_KEYS = ["child_runs", "children", "spans", "steps", "observations"];
+
+/** Steps nested inside other steps, each one before the step it is part of, as they finished. */
+function flattenSteps(list: unknown[]): Obj[] {
+  const out: Obj[] = [];
+  const visit = (o: Obj, depth: number) => {
+    for (const key of depth < 50 ? CHILD_KEYS : []) if (Array.isArray(o[key])) for (const child of o[key].filter(isObj)) visit(child, depth + 1);
+    out.push(o);
+  };
+  for (const o of list.filter(isObj)) visit(o, 0);
+  return out;
+}
+
+const idOf = (o: Obj) => str(first(o, ["spanId", "span_id", "run_id", "id", "context.span_id"]));
+const parentOf = (o: Obj) => str(first(o, ["parentSpanId", "parent_span_id", "parent_run_id", "parentObservationId", "parent_observation_id", "parent_id", "parentId"]));
+
+/** A step that failed because a step inside it failed is marked, so the inner one is named as the failure. */
+function readSteps(list: Obj[]): Step[] {
+  const steps = list.map((o, i) => stepFromObject(o, i));
+  const at = new Map(list.flatMap((o, i) => (idOf(o) ? [[idOf(o), i] as const] : [])));
+  list.forEach((o, i) => {
+    const parent = steps[at.get(parentOf(o)) ?? -1];
+    if (steps[i].status === "error" && parent && parent !== steps[i]) parent.failedInside = true;
+  });
+  return steps;
 }
 
 function isMessageList(list: unknown[]): boolean {
@@ -194,19 +238,26 @@ function isMessageList(list: unknown[]): boolean {
 }
 
 function errorFrom(o: Obj, attrs: Obj): string | undefined {
-  const err = first(o, ["error", "exception", "error_message", "errorMessage", "err", "failure"]) ?? first(attrs, ["exception.message", "error.message", "error", "exception.type"]);
+  const err = first(o, ["error", "exception", "error_message", "errorMessage", "err", "failure", "exception.message"]) ?? first(attrs, ["exception.message", "error.message", "error", "exception.type"]);
   if (err !== undefined && err !== false && err !== null) {
-    if (isObj(err)) return str(err.message) ?? str(err.error) ?? str(err.type) ?? safeStringify(err).slice(0, 300);
-    if (typeof err === "string") return err;
+    if (isObj(err)) return str(err.message) ?? str(err.error) ?? str(err.type) ?? safeStringify(err);
+    if (typeof err === "string") return [err, str(o.errorDescription)].filter(Boolean).join(": ");
     if (err === true) return "Marked as an error";
   }
   const statusRaw = first(o, ["status", "state", "outcome", "result_status", "level", "severity"]);
   const status = isObj(statusRaw) ? (str(statusRaw.code) ?? str(statusRaw.status)) : str(statusRaw);
-  if (status && /^(error|failed|failure|fail|exception|fatal|critical|2|STATUS_CODE_ERROR|timeout|timed_out|cancelled|canceled)$/i.test(status)) {
-    return str(first(o, ["message", "status_message", "statusMessage", "detail"])) ?? (isObj(statusRaw) ? str(statusRaw.message) : undefined) ?? `Status: ${status}`;
+  // Some Node loggers write the level as a number, where 50 is an error and 60 is fatal.
+  const loud = (num(o.level) ?? 0) >= 50 && first(o, ["msg", "message", "fields.message"]) !== undefined;
+  if (status && (loud || /^(error|failed|failure|fail|exception|fatal|critical|2|STATUS_CODE_ERROR|timeout|timed_out|cancelled|canceled)$/i.test(status))) {
+    return str(first(o, ["message", "msg", "status_message", "statusMessage", "detail", "event", "fields.message"])) ?? (isObj(statusRaw) ? str(statusRaw.message) : undefined) ?? `Status: ${status}`;
   }
+  // A warning in a log can still be the only line that says a call failed.
+  const said = str(first(o, ["msg", "message"]));
+  if (said && (num(o.level) === 40 || /^warn(?:ing)?$/i.test(str(o.level) ?? "")) && isErrorLine(said)) return said;
   const code = num(first(o, ["status_code", "statusCode", "http_status", "code"]));
   if (code !== undefined && code >= 400 && code < 600) return `HTTP ${code}${str(first(o, ["message", "reason"])) ? `: ${str(first(o, ["message", "reason"]))}` : ""}`;
+  const exit = num(first(o, ["exit_code", "exitCode"]));
+  if (exit !== undefined && exit !== 0) return str(first(o, ["stderr", "message", "output"])) ?? `Exit code ${exit}`;
   if (o.ok === false || o.success === false) return str(first(o, ["message", "reason"])) ?? "Reported as unsuccessful";
   return undefined;
 }
@@ -233,7 +284,7 @@ function stepFromObject(o: Obj, index: number): Step {
   const inTok = num(first(usage, ["prompt_tokens", "input_tokens", "inputTokens", "promptTokenCount", "prompt_token_count"]) ?? first(o, ["prompt_tokens", "input_tokens", "inputTokens", "tokens_in"]) ?? first(attrs, ["gen_ai.usage.input_tokens", "llm.token_count.prompt", "gen_ai.usage.prompt_tokens"]));
   const outTok = num(first(usage, ["completion_tokens", "output_tokens", "outputTokens", "candidatesTokenCount", "completion_token_count"]) ?? first(o, ["completion_tokens", "output_tokens", "outputTokens", "tokens_out"]) ?? first(attrs, ["gen_ai.usage.output_tokens", "llm.token_count.completion", "gen_ai.usage.completion_tokens"]));
   const totalTok = num(first(usage, ["total_tokens", "totalTokens", "totalTokenCount"]) ?? o.total_tokens ?? o.tokens ?? attrs["llm.token_count.total"]);
-  const nameRaw = str(first(o, ["name", "span_name", "spanName", "tool", "tool_name", "toolName", "function", "operation", "operationName", "event", "action", "step", "type"])) ?? str(isObj(o.function) ? o.function.name : undefined) ?? "step";
+  const nameRaw = str(first(o, ["name", "span_name", "spanName", "tool", "tool_name", "toolName", "function", "operation", "operationName", "event", "action", "step", "type", "msg", "message", "n8nDetails.nodeName", "exception.type", "fields.message"])) ?? str(isObj(o.function) ? o.function.name : undefined) ?? (isObj(o.error) ? "API error" : "step");
   const name = nameRaw.slice(0, 120);
   const startMs = parseTime(first(o, ["startTimeUnixNano", "start_time", "startTime", "start", "started_at", "startedAt", "timestamp", "time", "ts", "created_at", "createdAt"]));
   const endMs = parseTime(first(o, ["endTimeUnixNano", "end_time", "endTime", "end", "ended_at", "endedAt", "finished_at"]));
@@ -258,9 +309,10 @@ function stepFromObject(o: Obj, index: number): Step {
   return {
     index,
     name,
+    fullName: nameRaw === name ? undefined : nameRaw,
     kind,
     status: error ? "error" : "ok",
-    error: error?.slice(0, 400),
+    error,
     model,
     startMs,
     durationMs,
@@ -268,72 +320,105 @@ function stepFromObject(o: Obj, index: number): Step {
     outputTokens,
     tokensEstimated,
     inputKey: fingerprint(input),
+    input,
+    output,
   };
+}
+
+/** The text of a message or tool result, whether it is a string or a list of blocks. */
+function textOf(content: unknown): string {
+  if (typeof content === "string") return content;
+  if (Array.isArray(content)) return content.map((c) => (isObj(c) ? str(c.text) : str(c)) ?? "").filter(Boolean).join(" ");
+  return isObj(content) ? safeStringify(content) : "";
 }
 
 function stepsFromMessages(list: unknown[]): Step[] {
   const steps: Step[] = [];
   const pending = new Map<string, number>();
+  let previousMs: number | undefined;
+  let asked: string | undefined;
   const push = (s: Omit<Step, "index">) => steps.push({ ...s, index: steps.length });
+  const call = (name: unknown, input: unknown, id: unknown, startMs: number | undefined) => {
+    push({ name: str(name) ?? "tool call", kind: "tool", status: "ok", inputKey: fingerprint(input), input, startMs });
+    if (str(id)) pending.set(String(id), steps.length - 1);
+  };
+  /** Puts a result on the call it answers. A result that says whether it failed is believed over its text. */
+  const result = (id: unknown, name: unknown, text: string, failed: unknown, endMs: number | undefined) => {
+    const error = (typeof failed === "boolean" ? failed : looksLikeErrorText(text)) ? text || "Tool reported an error" : undefined;
+    let step = steps[pending.get(String(id)) ?? -1];
+    if (!step) {
+      push({ name: str(name) ?? "tool result", kind: "tool", status: "ok" });
+      step = steps[steps.length - 1];
+    }
+    step.output = text;
+    if (error) Object.assign(step, { status: "error", error });
+    if (step.startMs !== undefined && endMs !== undefined && endMs >= step.startMs) step.durationMs = endMs - step.startMs;
+  };
+
   for (const m of list) {
     if (!isObj(m)) continue;
+    if (steps.length >= MAX_STEPS) break;
     const role = str(m.role) ?? "";
-    const content = typeof m.content === "string" ? m.content : Array.isArray(m.content) ? m.content.map((c) => (isObj(c) ? str(c.text) ?? "" : str(c) ?? "")).join(" ") : "";
-    const calls = Array.isArray(m.tool_calls) ? m.tool_calls : [];
-    const blocks = Array.isArray(m.content) ? m.content.filter(isObj) : [];
+    const at = parseTime(m.timestamp);
+    const content = textOf(m.content);
+    const blocks = (Array.isArray(m.content) ? m.content : Array.isArray(m.parts) ? m.parts : []).filter(isObj);
     if (role === "assistant") {
-      const text = content;
-      const outTokens = heuristicTokens(text + safeStringify(calls));
-      const usage = isObj(m.usage) ? m.usage : undefined;
-      push({ name: "assistant reply", kind: "llm", status: "ok", inputTokens: num(usage?.prompt_tokens ?? usage?.input_tokens), outputTokens: num(usage?.completion_tokens ?? usage?.output_tokens) ?? outTokens, tokensEstimated: !usage });
+      const calls = Array.isArray(m.tool_calls) ? m.tool_calls.filter(isObj) : [];
+      if (m.callsOnly !== true) {
+        const usage = isObj(m.usage) ? m.usage : undefined;
+        const error = str(m.failure) ?? (m.failed === true ? content || "The model call failed" : undefined);
+        const durationMs = at !== undefined && previousMs !== undefined && at >= previousMs ? at - previousMs : undefined;
+        push({
+          name: str(m.name) ?? "assistant reply", kind: "llm", status: error ? "error" : "ok", error, model: str(m.model), startMs: durationMs === undefined ? at : previousMs, durationMs,
+          inputTokens: num(usage?.prompt_tokens ?? usage?.input_tokens), outputTokens: num(usage?.completion_tokens ?? usage?.output_tokens) ?? heuristicTokens(content + safeStringify(calls)), tokensEstimated: !usage,
+          cacheReadTokens: num(usage?.cache_read_input_tokens), cacheWriteTokens: num(usage?.cache_creation_input_tokens), input: asked, output: content,
+        });
+        asked = undefined;
+      }
       for (const c of calls) {
-        if (!isObj(c)) continue;
         const fn = isObj(c.function) ? c.function : c;
-        const name = str(fn.name) ?? "tool call";
-        const id = str(c.id);
-        push({ name, kind: "tool", status: "ok", inputKey: fingerprint(fn.arguments ?? fn.input) });
-        if (id) pending.set(id, steps.length - 1);
-      }
-      for (const b of blocks) {
-        if (b.type === "tool_use") {
-          push({ name: str(b.name) ?? "tool call", kind: "tool", status: "ok", inputKey: fingerprint(b.input) });
-          if (str(b.id)) pending.set(String(b.id), steps.length - 1);
-        }
-      }
-    } else if (role === "tool" || role === "function") {
-      const id = str(m.tool_call_id);
-      const at = id !== undefined ? pending.get(id) : undefined;
-      const err = looksLikeErrorText(content) ? content.slice(0, 300) : undefined;
-      if (at !== undefined && err) {
-        steps[at].status = "error";
-        steps[at].error = err;
-      } else if (at === undefined) {
-        push({ name: str(m.name) ?? "tool result", kind: "tool", status: err ? "error" : "ok", error: err });
-      }
-    } else if (role === "user") {
-      for (const b of blocks) {
-        if (b.type === "tool_result") {
-          const id = str(b.tool_use_id);
-          const at = id !== undefined ? pending.get(id) : undefined;
-          const text = typeof b.content === "string" ? b.content : Array.isArray(b.content) ? b.content.map((c) => (isObj(c) ? str(c.text) ?? "" : "")).join(" ") : "";
-          if (at !== undefined && (b.is_error === true || looksLikeErrorText(text))) {
-            steps[at].status = "error";
-            steps[at].error = (text || "Tool reported an error").slice(0, 300);
-          }
-        }
+        call(fn.name, fn.arguments ?? fn.input, c.id, at);
       }
     }
+    if (role === "user" && content) asked = content;
+    if (role === "tool" || role === "function") {
+      if (!blocks.some((b) => b.type === "tool-result")) result(m.tool_call_id, m.name, content, m.is_error, at);
+    }
+    for (const b of blocks) {
+      const type = str(b.type) ?? "";
+      if (type === "tool_use") call(b.name, b.input, b.id, at);
+      else if (type === "tool_result") result(b.tool_use_id, undefined, textOf(b.content), b.is_error, at);
+      else if (type === "tool-call") call(b.toolName, b.input ?? b.args, b.toolCallId, at);
+      else if (type === "tool-result") {
+        const output = isObj(b.output) ? b.output : undefined;
+        const failed = b.isError === true || /^error/.test(str(output?.type) ?? "");
+        result(b.toolCallId, b.toolName, textOf(output?.value ?? b.result), failed || undefined, at);
+      } else if (type.startsWith("tool-") || type === "dynamic-tool") {
+        call(b.toolName ?? type.slice(5), b.input, b.toolCallId, at);
+        if (b.state === "output-error") result(b.toolCallId, undefined, str(b.errorText) ?? "", true, undefined);
+      }
+    }
+    previousMs = at ?? previousMs;
   }
   return steps;
 }
 
+const FAILED_JSON = /["']error["']\s*:(?!\s*(?:null|none|false|""|''|0\b))|["'](?:success|ok)["']\s*:\s*false|["']errors["']\s*:\s*\[\s*\{\s*["']message["']|["']is_?error["']\s*:\s*true/i;
+/** A status of the answer itself. Deeper down it can belong to a payment or an order that was looked up. */
+const FAILED_STATUS = /^(?:\[\w+\])?[^{[]*\{[^{[]*["']status["']\s*:\s*["'](?:error|failed|failure)["']/i;
+
 function looksLikeErrorText(text: string): boolean {
-  return /^\s*(error|exception|traceback|failed|fatal)\b|"error"\s*:|\b(timed? ?out|rate limit|not found|unauthorized|forbidden|invalid|exceeded)\b/i.test(text.slice(0, 400));
+  const start = text.slice(0, ERROR_START).trim();
+  if (/^(error|exception|traceback|failed|fatal)\b/i.test(start) || FAILED_JSON.test(start) || FAILED_STATUS.test(start)) return true;
+  if (/^[{[]/.test(start)) {
+    const whole = tryJson(text);
+    if (whole.ok && isObj(whole.value) && /^(?:error|failed|failure)$/i.test(str(whole.value.status) ?? "")) return true;
+    return saysItFailed(start.match(/^\{[^{[]*["'](?:message|detail|msg|result|reason)["']\s*:\s*["']([^"']*)/)?.[1] ?? "");
+  }
+  return saysItFailed(start) || namesException(start.split("\n", 1)[0].replace("(", ":"));
 }
 
 // ------------------------------------------------------------ text logs
-
-const TS_RE = /^\s*\[?(\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:[.,]\d{1,9})?(?:Z|[+-]\d{2}:?\d{2})?|\d{2}:\d{2}:\d{2}(?:[.,]\d{1,6})?)\]?\s*[-:|]?\s*/;
 
 function parseLineTime(raw: string): number | undefined {
   const t = raw.replace(",", ".");
@@ -346,45 +431,86 @@ function parseLineTime(raw: string): number | undefined {
   return Number.isNaN(ms) ? undefined : ms;
 }
 
-const ERROR_LINE = /\b(error|exception|traceback|fatal|failed|failure|timed? ?out|timeout|refused|denied|unauthorized|forbidden|rate.?limit|429|500|502|503|504|invalid|exceeded|overloaded)\b/i;
-const NOT_ERROR_LINE = /\b(0 errors|no errors?|error[s]? (?:count|rate)\s*[:=]\s*0|retry(?:ing)? (?:succeeded|ok)|recovered)\b/i;
+const ERROR_LINE = /❌|\bERR!|\bis_?error["']?\s*[:=]\s*true\b|\b(error(?!\()|panic|crashed|exception|traceback|fatal|failed|failure|timed? ?out|timeout|refused|denied|unauthorized|forbidden|rate.?limit|invalid|exceeded|overloaded)\b/i;
+/** Text about errors that is not one: a heading, a web page, a command with its filter, a warning from Python itself. */
+const NOT_LOG = /^(?!Traceback)\S.{0,300}:\d+: \w+Warning: |^\*\*[^*]+\*\*:?$|^#{1,6} \S|^<\/?[a-z!][^>]*>|^(?:\$|❯|PS [A-Z]:\\[^>]*>) \S|\|\s*(?:grep|tail|head|jq)\s|^echo ["']|^File ".+", line \d+/i;
+/** A bare 500 can be a row count, so the number has to be named as a status. */
+const ERROR_STATUS = /"HTTP\/[\d.]+ 4\d\d\b|\b(?:HTTP(?:\/[\d.]+)?|status(?:[_ ]?code)?|code|error|response|returned|got)\W{1,4}(?:4(?!04)\d\d|50[0234]|529)\b(?!\s+(?:rows?|results?|items?|records?|docs|documents?|tokens?|ms|chars|characters|bytes|lines?|messages?|chunks?)\b)|\brate.?limit\W{1,3}429\b|\b(?:429 Too Many|50[0234] (?:Internal|Bad Gateway|Service|Gateway))/i;
+const NOT_ERROR_LINE = /\b(0 errors|no errors?|error[s]? (?:count|rate)\s*[:=]\s*0|retry(?:ing)? (?:succeeded|ok)|recovered)\b|\berror["']?\s*[:=]\s*(?:null|none|false|""|'')/i;
+const CALM_LINE = /^\W{0,3}(?:[\w.]+\W{1,3})?(?:INFO|Info|DEBUG)\b|^\[(?:info|debug)\s*\]/;
+/** On a calm line a lone word "error" can be a state or a topic. */
+const CALM_ERROR = /\b(?:errored|failed|failure|exception|traceback|timed? ?out|refused|denied|unauthorized|forbidden|overloaded|exceeded)\b|\bfatal:|["'][\w.]*(?:Error|Exception): |\berror["']?\s*[:=]/i;
+/** What an agent thinks or plans can speak of an earlier failure. */
+const THOUGHT = /^(?:INFO\s+)?(?:\[[\w.]+\]\s*)?[^\w\s]{0,4}\s*(?:Thought|Thinking|Reasoning|Eval|Memory|Next goal)\s*:(?!\s*fail)/iu;
+/** A limit that was set, not one that was reached. */
+const SETTING = /\b\w{0,40}(?:timeout|limit)(?!\w{0,40}(?:error|exception|exceeded))\w{0,40}\s*[=:]\s*[\d.]+\s*(?!exceeded|reached)\w*/gi;
+const ERROR_START_WORD = /^\s*(?:error|exception|traceback|failed)\b/i;
+
+function isErrorLine(body: string): boolean {
+  if (/^(ERROR|CRITICAL|FATAL)\b/.test(body) || namesException(body)) return true;
+  if (NOT_ERROR_LINE.test(body) || NOT_LOG.test(body) || THOUGHT.test(body)) return false;
+  // "timeout=30s" is a setting, and a calm line may quote words like "failed" from the agent's own answer.
+  const said = body.replace(SETTING, "");
+  if (CALM_LINE.test(body)) return FAILED_STATUS.test(body) || CALM_ERROR.test(said.replace(/"([^"]*)"(\s*:)?/g, (quote, words, key) => (key || ERROR_START_WORD.test(words) || saysItFailed(words) ? quote : ""))) || ERROR_STATUS.test(body);
+  return ERROR_LINE.test(said) || ERROR_STATUS.test(body);
+}
+
+const NO_ERROR = /\berror["']?\s*[:=]\s*(?:null|none|false|""|'')/gi;
+
+/** Whether a step that did not count as failed still speaks of a failure, so the person is told to look at it. */
+function mentionsFailure(s: Step): boolean {
+  const said = (typeof s.output === "string" ? s.output : s.output === undefined ? "" : safeStringify(s.output)).slice(0, ERROR_START).replace(SETTING, "").replace(NO_ERROR, "");
+  return !NOT_ERROR_LINE.test(said) && !NOT_LOG.test(said) && (ERROR_LINE.test(said) || ERROR_STATUS.test(said) || /\bnot found\b|[\s:=](?:40[13]|429|50[0234])\s*$/i.test(said));
+}
+
+/** The tool, model and step name a log line speaks of. Also run on the masked line, so a kept run cannot take a name from what was hidden. */
+export function namesInLine(entry: string): { tool: RegExpMatchArray | null; model?: string; name: string; kind?: string } {
+  const body = entry.split("\n", 1)[0];
+  // LangChain writes the path to the step: [llm/error] [1:chain:agent > 2:llm:ChatOpenAI].
+  const path = body.match(/\[(?:llm|chain|tool|agent|retriever)\/\w+\] \[(?:[^\]]* > )?\d+:(\w+):([^\]]+)\]/);
+  if (path) return { tool: null, model: undefined, name: path[2], kind: path[1] };
+  const result = body.match(/\bname=['"]([\w.-]+)['"][^)]{0,400}\bis_error=True/)?.[1];
+  if (result) return { tool: null, model: undefined, name: result, kind: "tool" };
+  const tool = body.match(/\b(?:tool(?:[_ ]call)?|calling tool|invok(?:ed?|ing)|using tool|action|function(?:[_ ]call)?)\b["']?\s*[:=]?\s*[`'"]?(?!(?:calls?|calling|input|name|messages?|results?|returned|failed|errors?|is|was|use|with|for|must)\b)([A-Za-z_][\w.-]{1,60})/i);
+  const place = !tool && isStack(entry) ? stackPlace(entry) : undefined;
+  if (place) return { tool: null, model: undefined, name: place };
+  const model = body.match(/\b(gpt-[\w.-]+|claude-[\w.-]+|gemini-[\w.-]+|llama-?[\w.-]*|mistral-[\w.-]+|o[34](?:-mini)?)\b/i)?.[1];
+  const name = tool ? tool[1] : model ?? body.replace(/^\[?(?:INFO|DEBUG|WARN(?:ING)?|ERROR|TRACE|CRITICAL|FATAL)\b\]?\s*[-:|]?\s*/i, "").slice(0, 60);
+  return { tool, model, name };
+}
 
 function stepsFromText(text: string): Step[] {
-  const lines = text.split(/\r?\n/);
   const steps: Step[] = [];
-  let inTrace = false;
-  for (const rawLine of lines) {
-    if (!rawLine.trim()) continue;
-    // Indented lines under a Python traceback belong to the previous error.
-    if (/^\s+(File "|at |\.\.\.|raise |\w+Error)/.test(rawLine) && steps.length > 0 && inTrace) {
-      const prev = steps[steps.length - 1];
-      if (/^\s*\w*(Error|Exception)\b[:\s]/.test(rawLine.trim()) || /^\w+(Error|Exception)/.test(rawLine.trim())) prev.error = rawLine.trim().slice(0, 300);
+  const failed = (entry: string) => isErrorLine(entry.replace(TS_RE, "").trim());
+  for (const entry of foldStacks(cleanLines(text), failed)) {
+    const tsMatch = entry.match(TS_RE);
+    const startMs = tsMatch ? parseLineTime(tsMatch[1]) : undefined;
+    const body = (tsMatch ? entry.slice(tsMatch[0].length) : entry).trim();
+    if (!body) continue;
+    const crash = isStack(body) ? stackError(body) ?? body : undefined;
+    const isError = crash !== undefined || isErrorLine(body);
+    // What a tool gave back in an agent's printed thoughts belongs to the action above it.
+    const action = /^Observation:/.test(body) ? steps.findLast((s) => s.kind === "tool") : undefined;
+    if (action && isError) {
+      Object.assign(action, { status: "error", error: crash ?? body, output: `${action.output}\n${body}` });
       continue;
     }
-    inTrace = false;
-    const tsMatch = rawLine.match(TS_RE);
-    const startMs = tsMatch ? parseLineTime(tsMatch[1]) : undefined;
-    const body = (tsMatch ? rawLine.slice(tsMatch[0].length) : rawLine).trim();
-    if (!body) continue;
-    if (/^Traceback \(most recent call last\)/.test(body)) inTrace = true;
-    const isError = (ERROR_LINE.test(body) && !NOT_ERROR_LINE.test(body)) || /^(ERROR|CRITICAL|FATAL)\b/.test(body) || inTrace;
-    const toolMatch = body.match(/\b(?:tool(?:[_ ]call)?|calling tool|invoke(?:d)?|using tool|action|function(?:[_ ]call)?)\s*[:=]?\s*[`'"]?([A-Za-z_][\w.-]{1,60})/i);
-    const modelMatch = body.match(/\b(gpt-[\w.-]+|claude-[\w.-]+|gemini-[\w.-]+|llama-?[\w.-]*|mistral-[\w.-]+|o[34](?:-mini)?)\b/i);
+    const { tool: toolMatch, model, name, kind } = namesInLine(body);
     const tokenMatch = body.match(/(\d[\d,]*)\s*(?:prompt|input)\s*tokens?[^\d]{0,40}(\d[\d,]*)\s*(?:completion|output)\s*tokens?/i) ?? body.match(/(?:prompt|input)[_ ]tokens?\s*[:=]\s*(\d[\d,]*)[^\d]{1,20}(?:completion|output)[_ ]tokens?\s*[:=]\s*(\d[\d,]*)/i);
     const durMatch = body.match(/\b(?:took|in|duration|elapsed|latency)[:=\s]+(\d+(?:\.\d+)?)\s*(ms|s|sec|seconds|milliseconds)\b/i);
-    const name = toolMatch ? toolMatch[1] : modelMatch ? modelMatch[1] : body.replace(/^\[?(?:INFO|DEBUG|WARN(?:ING)?|ERROR|TRACE|CRITICAL|FATAL)\]?\s*[-:|]?\s*/i, "").slice(0, 60);
     steps.push({
       index: steps.length,
       name,
-      kind: toolMatch ? "tool" : modelMatch || tokenMatch ? "llm" : "other",
+      kind: kind ? kindFrom("", kind, false, false) : toolMatch ? "tool" : model || tokenMatch ? "llm" : "other",
       status: isError ? "error" : "ok",
-      error: isError ? body.slice(0, 300) : undefined,
-      model: modelMatch?.[1],
+      error: isError ? crash ?? body : undefined,
+      model,
       startMs,
       durationMs: durMatch ? Number(durMatch[1]) * (/^m/i.test(durMatch[2]) ? 1 : 1000) : undefined,
       inputTokens: tokenMatch ? Number(tokenMatch[1].replace(/,/g, "")) : undefined,
       outputTokens: tokenMatch ? Number(tokenMatch[2].replace(/,/g, "")) : undefined,
-      inputKey: toolMatch ? body.slice(toolMatch.index! + toolMatch[0].length).trim().slice(0, 300) || undefined : undefined,
+      inputKey: toolMatch ? body.slice(toolMatch.index! + toolMatch[0].length).trim() || undefined : undefined,
+      output: body,
     });
     if (steps.length >= MAX_STEPS) break;
   }
@@ -402,15 +528,23 @@ function stepsFromText(text: string): Step[] {
 export type ErrorClass = { id: string; label: string; fix: string };
 
 const ERROR_CLASSES: Array<ErrorClass & { test: RegExp }> = [
-  { id: "context", label: "The prompt was too long for the model", test: /context[_ ]length|maximum context|too many tokens|token limit|prompt is too long|input is too long|exceeds? the (?:model'?s )?(?:context|limit)/i, fix: "Trim the history, summarise older turns or retrieve fewer chunks. Check how large the prompt grew just before this step." },
+  { id: "cut", label: "The reply hit its output limit", test: /finish_reason: length/, fix: "Raise the maximum output tokens for this call, or ask for a shorter reply. A tool call that was cut off has broken arguments." },
+  { id: "steps", label: "The agent hit its step limit before it finished", test: /recursion.?limit|GraphRecursionError|(?<![\w])max(?:imum)?[_ ]?(?:number of )?(?:turns|iterations|steps)|MaxTurnsExceeded|exceeded \d+ [\w -]*(?:round ?trips|turns|steps)/i, fix: "Look at the last few steps first: the agent is often repeating a call that keeps failing. Fix that call or give the agent a clear way to stop, and raise the limit only if the work really needs more steps." },
+  { id: "quota", label: "The account is out of credit", test: /insufficient_quota|exceeded your current quota|credit balance is too low/i, fix: "Add credit or raise the spending limit on your provider's billing page. Waiting and retrying will not help." },
+  { id: "history", label: "The message history has a tool call without its result", test: /must be followed by tool messages|tool_use.{0,60}without.{0,20}tool_result|unexpected.{0,20}tool_use_id/i, fix: "Add one tool result for every tool call before the next model call, also when the tool failed. Check that trimming the history does not cut between the two." },
+  { id: "context", label: "The prompt was too long for the model", test: /context[_ ]length|max_seq_len|maximum context|too many tokens|token limit|prompt is too long|input is too long|string too long|input tokens exceed|(?:payload|request)(?: entity)? too large|exceeds? the (?:model'?s )?(?:context|limit)/i, fix: "Trim the history, summarise older turns or retrieve fewer chunks. Check how large the prompt grew just before this step." },
+  { id: "tool-missing", label: "The agent called a tool that does not exist", test: /unknown tool|unavailable tool|NoSuchTool|tool ["'`]?[^\s"'`]+["'`]?[^\w.]{0,6}(?:was |is )?not (?:found|available)|no such tool|unknown function|function .* not found|not a valid tool/i, fix: "Make tool names exact and unique, and list only the tools that are really available on this call." },
+  { id: "install", label: "A package is missing or does not match", test: /ModuleNotFoundError|No module named|Cannot find (?:module|package)|cannot import name|ERR_MODULE_NOT_FOUND|ERR_PACKAGE_PATH_NOT_EXPORTED|MissingMethodException|command not found/i, fix: "Install the package in the environment the agent runs in. If it is there, two packages expect different versions of it: update them together." },
+  { id: "file-access", label: "The computer refused access to a file or program", test: /EACCES|EPERM|Errno 13|operation not permitted/i, fix: "Check who owns the file named in the error and that the agent runs as a user who may open it. In a container, check how the folder is mounted." },
+  { id: "schema", label: "The model output or tool input was not valid", test: /JSONDecodeError|JsonParseException|ValidationError|(?:failed to|could not|cannot) (?:parse|deserialize)|error in code parsing|invalid (?:arguments|schema) for|missing \d+ required|validation errors? (?:for|detected)/i, fix: "Tighten the tool definition, add an example and return the exact validation error to the model so it can correct itself once." },
   { id: "rate", label: "A rate limit was hit", test: /\b429\b|rate.?limit|too many requests|quota|insufficient_quota|tokens per min|requests per min/i, fix: "Slow down or queue calls, retry with growing waits, and compare your usage with the limits on your provider dashboard." },
   { id: "timeout", label: "A call timed out", test: /timed? ?out|timeout|deadline exceeded|ETIMEDOUT|took too long/i, fix: "Raise the timeout only if the work is really slow. Otherwise shorten the prompt, cut the output length or split the step." },
-  { id: "auth", label: "Credentials were rejected", test: /\b401\b|\b403\b|unauthori[sz]ed|forbidden|invalid api key|incorrect api key|permission denied|authentication/i, fix: "Check the API key in this environment, its project and whether it may use this model or tool." },
+  { id: "auth", label: "Credentials were rejected", test: /(?<![.\d])40[13]\b(?!\.\d)|unauthori[sz]ed|forbidden|invalid api key|authentication_failed|could not load credentials|api_key .{0,30}must be set|incorrect api key|permission denied|authentication/i, fix: "Check the API key in this environment, its project and whether it may use this model or tool." },
+  { id: "connection", label: "A connection failed", test: /connection (?:refused|closed|error|reset|broken|dropped|lost|aborted)|could not connect|(?:stream|server) disconnected|stopped arriving|session terminated|ECONNREFUSED|ENOTFOUND|EAI_AGAIN|getaddrinfo|failed to fetch|fetch failed/i, fix: "Check that the service or MCP server is running and that this address and port can be reached from where the agent runs." },
   { id: "overloaded", label: "The provider was overloaded or down", test: /\b50[0234]\b|overloaded|service unavailable|bad gateway|internal server error|temporarily unavailable|ECONNRESET|ECONNREFUSED|ENOTFOUND|socket hang up|network/i, fix: "Retry with a short wait and add a fallback model. Check the provider status page for an incident." },
-  { id: "schema", label: "The model output or tool input was not valid", test: /json|schema|validation|parse|malformed|unexpected token|missing (?:required )?(?:field|argument|parameter)|invalid (?:argument|parameter|input|tool)|pydantic/i, fix: "Tighten the tool definition, add an example and return the exact validation error to the model so it can correct itself once." },
-  { id: "tool-missing", label: "The agent called a tool that does not exist", test: /unknown tool|tool .* not found|no such tool|unknown function|function .* not found|not a valid tool/i, fix: "Make tool names exact and unique, and list only the tools that are really available on this call." },
-  { id: "filter", label: "A safety filter blocked the reply", test: /content[_ ]filter|content policy|safety|blocked|refus(?:ed|al)|cannot assist/i, fix: "Look at the prompt and the retrieved text that triggered it. Rephrase, or handle the refusal as its own outcome." },
-  { id: "not-found", label: "Something the agent looked for was missing", test: /not found|\b404\b|no such file|does not exist|ENOENT/i, fix: "Check the id, path or URL the agent used, and make tools say clearly when a lookup has no result." },
+  { id: "schema", label: "The model output or tool input was not valid", test: /(?<!\.)\bjson|schema|validation|\bpars(?:e|ing)\b|malformed|unexpected token|missing (?:required )?(?:field|argument|parameter)|invalid (?:argument|parameter|input|tool|value)|pydantic(?!_ai)/i, fix: "Tighten the tool definition, add an example and return the exact validation error to the model so it can correct itself once." },
+  { id: "filter", label: "A safety filter blocked the reply", test: /content[_ ]filter|content policy|safety|blocked|(?<!["'])refus(?:ed|al)|cannot assist/i, fix: "Look at the prompt and the retrieved text that triggered it. Rephrase, or handle the refusal as its own outcome." },
+  { id: "not-found", label: "Something the agent looked for was missing", test: /(?<!method )not found|\b404\b|no such file|does not exist|ENOENT/i, fix: "Check the id, path or URL the agent used, and make tools say clearly when a lookup has no result." },
 ];
 
 export function classifyError(text: string | undefined): ErrorClass | undefined {
@@ -435,6 +569,10 @@ export function formatMs(ms: number | undefined): string {
   return `${Math.floor(totalSeconds / 60)} min ${totalSeconds % 60} s`;
 }
 
+const SAYS_WHY_WITHIN = 40;
+/** A failure without a reason: "Status: Failed", or a request that came back with an error code. */
+const isBare = (s: Step) => /^\W*(?:[\w ]{0,20}:\s*)?\W*(?:[\w-]+ ){0,3}(?:failed|failure|error|errored)\W*$|^\W*(?:[\w.]+\W{1,3})?INFO\b.*\bHTTP\/\d/i.test(s.error?.slice(0, ERROR_START) ?? "");
+
 function stepLabel(s: Step) {
   return `step ${s.index + 1} (${s.name})`;
 }
@@ -452,6 +590,8 @@ export function analyzeLog(raw: string): Analysis {
   if (!text.trim()) return empty;
   if (text.length > MAX_INPUT) {
     text = text.slice(0, MAX_INPUT);
+    // The last line is cut in half, so it is left out.
+    if (text.includes("\n")) text = text.slice(0, text.lastIndexOf("\n"));
     notes.push("The paste was very large, so only the first 4 MB was read.");
   }
 
@@ -459,40 +599,50 @@ export function analyzeLog(raw: string): Analysis {
   let steps: Step[] = [];
   const trimmed = text.trim().replace(/^```[a-z]*\n?/i, "").replace(/\n?```$/, "");
 
-  const parsed = tryJson(trimmed);
+  const asJson = tryJson(trimmed);
+  const parsed = asJson.ok ? asJson : tryJson(jsonFromPython(trimmed));
   if (parsed.ok) {
     const list = findStepList(parsed.value);
-    if (list && isMessageList(list)) {
+    const messages = completionMessages(parsed.value) ?? (list && (sessionMessages(list) ?? langChainMessages(list) ?? (isMessageList(list) ? list : undefined)));
+    if (messages) {
       format = "messages";
-      steps = stepsFromMessages(list);
+      steps = stepsFromMessages(messages);
     } else if (list) {
       format = "json-trace";
-      steps = list.filter(isObj).slice(0, MAX_STEPS).map((o, i) => stepFromObject(o, i));
-      if (list.length > MAX_STEPS) notes.push(`Only the first ${MAX_STEPS} steps were read.`);
+      const root = parsed.value;
+      // The step that holds the list can be the one that failed.
+      const flat = flattenSteps(isObj(root) && errorFrom(root, {}) && CHILD_KEYS.some((key) => root[key] === list) ? [root] : list);
+      steps = readSteps(flat.slice(0, MAX_STEPS));
+      if (flat.length > MAX_STEPS) notes.push(`Only the first ${MAX_STEPS} steps were read.`);
     }
   } else {
-    const lines = trimmed.split(/\r?\n/).filter((l) => l.trim());
-    const objs: unknown[] = [];
-    let allJson = lines.length > 1;
-    for (const line of lines) {
+    // The command that printed the lines is often copied with them.
+    const lines = trimmed.split(/\r?\n/).filter((l) => l.trim() && !/^[$❯] \S/.test(l));
+    const objs = lines.flatMap((line) => {
       const v = tryJson(line.trim());
-      if (!v.ok || !isObj(v.value)) {
-        allJson = false;
-        break;
-      }
-      objs.push(v.value);
-    }
-    if (allJson) {
+      return v.ok && isObj(v.value) ? [v.value] : [];
+    });
+    // A copied or shortened file often has a cut line at either end, so a few unreadable lines are skipped.
+    const unread = lines.length - objs.length;
+    const allJson = lines.length > 1 && objs.length > 0 && unread <= Math.max(objs.length > 2 ? 2 : 0, Math.floor(lines.length * 0.05));
+    if (allJson && unread > 0) notes.push(`${unread} line${unread === 1 ? " was" : "s were"} cut off or not JSON, and skipped.`);
+    const messages = allJson ? sessionMessages(objs) ?? langChainMessages(objs) ?? (isMessageList(objs) ? objs : undefined) : undefined;
+    if (messages) {
+      format = "messages";
+      steps = stepsFromMessages(messages);
+    } else if (allJson) {
       format = "json-lines";
-      steps = objs.filter(isObj).slice(0, MAX_STEPS).map((o, i) => stepFromObject(o, i));
+      steps = readSteps(flattenSteps(objs).slice(0, MAX_STEPS));
     }
   }
   if (steps.length === 0) {
     if (parsed.ok) {
       return { ...empty, notes: [...notes, "This is valid JSON, but it does not look like a trace. Paste a list of steps or spans, or a chat message list with tool calls."] };
     }
-    steps = stepsFromText(trimmed);
-    format = "text-log";
+    const pretty = prettyPrinted(trimmed);
+    const chat = pretty?.messages ?? copiedScreen(trimmed);
+    steps = chat ? [...stepsFromMessages(chat), ...(pretty?.rest ? stepsFromText(pretty.rest) : [])] : stepsFromText(trimmed);
+    format = chat ? "messages" : "text-log";
     const only = steps[0];
     if (steps.length === 1 && only.kind === "other" && only.status === "ok" && only.startMs === undefined) steps = [];
   }
@@ -507,11 +657,14 @@ export function analyzeLog(raw: string): Analysis {
 
   const errors = steps.filter((s) => s.status === "error");
   const findings: Finding[] = [];
-  const firstFailure = errors[0];
+  const inner = errors.filter((s) => !s.failedInside);
+  // A log often prints that something failed a few lines before it says why.
+  const says = format === "text-log" && inner[0] && isBare(inner[0]) ? inner.find((s) => !isBare(s) && s.index - inner[0].index <= SAYS_WHY_WITHIN) : undefined;
+  const firstFailure = says ?? inner[0] ?? errors[0];
 
   // ---- failures
   if (firstFailure) {
-    const cls = classifyError(firstFailure.error);
+    const cls = classifyError(firstFailure.error?.slice(0, ERROR_START));
     const after = steps.length - firstFailure.index - 1;
     findings.push({
       id: "first-failure",
@@ -522,8 +675,8 @@ export function analyzeLog(raw: string): Analysis {
       stepIndexes: [firstFailure.index],
     });
     const groups = new Map<string, Step[]>();
-    for (const e of errors.slice(1)) {
-      const key = classifyError(e.error)?.id ?? "other";
+    for (const e of errors.filter((s) => s !== firstFailure)) {
+      const key = classifyError(e.error?.slice(0, ERROR_START))?.id ?? "other";
       groups.set(key, [...(groups.get(key) ?? []), e]);
     }
     for (const [key, list] of groups) {
@@ -619,7 +772,7 @@ export function analyzeLog(raw: string): Analysis {
   }
 
   // ---- loop of the same steps
-  const loop = detectLoop(steps);
+  const loop = detectLoop(steps, format);
   if (loop) {
     findings.push({
       id: "loop",
@@ -666,8 +819,30 @@ export function analyzeLog(raw: string): Analysis {
   const outputTokens = steps.reduce((a, s) => a + (s.outputTokens ?? 0), 0);
   const tokensEstimated = steps.some((s) => s.tokensEstimated && (s.inputTokens !== undefined || s.outputTokens !== undefined));
   if (inputTokens + outputTokens === 0) notes.push("No token counts were found, so token waste could not be measured. Log prompt and completion tokens on each model call.");
+  const cachedTokens = steps.reduce((sum, s) => sum + (s.cacheReadTokens ?? 0) + (s.cacheWriteTokens ?? 0), 0);
+  if (cachedTokens > 0) notes.push(`The log also counts ${cachedTokens.toLocaleString("en-US")} cached prompt tokens, which have their own prices and are not in the totals above.`);
   if (tokensEstimated) notes.push("Some token numbers were estimated from text length because the log did not include them.");
 
+  if (errors.length === 0 && format !== "text-log" && /"is_?error"\s*:\s*true/i.test(text)) {
+    findings.push({
+      id: "unplaced-error",
+      severity: "warning",
+      title: "This log marks an error we could not place at a step",
+      detail: "Something inside it is flagged as an error, in a shape this checker does not read yet.",
+      fix: "Search the log for “error” and paste the part around it.",
+    });
+  }
+  const mention = errors.length === 0 && !findings.some((f) => f.id === "unplaced-error") ? steps.find((s) => (format !== "messages" || s.kind !== "llm") && mentionsFailure(s)) : undefined;
+  if (mention) {
+    findings.push({
+      id: "mentioned-failure",
+      severity: "warning",
+      title: `No clear failure found, but ${stepLabel(mention)} mentions one`,
+      detail: `The log says: “${String(typeof mention.output === "string" ? mention.output : safeStringify(mention.output)).slice(0, 220)}”.`,
+      fix: "Read this step. If it did fail, let the tool return a clear error, so the agent and this checker can see it.",
+      stepIndexes: [mention.index],
+    });
+  }
   if (findings.length === 0) {
     findings.push({
       id: "clean",
@@ -710,18 +885,25 @@ function tryJson(text: string): { ok: true; value: unknown } | { ok: false } {
 }
 
 /** Finds a short pattern of steps repeated at least three times back to back. */
-function detectLoop(steps: Step[]): { pattern: string[]; times: number; start: number; end: number } | undefined {
+function detectLoop(steps: Step[], format: Analysis["format"]): { pattern: string[]; times: number; start: number; end: number } | undefined {
   const names = steps.map((s) => s.name);
+  // An agent that calls the same tools on new inputs is getting on with its work. A text log's input also holds timings, so there only the names count.
+  const again = (a: Step, b: Step) => a.name === b.name && (format === "text-log" || a.kind === "llm" || !a.inputKey || !b.inputKey || a.inputKey === b.inputKey);
   let best: { pattern: string[]; times: number; start: number; end: number } | undefined;
   for (let size = 1; size <= 4; size++) {
     for (let start = 0; start + size * 3 <= names.length; start++) {
       let times = 1;
-      while (start + (times + 1) * size <= names.length && names.slice(start, start + size).every((n, k) => n === names[start + times * size + k])) times++;
+      while (start + (times + 1) * size <= names.length && steps.slice(start, start + size).every((s, k) => again(s, steps[start + times * size + k]))) times++;
+      const first = start;
+      // A start later in the same stretch can only find a shorter one.
+      start += (times - 1) * size - (times > 1 ? 1 : 0);
       if (times >= 3) {
-        const unique = new Set(names.slice(start, start + size));
+        const unique = new Set(names.slice(first, first + size));
         if (size > 1 && unique.size === 1) continue; // covered by the size 1 case
+        // Several replies in a row are a conversation.
+        if (format === "messages" && steps.slice(first, first + size).every((s) => s.kind === "llm")) continue;
         const covered = times * size;
-        if (!best || covered > best.times * best.pattern.length) best = { pattern: names.slice(start, start + size), times, start, end: start + covered - 1 };
+        if (!best || covered > best.times * best.pattern.length) best = { pattern: names.slice(first, first + size), times, start: first, end: first + covered - 1 };
       }
     }
   }

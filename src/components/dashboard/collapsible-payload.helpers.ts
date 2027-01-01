@@ -47,12 +47,12 @@ export function extractPayloadImages(text: string, limit: number = PAYLOAD_IMAGE
   return [...new Set(found.map((f) => f.src))].slice(0, limit);
 }
 
-const TRUNCATION_SUFFIX = /… \[truncated (\d+) chars\]$/;
+const TRUNCATION_NOTE = /… \[truncated (\d+) chars\]/g;
 
-/** Number of characters the SDK cut from a payload, read from its trailing "… [truncated N chars]" marker; null when the text was not cut. */
+/** Number of characters the SDK left out of a payload, read from its "… [truncated N chars]" notes; null when the text was not cut. */
 export function truncatedChars(text: string): number | null {
-  const match = TRUNCATION_SUFFIX.exec(text);
-  return match ? Number(match[1]) : null;
+  const notes = [...text.matchAll(TRUNCATION_NOTE)];
+  return notes.length ? notes.reduce((sum, note) => sum + Number(note[1]), 0) : null;
 }
 
 /**

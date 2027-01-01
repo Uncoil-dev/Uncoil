@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { proxyAnswer, proxyFor } from "./proxy-check";
 import { recentRuns } from "./recent-runs";
 import { UNCOIL_REGION_HOSTS, type UncoilRegion } from "./index";
-import { MASKED_KEY_FIX, isMaskedKey, whereEnvWasLookedFor } from "./env-file";
+import { MASKED_KEY_FIX, ODD_KEY_FIX, isMaskedKey, keyUnderAnotherName, whereEnvWasLookedFor } from "./env-file";
 import { regionOfHost } from "./region";
 
 export type DoctorStatus = "ok" | "warn" | "fail" | "skip";
@@ -246,11 +246,11 @@ export async function runDoctor(options: DoctorOptions = {}): Promise<DoctorRepo
     : { id: "libraries", title: "Model libraries", status: "warn", message: `None found (looked for ${MODEL_LIBRARIES.join(", ")}).`, hint: "Run the check from your project folder, or install the library your agent calls (for example `npm install openai`)." });
 
   if (!apiKey) {
-    add({ id: "key", title: "API key", status: "fail", message: "No API key was found.", hint: `Run \`npx "@uncoil.dev/sdk" login\` in this folder to save your key, or set the UNCOIL_API_KEY environment variable, or run with --key. Create a key on the API keys page of your dashboard.${whereEnvWasLookedFor(process.cwd())}` });
+    add({ id: "key", title: "API key", status: "fail", message: "No API key was found.", hint: `Run \`npx "@uncoil.dev/sdk" login\` in this folder to save your key, or set the UNCOIL_API_KEY environment variable, or run with --key. Create a key on the API keys page of your dashboard.${whereEnvWasLookedFor(process.cwd())}${keyUnderAnotherName()}` });
     return report();
   }
   if (!/^uncoil_sk_/.test(apiKey)) {
-    add({ id: "key", title: "API key", status: "fail", message: "This does not look like an Uncoil key (they start with uncoil_sk_).", hint: "Copy the key again from the API keys page; make sure no other service's key was pasted by mistake." });
+    add({ id: "key", title: "API key", status: "fail", message: "This does not look like an Uncoil key (they start with uncoil_sk_).", hint: ODD_KEY_FIX });
     return report();
   }
   if (isMaskedKey(apiKey)) {

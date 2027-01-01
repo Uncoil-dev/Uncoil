@@ -149,3 +149,45 @@ test("the demo's sign-up links leave its next step clear on a phone", async ({ p
   expect(await coveredParts(page, "See the failing traces")).toEqual([]);
   expect(await coveredParts(page, "Start your own free")).toEqual([]);
 });
+
+// These pages cut off everything past the screen edge, so a part that is too wide can't be scrolled to.
+for (const [path, parts] of [
+  ["/integrations", "section[aria-labelledby='five-title'] :is(button, pre)"],
+  ["/docs", "#docs-find-results > li"],
+  ["/about", "section[aria-labelledby='about-reach'] :is(h2, p, li)"],
+  ["/roadmap", "main :is(h3, p, li)"],
+] as const) {
+  test(`${path} keeps its text and buttons on the screen of a phone`, async ({ page }) => {
+    await page.setViewportSize({ width: 360, height: 640 });
+    await page.goto(path);
+    await expect(page.locator(parts).first()).toBeAttached();
+    const cut = await page.locator(parts).evaluateAll((els) => els.filter((el) => el.getBoundingClientRect().right > innerWidth).map((el) => el.textContent?.trim().slice(0, 40)));
+    expect(cut).toEqual([]);
+  });
+}
+
+// Chromium does not know the property that marks Safari on a phone, so the stylesheet is served with one it knows.
+for (const path of ["/contact", "/docs", "/demo/project/tracing", "/sign-up"]) {
+  test(`${path} has no field small enough for an iPhone to zoom in on`, async ({ page }) => {
+    await page.setViewportSize({ width: 360, height: 640 });
+    await page.route(/\.css(\?|$)/, async (route) => {
+      const response = await route.fetch();
+      await route.fulfill({ response, body: (await response.text()).replace(/-webkit-touch-callout:\s*none/g, "display:block") });
+    });
+    await page.goto(path);
+    const fields = page.locator("input, textarea, select").locator("visible=true");
+    await expect(fields.first()).toBeVisible({ timeout: 30_000 });
+    const small = await fields.evaluateAll((els) => els.filter((el) => parseFloat(getComputedStyle(el).fontSize) < 16).map((el) => el.outerHTML.slice(0, 80)));
+    expect(small).toEqual([]);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
+  });
+}
+
+test("failed runs in the demo keep their name clear of the red edge on a phone", async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 640 });
+  await page.goto("/demo/project/tracing?status=error");
+  const row = page.locator("tr[aria-label]").first();
+  await expect(row).toBeVisible({ timeout: 30_000 });
+  const gap = await row.evaluate((el) => el.querySelector("td")!.getBoundingClientRect().left - el.getBoundingClientRect().left);
+  expect(gap).toBeGreaterThanOrEqual(8);
+});

@@ -19,7 +19,7 @@ def _mcp_error(value: Any) -> Optional[Exception]:
 
 
 def _wrap(name: str, fn: Callable, client: Any = None) -> Callable:
-    from . import _client, _payload  # imported late: this module is loaded from the package itself
+    from . import _client, _clean_text  # imported late: this module is loaded from the package itself
     from .guard import GuardStep, current_guard
     from .privacy import with_error_code
     from .stack import stack_trace
@@ -45,7 +45,7 @@ def _wrap(name: str, fn: Callable, client: Any = None) -> Callable:
             error = _mcp_error(output)
         if error is not None:
             data["errorType"] = type(error).__name__
-            data["errorMessage"] = _payload(str(error) or type(error).__name__)
+            data["errorMessage"] = _clean_text(str(error) or type(error).__name__)
             data["stackTrace"] = stack_trace(error, getattr(_client(client), "capture_all_text", False))
             data["metadata"] = with_error_code(None, error)
         guard, step, reserved = guarded

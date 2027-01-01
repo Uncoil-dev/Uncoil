@@ -16,7 +16,7 @@ import { segment } from "./math";
 import type { Pt } from "./dissolve";
 import { DissolveCanvas, textPoints } from "./dissolve-canvas";
 
-const CompareWindow = dynamic(() => import("./product-view").then((m) => m.CompareWindow));
+const CompareWindow = dynamic(() => import("./compare-window").then((m) => m.CompareWindow));
 
 const W = 240;
 const H = 84;

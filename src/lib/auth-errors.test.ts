@@ -16,6 +16,8 @@ describe("friendlyAuthError", () => {
     const raw = "[CONVEX M(projects:createProject)] [Request ID: 4da18f2] Server Error\nUncaught ConvexError: x\n    at handler (../convex/projects.ts:428:11)";
     expect(friendlyAuthError(new Error(raw))).toBe(GENERIC_AUTH_ERROR);
     expect(friendlyAuthError({ message: "SOME_INTERNAL_CODE" })).toBe(GENERIC_AUTH_ERROR);
+    // A hosting provider's notice. A person signing in would take it for their own Uncoil plan.
+    expect(friendlyAuthError({ message: "You have exceeded the free plan limits, so your deployments have been disabled. Please upgrade to a Pro plan." })).toBe(GENERIC_AUTH_ERROR);
   });
 
   it("explains a dropped connection and keeps plain messages it does not know", () => {

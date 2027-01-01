@@ -15,12 +15,12 @@ type Position = { createdAt: string; creationTime: number };
 const beforeOrAt = (a: Position, b: Position) => a.createdAt < b.createdAt || (a.createdAt === b.createdAt && a.creationTime <= b.creationTime);
 
 /**
- * Adds one span to the project's counter for the current month. Called for every span that reaches a run.
+ * Adds a run's new spans to the project's counter for the current month. Every span that reaches a run is added once.
  * While the first count of the month is still being built from stored runs (backfill), only runs the backfill
  * has already passed are added here; the rest are picked up when the backfill reaches them, so nothing is
  * counted twice or missed.
  */
-export async function countSpan(ctx: MutationCtx, projectId: Id<"projects">, run: Position, testTrace: boolean | undefined) {
+export async function countSpans(ctx: MutationCtx, projectId: Id<"projects">, run: Position, testTrace: boolean | undefined, spans = 1) {
   if (testTrace) return;
   const monthStart = monthStartIso();
   if (run.createdAt < monthStart) return;
@@ -31,7 +31,7 @@ export async function countSpan(ctx: MutationCtx, projectId: Id<"projects">, run
     return;
   }
   const passed = row.complete || (row.cursorCreatedAt !== undefined && row.cursorCreationTime !== undefined && beforeOrAt(run, { createdAt: row.cursorCreatedAt, creationTime: row.cursorCreationTime }));
-  if (passed) await ctx.db.patch(row._id, { spans: row.spans + 1 });
+  if (passed) await ctx.db.patch(row._id, { spans: row.spans + spans });
 }
 
 /** Counts the stored runs of one project and month a page at a time, then marks the counter complete. */

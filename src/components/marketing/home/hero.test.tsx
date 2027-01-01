@@ -13,4 +13,17 @@ describe("Hero", () => {
     expect(text).toContain("Uncoil");
     expect(text).toMatch(/AI agent observability/);
   });
+
+  it("shows its text and button without waiting for the page's scripts", () => {
+    const html = renderToStaticMarkup(createElement(Hero));
+    const text = html.slice(html.indexOf("<h1"), html.indexOf('role="tablist"'));
+    expect(text).toContain("Start free");
+    expect(text).not.toMatch(/style="[^"]*opacity:/);
+  });
+
+  it("leaves the live demo out of the first load and keeps a link to it", () => {
+    const html = renderToStaticMarkup(createElement(Hero));
+    expect(html).not.toContain("<iframe");
+    expect(html).toMatch(/href="[^"]*\/demo\/project\/tracing"/);
+  });
 });

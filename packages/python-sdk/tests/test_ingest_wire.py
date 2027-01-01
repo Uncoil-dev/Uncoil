@@ -1,4 +1,5 @@
 import json
+import re
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
@@ -172,9 +173,9 @@ def test_long_metadata_values_are_trimmed_like_the_ts_sdk(ingest_server):
 
     assert rejected == []
     meta = received[0]["metadata"]
-    assert meta["doc"] == "x" * 10_000 + f"… [truncated {2_000_000 - 10_000} chars]"
-    rows = json.dumps([{"id": 1}] * 2_000, separators=(",", ":"))
-    assert meta["rows"] == rows[:10_000] + f"… [truncated {len(rows) - 10_000} chars]"
+    assert re.fullmatch(r"x+… \[truncated 199\d{4} chars\] …x+", meta["doc"]) and len(meta["doc"]) <= 10_000
+    rows = json.loads(meta["rows"])
+    assert rows[0] == rows[-1] == {"id": 1} and "items left out" in str(rows) and len(meta["rows"]) <= 10_000
     assert meta["n"] == 7 and meta["team"] == "search"
 
 
@@ -187,7 +188,7 @@ def test_spans_left_on_disk_by_a_crashed_process_are_sent_on_the_next_start(inge
         dead_host = f"http://127.0.0.1:{probe.getsockname()[1]}"
     offline = UncoilClient(api_key=KEY, host=dead_host, spool=str(tmp_path), on_error=lambda e: None)
     offline.ingest(spanType="tool_call", toolName="get_weather", runId="run-1", input={"city": "Oslo"}, output={"tempC": 4}, latencyMs=30, costUsd=0)
-    assert offline.flush(10)
+    assert not offline.flush(0.5)
     files = os.listdir(tmp_path)
     assert len(files) == 1
     assert "get_weather" in (tmp_path / files[0]).read_text()
@@ -242,9 +243,9 @@ def test_spans_go_to_disk_only_when_the_app_asks_for_it(tmp_path, monkeypatch, e
     errors = []
     client = UncoilClient(api_key=KEY, host=dead_host, spool=spool, on_error=errors.append)
     uncoil.tool_call("get_weather", {"city": "Oslo"}, {"tempC": 4}, 30, client=client)
-    assert client.flush(10)
+    assert not client.flush(0.5)
     assert len(os.listdir(tmp_path)) == files
-    assert ("sent at the next start" if files else "these spans are dropped") in str(errors[0])
+    assert ("sent at the next start" if files else "are dropped") in str(errors[0])
     assert ("set UNCOIL_SPOOL=on" in str(errors[0])) == (spool is None and env is None)  # only when the app has not decided itself
 
 

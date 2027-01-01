@@ -1,12 +1,16 @@
 import asyncio
 import os
 import contextvars
+import json
+import re
 import sys
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 import pytest
 import uncoil
 from uncoil import UncoilClient
+from uncoil.cut import add_text
 
 
 class Recorder(UncoilClient):
@@ -130,6 +134,89 @@ def test_payloads_are_redacted_and_capped(client):
     sent = client.sent[-1]
     assert "hunter2" not in sent["input"] and secret not in sent["input"] and "x" * 40 not in sent["input"]
     assert len(sent["output"]) < 10_100 and "truncated" in sent["output"]
+
+
+SYSTEM = {"role": "system", "content": "RULES " + "r " * 15_000}
+
+
+def messages_of(value):
+    result = uncoil._payload(value)
+    assert len(result) <= uncoil.MAX_PAYLOAD_CHARS
+    return json.loads(result)
+
+
+def test_a_long_text_keeps_its_start_and_its_end():
+    text = "first words\n" + "a" * 20_000 + "\nlast words"
+    result = uncoil._payload(text)
+    head, dropped, tail = re.fullmatch(r"(first words\na+)… \[truncated (\d+) chars\] …(a+\nlast words)", result).groups()
+    assert len(head) + int(dropped) + len(tail) == len(text) and len(result) <= uncoil.MAX_PAYLOAD_CHARS
+    assert uncoil._payload(result) == result
+
+
+@pytest.mark.parametrize("question", ["Why was order 7 refused?", "Hvorfor ble ordre 7 avslått? 😀"])
+def test_the_newest_message_stays_whole_behind_long_instructions(question):
+    messages = messages_of([SYSTEM, {"role": "user", "content": question}])
+    assert messages[0]["role"] == "system" and re.match(r"RULES .*… \[truncated \d+ chars\] …", messages[0]["content"])
+    assert messages[1:] == [{"role": "user", "content": question}]
+
+
+def test_a_long_chat_keeps_the_newest_question_and_the_last_messages():
+    work = [{"role": "tool" if i % 2 else "assistant", "content": f"step {i} " + "d " * 400} for i in range(60)]
+    messages = messages_of([SYSTEM, {"role": "user", "content": "older"}, {"role": "assistant", "content": "ok"}, {"role": "user", "content": "THE QUESTION"}, *work])
+    assert [m["content"] for m in messages if m["role"] == "user"][-1] == "THE QUESTION" and messages[-1] == work[-1]
+    assert re.fullmatch(r"… \[truncated \d+ chars\] … \d+ messages left out", next(m["content"] for m in messages if m["role"] == "truncated"))
+
+
+def test_a_long_result_keeps_its_first_and_last_rows_and_the_short_fields():
+    result = messages_of({"ok": False, "error": "no stock", "rows": [{"id": i} for i in range(5_000)], "page": "p " * 20_000})
+    assert (result["ok"], result["error"], result["rows"][1], result["rows"][-1]) == (False, "no stock", {"id": 1}, {"id": 4_999})
+
+
+@pytest.mark.parametrize("before,after", [("\n", "\n"), ("\\n", "\\n"), (', "a": "', '", "b": "')])
+def test_no_part_keeps_half_a_value_or_a_value_without_its_name(before, after):
+    line = "deploy_note = abcdefghijklmnopqrstuvwxyz0123456789"
+    for shift in range(len(line)):
+        tail = uncoil._payload("x" * 20_000 + before + line + after + "y" * (5_930 + shift)).split("chars] …")[1]
+        assert line in tail or not re.search(r"[a-z0-9]{4}", tail.rstrip("y"))
+        head = uncoil._payload("x" * (3_930 + shift) + before + line + after + "y" * 20_000).split("… [")[0]
+        assert line in head or not re.search(r"[a-z0-9]{4}", head.lstrip("x").rstrip("y"))
+
+
+def test_a_private_key_is_masked_whole_so_a_cut_cannot_leave_its_last_lines():
+    body = "\n".join(f"Line{i}" + "k" * 58 for i in range(25))
+    text = "x" * 20_000 + f"\n{'-----BEGIN '}PRIVATE KEY-----\n{body}\n-----END PRIVATE KEY-----\n" + "y" * 5_000
+    assert "kkkk" not in uncoil._payload(text) and "kkkk" not in uncoil._payload([{"role": "user", "content": text}])
+
+
+def test_a_cut_text_can_always_be_sent():
+    text = uncoil._payload('{"a": "\u00e9", "b": "\\ud83d' + "x" * 20_000 + '"}')
+    assert len(text.encode("utf-8")) < 10_100 and json.loads(text)["a"] == "\u00e9"
+
+
+def test_very_deep_json_is_cut_quickly():
+    start = time.perf_counter()
+    text = uncoil._payload("[" * 900 + json.dumps("x " * 100_000) + "]" * 900)
+    assert len(text) <= 10_000 and "chars] …" in text
+    assert time.perf_counter() - start < 1.5
+
+
+def test_a_very_long_stream_ends_before_the_word_it_stopped_in():
+    key = "-".join(["sk", "proj", "QzXwAbCdEfGhIjKlMnOpQrSt"])
+    for before in ("word " * 39_998, "word\n" * 39_998, "x" * 199_980 + '"'):
+        text = ""
+        for part in (before, key[:12], key[12:], " and more text"):
+            text = add_text(text, part)
+        assert text.endswith("… [truncated after 200000 chars]") and len(text) < 200_100
+        assert not re.search("sk-proj|QzXw|and more", uncoil._payload(text))
+
+
+def test_the_redact_option_runs_before_the_cut():
+    client, hidden = Recorder(redact={"pii": False, "patterns": ["CUSTOMER-abcdefghijklmnop"]}), "CUSTOMER-abcdefghijklmnop "
+    for shift in range(len(hidden)):
+        text = "x" * shift + hidden * 1_000
+        client.ingest(spanType="tool", runId="r", input=text, output=[{"role": "user", "content": text}], errorMessage=text)
+    assert len(client.sent) == len(hidden)
+    assert not any(re.search("CUST|mnop", span["input"] + span["output"] + span["errorMessage"]) for span in client.sent)
 
 
 def test_run_id_falls_back_to_environment_outside_a_step(monkeypatch):
@@ -959,3 +1046,82 @@ def test_failed_when_never_breaks_the_agent():
     assert list(stream()) == [1]
     assert [s["spanType"] for s in client.sent] == ["run_end"] * 3
     assert codes == ["bad_failed_when", "bad_failed_when", "failed_when_stream"]
+
+
+def _wrapping_agent(client, handler):
+    """An agent whose tool fails; `handler` then raises the agent's own error over the tool's."""
+    @uncoil.observe(type="tool", client=client)
+    def charge_card(): raise ConnectionError("gateway unreachable")
+
+    @uncoil.trace_agent(client=client)
+    def book():
+        try: charge_card()
+        except ConnectionError as error: handler(error)
+    with pytest.raises(Exception): book()
+    tool, root = client.sent
+    return tool["spanId"], (root.get("metadata") or {}).get("causeStepId")
+
+
+def test_own_error_over_a_steps_error_records_that_step():
+    def with_from(error): raise RuntimeError("no booking") from error
+    def without_from(error): raise RuntimeError("no booking")
+    def through_a_library(error):
+        try: raise OSError("pool closed") from error
+        except OSError as other: raise RuntimeError("no booking") from other
+    for handler in (with_from, without_from, through_a_library):
+        step_id, cause = _wrapping_agent(Recorder(), handler)
+        assert cause == step_id
+
+
+def test_no_cause_step_without_evidence():
+    def bug_in_the_handler(error): return {}["price"]
+    def cut_off(error): raise RuntimeError("no booking") from None
+    def passes_through(error): raise error
+    for handler in (bug_in_the_handler, cut_off, passes_through):
+        assert _wrapping_agent(Recorder(), handler)[1] is None
+
+
+def test_shared_error_object_names_the_step_that_raised_it_last():
+    client, shared = Recorder(), LookupError("not found")
+
+    @uncoil.observe(type="tool", client=client)
+    def lookup(): raise shared
+
+    @uncoil.observe(client=client)
+    def around(): lookup()
+
+    @uncoil.trace_agent(client=client)
+    def agent():
+        try: lookup()
+        except LookupError: pass
+        try: around()
+        except LookupError as error: raise RuntimeError("gave up") from error
+    for _ in range(2):  # the second run must not point into the first
+        client.sent.clear()
+        with pytest.raises(RuntimeError): agent()
+        first, second, _around, root = client.sent
+        assert root["metadata"]["causeStepId"] == second["spanId"]
+
+
+def test_the_users_own_rules_run_on_the_start_of_a_long_text_alone_and_nothing_after_it_is_sent():
+    lengths = []
+
+    def rule(text):
+        lengths.append(len(text))
+        return re.sub(r"<private>[\s\S]*?</private>", ".", text)
+
+    client, block = Recorder(redact={"pii": False, "fn": rule}), "<private>" + "hidden " * 200 + "</private>"
+    text = "word " * 1_550 + block + " word" * 5_000 + block + "newest"
+    client.ingest(spanType="tool", runId="r", input=[{"role": "system", "content": text}, {"role": "user", "content": text}], output="word " * 80_000)
+    span = client.sent[0]
+    assert max(lengths) == 10_000 and "newest" not in span["input"] and "hidden" not in span["input"]
+    assert span["output"] == ("word " * 80_000)[:9_500] + "… [truncated 390500 chars]"
+
+
+def test_no_half_of_a_short_hidden_value_is_left_at_the_end_of_that_start():
+    client = Recorder(redact={"pii": False, "patterns": [re.compile("CUSTOMER-[a-p]{16}"), re.compile("z{9,}")]})
+    for shift in range(85):
+        text = "x" * shift + ("CUSTOMER-abcdefghijklmnop" + "z" * 60) * 400
+        client.ingest(spanType="tool", runId="r", input=[{"role": "user", "content": text}], output=text, errorMessage=text)
+    assert len(client.sent) == 85
+    assert not any(re.search("CUST|mnop", span["input"] + span["output"] + span["errorMessage"]) for span in client.sent)

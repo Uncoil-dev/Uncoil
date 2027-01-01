@@ -882,6 +882,16 @@ html,html *{scrollbar-width:thin;scrollbar-color:#3a3a3a transparent}
   .consent-in { animation: none; }
 }
 
+/* The homepage headline comes in with CSS, so it shows with the first paint instead of waiting for
+   the page's scripts. It starts at 0.001 because browsers do not count text at 0 as painted. */
+@keyframes hero-rise {
+  from { opacity: 0.001; transform: translateY(var(--rise, 18px)); }
+}
+.hero-rise { animation: hero-rise var(--rise-time, 0.9s) cubic-bezier(0.23, 1, 0.32, 1) var(--rise-delay, 0s) backwards; }
+@media (prefers-reduced-motion: reduce) {
+  .hero-rise { animation: none; }
+}
+
 /* Norwegian and German pages: room for accents above capitals in the pixel font. */
 .pixel-loose .font-pixel { line-height: 1.12; }
 
@@ -1004,3 +1014,11 @@ html,html *{scrollbar-width:thin;scrollbar-color:#3a3a3a transparent}
 
 /* The page behind an open dialog stays still. */
 html:has(dialog[data-scroll-lock][open]) { overflow: hidden; }
+
+/*
+ * Safari on an iPhone or iPad zooms the page in when a field with text under 16px is tapped, and leaves it zoomed.
+ * Only that browser knows -webkit-touch-callout. The two fields with larger text keep their own size.
+ */
+@supports (-webkit-touch-callout: none) {
+  :is(input, textarea, select):not(.text-lg, .text-\[20px\]) { font-size: 16px !important; }
+}

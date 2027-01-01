@@ -32,6 +32,27 @@ describe("clear errors", () => {
     const seen: UncoilError[] = [];
     new UncoilClient({ apiKey: "sk-openai-123", onError: (e) => seen.push(e) });
     expect(seen[0].code).toBe("odd_key");
+    expect(seen[0].hint).toContain('`npx "@uncoil.dev/sdk" login`');
+  });
+  it.each(["uncoil_sk_live_", "earlier_sk_live_eu_"])("names the setting that holds a %s key when UNCOIL_API_KEY is empty", (prefix) => {
+    const seen: UncoilError[] = [];
+    vi.stubEnv("UNCOIL_API_KEY", "");
+    vi.stubEnv("OTHER_VENDOR_KEY", `sk_live_${"a".repeat(32)}`);
+    new UncoilClient({ onError: (e) => seen.push(e) });
+    expect(String(seen[0])).not.toContain("OTHER_VENDOR_KEY");
+    vi.stubEnv("AGENT_TRACE_KEY", prefix + "b".repeat(32));
+    new UncoilClient({ onError: (e) => seen.push(e) });
+    vi.unstubAllEnvs();
+    expect(String(seen[1])).toContain("AGENT_TRACE_KEY looks like it holds an Uncoil key");
+    expect(String(seen[1])).not.toContain("b".repeat(32));
+  });
+  it("does not throw when the runtime refuses to list the environment", () => {
+    const seen: UncoilError[] = [];
+    vi.stubEnv("UNCOIL_API_KEY", "");
+    const real = process.env;
+    process.env = new Proxy(real, { ownKeys() { throw new Error("NotCapable"); } });
+    try { new UncoilClient({ onError: (e) => seen.push(e) }); } finally { process.env = real; vi.unstubAllEnvs(); }
+    expect(seen[0].code).toBe("missing_key");
   });
   it.each(["uncoil_sk_test_abc", " uncoil_live_abc"])("names the uncoil_sk_live_ prefix for %j without logging the key", (key) => {
     const seen: UncoilError[] = [];
@@ -211,7 +232,9 @@ describe("clear errors", () => {
     await client.ingest({ spanType: "llm_call", runId: "r1" });
     await client.flush(5_000);
     expect(seen[0].code).toBe("network");
-  });
+    mockFetch();
+    expect(await client.flush(18_000)).toBe(true); // over ten seconds, so it waits for the next try
+  }, 20_000);
   it("gives up on a hung request and reports it as a network problem", async () => {
     vi.spyOn(AbortSignal, "timeout").mockImplementation(() => AbortSignal.abort(new DOMException("timed out", "TimeoutError")));
     vi.stubGlobal("fetch", vi.fn((_url: string, init: RequestInit) => new Promise((_resolve, reject) => {
@@ -223,6 +246,101 @@ describe("clear errors", () => {
     await client.ingest({ spanType: "llm_call", runId: "r1" });
     await flush();
     expect(seen[0]?.code).toBe("network");
+    mockFetch();
+    expect(await client.flush(18_000)).toBe(true); // over ten seconds, so it waits for the next try
+  }, 20_000);
+});
+
+describe("while Uncoil is unreachable", () => {
+  afterEach(async () => {
+    mockFetch();
+    await vi.advanceTimersByTimeAsync(60_000); // nothing is left to send during the next tests
+    vi.useRealTimers();
+  });
+
+  /** An Uncoil that is down until `up` is set, and always fails for the span named `broken`. */
+  function outage(kind: "refused" | number) {
+    vi.useFakeTimers();
+    const state = { up: false, requests: 0, stored: new Set<string>(), errors: [] as UncoilError[] };
+    vi.stubGlobal("fetch", vi.fn(async (_url: string, init: RequestInit) => {
+      state.requests++;
+      const { toolName } = JSON.parse(String(init.body));
+      if (!state.up && kind === "refused") throw new TypeError("fetch failed");
+      if (!state.up || toolName === "broken") return new Response("{}", { status: kind === "refused" ? 503 : kind });
+      state.stored.add(toolName);
+      return new Response("{}", { status: 202 });
+    }));
+    const client = new UncoilClient({ apiKey: KEY, onError: (e) => state.errors.push(e), spool: false });
+    const step = (toolName: string, input?: string) => client.ingest({ spanType: "tool_call", runId: "r1", toolName, input });
+    return { state, client, step };
+  }
+
+  it.each(["refused", 503, 502, 522] as const)("keeps every step through a three minute outage (%s) with few requests", async (kind) => {
+    const { state, client, step } = outage(kind);
+    for (let i = 0; i < 200; i++) { await step(`s${i}`); await vi.advanceTimersByTimeAsync(900); }
+    expect(state.stored.size).toBe(0);
+    expect(state.requests).toBeLessThan(120);
+    // A web request that flushes is not held up once the outage has lasted a while.
+    expect(await client.flush(1_000)).toBe(false);
+    state.up = true;
+    await vi.advanceTimersByTimeAsync(40_000);
+    expect(state.stored.size).toBe(200);
+    expect(state.errors).toHaveLength(1);
+    expect(state.errors[0].hint).toContain("tried again");
+  });
+
+  it("gives up after ten minutes, and sends new steps once Uncoil is back", async () => {
+    const { state, client, step } = outage(503);
+    await step("old");
+    const flushed = client.flush(Infinity);
+    await vi.advanceTimersByTimeAsync(2 * 60_000);
+    expect(await flushed).toBe(false); // it does not wait out a long outage
+    await vi.advanceTimersByTimeAsync(9 * 60_000);
+    expect(await client.flush(0)).toBe(true);
+    expect(state.errors.map((e) => e.code)).toEqual(["server_error", "outage"]);
+    state.up = true;
+    await step("new");
+    await vi.advanceTimersByTimeAsync(40_000);
+    expect([...state.stored]).toEqual(["new"]);
+  });
+
+  it("does not let one step that always fails hold back the others", async () => {
+    const { state, client, step } = outage(503);
+    state.up = true;
+    await step("broken");
+    for (let i = 0; i < 60; i++) { await step(`s${i}`); await vi.advanceTimersByTimeAsync(1_000); }
+    await vi.advanceTimersByTimeAsync(40_000);
+    expect(state.stored.size).toBe(60);
+    expect(await client.flush(0)).toBe(true);
+  });
+
+  it("sends good steps on time when one in ten always fails", async () => {
+    const { state, step } = outage(503);
+    state.up = true;
+    for (let i = 0; i < 200; i++) { await step(i % 10 === 7 ? "broken" : `s${i}`); await vi.advanceTimersByTimeAsync(50); }
+    expect(state.stored.size).toBeGreaterThan(170);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(state.stored.size).toBe(180);
+  });
+
+  it("does not hold up a web request that flushes until the next try", async () => {
+    const { client, step } = outage("refused");
+    for (let i = 0; i < 3; i++) {
+      await step(`s${i}`);
+      const flushed = client.flush();
+      await vi.advanceTimersByTimeAsync(i ? 0 : 1_100); // the first one is tried twice, a second apart
+      expect(await Promise.race([flushed, "waiting"])).toBe(false);
+    }
+  });
+
+  it("keeps a limited amount of text in memory", async () => {
+    const { state, client } = outage(503);
+    const metadata = Object.fromEntries(Array.from({ length: 40 }, (_, i) => [`k${i}`, "x".repeat(9_000)]));
+    await client.ingest({ spanType: "tool_call", runId: "r2", toolName: "first" });
+    await vi.advanceTimersByTimeAsync(3_000);
+    for (let i = 0; i < 200; i++) await client.ingest({ spanType: "tool_call", runId: "r2", toolName: `s${i}`, metadata });
+    expect(state.errors.map((e) => e.code)).toContain("queue_full");
+    expect((client as unknown as { pendingChars: number }).pendingChars).toBeLessThanOrEqual(32 * 1024 * 1024);
   });
 });
 
@@ -261,7 +379,57 @@ describe("error message size", () => {
     const message: string = sent[0].errorMessage;
     expect(message).not.toContain("jane.doe@example.com");
     expect(message.length).toBeLessThan(10_100);
-    expect(message).toMatch(/\[truncated \d+ chars\]$/);
+    expect(message).toMatch(/e… \[truncated \d+ chars\] …e+$/);
+  });
+
+  it("applies the redact option before the cut, so no part of a hidden value is left beside it", async () => {
+    mockFetch();
+    const client = new UncoilClient({ apiKey: KEY, redact: { pii: false, patterns: ["CUSTOMER-abcdefghijklmnop"] } });
+    const hidden = "CUSTOMER-abcdefghijklmnop ";
+    for (let shift = 0; shift < hidden.length; shift++) {
+      const text = "x".repeat(shift) + hidden.repeat(1_000);
+      await client.ingest({ spanType: "tool", runId: "r", input: text, output: [{ role: "user", content: text }], errorMessage: text });
+    }
+    await flush();
+    expect(sent).toHaveLength(hidden.length);
+    for (const span of sent) expect(span.input + span.output + span.errorMessage).not.toMatch(/CUST|mnop/);
+  });
+
+  it("runs the caller's own rules on the start of a long text alone, and sends nothing after it", async () => {
+    mockFetch();
+    const seen: string[] = [];
+    const fn = (text: string) => { seen.push(text); return text.replace(/<private>[\s\S]*?<\/private>/g, "."); };
+    const client = new UncoilClient({ apiKey: KEY, redact: { pii: false, fn } });
+    const block = `<private>${"hidden ".repeat(200)}</private>`;
+    for (let shift = 0; shift < 1_500; shift += 50) {
+      const text = "word ".repeat(1_550) + "x".repeat(shift) + block + " word".repeat(5_000) + block + "newest";
+      await client.ingest({ spanType: "tool", runId: "r", input: [{ role: "system", content: text }, { role: "user", content: text }], output: text });
+    }
+    await flush();
+    expect(sent).toHaveLength(30);
+    expect(Math.max(...seen.map((text) => text.length))).toBe(10_000);
+    for (const span of sent) {
+      expect(span.output).toMatch(/… \[truncated \d+ chars\]$/);
+      expect(span.input + span.output).not.toContain("newest");
+    }
+    const words = "word ".repeat(80_000);
+    await client.ingest({ spanType: "tool", runId: "r", input: words });
+    await flush();
+    const [, kept, count] = /^([^…]*)… \[truncated (\d+) chars\]$/.exec(sent.at(-1).input)!;
+    expect(kept).toBe(words.slice(0, 9_500));
+    expect(Number(count)).toBe(390_500);
+  });
+
+  it("leaves no half of a short hidden value at the end of that start", async () => {
+    mockFetch();
+    const client = new UncoilClient({ apiKey: KEY, redact: { pii: false, patterns: [/CUSTOMER-[a-p]{16}/, /z{9,}/] } });
+    for (let shift = 0; shift < 85; shift++) {
+      const text = "x".repeat(shift) + `CUSTOMER-abcdefghijklmnop${"z".repeat(60)}`.repeat(400);
+      await client.ingest({ spanType: "tool", runId: "r", input: [{ role: "user", content: text }], output: text, errorMessage: text });
+    }
+    await flush();
+    expect(sent).toHaveLength(85);
+    for (const span of sent) expect(span.input + span.output + span.errorMessage).not.toMatch(/CUST|mnop/);
   });
 });
 
@@ -681,8 +849,8 @@ describe("unserialisable metadata", () => {
     await client.ingest({ spanType: "tool_call", runId: "r-big", metadata: { page: "x".repeat(2_000_000), rows: Array.from({ length: 50_000 }, (_, i) => i), small: "ok" } });
     await flush();
     expect(sent).toHaveLength(1);
-    expect(sent[0].metadata.page).toMatch(/\[truncated 1990000 chars\]$/);
-    expect(typeof sent[0].metadata.rows).toBe("string");
+    expect(sent[0].metadata.page).toMatch(/^x+… \[truncated 199\d{4} chars\] …x+$/);
+    expect(JSON.parse(sent[0].metadata.rows)).toEqual(expect.arrayContaining([0, 49_999]));
     expect(sent[0].metadata.small).toBe("ok");
     expect(JSON.stringify(sent[0]).length).toBeLessThan(100_000);
   });
@@ -790,6 +958,18 @@ describe("a process that ends early", () => {
 
   it("keeps steps on disk when Uncoil asks to try again later", async () => {
     expect(await runScript("process.exit(3)", { status: 503 })).toMatchObject({ code: 3, onDisk: 2 });
+  }, 15_000);
+
+  it("ends a script soon after its last request ran out of time, also with several agents", async () => {
+    const result = await runScript("(async () => { for (let i = 0; i < 4; i++) { await new Promise((r) => setTimeout(r, 1_700)); await agent().catch(() => {}); } })();", { status: 0 });
+    expect(result.code).toBe(0);
+    expect(result.tookMs).toBeLessThan(25_000); // 7 seconds of work, 10 for the last request and 2 at exit
+  }, 60_000);
+
+  it("holds a script that runs out of work for a few seconds at most while Uncoil is down", async () => {
+    const result = await runScript("", { status: 503 });
+    expect(result).toMatchObject({ code: 0, onDisk: 2 });
+    expect(result.tookMs).toBeLessThan(9_000);
   }, 15_000);
 
   it("does not hold the exit longer when many steps are waiting", async () => {

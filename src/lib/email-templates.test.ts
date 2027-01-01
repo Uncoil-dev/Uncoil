@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { renderAlertEmail, renderConfirmEmail, renderDayLimitEmail, renderFailureEmail, renderFirstTraceEmail, renderInviteEmail, renderKeyAddedEmail, renderKeyPausedEmail, renderLatePaymentEmail, renderResetPasswordEmail, renderSetupEmail, renderWelcomeEmail } from "./email-templates.ts";
@@ -10,6 +10,10 @@ test("welcome email escapes names and stays in the palette", () => {
   assert.ok(!email.html.includes("<script>"));
   assert.match(email.html, /#f4d44d/);
   assert.ok(!/border-radius/.test(email.html));
+  for (const file of ["paper.png", "ink.png", "logo-on-light.png"]) {
+    assert.ok(email.html.includes(`${origin}/images/email/${file}`), `loads ${file}`);
+    assert.ok(existsSync(new URL(`../../public/images/email/${file}`, import.meta.url)), `${file} is on the site`);
+  }
   assert.ok(email.text.includes(`${origin}/onboarding`));
 });
 
@@ -17,7 +21,8 @@ test("welcome email sends people to the setup page instead of showing init() alo
   const email = renderWelcomeEmail({ origin });
   for (const body of [email.html, email.text]) {
     assert.ok(body.includes(`${origin}/onboarding`), "links the setup page");
-    assert.ok(body.includes("Mark your agent and its tools"), "says what keeps one question in one run");
+    assert.ok(body.includes("What does your agent do"), "asks the one question");
+    assert.ok(body.includes("Kristoffer"), "says who writes");
     assert.ok(!body.includes("init("), "init() alone splits one question into several runs");
   }
   const guide = readFileSync(new URL("../components/onboarding/connect-agent.tsx", import.meta.url), "utf8");
@@ -46,13 +51,14 @@ test("setup email carries the whole prompt and escapes the name", () => {
   assert.ok(email.html.includes(`${origin}/dashboard/abc123/quickstart`));
 });
 
-test("account emails say who sent them, what to do if you did not ask, and show no raw link or picture", () => {
+test("account emails say who sent them, what to do if you did not ask, show no raw link and work without pictures", () => {
   const url = 'https://eu.cloud.uncoil.dev/api/auth/verify-email?token=a.b.c&callbackURL="x"';
-  for (const email of [renderConfirmEmail({ url }), renderResetPasswordEmail({ url })]) {
+  for (const email of [renderConfirmEmail({ url, origin }), renderResetPasswordEmail({ url, origin })]) {
     assert.ok(email.text.includes(url));
     assert.ok(email.html.includes('href="https://eu.cloud.uncoil.dev/api/auth/verify-email?token=a.b.c&amp;callbackURL=&quot;x&quot;"'));
     assert.equal(email.html.split("/verify-email").length, email.html.split('href="https://eu.cloud.uncoil.dev/api/auth/verify-email').length, "the link is behind words");
-    assert.ok(!email.html.includes("<img"));
+    for (const [, file] of email.html.matchAll(/<img src="https:\/\/www\.uncoil\.dev(\/[^"]+)"/g)) assert.ok(existsSync(new URL(`../../public${file}`, import.meta.url)), `${file} is on the site`);
+    assert.ok(!/<a [^>]*>\s*<img/.test(email.html), "no link that is only a picture");
     for (const body of [email.html, email.text]) {
       assert.match(body, /60 minutes/);
       assert.match(body, /ignore this email/);
@@ -87,7 +93,7 @@ test("emails pin their colours for Outlook dark mode, which repaints them otherw
   const email = renderInviteEmail({ inviterName: "Eve", workspace: "Acme", role: "viewer", url: `${origin}/accept-invitation?id=x`, origin });
   assert.match(email.html, /\[data-ogsb\] \.ub-f4d44d,\.ub-f4d44d\[data-ogsb\]\{background-color:#f4d44d !important;?\}/);
   assert.match(email.html, /\[data-ogsc\] \.uc-090909,\.uc-090909\[data-ogsc\]\{color:#090909 !important;?\}/);
-  assert.match(email.html, /<td class="ub-f4d44d" style="background:#f4d44d;/);
+  assert.match(email.html, /<td bgcolor="#f4d44d" class="ub-f4d44d" style="background:#f4d44d;/);
   assert.ok(!/class="[^"]*"[^>]*class=/.test(email.html));
 });
 

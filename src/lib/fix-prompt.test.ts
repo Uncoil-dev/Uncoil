@@ -477,7 +477,7 @@ describe("the check in job 4", () => {
   });
 
   it("uses the rule's verification step once", () => {
-    const prompt = buildFixPrompt([root, span({ spanId: "t", spanType: "tool_call", toolName: "search_kb", errorType: "RateLimitError", errorMessage: "429 Too Many Requests" })])!;
+    const prompt = buildFixPrompt([root, span({ spanId: "t", spanType: "tool_call", toolName: "search_docs", errorType: "RateLimitError", errorMessage: "429 Too Many Requests" })])!;
     expect(checkOf(prompt)).toContain("Compare 429s per request");
     expect(prompt.split("Compare 429s per request")).toHaveLength(2);
   });

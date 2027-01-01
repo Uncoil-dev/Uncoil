@@ -1,6 +1,7 @@
 import warnings
 import asyncio
 import json
+import re
 import types
 import httpx2 as httpx
 import pytest
@@ -372,6 +373,13 @@ class AsyncDroppingBody(httpx.AsyncByteStream):
     async def __aiter__(self):
         yield sse(chat_events()[:1]).replace('data: [DONE]\n\n','').encode()
         raise httpx.ReadError('connection reset')
+
+def test_a_long_streamed_answer_keeps_its_end_and_says_how_much_was_left_out():
+    recorder=Recorder()
+    step=uncoil.integrations.Observation('openai','m',[],{'client':recorder})
+    for i in range(4_000): step.collect({'choices':[{'delta':{'content':f'word{i} '}}]})
+    step.finish()
+    assert re.fullmatch(r'word0 .*… \[truncated \d+ chars\] ….* word3999 ',llms(recorder)[0]['output'])
 
 def test_openai_stream_dropped_mid_response_records_error_and_partial_output():
     recorder=Recorder()

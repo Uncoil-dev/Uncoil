@@ -144,20 +144,20 @@ const ANSWER_MODEL: Record<string, string> = { "refund-agent": OPUS, "order-stat
 const priceOf = (model: string, tokens: { input: number; output: number }) => callCost(getModel(model)!, tokens.input, tokens.output);
 
 const PLANS: Record<string, StepSpec[]> = {
-  kb_question: [{ kind: "llm", name: TRIAGE }, { kind: "retrieval", name: "search_kb" }, { kind: "llm", name: SONNET }],
+  help_question: [{ kind: "llm", name: TRIAGE }, { kind: "retrieval", name: "search_docs" }, { kind: "llm", name: SONNET }],
   order_status: [{ kind: "llm", name: TRIAGE }, { kind: "tool", name: "get_customer" }, { kind: "tool", name: "lookup_order" }, { kind: "llm", name: SONNET }],
   account: [{ kind: "llm", name: TRIAGE }, { kind: "tool", name: "get_customer" }, { kind: "tool", name: "update_account" }, { kind: "llm", name: SONNET }],
-  escalate: [{ kind: "llm", name: TRIAGE }, { kind: "retrieval", name: "search_kb" }, { kind: "llm", name: SONNET }, { kind: "tool", name: "create_ticket" }, { kind: "tool", name: "send_email" }, { kind: "llm", name: SONNET }],
+  escalate: [{ kind: "llm", name: TRIAGE }, { kind: "retrieval", name: "search_docs" }, { kind: "llm", name: SONNET }, { kind: "tool", name: "create_ticket" }, { kind: "tool", name: "send_email" }, { kind: "llm", name: SONNET }],
   refund: [{ kind: "llm", name: TRIAGE }, { kind: "tool", name: "get_customer" }, { kind: "tool", name: "lookup_order" }, { kind: "llm", name: SONNET }, { kind: "tool", name: "issue_refund" }, { kind: "tool", name: "send_email" }, { kind: "llm", name: SONNET }],
-  onboarding: [{ kind: "llm", name: TRIAGE }, { kind: "retrieval", name: "search_kb" }, { kind: "llm", name: SONNET }],
+  onboarding: [{ kind: "llm", name: TRIAGE }, { kind: "retrieval", name: "search_docs" }, { kind: "llm", name: SONNET }],
 };
 
 const TOOL_LATENCY: Record<string, [number, number]> = {
-  search_kb: [180, 520], get_customer: [60, 190], lookup_order: [90, 420], create_ticket: [220, 640], send_email: [140, 380],
+  search_docs: [180, 520], get_customer: [60, 190], lookup_order: [90, 420], create_ticket: [220, 640], send_email: [140, 380],
   issue_refund: [650, 1900], update_account: [110, 340], check_refund_status: [80, 260],
 };
-const FAIL_WEIGHT: Record<string, number> = { lookup_order: 4, search_kb: 3, issue_refund: 2, send_email: 1.5, create_ticket: 1, update_account: 1, get_customer: 0.4, check_refund_status: 0.5 };
-const TOOL_TIMEOUT: Record<string, number> = { search_kb: 5000, lookup_order: 4000, issue_refund: 8000, get_customer: 3000, create_ticket: 6000, send_email: 6000, update_account: 4000 };
+const FAIL_WEIGHT: Record<string, number> = { lookup_order: 4, search_docs: 3, issue_refund: 2, send_email: 1.5, create_ticket: 1, update_account: 1, get_customer: 0.4, check_refund_status: 0.5 };
+const TOOL_TIMEOUT: Record<string, number> = { search_docs: 5000, lookup_order: 4000, issue_refund: 8000, get_customer: 3000, create_ticket: 6000, send_email: 6000, update_account: 4000 };
 
 // ---------------------------------------------------------------------------------------------------------------
 // One run
@@ -191,7 +191,7 @@ function planFor(slot: number, index: number, startMs: number, today: number): R
   const scenario = traceName === "refund-agent" ? "refund"
     : traceName === "order-status" ? "order_status"
       : traceName === "onboarding-helper" ? "onboarding"
-        : weighted(random, [["kb_question", 44], ["order_status", 22], ["account", 20], ["escalate", 14]] as const);
+        : weighted(random, [["help_question", 44], ["order_status", 22], ["account", 20], ["escalate", 14]] as const);
   const environment = random() < 0.1 ? "staging" : "production";
   const userIndex = Math.min(USERS.length - 1, Math.floor(Math.pow(random(), 2.1) * USERS.length));
   const user = USERS[userIndex]!;
@@ -215,7 +215,7 @@ function tokensFor(random: Random, model: string) {
 function toolCall(name: string, plan: RunPlan, reply: DemoReply, order: string, question: string, random: Random): [Record<string, unknown>, Record<string, unknown>] {
   const customer = { customer_id: plan.user };
   switch (name) {
-    case "search_kb": return [{ query: question.slice(0, 80), top_k: 1 }, { results: [{ ...reply.article, score: whole(random, 86, 97) / 100 }] }];
+    case "search_docs": return [{ query: question.slice(0, 80), top_k: 1 }, { results: [{ ...reply.article, score: whole(random, 86, 97) / 100 }] }];
     case "lookup_order": return [{ order_id: order, ...customer }, { order_id: order, ...reply.order, total_eur: whole(random, 19, 240) }];
     case "check_refund_status": return [{ order_id: order, ...customer }, { order_id: order, refund: "none requested" }];
     case "issue_refund": return [{ order_id: order, reason: reply.refund?.reason, amount: reply.refund?.amount }, { refund_id: `re_${hex(random, 10)}`, status: "pending", eta_business_days: 5, ...reply.refund?.result }];
@@ -237,8 +237,8 @@ export function buildSpans(plan: RunPlan, full: boolean): DemoSpan[] {
   const answerModel = ANSWER_MODEL[plan.traceName] ?? SONNET;
   const steps = PLANS[plan.scenario]!.map((step) => (step.name === SONNET ? { ...step, name: answerModel } : step));
   const incident = incidentAt(plan.startMs);
-  const looping = incident === "loop" && plan.scenario === "kb_question";
-  if (looping) steps.splice(1, steps.length - 1, ...Array.from({ length: whole(random, 6, 12) }, () => PLANS.kb_question!.slice(1)).flat(), PLANS.kb_question![1]!);
+  const looping = incident === "loop" && plan.scenario === "help_question";
+  if (looping) steps.splice(1, steps.length - 1, ...Array.from({ length: whole(random, 6, 12) }, () => PLANS.help_question!.slice(1)).flat(), PLANS.help_question![1]!);
   if (plan.scenario === "order_status" && random() < 0.28) steps.splice(steps.length - 1, 0, { kind: "tool", name: "check_refund_status" });
 
   // Which step fails, if any. The v1.14.0 release shipped a refund call that often timed out.
@@ -315,8 +315,8 @@ export function buildSpans(plan: RunPlan, full: boolean): DemoSpan[] {
         stack = `ValidationError: ${errorMessage}\n    at lookup_order (agent/tools/lookup_order.ts:27)`;
       } else if (index === failAt) {
         errorType = "ConnectionError"; latency = whole(random, 900, 1600);
-        errorMessage = `search_kb could not reach the knowledge index (connection reset by peer, request ${hex(random, 8)}).`;
-        stack = `ConnectionError: ${errorMessage}\n    at fetchIndex (agent/tools/search_kb.ts:19)`;
+        errorMessage = `search_docs could not reach the docs index (connection reset by peer, request ${hex(random, 8)}).`;
+        stack = `ConnectionError: ${errorMessage}\n    at fetchIndex (agent/tools/search_docs.ts:19)`;
       }
     }
 
@@ -484,6 +484,7 @@ export function demoRuns(nowMs = Date.now()): DemoRun[] {
   const currentSlot = Math.floor(nowMs / SLOT_MS);
   const today = storyDay(nowMs);
   if (cache?.today !== today) cache = { runs: [], lastSlot: (today - (HISTORY_DAYS + 1) * DAY) / SLOT_MS - 1, today };
+  const hasNewSlots = cache.lastSlot < currentSlot;
   for (let slot = cache.lastSlot + 1; slot <= currentSlot; slot++) {
     const slotStart = slot * SLOT_MS;
     const random = rng(hashString(`demo-slot:${slot}`));
@@ -495,7 +496,7 @@ export function demoRuns(nowMs = Date.now()): DemoRun[] {
     }
     cache.lastSlot = slot;
   }
-  cache.runs.sort((a, b) => a.startMs - b.startMs);
+  if (hasNewSlots) cache.runs.sort((a, b) => a.startMs - b.startMs);
   const runs = cache.runs.filter((run) => run.startMs <= nowMs);
   const retry = demoRetryRun(nowMs);
   runs.splice(runs.findLastIndex((run) => run.startMs <= retry.startMs) + 1, 0, retry);
@@ -523,7 +524,7 @@ function scenarioOf(run: DemoRun) {
   const random = rng(run.seed);
   const traceName = weighted(random, [["support-agent", 58], ["refund-agent", 13], ["order-status", 16], ["onboarding-helper", 13]] as const);
   return traceName === "refund-agent" ? "refund" : traceName === "order-status" ? "order_status" : traceName === "onboarding-helper" ? "onboarding"
-    : weighted(random, [["kb_question", 44], ["order_status", 22], ["account", 20], ["escalate", 14]] as const);
+    : weighted(random, [["help_question", 44], ["order_status", 22], ["account", 20], ["escalate", 14]] as const);
 }
 
 /** Steps (without payloads) for many runs at once, used by the map and arrow filters. */

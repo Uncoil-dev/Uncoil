@@ -15,6 +15,11 @@ function pretendWriterDied(dir: string) {
   for (const name of readdirSync(dir)) renameSync(join(dir, name), join(dir, name.replace(`.${process.pid}.`, ".999999999.")));
 }
 
+/** A client keeps trying to send after an outage, so without this it would go on during the next tests. */
+function dropUnsent(client: UncoilClient) {
+  Object.assign(client, { planUsedUpUntil: Infinity });
+}
+
 describe("crash-safe spool", () => {
   it("sends spans that never reached Uncoil when the next client starts", async () => {
     const dir = mkdtempSync(join(tmpdir(), "uncoil-spool-"));
@@ -61,7 +66,7 @@ describe("crash-safe spool", () => {
     expect(bodies.map((body) => JSON.parse(body).inputTokens)).toEqual([7, 7]);
     expect(bodies.join()).not.toMatch(/SECRETIMAGE|bob@example/); // pictures are off and emails are masked by default
     for (const body of bodies) expect(body.includes("SECRETTEXT")).toBe(sendsText);
-    if (sendsText) expect(JSON.parse(bodies[0]).output).toMatch(/y… \[truncated 50 chars\]$/); // cut once, not again
+    if (sendsText) expect(JSON.parse(bodies[0]).output).toMatch(/^y+… \[truncated \d+ chars\] …y+$/); // cut once, not again
   }, 10_000);
 
   it("leaves nothing on disk once Uncoil has every span, and skips other keys and live writers", async () => {
@@ -121,9 +126,10 @@ describe("crash-safe spool", () => {
     const client = new UncoilClient({ apiKey: KEY, spool, onError: (error) => { errors.push(error.message); } });
     await client.ingest({ spanId: "x", spanType: "tool_call" });
     await client.flush(5_000);
+    dropUnsent(client);
     vi.unstubAllEnvs();
     expect(readdirSync(dir)).toHaveLength(files);
-    expect(errors.join()).toContain(files ? "sent at the next start" : "these spans are dropped");
+    expect(errors.join()).toContain(files ? "sent at the next start" : "are dropped");
     // The tip is only for apps that have not decided about it themselves.
     expect(errors.join().includes("set UNCOIL_SPOOL=on")).toBe(spool === undefined && env === undefined);
   }, 10_000);
@@ -136,7 +142,8 @@ describe("crash-safe spool", () => {
     const client = new UncoilClient({ apiKey: KEY, spool: join(file, "spool"), onError: (error) => { errors.push(error.message); } });
     await client.ingest({ spanId: "x", spanType: "tool_call" });
     await client.flush(5_000);
-    expect(errors.join()).toContain("these spans are dropped");
+    dropUnsent(client);
+    expect(errors.join()).toContain("are dropped");
   }, 10_000);
 
   it("deletes every file older than 7 days, also of another key or left by a crash in a replay or rewrite", () => {

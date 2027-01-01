@@ -77,6 +77,7 @@ import type * as retention from "../retention.js";
 import type * as sandbox from "../sandbox.js";
 import type * as samlSso from "../samlSso.js";
 import type * as savedViews from "../savedViews.js";
+import type * as siteWatch from "../siteWatch.js";
 import type * as topics from "../topics.js";
 import type * as sharedTraces from "../sharedTraces.js";
 import type * as sessions from "../sessions.js";
@@ -177,6 +178,7 @@ declare const fullApi: ApiFromModules<{
   samlSso: typeof samlSso;
   sandbox: typeof sandbox;
   savedViews: typeof savedViews;
+  siteWatch: typeof siteWatch;
   topics: typeof topics;
   sharedTraces: typeof sharedTraces;
   sessions: typeof sessions;

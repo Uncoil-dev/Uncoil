@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { renderAlertEmail, renderConfirmEmail, renderDayLimitEmail, renderFailureEmail, renderFirstTraceEmail, renderInviteEmail, renderKeyAddedEmail, renderKeyPausedEmail, renderLatePaymentEmail, renderResetPasswordEmail, renderSetupEmail, renderWelcomeEmail } from "./email-templates.ts";
@@ -10,6 +10,10 @@ test("welcome email escapes names and stays in the palette", () => {
   assert.ok(!email.html.includes("<script>"));
   assert.match(email.html, /#f4d44d/);
   assert.ok(!/border-radius/.test(email.html));
+  for (const file of ["paper.png", "ink.png", "logo-on-light.png"]) {
+    assert.ok(email.html.includes(`${origin}/images/email/${file}`), `loads ${file}`);
+    assert.ok(existsSync(new URL(`../../public/images/email/${file}`, import.meta.url)), `${file} is on the site`);
+  }
   assert.ok(email.text.includes(`${origin}/onboarding`));
 });
 
@@ -87,7 +91,7 @@ test("emails pin their colours for Outlook dark mode, which repaints them otherw
   const email = renderInviteEmail({ inviterName: "Eve", workspace: "Acme", role: "viewer", url: `${origin}/accept-invitation?id=x`, origin });
   assert.match(email.html, /\[data-ogsb\] \.ub-f4d44d,\.ub-f4d44d\[data-ogsb\]\{background-color:#f4d44d !important;?\}/);
   assert.match(email.html, /\[data-ogsc\] \.uc-090909,\.uc-090909\[data-ogsc\]\{color:#090909 !important;?\}/);
-  assert.match(email.html, /<td class="ub-f4d44d" style="background:#f4d44d;/);
+  assert.match(email.html, /<td bgcolor="#f4d44d" class="ub-f4d44d" style="background:#f4d44d;/);
   assert.ok(!/class="[^"]*"[^>]*class=/.test(email.html));
 });
 

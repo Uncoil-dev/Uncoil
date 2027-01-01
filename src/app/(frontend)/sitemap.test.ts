@@ -35,6 +35,20 @@ describe("sitemap docs entries", () => {
     expect(urls).not.toContain("https://www.uncoil.dev/docs/hidden");
   });
 
+  it("gives a doc without its own date no lastmod instead of a guessed one", async () => {
+    workspace = mkdtempSync(join(tmpdir(), "uncoil-sitemap-"));
+    mkdirSync(join(workspace, "content", "docs"), { recursive: true });
+    writeFileSync(join(workspace, "content", "docs", "undated.mdoc"), doc("undated"));
+    process.chdir(workspace);
+    vi.resetModules();
+
+    const { default: sitemap } = await import("./sitemap");
+    const entry = (await sitemap()).find((e) => e.url === "https://www.uncoil.dev/docs/undated");
+
+    expect(entry).toBeDefined();
+    expect(entry?.lastModified).toBeUndefined();
+  });
+
   it("dates each compare page by the day its facts were last checked", async () => {
     workspace = mkdtempSync(join(tmpdir(), "uncoil-sitemap-"));
     mkdirSync(join(workspace, "content", "docs"), { recursive: true });
@@ -193,7 +207,7 @@ describe("sitemap docs entries", () => {
     }
   });
 
-  it("dates answers by their updated field and falls back to the baseline", async () => {
+  it("dates answers by their updated field and gives undated ones no date", async () => {
     workspace = mkdtempSync(join(tmpdir(), "uncoil-sitemap-"));
     mkdirSync(join(workspace, "content", "docs"), { recursive: true });
     process.chdir(workspace);
@@ -210,10 +224,10 @@ describe("sitemap docs entries", () => {
     const entries = await sitemap();
     const dated = entries.find((e) => e.url.endsWith("/answers/dated"));
     const undated = entries.find((e) => e.url.endsWith("/answers/undated"));
-    const baseline = entries.find((e) => e.url.endsWith("/integrations"));
 
     vi.doUnmock("@/lib/answers");
     expect(dated?.lastModified).toEqual(new Date("2026-11-27T00:00:00.000Z"));
-    expect(undated?.lastModified).toEqual(baseline?.lastModified);
+    expect(undated).toBeDefined();
+    expect(undated?.lastModified).toBeUndefined();
   });
 });

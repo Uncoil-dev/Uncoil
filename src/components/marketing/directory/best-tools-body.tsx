@@ -10,7 +10,7 @@ import { QuestionPicker, Questions, TestTwo } from "./best-tools-motion";
 export { chooseCriteria, trialSteps } from "./best-tools-data";
 
 export const bestToolsFaq: readonly Faq[] = [
-  { q: "What is LLM observability?", a: "LLM observability is recording the model calls, tool calls, cost, latency and errors of an AI application so its behavior can be inspected and debugged in production." },
+  { q: "What is LLM observability?", a: "LLM observability, also sold as LLM monitoring, is recording the model calls, tool calls, cost, latency and errors of an AI application so its behavior can be inspected and debugged in production." },
   { q: "What is the difference between LLM observability and AI agent observability?", a: "Agent observability follows whole multi-step runs, including tool calls, retries and handoffs, instead of single model requests." },
   { q: "Do I need a dedicated tool or can I use general APM?", a: "Some general monitoring tools, such as Datadog, now have an agent product that shows prompts, tool calls, cost and evaluations. If your company already uses one, try that first. A dedicated tool is smaller and built only around the agent run." },
   { q: "Can I switch tools later?", a: "It is easier if you send traces over OpenTelemetry, because the instrumentation stays the same when the backend changes." },

@@ -20,7 +20,16 @@ test("chores, tests and docs alone make no release", () => {
 test("next version resets lower parts", () => {
   assert.equal(nextVersion("0.19.0", "minor"), "0.20.0");
   assert.equal(nextVersion("0.20.3", "patch"), "0.20.4");
-  assert.equal(nextVersion("0.20.3", "major"), "1.0.0");
+  assert.equal(nextVersion("1.20.3", "major"), "2.0.0");
+});
+
+test("a breaking change before 1.0.0 is a minor release, so it never waits for approval", () => {
+  assert.equal(nextVersion("0.57.0", "major"), "0.58.0");
+});
+
+test("1.0.0 is only picked when asked for", () => {
+  assert.equal(nextVersion("0.57.2", "patch", { leaveZero: true }), "1.0.0");
+  assert.equal(nextVersion("1.4.2", "patch", { leaveZero: true }), "1.4.3");
 });
 
 test("latest tag ignores malformed tags and sorts numerically", () => {

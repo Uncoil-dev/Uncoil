@@ -695,6 +695,12 @@ export default defineSchema({
     level: v.number(),
   }),
 
+  // Our own sites the operator was told are down. A row goes away once the site works again.
+  siteOutages: defineTable({
+    url: v.string(),
+    since: v.number(),
+  }).index("by_url", ["url"]),
+
   // One weekly email (and optional Slack post) per project, sent Monday morning UTC.
   weeklySummaries: defineTable({
     projectId: v.id("projects"),

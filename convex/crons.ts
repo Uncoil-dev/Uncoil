@@ -6,6 +6,9 @@ const crons = cronJobs();
 // Checks every enabled alert rule and emails when one goes over its limit.
 crons.interval("check alert rules", { minutes: 5 }, internal.alertRules.checkAll, {});
 
+// Emails the operator when the public site or the app goes down, and when it is back.
+crons.interval("check our sites", { minutes: 5 }, internal.siteWatch.check, {});
+
 // Warns once when spending passes the warning level of a budget, and once when it passes the limit.
 crons.interval("check cost budgets", { minutes: 15 }, internal.budgets.checkAll, {});
 

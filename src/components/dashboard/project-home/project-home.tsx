@@ -49,6 +49,7 @@ export function ProjectHome({ projectId }: { projectId: string }) {
   const stored = useSyncExternalStore(noSubscribe, () => readLocalStorage(seenKey(projectId)), () => undefined);
   const [openedAt] = useState(() => Date.now());
   const since = stored === undefined ? null : feedSince(stored, openedAt);
+  const firstVisit = isFirstVisit(stored ?? null);
   const [attempt, setAttempt] = useState(0);
   const [data, setData] = useState<Loaded | null>(null);
   const [failed, setFailed] = useState(false);
@@ -96,8 +97,8 @@ export function ProjectHome({ projectId }: { projectId: string }) {
   }, [projectId, attempt, liveTick]);
 
   const items = useMemo(() => (data && since !== null && firing
-    ? buildFeed({ projectId, since, groups: data.groups, versions: data.versions, alerts: alerts ?? [], firing, firstVisit: isFirstVisit(stored ?? null) })
-    : null), [data, since, alerts, firing, projectId, stored]);
+    ? buildFeed({ projectId, since, groups: data.groups, versions: data.versions, alerts: alerts ?? [], firing, firstVisit })
+    : null), [data, since, alerts, firing, projectId, firstVisit]);
   const markSeen = () => { writeLocalStorage(seenKey(projectId), String(Date.now())); setNow(Date.now()); };
   const first = items?.find((item) => item.tone === "bad" || item.tone === "warn") ?? null;
   const rest = items?.filter((item) => item !== first) ?? null;
@@ -108,6 +109,7 @@ export function ProjectHome({ projectId }: { projectId: string }) {
     openProblems,
     openCapped,
     newProblems: items?.filter((item) => item.id.startsWith("new:")).length ?? 0,
+    firstVisit,
     lastRun: data.day.rows[0] ? relativeTime(data.day.rows[0].startedAt, now) : "never",
   }) : null;
 
@@ -116,7 +118,7 @@ export function ProjectHome({ projectId }: { projectId: string }) {
       <header className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-[#1F242C] px-4 py-2.5">
         <h1 className="font-pixel text-xl tracking-[-0.02em]">Home</h1>
         <p className={`mr-auto min-w-0 truncate font-mono text-[11px] ${dim}`}>
-          {project?.name ?? " "}{since === null ? "" : isFirstVisit(stored ?? null) ? " · first visit · last 24 hours vs the day before" : ` · last here ${relativeTime(new Date(since).toISOString(), now)} · last 24 hours vs the day before`}
+          {project?.name ?? " "}{since === null ? "" : firstVisit ? " · first visit · last 24 hours vs the day before" : ` · last here ${relativeTime(new Date(since).toISOString(), now)} · last 24 hours vs the day before`}
         </p>
         <button type="button" onClick={markSeen} disabled={!items?.some((item) => !item.id.startsWith("rule:"))}
           className="h-8 max-sm:h-10 border border-[#262C35] bg-[#0E1115] px-2.5 font-mono text-[11px] text-[#C9CED6] hover:border-[#F4D44D] focus-visible:border-[#F4D44D] focus-visible:outline-none disabled:opacity-40">
@@ -145,16 +147,16 @@ export function ProjectHome({ projectId }: { projectId: string }) {
             <FirstThing item={first} calm={calmLine(projectId, openProblems, openCapped)} loading={!items && !failed} failed={failed && !data} retry={() => setAttempt((n) => n + 1)} hasRuns={Boolean(data?.day.stats.traces || project?.apiKeyLastUsedAt)} projectId={projectId} />
             {data ? (
               <RailPanel title="Runs, last 24 hours" href={homeTracingHref(projectId, 1)} page="Tracing">
-                <DayChart hours={hoursFromBuckets(data.day.histogram.buckets, data.windowStart)} windowStart={data.windowStart} since={since}
+                <DayChart hours={hoursFromBuckets(data.day.histogram.buckets, data.windowStart)} windowStart={data.windowStart} since={firstVisit ? null : since}
                   pins={versionPins(data.versions, data.windowStart, now)} base={`/dashboard/${projectId}`} />
               </RailPanel>
             ) : null}
             <section className={panel} aria-labelledby="feed-title">
               <div className={head}>
-                <h2 id="feed-title" className="text-[13px] font-medium">Since you were here {rest?.length ? <span className={dim}>{rest.length}</span> : null}</h2>
+                <h2 id="feed-title" className="text-[13px] font-medium">{firstVisit ? "What changed" : "Since you were here"} {rest?.length ? <span className={dim}>{rest.length}</span> : null}</h2>
                 <span className={`hidden font-mono text-[11px] sm:inline ${dim}`}>problems first</span>
               </div>
-              <Feed items={rest} failed={failed && !data} retry={() => setAttempt((n) => n + 1)} now={now} projectId={projectId} />
+              <Feed items={rest} failed={failed && !data} retry={() => setAttempt((n) => n + 1)} now={now} projectId={projectId} firstVisit={firstVisit} />
             </section>
             {data ? (
               <RailPanel title="Latest runs" href={homeTracingHref(projectId, 1)} page="All runs">
@@ -196,12 +198,12 @@ function FirstThing({ item, loading, failed, retry, hasRuns, calm, projectId }: 
   );
 }
 
-function Feed({ items, failed, retry, now, projectId }: { items: FeedItem[] | null; failed: boolean; retry: () => void; now: number; projectId: string }) {
+function Feed({ items, failed, retry, now, projectId, firstVisit }: { items: FeedItem[] | null; failed: boolean; retry: () => void; now: number; projectId: string; firstVisit: boolean }) {
   if (failed) {
     return <p className={`px-3 py-6 text-[13px] ${dim}`}>Could not load what changed. <button type="button" onClick={retry} className={`${rowLink} inline-flex min-h-10 items-center`}>Try again</button></p>;
   }
   if (!items) return <div className="grid gap-2 p-3" aria-busy>{[0, 1, 2].map((i) => <div key={i} className="h-8 animate-pulse bg-[#111418]" />)}</div>;
-  if (!items.length) return <p className={`px-3 py-5 text-[13px] ${dim}`}>Nothing else changed since you were last here.</p>;
+  if (!items.length) return <p className={`px-3 py-5 text-[13px] ${dim}`}>{firstVisit ? "Nothing else to show yet." : "Nothing else changed since you were last here."}</p>;
   const { shown, hidden } = limitFeed(items);
   return (
     <>
@@ -263,7 +265,7 @@ function Rail({ data, failed, projectId }: { data: Loaded | null; failed: boolea
               <span className="font-mono" title="Runs that succeeded">{Math.round(a.successRate * 100)}%</span>
               <span className="font-mono" title="Cost per run">{costText(a.avgCostUsd, a.unknownCostSteps)}</span>
             </Link>
-          </li>))}</ul> : empty}
+          </li>))}</ul> : data?.day.stats.traces ? <p className={`px-3 py-3 text-[12.5px] ${dim}`}>Agents that use a system prompt are listed here.</p> : empty}
       </RailPanel>
     </div>
   );

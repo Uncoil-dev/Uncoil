@@ -24,8 +24,8 @@ export function spendChange(now: number, before: number) {
 }
 
 /** The six numbers across the top of Home, each linking to the page that explains it. */
-export function buildTiles({ projectId, stats, previous, openProblems, openCapped = false, newProblems, lastRun }: {
-  projectId: string; stats: DayStats; previous: Previous | null; openProblems: number; openCapped?: boolean; newProblems: number; lastRun: string;
+export function buildTiles({ projectId, stats, previous, openProblems, openCapped = false, newProblems, firstVisit = false, lastRun }: {
+  projectId: string; stats: DayStats; previous: Previous | null; openProblems: number; openCapped?: boolean; newProblems: number; firstVisit?: boolean; lastRun: string;
 }): Tile[] {
   const base = `/dashboard/${projectId}`;
   return [
@@ -34,11 +34,11 @@ export function buildTiles({ projectId, stats, previous, openProblems, openCappe
     { label: "Failed", page: "Tracing", href: homeTracingHref(projectId, 1, { failedOnly: "1" }), value: stats.errors.toLocaleString(),
       note: `${percent(stats.errors, stats.traces)}% of runs`, bad: stats.errors > 0 },
     { label: "Spent", page: "Costs", href: `${base}/costs${stats.traces ? "?range=24h" : ""}`, value: costText(stats.totalCostUsd, stats.unknownCostSteps),
-      note: stats.unknownCostSteps || previous?.unknownCostSteps ? "some steps have no price" : previous ? spendChange(stats.totalCostUsd, previous.costUsd) : "last 24 hours" },
+      note: stats.unknownCostSteps || previous?.unknownCostSteps ? "some steps have no price" : previous ? (previous.traces ? spendChange(stats.totalCostUsd, previous.costUsd) : runsChange(stats.traces, 0)) : "last 24 hours" },
     { label: "Slowest 5%", page: "Tracing", href: homeTracingHref(projectId, 1, { sort: "latency", dir: "desc" }),
       value: stats.traces ? formatDuration(stats.p95DurationMs) : "–", note: stats.traces ? "took longer than this" : "no runs yet" },
     { label: "Open problems", page: "Tracing", href: homeTracingHref(projectId, FEED_DAYS, { panel: "errors" }), value: `${openProblems.toLocaleString()}${openCapped ? "+" : ""}`,
-      note: newProblems ? `${newProblems} new since you left` : "nothing new since you left", bad: newProblems > 0 },
+      note: firstVisit ? `in the last ${FEED_DAYS} days` : newProblems ? `${newProblems} new since you left` : "nothing new since you left", bad: newProblems > 0 },
     { label: "Running now", page: "Tracing", href: homeTracingHref(projectId, 1), value: stats.runningTraces.toLocaleString(), note: `last run ${lastRun}` },
   ];
 }

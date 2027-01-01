@@ -9,10 +9,13 @@ import { compactNumber, formatCost } from "@/components/dashboard/tracing/format
 import { AdminStyles, Panel, PixelBars, Table, Tile, abs, ago, dim, mono, pill } from "./admin-ui";
 import { LeadInbox } from "./lead-inbox";
 import { SearchTab, useSearchReports, type SearchReports } from "./admin-search";
+import { VisitsTab, useVisits } from "./admin-visits";
+import type { VisitDay } from "@/lib/visits";
 import type { AdminTab } from "convex/adminAttention";
 
 const tabs = [
   { id: "Today", label: "Today", note: "What needs you" },
+  { id: "Visits", label: "Visits", note: "Who opens the site, and where they come from" },
   { id: "People", label: "People", note: "Everyone who signed up" },
   { id: "Projects", label: "Projects", note: "Every project and its owner" },
   { id: "Follow up", label: "Follow up", note: "Real people to help or write to" },
@@ -24,8 +27,8 @@ const tabs = [
   { id: "Alerts", label: "Alerts", note: "What went wrong" },
   { id: "Activity", label: "Activity", note: "Latest runs" },
   { id: "Audit", label: "Audit log", note: "Who changed what" },
-] as const satisfies readonly { id: AdminTab; label: string; note: string }[];
-type Tab = AdminTab;
+] as const satisfies readonly { id: Tab; label: string; note: string }[];
+type Tab = AdminTab | "Visits";
 
 function csvCell(v: unknown) {
   const t = String(v ?? "");
@@ -56,10 +59,11 @@ export function AdminOverview() {
   return <AdminView data={data} />;
 }
 
-export function AdminView({ data, initialTab = "Today", searchPreset }: { data: AdminData | undefined; initialTab?: Tab; searchPreset?: SearchReports }) {
+export function AdminView({ data, initialTab = "Today", searchPreset, visitsPreset }: { data: AdminData | undefined; initialTab?: Tab; searchPreset?: SearchReports; visitsPreset?: VisitDay[] }) {
   const [tab, setTab] = useState<Tab>(initialTab);
   const [search, setSearch] = useState("");
   const { reports, failed } = useSearchReports(tab === "Search", searchPreset);
+  const visits = useVisits(tab === "Visits", visitsPreset);
   const [hideTest, setHideTest] = useState(false);
   const q = search.trim().toLowerCase();
   const current = tabs.find((t) => t.id === tab)!;
@@ -82,7 +86,7 @@ export function AdminView({ data, initialTab = "Today", searchPreset }: { data: 
     const set = sets[tab] ?? sets.People;
     downloadCsv((sets[tab] ? tab : "People").toLowerCase(), set[0], set[1]);
   }
-  const canExport = !!data && tab !== "Today" && tab !== "Search";
+  const canExport = !!data && tab !== "Today" && tab !== "Search" && tab !== "Visits";
 
   return (
     <div className="min-h-screen bg-[#090909] font-sans text-[#eceae3] lg:flex">
@@ -128,7 +132,7 @@ export function AdminView({ data, initialTab = "Today", searchPreset }: { data: 
         </header>
 
         <main className="space-y-6 px-5 py-8 lg:px-10">
-          {tab === "Search" ? <SearchTab reports={reports} failed={failed} /> : data === undefined ? <p className="text-[13px] text-[#eceae3]/75">Loading…</p> : (
+          {tab === "Search" ? <SearchTab reports={reports} failed={failed} /> : tab === "Visits" ? <VisitsTab {...visits} /> : data === undefined ? <p className="text-[13px] text-[#eceae3]/75">Loading…</p> : (
             <>
               {data.capped.alerts ? (
                 <p className="border border-[#ff6a5c] bg-[#111111] px-3 py-2 font-mono text-[11px] text-[#eceae3]">The alert scan reached its limit. Some alerts may be missing from the list or the open count.</p>

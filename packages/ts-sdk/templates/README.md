@@ -14,9 +14,7 @@ Copy one file into your project, install its packages, set your keys, and run it
 | `langgraph-agent.ts` | A small LangGraph graph | `npm install "@uncoil.dev/sdk" "@langchain/langgraph" "@langchain/core"` | `UNCOIL_API_KEY` |
 | `openai-agents.ts` | An OpenAI Agents SDK agent, traced with the tracing processor | `npm install "@uncoil.dev/sdk" "@openai/agents"` | `UNCOIL_API_KEY`, `OPENAI_API_KEY` |
 | `private-by-default.ts` | Sampling and redaction turned on | `npm install "@uncoil.dev/sdk"` | `UNCOIL_API_KEY` |
-| `mcp-tools.ts` | See a returned MCP error and a successful call in the terminal (Node 24.24+ on 24.x) | `npm install --ignore-scripts "@uncoil.dev/sdk" "@modelcontextprotocol/client@2.6.0" "@primitivesystemsdev/first-worker@0.82.0"` | None |
-
-For `mcp-tools.ts`, skip the key and setup checks. From the project root, run `npx tsx mcp-tools.ts`. The local planner needs arrival times in order. Expect a failed tool step, a successful one and a minimum of two workers. The example sends no traces and starts no jobs.
+| `mcp-tools.ts` | An MCP tool that returns an error without throwing | `npm install "@uncoil.dev/sdk" "@modelcontextprotocol/client" "@modelcontextprotocol/server" zod` | `UNCOIL_API_KEY` |
 
 ## 1. Set your Uncoil key
 
@@ -55,3 +53,5 @@ Swap in the file name you copied. If your key is in `.env.local`, pass it along 
 ## 4. Find the trace
 
 Open your project in the dashboard and open the Tracing page. The OpenAI and Anthropic templates show up as a run named `weather-agent`, with the tool call and the model call inside it. The Vercel AI and LangGraph templates show up on the same page as soon as the script finishes.
+
+In `order-lookup`, the first `get_order` call fails because the order ID is wrong. The second call uses the correct ID and succeeds. Both calls appear in the same run.

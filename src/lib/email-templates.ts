@@ -89,13 +89,20 @@ function signoff() {
   return `<p style="margin:30px 0 24px;font-family:${SANS};font-size:16px;line-height:25px;color:${INK};">Kristoffer<br><span style="color:#66645d;">Founder, Uncoil</span></p>`;
 }
 
+/** A short letter from Kristoffer: it goes out in their name, and the question at the end is a real one. */
 export function renderWelcomeEmail(args: { name?: string; origin: string; assets?: string }): RenderedEmail {
   const hi = `Hi ${firstName(args.name)},`;
   const url = `${args.origin}/onboarding`;
-  const content = `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:0 0 24px;">${step(1, "Open your setup page", "Pick “With my coding agent” for one prompt, or “By hand” for the Python or TypeScript code.")}${step(2, "Mark your agent and its tools", "The setup page shows where. It takes a few lines, and one question becomes one run with every step in it.")}${step(3, "Run it once", "The trace shows up in your dashboard within seconds.")}</table>${button("Send your first trace", url)}<p style="margin:28px 0 0;font-family:${SANS};font-size:16px;line-height:27px;color:#33332f;">Building something real? Reply to this email and tell me what. I read every answer and I'm happy to help you get the first trace working.</p>${signoff()}`;
-  const html = shell({ assets: args.assets ?? args.origin, greeting: hi, heading: "See what your agent actually did.", intro: "Your account is ready. Send one trace and you'll see every step, model call, tool call, cost and failure in one place.", content, footer: `You're getting this because you created an Uncoil account. Questions? Just reply, or write to <a href="mailto:hello@uncoil.dev" style="color:${CREAM};">hello@uncoil.dev</a>.` });
-  const text = `${hi}\n\nYour Uncoil account is ready. Send one trace and you'll see every step, model call, tool call, cost and failure in one place.\n\n1. Open your setup page: ${url}\n   Pick “With my coding agent” for one prompt, or “By hand” for the Python or TypeScript code.\n2. Mark your agent and its tools. The setup page shows where. It takes a few lines, and one question becomes one run with every step in it.\n3. Run it once. The trace shows up in your dashboard within seconds.\n\nBuilding something real? Reply and tell me what. I'm happy to help you get the first trace working.\n\nKristoffer\nFounder, Uncoil\nhello@uncoil.dev`;
-  return { subject: "Welcome to Uncoil. Send your first trace", html, text };
+  const who = "I'm Kristoffer. I build Uncoil, and I read every reply to this email myself.";
+  const start = "The best first step is to send one run from your own agent. On the setup page, pick “With my coding agent” and it does the setup from one prompt. Or pick “By hand” for the code.";
+  const after = "Then you see every step of that run, and where it broke if it failed.";
+  const question = "What does your agent do, and what goes wrong with it most often?";
+  const reply = "Just reply. If the setup gives you trouble, tell me and I'll help you get it working.";
+  const paragraph = (text: string) => `<p style="margin:0 0 20px;font-family:${SANS};font-size:16px;line-height:27px;color:#33332f;">${text}</p>`;
+  const content = `${paragraph(start)}${paragraph(after)}${button("Send your first run", url)}<div style="height:30px;line-height:30px;font-size:0;">&nbsp;</div>${paragraph(`One question: <strong style="color:${INK};">${question}</strong>`)}${paragraph(reply)}${signoff()}`;
+  const html = shell({ assets: args.assets ?? args.origin, heading: escapeHtml(hi), intro: who, content, footer: "You're getting this once because you created an Uncoil account." });
+  const text = `${hi}\n\n${who}\n\n${start}\n\n${after}\n\nSend your first run: ${url}\n\nOne question: ${question}\n\n${reply}\n\nKristoffer\nFounder, Uncoil`;
+  return { subject: "Welcome to Uncoil, and one question", html, text };
 }
 
 export function renderFirstTraceEmail(args: { name?: string; projectId: string; runId: string; origin: string; assets?: string }): RenderedEmail {
@@ -120,19 +127,22 @@ export function renderSetupEmail(args: { name?: string; projectId: string; origi
 }
 
 /**
- * The emails someone has to act on to get in: confirm the address, choose a new password. They are kept plain on purpose. Spam
- * filters are strict with a first email that asks for a click, so these have no pictures, say who sent them and why, and tell
- * someone who did not ask for it what to do. The full link is only in the text version; the HTML has it behind words.
+ * The emails someone has to act on to get in: confirm the address, choose a new password. Everything they need is real text
+ * and a real button, so they still work where a mail app blocks pictures. They say who sent them and why, and tell someone who
+ * did not ask for it what to do. The full link is only in the text version; the HTML has it behind words.
  */
-function accountEmail(args: { subject: string; heading: string; body: string; action: string; url: string; why: string }): RenderedEmail {
-  const url = escapeHtml(args.url);
-  const small = `margin:0 0 12px;font-family:${SANS};font-size:13px;line-height:20px;color:#4a4a45;`;
-  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(args.subject)}</title></head><body style="margin:0;background:#ffffff;"><div style="max-width:480px;margin:0 auto;padding:24px;"><h1 style="margin:0 0 12px;font-family:${SANS};font-size:20px;line-height:28px;color:${INK};">${escapeHtml(args.heading)}</h1><p style="margin:0 0 20px;font-family:${SANS};font-size:15px;line-height:24px;color:${INK};">${escapeHtml(args.body)}</p><p style="margin:0 0 20px;"><a href="${url}" style="display:inline-block;background:${YELLOW};color:${INK};padding:12px 20px;font-family:${SANS};font-size:15px;font-weight:700;text-decoration:none;">${escapeHtml(args.action)}</a></p><p style="${small}">If the button does not work, <a href="${url}" style="color:${INK};">use this link</a>.</p><p style="${small}">${escapeHtml(args.why)}</p><p style="${small}">Questions? Reply to this email.<br>Uncoil, <a href="https://www.uncoil.dev" style="color:${INK};">www.uncoil.dev</a></p></div></body></html>`;
+function accountEmail(args: { subject: string; heading: string; body: string; action: string; url: string; why: string; after?: string; assets: string }): RenderedEmail {
+  const small = (body: string, margin: string) => `<p style="margin:${margin};font-family:${SANS};font-size:14px;line-height:23px;color:#4a4a45;">${body}</p>`;
+  const content = `${button(args.action, args.url)}${small(`If the button does not work, <a href="${escapeHtml(args.url)}" style="color:${INK};">use this link</a>.`, "24px 0 0")}${args.after ?? ""}`;
+  const footer = `${escapeHtml(args.why)}<br><br>Questions? Reply to this email.<br>Uncoil, <a href="https://www.uncoil.dev" style="color:${CREAM};">www.uncoil.dev</a>`;
+  const html = shell({ assets: args.assets, heading: escapeHtml(args.heading), intro: escapeHtml(args.body), content: `${content}<div style="height:14px;line-height:14px;font-size:0;">&nbsp;</div>`, footer });
   const text = `${args.heading}\n\n${args.body}\n\n${args.action}: ${args.url}\n\n${args.why}\n\nQuestions? Reply to this email.\nUncoil, https://www.uncoil.dev`;
   return { subject: args.subject, html, text };
 }
 
-export function renderConfirmEmail(args: { url: string }): RenderedEmail {
+export function renderConfirmEmail(args: { url: string; origin: string; assets?: string }): RenderedEmail {
+  const assets = args.assets ?? args.origin;
+  const seen = `<p style="margin:36px 0 12px;font-family:${SANS};font-size:16px;line-height:24px;font-weight:700;color:${INK};">What you get: the step that broke, and a fix to copy</p><img src="${escapeHtml(assets)}/images/email/newsletter-1/run.png" width="520" alt="A failed run in Uncoil, open on the step that broke" style="display:block;border:0;width:100%;max-width:520px;height:auto;font-family:${SANS};font-size:14px;color:#4a4a45;">`;
   return accountEmail({
     subject: "Confirm your email for Uncoil",
     heading: "Confirm your email",
@@ -140,10 +150,12 @@ export function renderConfirmEmail(args: { url: string }): RenderedEmail {
     action: "Confirm email",
     url: args.url,
     why: "If you did not sign up, do not press the button. You can ignore this email, and the address stays unconfirmed.",
+    after: seen,
+    assets,
   });
 }
 
-export function renderResetPasswordEmail(args: { url: string }): RenderedEmail {
+export function renderResetPasswordEmail(args: { url: string; origin: string; assets?: string }): RenderedEmail {
   return accountEmail({
     subject: "Reset your Uncoil password",
     heading: "Reset your password",
@@ -151,6 +163,7 @@ export function renderResetPasswordEmail(args: { url: string }): RenderedEmail {
     action: "Choose a new password",
     url: args.url,
     why: "If that was not you, ignore this email. Your password stays the same.",
+    assets: args.assets ?? args.origin,
   });
 }
 

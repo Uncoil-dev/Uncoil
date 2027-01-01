@@ -21,7 +21,8 @@ test("welcome email sends people to the setup page instead of showing init() alo
   const email = renderWelcomeEmail({ origin });
   for (const body of [email.html, email.text]) {
     assert.ok(body.includes(`${origin}/onboarding`), "links the setup page");
-    assert.ok(body.includes("Mark your agent and its tools"), "says what keeps one question in one run");
+    assert.ok(body.includes("What does your agent do"), "asks the one question");
+    assert.ok(body.includes("Kristoffer"), "says who writes");
     assert.ok(!body.includes("init("), "init() alone splits one question into several runs");
   }
   const guide = readFileSync(new URL("../components/onboarding/connect-agent.tsx", import.meta.url), "utf8");
@@ -50,13 +51,14 @@ test("setup email carries the whole prompt and escapes the name", () => {
   assert.ok(email.html.includes(`${origin}/dashboard/abc123/quickstart`));
 });
 
-test("account emails say who sent them, what to do if you did not ask, and show no raw link or picture", () => {
+test("account emails say who sent them, what to do if you did not ask, show no raw link and work without pictures", () => {
   const url = 'https://eu.cloud.uncoil.dev/api/auth/verify-email?token=a.b.c&callbackURL="x"';
-  for (const email of [renderConfirmEmail({ url }), renderResetPasswordEmail({ url })]) {
+  for (const email of [renderConfirmEmail({ url, origin }), renderResetPasswordEmail({ url, origin })]) {
     assert.ok(email.text.includes(url));
     assert.ok(email.html.includes('href="https://eu.cloud.uncoil.dev/api/auth/verify-email?token=a.b.c&amp;callbackURL=&quot;x&quot;"'));
     assert.equal(email.html.split("/verify-email").length, email.html.split('href="https://eu.cloud.uncoil.dev/api/auth/verify-email').length, "the link is behind words");
-    assert.ok(!email.html.includes("<img"));
+    for (const [, file] of email.html.matchAll(/<img src="https:\/\/www\.uncoil\.dev(\/[^"]+)"/g)) assert.ok(existsSync(new URL(`../../public${file}`, import.meta.url)), `${file} is on the site`);
+    assert.ok(!/<a [^>]*>\s*<img/.test(email.html), "no link that is only a picture");
     for (const body of [email.html, email.text]) {
       assert.match(body, /60 minutes/);
       assert.match(body, /ignore this email/);

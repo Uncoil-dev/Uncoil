@@ -94,7 +94,10 @@ export function endingFailure<T extends StepLike>(spans: T[]): { step: T; endedR
   const isRoot = (span: T) => !span.parentSpanId || !ids.has(span.parentSpanId);
   const recovered = recoveredFailures(spans);
   // In a run sent without parents every step looks like a root, so one that a retry got past did not end the run.
-  const root = spans.filter((span) => isRoot(span) && failedOrTimedOut(span) && !recovered.has(span.spanId)).sort(byTime).at(-1);
+  const roots = spans.filter((span) => isRoot(span) && failedOrTimedOut(span) && !recovered.has(span.spanId)).sort(byTime);
+  const latest = roots.at(-1);
+  // Empty OpenTelemetry steps are not stored, so the steps inside them have a parent nobody knows. A real root that recorded its cause goes first.
+  const root = latest?.parentSpanId ? roots.findLast((span) => !span.parentSpanId && causeOf(span)) ?? latest : latest;
   if (!root || saysNothing(root)) {
     const actionable = actionableFailures(spans);
     const step = spans.filter((span) => actionable.has(span.spanId)).sort(byTime)[0];

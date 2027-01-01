@@ -42,7 +42,7 @@ const stubs: Record<string, string> = {
   "@/lib/redis-cache": `
     export const consumeRateLimit = async () => ({ allowed: true, remaining: 100, retryAfterSeconds: 0 });
     export const consumeBatchLimit = async () => ({ allowed: true, remaining: 100, retryAfterSeconds: 0 });
-    export const getStrings = async (keys) => keys.map((key) => (globalThis.__claims.has(key) ? "1" : null));
+    export const getStrings = async (keys) => keys.map((key) => globalThis.__strings.get(key) ?? (globalThis.__claims.has(key) ? "1" : null));
     export const claimOnce = async (key) => {
       if (globalThis.__claims.has(key)) return false;
       globalThis.__claims.add(key);
@@ -81,6 +81,7 @@ const g = globalThis as unknown as {
 };
 const { POST } = await import("./route.ts");
 const { classifyRun } = await import("../../../../lib/failure-types.ts");
+const { endingFailure } = await import("../../../../lib/ending-failure.ts");
 
 function span(overrides: Record<string, unknown> = {}) {
   return {
@@ -1202,4 +1203,84 @@ test("a tool call and a nested agent keep their place in the run without text, a
   assert.deepEqual([sent.tool.spanType, sent.tool.input, sent.tool.output], ["tool_call", '{"order":"A-1"}', "Allowed"]);
   assert.deepEqual([sent.agent.inputTokens, sent.agent.costUsd, sent.agent.metadata.contentRecorded], [0, 0, false]);
   assert.equal(g.__sent.reduce((total, { data }) => total + Number(data.costUsd), 0), 0.0035);
+});
+
+/** A step of an agent's run that ran from one second to another. */
+const ran = (spanId: string, parentSpanId: string | undefined, operation: string, from: number, to: number, extra: Record<string, unknown> = {}) => span({
+  spanId, parentSpanId, startTimeUnixNano: at(from).startTimeUnixNano, endTimeUnixNano: at(to).startTimeUnixNano,
+  attributes: operation ? [{ key: "gen_ai.operation.name", value: { stringValue: operation } }] : [], ...extra,
+});
+const session = (extra: Record<string, unknown> = {}) => ran("session", undefined, "", 0, 100, extra);
+/** Sends the exports of one run from an empty memory and returns how its outermost step was stored. */
+async function outcomeOf(...exports: Record<string, unknown>[][]) {
+  g.__strings.clear(); g.__claims.clear(); g.__sent = [];
+  for (const steps of exports) assert.equal((await exportSpans(steps)).status, 202);
+  const { spanType, output } = g.__sent.find(({ data }) => data.spanId === "session")!.data;
+  return [spanType, output];
+}
+const completed = ["run_end", ""];
+const agentFailed = ["error", "The agent in this run failed."];
+const noAnswer = ["error", "Every model call in this run failed."];
+
+test("a run whose agent failed is failed when its outermost step has no status, in one export or several", async () => {
+  const model = ran("model", "agent", "chat", 1, 2, down);
+  const agent = ran("agent", "session", "invoke_agent", 0, 3, down);
+  assert.deepEqual(await outcomeOf([model, agent, session()]), noAnswer);
+  assert.deepEqual(await outcomeOf([model], [agent], [session()]), noAnswer);
+  const firstTurn = ran("first-turn", "agent", "chat", 0, 1);
+  assert.deepEqual(await outcomeOf([firstTurn], [model, agent], [session()]), agentFailed);
+  const earlierAgent = ran("earlier", "session", "invoke_agent", -2, -1);
+  const helper = ran("helper", "tool", "invoke_agent", 1, 2);
+  assert.deepEqual(await outcomeOf([earlierAgent, helper, firstTurn, model, agent, session()]), agentFailed);
+  const title = ran("title", "session", "chat", 1, 2);
+  assert.deepEqual(await outcomeOf([title, model, agent, session()]), agentFailed);
+});
+
+test("an app that caught the error of its model is failed when no model call worked, whichever tracer reports it", async () => {
+  const calls = { "openinference.span.kind": "LLM", "llm.request.type": "chat", "ai.operationId": "ai.streamText.doStream" };
+  for (const [key, value] of Object.entries(calls)) {
+    const call = (spanId: string, second: number, extra = {}) => ran(spanId, "session", "", second, second + 1, { attributes: [{ key, value: { stringValue: value } }], ...extra });
+    assert.deepEqual(await outcomeOf([call("try-1", 1, down), call("try-2", 2, down)], [session()]), noAnswer, key);
+    assert.deepEqual(await outcomeOf([call("try-1", 1, down), call("try-2", 2)], [session()]), completed, key);
+    assert.deepEqual(await outcomeOf([call("answer", 1)], [call("title", 2, down)], [session()]), completed, key);
+  }
+  const request = ran("http", "session", "", 1, 2, { kind: 3, ...down });
+  assert.deepEqual(await outcomeOf([request, session()]), completed);
+});
+
+test("a run that got past a failed agent stays completed", async () => {
+  const model = ran("model", "agent", "chat", 1, 2, down);
+  const agent = ran("agent", "session", "invoke_agent", 0, 3, down);
+  const again = [ran("model-2", "agent-2", "chat", 4, 5), ran("agent-2", "session", "invoke_agent", 4, 6)];
+  assert.deepEqual(await outcomeOf([model, agent, ...again, session()]), completed);
+  assert.deepEqual(await outcomeOf([model, agent], again, [session()]), completed);
+  const plainCall = ran("plain", "session", "chat", 4, 5);
+  assert.deepEqual(await outcomeOf([model, agent, plainCall, session()]), completed);
+  const mainAgent = [ran("question", "main", "chat", 0, 1), ran("main", "session", "invoke_agent", 0, 9)];
+  assert.deepEqual(await outcomeOf([model, { ...agent, parentSpanId: "tool" }, ...mainAgent, session()]), completed);
+  const besideIt = [ran("model-3", "agent-3", "chat", 0, 1), ran("agent-3", "session", "invoke_agent", 0, 2)];
+  assert.deepEqual(await outcomeOf([model, agent, ...besideIt, session()]), completed);
+});
+
+test("a stopped agent, a step marked as OK and a run read without the cache are left as they were sent", async () => {
+  const stopped = { status: { code: 2, message: "error receiving from stream: context canceled" } };
+  const cancelled = { status: { code: 2 }, events: [{ name: "exception", attributes: [{ key: "exception.type", value: { stringValue: "asyncio.exceptions.CancelledError" } }] }] };
+  for (const end of [stopped, cancelled]) {
+    assert.deepEqual(await outcomeOf([ran("model", "agent", "chat", 1, 2, end), ran("agent", "session", "invoke_agent", 0, 3, end), session()]), completed);
+  }
+  const failed = [ran("model", "agent", "chat", 1, 2, down), ran("agent", "session", "invoke_agent", 0, 3, down)];
+  assert.deepEqual(await outcomeOf([...failed, session({ status: { code: 1 } })]), completed);
+  g.__cacheDown = true;
+  assert.deepEqual(await outcomeOf([...failed, session()]), completed);
+});
+
+test("a run failed for its dead model names the model call, also when a step ran after it", async () => {
+  const text = { attributes: [{ key: "ai.input", value: { stringValue: "notes" } }] };
+  const tool = ran("tool", "agent", "execute_tool", 1, 2, down);
+  const steps = [ran("first", "agent", "chat", 0, 1), tool, ran("second", "agent", "chat", 2, 3, down), ran("agent", "session", "invoke_agent", 0, 3, down)];
+  const saved = ran("save", "session", "", 5, 6, text);
+  for (const list of [[...steps, saved, session()], [steps[2], saved, session()]]) {
+    assert.equal((await outcomeOf(list))[0], "error");
+    assert.equal(endingFailure(g.__sent.map(({ data }) => data) as never)?.step.spanId, "second");
+  }
 });

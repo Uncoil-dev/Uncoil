@@ -24,6 +24,7 @@ import { exceptionFromEvents } from "@/lib/otel-exception";
 import { getStoredUsage, storedRunIds } from "@/lib/tinybird";
 import { withoutHealthChecks } from "@/lib/otel-health-checks";
 import { failUnanswered, rememberCalls } from "@/lib/otel-call-memory";
+import { failDeadRuns } from "@/lib/otel-run-outcome";
 import { idleJobSteps, liveKitTraces, readLiveKitCalls } from "@/lib/otel-livekit";
 import { pipecatTraces, readPipecatCalls } from "@/lib/otel-pipecat";
 import { CALL_SCOPES } from "@/lib/voice-calls/call-ending";
@@ -640,6 +641,17 @@ async function handlePost(request: NextRequest) {
   // After the limit per minute, because this writes to Redis for every call in the export.
   const calls = await rememberCalls(body.resourceSpans, (traceId, change) => updateString(`otel-voice:${project._id}:${traceId}`, VOICE_CALL_TTL_SECONDS, change));
   body.resourceSpans = failUnanswered(readPipecatCalls(readLiveKitCalls(body.resourceSpans), calls, MAX_SPANS_PER_REQUEST - sentSpanCount), calls);
+  // A voice call has its own rule for a call nobody answered.
+  const voiceCalls = new Set([...liveKitTraces(body.resourceSpans), ...pipecatTraces(body.resourceSpans)]);
+  const platformCalls = new Set<string>();
+  for (const { scope, spans } of body.resourceSpans.flatMap((resource) => resource.scopeSpans ?? [])) {
+    if (CALL_SCOPES.has(scope?.name ?? "")) for (const span of spans ?? []) platformCalls.add(span.traceId);
+  }
+  const outcomeKeyOf = (traceId: string) => `otel-outcome:${project._id}:${traceId}`;
+  body.resourceSpans = await failDeadRuns(body.resourceSpans, new Set([...voiceCalls, ...platformCalls]), {
+    update: (traceId, change) => updateString(outcomeKeyOf(traceId), SEEN_SPAN_TTL_SECONDS, change),
+    read: (traceIds) => getStrings(traceIds.map(outcomeKeyOf)),
+  });
   // The tool steps made from a call's messages count like any other step.
   const requestedSpanCount = countSpans(body.resourceSpans);
 
@@ -685,7 +697,6 @@ async function handlePost(request: NextRequest) {
   const traceBySpan = new Map<unknown, string>();
   /** Model calls with usage, per trace and step. */
   const callsByTrace = new Map<string, Map<string, { step: SpanEvent; report: CallReport }>>();
-  const voiceCalls = new Set([...liveKitTraces(body.resourceSpans), ...pipecatTraces(body.resourceSpans)]);
   const idle = idleJobSteps(body.resourceSpans);
   if (idle.size > 0) {
     // A run that has steps from an earlier export needs this one to end. When that cannot be looked up, it is kept.

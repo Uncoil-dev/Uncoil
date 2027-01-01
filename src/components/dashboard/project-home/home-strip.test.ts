@@ -32,6 +32,12 @@ describe("home strip", () => {
     expect(tiles[4].value).toBe("20+");
   });
 
+  it("does not compare a first visit, or spend, with a day that has no runs", () => {
+    const tiles = buildTiles({ projectId: "p1", stats: { ...stats, traces: 2, totalCostUsd: 0.00028 }, previous: { traces: 0, costUsd: 0 }, openProblems: 1, newProblems: 1, firstVisit: true, lastRun: "1m ago" });
+    expect(tiles[2].note).toBe("none yesterday");
+    expect(tiles[4]).toMatchObject({ note: "in the last 7 days", bad: true });
+  });
+
   it("does not invent a speed for a project with no runs", () => {
     const tiles = buildTiles({ projectId: "p1", stats: { ...stats, traces: 0, errors: 0 }, previous: null, openProblems: 0, newProblems: 0, lastRun: "never" });
     expect(tiles[3].value).toBe("–");

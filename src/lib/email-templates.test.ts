@@ -12,7 +12,9 @@ test("welcome email escapes names and stays in the palette", () => {
   assert.ok(!/border-radius/.test(email.html));
   for (const file of ["paper.png", "ink.png", "logo-on-light.png"]) {
     assert.ok(email.html.includes(`${origin}/images/email/${file}`), `loads ${file}`);
-    assert.ok(existsSync(new URL(`../../public/images/email/${file}`, import.meta.url)), `${file} is on the site`);
+    // Mail apps in dark mode darken the colour behind the picture and turn the text light. A solid light picture would hide that text.
+    const colourType = readFileSync(new URL(`../../public/images/email/${file}`, import.meta.url))[25];
+    assert.equal(colourType, 6, `${file} is see-through`);
   }
   assert.ok(email.text.includes(`${origin}/onboarding`));
 });

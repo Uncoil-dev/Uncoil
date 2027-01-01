@@ -39,7 +39,7 @@ const tabs = {
     unit: "traces with this error",
     rows: [
       { id: "refund", name: "issue_refund · ToolTimeout", value: 59, label: "59", sub: "Refund call gave no answer in 8 s", note: "One bug caused almost a third of all failures. It started with release v1.14.0 and stopped after v1.14.1. Open the failing traces to see the exact step.", href: `${DEMO}/tracing?release=v1.14.0&status=error&range=30d`, hot: true },
-      { id: "kb", name: "search_kb · ConnectionError", value: 35, label: "35", sub: "Knowledge index reset the connection", note: "Spread evenly over the week, so it looks like a flaky dependency, not a release. A retry with a short wait would hide most of these.", href: `${DEMO}/tracing?status=error&range=7d&errors=1` },
+      { id: "docs", name: "search_docs · ConnectionError", value: 35, label: "35", sub: "Docs index reset the connection", note: "Spread evenly over the week, so it looks like a flaky dependency, not a release. A retry with a short wait would hide most of these.", href: `${DEMO}/tracing?status=error&range=7d&errors=1` },
       { id: "order", name: "lookup_order · ValidationError", value: 15, label: "15", sub: "Order id not found for the customer", note: "The agent passed an order id that does not belong to this customer. Check where it got the id from.", href: `${DEMO}/tracing?status=error&range=7d&errors=1` },
       { id: "rate", name: "claude-haiku-5-5 · RateLimitError", value: 15, label: "15", sub: "Tokens-per-minute limit hit", note: "Shows up in busy hours. Spread the load or ask for a higher limit.", href: `${DEMO}/tracing?status=error&range=7d&errors=1` },
     ],

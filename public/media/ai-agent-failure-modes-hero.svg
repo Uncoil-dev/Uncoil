@@ -19,13 +19,13 @@
     </g>
     <g>
       <rect x="220" y="296" width="680" height="42" fill="none" stroke="#f6f1e6" stroke-opacity="0.3"/>
-      <text x="240" y="322" fill="#f6f1e6" opacity="0.65">tool.search_kb</text>
+      <text x="240" y="322" fill="#f6f1e6" opacity="0.65">tool.search_docs</text>
       <text x="860" y="322" fill="#f6f1e6" opacity="0.45">1.21s</text>
     </g>
     <!-- highlighted failing span -->
     <g>
       <rect x="260" y="352" width="600" height="52" fill="#f4d44d" fill-opacity="0.12" stroke="#f4d44d" stroke-width="2"/>
-      <text x="280" y="384" fill="#f4d44d" font-weight="bold">tool.search_kb.result</text>
+      <text x="280" y="384" fill="#f4d44d" font-weight="bold">tool.search_docs.result</text>
       <text x="760" y="384" fill="#f4d44d">stale · 90ms</text>
     </g>
     <g>

@@ -101,7 +101,7 @@ describe("public demo project", () => {
       return { run, output: (tool: string) => spans.find((span) => span.toolName === tool)!.output, lastInput: spans.at(-1)!.input };
     };
     const twoFactor = find(/two-factor/);
-    expect(twoFactor.output("search_kb")).toContain("Set up two-factor sign in");
+    expect(twoFactor.output("search_docs")).toContain("Set up two-factor sign in");
     expect(twoFactor.lastInput).toContain("Scan the QR code");
     const tracking = find(/tracking link/);
     expect(tracking.run.output).toContain((JSON.parse(tracking.output("lookup_order")) as { tracking_url: string }).tracking_url);

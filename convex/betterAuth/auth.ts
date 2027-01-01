@@ -164,12 +164,12 @@ export const createAuthOptions = (ctx: GenericCtx<DataModel>) => {
         console.error("[auth] could not end the other reset links", error);
       }
     },
-    sendResetPassword: async ({ user, url }) => sendAuthEmail(user.email, renderResetPasswordEmail({ url })),
+    sendResetPassword: async ({ user, url }) => sendAuthEmail(user.email, renderResetPasswordEmail({ url, origin: siteUrl })),
   },
   emailVerification: {
     sendOnSignUp: true,
     autoSignInAfterVerification: true,
-    sendVerificationEmail: async ({ user, url }) => sendAuthEmail(user.email, renderConfirmEmail({ url })),
+    sendVerificationEmail: async ({ user, url }) => sendAuthEmail(user.email, renderConfirmEmail({ url, origin: siteUrl })),
   },
   // Exact names of our own sites.
   trustedOrigins: [

@@ -9,12 +9,12 @@ const hex = (n) => Array.from({ length: n }, () => Math.floor(rand() * 16).toStr
 const questions = [
   ["Where is my order?", "order_lookup"],
   ["I was charged twice this month", "billing_lookup"],
-  ["How do I reset my password?", "kb_search"],
+  ["How do I reset my password?", "search_docs"],
   ["Can I change my plan to annual?", "billing_lookup"],
   ["My export is stuck at 90%", "job_status"],
-  ["Do you support SSO?", "kb_search"],
+  ["Do you support SSO?", "search_docs"],
   ["Cancel my subscription please", "billing_lookup"],
-  ["The API returns 429 all the time", "kb_search"],
+  ["The API returns 429 all the time", "search_docs"],
 ];
 const models = [["gpt-4o-mini", 0.00015], ["gpt-4o", 0.0025], ["claude-sonnet-4", 0.003]];
 const failures = [

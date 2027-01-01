@@ -35,7 +35,7 @@ describe("AskAiPanel", () => {
 
   // Completed run whose answer contradicts the knowledge-base result: nothing errored, only a recorded check can say it is wrong.
   const wrong: AskSpan[] = [
-    { spanId: "kb", spanType: "tool", toolName: "search_kb", output: "Refund policy (2019): refunds within 30 days.", createdAt: "2026-01-01T10:00:01Z" },
+    { spanId: "docs", spanType: "tool", toolName: "search_docs", output: "Refund policy (2019): refunds within 30 days.", createdAt: "2026-01-01T10:00:01Z" },
     { spanId: "reply", spanType: "llm", output: "You can get a refund within 90 days.", createdAt: "2026-01-01T10:00:02Z" },
   ];
   it("flags a completed but wrong run in the list, the panel and the answer when a check failed", () => {
@@ -43,7 +43,7 @@ describe("AskAiPanel", () => {
     expect(renderToStaticMarkup(createElement(StatusCell, { row, failedCheck: "policy" }))).toContain("check failed");
     expect(render("runA")).toContain("Why did the quality check fail?");
     const answer = quickAnswer(CHECK_QUESTION, wrong)!;
-    expect(answer.stepIds).toEqual(["kb", "reply"]);
+    expect(answer.stepIds).toEqual(["docs", "reply"]);
   });
   it("keeps an unscored completed run honest in the list, the panel and the answer", () => {
     const row = { errorCount: 0 };
@@ -65,14 +65,14 @@ describe("AskAiPanel", () => {
   });
   describe("possible limit mismatch", () => {
     const run = (tool: string, reply: string): AskSpan[] => [
-      { spanId: "kb", spanType: "tool", toolName: "search_kb", output: tool, createdAt: "2026-01-01T10:00:01Z" },
+      { spanId: "docs", spanType: "tool", toolName: "search_docs", output: tool, createdAt: "2026-01-01T10:00:01Z" },
       { spanId: "reply", spanType: "llm", output: reply, createdAt: "2026-01-01T10:00:02Z" },
     ];
     const ask = (spans: AskSpan[]) => quickAnswer("What went wrong in this trace?", spans)!;
     it("suggests a hedged mismatch when the same rule is stated with different limits", () => {
       const out = ask(run("Return policy: items can be returned within 14 days of delivery.", "You can return your item within 90 days of delivery."));
       expect(out.answer).toContain("Possible wrong answer, not confirmed");
-      expect(out.stepIds).toEqual(["kb", "reply"]);
+      expect(out.stepIds).toEqual(["docs", "reply"]);
     });
     it("abstains when the limits agree in different units, the rule has an exception, or the subjects differ", () => {
       expect(ask(run("Return policy: items can be returned within 14 days of delivery.", "You can return your item within 2 weeks of delivery.")).answer).not.toContain("mismatch");

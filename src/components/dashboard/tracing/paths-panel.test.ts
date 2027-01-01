@@ -37,7 +37,7 @@ describe("paths panel", () => {
   });
 
   it("names a path by its step names and marks one cut short", () => {
-    expect(pathLabel({ steps: ["retrieval:search_kb", "llm:gpt-4.1", "tool:send_email"], truncated: false })).toBe("search_kb → gpt-4.1 → send_email");
+    expect(pathLabel({ steps: ["retrieval:search_docs", "llm:gpt-4.1", "tool:send_email"], truncated: false })).toBe("search_docs → gpt-4.1 → send_email");
     expect(pathLabel({ steps: ["tool:a"], truncated: true })).toBe("a → …");
   });
 });

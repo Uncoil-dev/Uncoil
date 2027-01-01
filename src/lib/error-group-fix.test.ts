@@ -7,7 +7,7 @@ test("suggestGroupFix names a cause and fix for the common agent failures", () =
     [{ errorType: "RateLimitError", message: "429 Too Many Requests: rate limit reached for gpt-x" }, /backoff/],
     [{ errorType: "BadRequestError", message: "This model's maximum context length is 128000 tokens" }, /Trim or summarise/],
     [{ tool: "issue_refund", errorType: "ToolTimeout", message: "issue_refund timed out after 8000ms" }, /original request status/],
-    [{ tool: "search_kb", errorType: "ConnectionError", message: "could not reach the knowledge index (connection reset by peer)" }, /endpoint and service health/],
+    [{ tool: "search_docs", errorType: "ConnectionError", message: "could not reach the docs index (connection reset by peer)" }, /endpoint and service health/],
     [{ tool: "lookup_order", errorType: "ValidationError", message: "order_id '?' was not found for customer ?" }, /plain "not found" result from lookup_order/],
     [{ errorType: "AuthenticationError", message: "401 invalid api key" }, /API key/],
     [{ errorType: "SyntaxError", message: "Unexpected token } in JSON at position ?" }, /structured output/],
@@ -183,7 +183,7 @@ test("a token count of 500 is not read as a server error", () => {
 
 test("delivery and argument advice points at the failing step in an example trace", () => {
   assert.match(suggestGroupFix({ tool: "issue_refund", message: "request timed out" })?.fix ?? "", /example trace whose time limit ran out: issue_refund's own/);
-  assert.match(suggestGroupFix({ tool: "search_kb", message: "429 Too Many Requests" })?.fix ?? "", /example trace of search_kb.*Retry-After/);
+  assert.match(suggestGroupFix({ tool: "search_docs", message: "429 Too Many Requests" })?.fix ?? "", /example trace of search_docs.*Retry-After/);
   const args = suggestGroupFix({ tool: "create_ticket", errorType: "ToolError", message: "Invalid JSON in tool arguments" });
   assert.match(args?.cause ?? "", /create_ticket rejected its arguments/);
   assert.match(args?.fix ?? "", /create_ticket's parameter schema/);
@@ -222,7 +222,7 @@ test("a tool name that sounds safe gets the same advice as one that sounds like 
 
 test("timeouts and rate limits on read-named tools get the shorter read advice and still guard side effects", () => {
   for (const message of ["request timed out", "429 Too Many Requests"]) {
-    for (const tool of ["get_customer", "list_orders", "search_kb", "fetch_page", "lookup_order", "read_file", "retrieve_doc"]) {
+    for (const tool of ["get_customer", "list_orders", "search_docs", "fetch_page", "lookup_order", "read_file", "retrieve_doc"]) {
       const read = suggestGroupFix({ tool, message })!;
       const write = suggestGroupFix({ tool: "delete_account", message })!;
       assert.ok(read.fix.replaceAll(tool, "T").length < write.fix.replaceAll("delete_account", "T").length, `${tool} ${message}`);

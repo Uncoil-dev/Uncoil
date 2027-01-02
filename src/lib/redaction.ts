@@ -1,5 +1,5 @@
 import { redactNumericParts } from "./diagnostic-tokens.ts";
-import { isMeasurement, isOrdinaryNumber } from "./ordinary-numbers.ts";
+import { isLongDecimal, isMeasurement, isPrivateAddress } from "./ordinary-numbers.ts";
 import { redactJson, type JsonRules } from "./redaction-json.ts";
 import { isReason, looksLikeCredential, redactSecretFields, SECRET_MASK, SECRET_WORD } from "./redaction-secrets.ts";
 
@@ -45,12 +45,6 @@ function hasCheckDigit(digits: string) {
   return sum % 10 === 0;
 }
 
-// The card rule matches only the digits after the point.
-function isOrdinaryDecimal(value: string, match: string, start: number) {
-  const whole = /(?<![\d.])\d{1,3}\.$/.exec(value.slice(Math.max(0, start - 5), start))?.[0];
-  return whole !== undefined && isOrdinaryNumber(whole + match, value, start - whole.length);
-}
-
 function applyRule(value: string, rule: RedactionRule) {
   if (rule === "email" && !value.includes("@")) return value;
   const { pattern, replacement } = PATTERNS[rule];
@@ -60,7 +54,8 @@ function applyRule(value: string, rule: RedactionRule) {
     return value.replace(/(\b(?![\w-]{60})[\w-]{0,40}(?:passwords?|passwd|passphrases?|pwds?|private[_-]?key|credentials?|secrets?|token(?:s(?!["']?\s*[:=]\s*(?:["']?|\{\s*["']?\w{1,40}["']?\s*[:=]\s*)\d+(?!\w)))?|api[_-]?key|cookie)["']?\s*[:=]\s*["']?)(?!\[REDACTED_[A-Z_]+\](?:["'\s,;}&#]|$))[^\s"',;&}#]+/gi, "$1[REDACTED_SECRET]");
   }
   if (rule === "credit_card") value = value.replace(PLUS_CARD, (match) => hasCheckDigit(match.replaceAll("+", "")) ? replacement : match);
-  if (rule === "credit_card") return value.replace(pattern, (match, start: number) => isOrdinaryDecimal(value, match, start) ? match : replacement);
+  // This rule sees only the digits after the point of a decimal.
+  if (rule === "credit_card") return value.replace(pattern, (match, start: number) => /(?<![\w.])0\.$/.test(value.slice(Math.max(0, start - 3), start)) && !/^\.?\d/.test(value.slice(start + match.length, start + match.length + 2)) && isLongDecimal(`0.${match}`, value.slice(Math.max(0, start - 62), start - 2)) ? match : replacement);
   return value.replace(pattern, replacement);
 }
 
@@ -78,13 +73,23 @@ function isDateOrVersion(match: string) {
   return /^\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(match);
 }
 
+/** True for the "14" that is left of "2024-12-09 14:10", because the match ends at the colon or starts after one. */
+function isClockPart(tokens: string[], at: number, before: string, after: string) {
+  if (!/^\d{2}$/.test(tokens[at])) return false;
+  return (at === 0 && /\d:$/.test(before)) || (at > 0 && at === tokens.length - 1 && isDateOrVersion(tokens[at - 1]) && /^:[0-5]\d(?!\d)/.test(after));
+}
+
 function redactPhones(value: string, rules: RedactionRule[]) {
   const specific = (["ssn", "credit_card"] as const).filter((rule) => rules.includes(rule));
   return value.replace(PATTERNS.phone.pattern, (match, start: number) => {
-    const tokens = match.trim().split(/\s+/);
+    const before = value.slice(Math.max(0, start - 60), start);
+    const after = value.slice(start + match.length, start + match.length + 4);
+    const tokens = match.trim().split(/\s+/).map((token) => token.replace(/^\(|\)$/g, ""));
     // "to%202026-12-31": the first two digits belong to the escape in front of the date.
     const isEncodedDate = value[start - 1] === "%" && isDateOrVersion(match.slice(2));
-    if (isEncodedDate || tokens.every(isDateOrVersion) || isOrdinaryNumber(match, value, start)) return match;
+    const isOrdinary = (token: string, at: number) => isDateOrVersion(token) || isPrivateAddress(token, before) || isLongDecimal(token, before)
+      || (token === "-" && at > 0) || isClockPart(tokens, at, before, after);
+    if (isEncodedDate || tokens.every(isOrdinary)) return match;
     const labelled = specific.reduce(applyRule, match);
     return /\d/.test(labelled) ? PATTERNS.phone.replacement : labelled;
   });

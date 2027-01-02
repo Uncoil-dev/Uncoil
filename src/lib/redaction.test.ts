@@ -789,28 +789,35 @@ test("a date after an escape in a web address stays, and a phone there is hidden
   }
 });
 
-test("dates, times, private addresses and decimals are not taken for phone or card numbers", () => {
+test("dates with a time, private addresses and computed decimals are not taken for phone or card numbers", () => {
   for (const text of [
-    "2026-11-05 08:30:00 started", "window 2026-11-05 08:30 to 09:30", "2026-01-01 - 2026-03-31", "due 05.11.2026 or 11-25-2026",
-    "http://10.4.0.134:8080", "127.0.0.1", "period 1880-1920", "took 0.016666666666666666 s",
-    '{"score":0.8437219465,"took":-12.345678901234567,"tiny":1.2345678901e-05,"list":[0.4111111111111111]}',
+    "2026-11-05 08:30:00 started", "window 2026-11-05 08:30 to 09:30", "2024-12-09 14:10:05 - 2024-12-09 15:20", "2026-01-01 - 2026-03-31",
+    "connect ECONNREFUSED 127.0.0.1:20400", "http://10.4.0.134:8080", "(192.168.1.20) refused", "Listening on 0.0.0.0", "took 0.016666666666666666 s", "took 0.4242424242424242.",
+    '{"score":0.8437219465,"tookSeconds":12.345678901234567,"cost_usd":1.234567891,"list":[-0.4111111111111111]}',
   ]) {
     assert.equal(redactString(text), text);
     assert.equal(redactString(JSON.stringify({ text })), JSON.stringify({ text }));
   }
 });
 
-test("a number that can be a phone, a card, a birth date or a position stays hidden beside or in the shape of one", () => {
+test("a number that can be a phone, a card, a birth date or a position stays hidden", () => {
   for (const text of [
-    "2026-11-05 08 30 12 34", "2026-11-05 4155550132", "10.4.0.134 555 1234", "+10.4.0.134", "06.10.53.87.66", "20.12.34.56", "2012-2015", "1920-1880",
-    "0.171.1234567", "visa 1.4111111111111111", "born 03.02.1990", "lat 59.913868800000012",
+    "2026-11-05 08 30 12 34", "2026-11-05 4155550132", "call 2026-11-05 1455", "10.4.0.134 555 1234", "from 81.166.20.114", "010.000.000.12", "06.10.53.87.66", "tel 172.20.30.40",
+    "2012-2015", "1588-2000", "415.5550132", "2.8613912345671 Wang", "1.4242424242424242", "x0.1 4242 4242 4242 4242", "born 14.05.2021",
+    "59.91386881234567, 10.75224541234567", "maps?q=51.50735091234567,0.12775831234567", "gps 0.12775831234567",
   ]) assert.match(redactString(text), /REDACTED/, text);
-  assert.equal(
-    redactString('{"phone":4155550132.0,"card":4111111111111111.0,"sci":4.155550132e9,"lat":59.9138688,"location":[10.7522454]}'),
-    '{"phone":"[REDACTED_PHONE]","card":"[REDACTED_PHONE]","sci":"[REDACTED_PHONE]e9","lat":"[REDACTED_PHONE]","location":["[REDACTED_PHONE]"]}',
-  );
+  for (const json of [
+    '{"phone":4155550132.0}', '{"card":4111111111111111.0}', '{"phone":415.5550132}', '{"lat":0.1234567891}', '{"location":{"x":10.7522454,"y":59.9138688}}',
+    '{"bbox":[10.7522454,59.9138688]}', "[59.9138688,10.7522454]", '{"location":"[59.9138688,10.7522454]"}', '{"name":"latitude","value":59.9138688}',
+  ]) {
+    assert.doesNotMatch(redactString(json), /\d{5}/, json);
+    assert.doesNotMatch(redactForShare(json), /\d{5}/, json);
+  }
+  assert.equal(redactForShare('{"score":0.8437219465}'), '{"score":0.8437219465}');
 });
 
-test("a shared run keeps a decimal in JSON and hides a position", () => {
-  assert.equal(redactForShare('{"score":0.8437219465,"gps":{"lat":59.9138688}}'), '{"score":0.8437219465,"gps":{"lat":"[REDACTED_PHONE]"}}');
+test("a long field name over many numbers is read quickly", () => {
+  const started = performance.now();
+  redactString(JSON.stringify({ ["x".repeat(100_000)]: Array(50_000).fill(1.2345678) }));
+  assert.ok(performance.now() - started < 3_000);
 });

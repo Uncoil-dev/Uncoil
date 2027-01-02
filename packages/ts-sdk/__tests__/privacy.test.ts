@@ -169,7 +169,7 @@ describe("UNCOIL_CAPTURE_CONTENT", () => {
     expect(JSON.stringify(spans)).not.toContain("hello");
     const llm = spans.find((s) => s.spanType === "llm_call" && !s.errorType);
     expect(llm).toMatchObject({ inputTokens: 8, outputTokens: 3 });
-    expect(spans.some((s) => s.spanType === "llm_call" && s.errorType === "Error")).toBe(true);
+    expect(spans.some((s) => s.spanType === "llm_call" && s.errorType === "BadRequestError")).toBe(true);
   });
 
   it("keeps streamed tool call arguments out of the metadata", async () => {

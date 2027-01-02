@@ -8,7 +8,7 @@ try:
     from smolagents import ActionStep, FinalAnswerStep, PlanningStep
 except ImportError as error:
     raise ImportError("Install uncoil-sdk[smolagents] to use smolagents tracing") from error
-from .integrations import Observation
+from .integrations import Observation, _dict
 from . import current_run_id, current_span_id
 
 
@@ -108,12 +108,18 @@ class UncoilStepCallback:
                 return
             timing = getattr(step, "timing", None)
             if root is None: root = self._root(key, agent, getattr(timing, "start_time", None) or time.time())
-            root.stepped = True
+            # A planning step comes before action step 1, which must not read as the next run.
+            if isinstance(step, ActionStep): root.stepped = True
             model = getattr(getattr(agent, "model", None), "model_id", "") or ""
             llm = Observation("smolagents", model, _messages(getattr(step, "model_input_messages", None)), self.options, dict(run_id=root.data["runId"], span_id=str(uuid.uuid4()), parent_span_id=root.data["spanId"], type="llm_call", name=model or "model"))
             end = self._timed(llm, timing)
             usage = getattr(step, "token_usage", None)
-            if usage: llm.usage(dict(input_tokens=usage.input_tokens, output_tokens=usage.output_tokens))
+            if usage:
+                # smolagents leaves out cached tokens, which the provider's own reply still has.
+                raw = getattr(getattr(step, "model_output_message", None), "raw", None)
+                full = _dict(raw.get("usage") if isinstance(raw, dict) else getattr(raw, "usage", None))
+                matches = (full.get("prompt_tokens"), full.get("completion_tokens")) == (usage.input_tokens, usage.output_tokens)
+                llm.usage(full if matches else dict(input_tokens=usage.input_tokens, output_tokens=usage.output_tokens))
             plan = getattr(step, "plan", None)
             output = plan if plan is not None else getattr(step, "model_output", None)
             error = getattr(step, "error", None)
@@ -136,6 +142,8 @@ class UncoilStepCallback:
             for index, call in enumerate(calls):
                 tool = Observation("smolagents", "", call.arguments, self.options, dict(run_id=root.data["runId"], span_id=str(uuid.uuid4()), parent_span_id=root.data["spanId"], type="tool_call", name=call.name))
                 self._timed(tool, timing)
+                # A step has one start time. Its tools ran after the model asked, so they start a moment later, in order.
+                tool.began(tool.started + 0.001 * (index + 1))
                 if not worked: tool.hold("input", "output", *(["error"] if ending is not None else []))
                 self._finish(tool, end, getattr(step, "observations", None), cause if worked or index == failed else None, left)
             if ending is not None:

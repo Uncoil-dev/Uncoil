@@ -10,6 +10,7 @@ import pytest
 import uncoil
 from test_steps import Recorder
 
+from llama_index.core import Document, SummaryIndex
 from llama_index.core.instrumentation import get_dispatcher
 from llama_index.core.llms import CustomLLM, CompletionResponse, CompletionResponseGen, LLMMetadata, ChatMessage
 from llama_index.core.llms.callbacks import llm_chat_callback, llm_completion_callback
@@ -302,3 +303,54 @@ def test_a_dropped_stream_cannot_hang_the_sdk(recorder):
         assert not thread.is_alive()
     finally: gc.enable()
     assert client.flush(5) and sent == ["run_end"]
+
+
+class Down(UsageLLM):
+    @llm_completion_callback()
+    def stream_complete(self, prompt, formatted=False, **kwargs) -> CompletionResponseGen:
+        yield CompletionResponse(text="a", delta="a")
+        raise ValueError("model unavailable")
+
+
+def ask(llm, asynchronous):
+    index = SummaryIndex.from_documents([Document(text="refunds take a week")])
+    engine = index.as_query_engine(llm=llm, streaming=True, use_async=asynchronous)
+    return engine.aquery("refunds?") if asynchronous else engine.query("refunds?")
+
+
+class Pieces(UsageLLM):
+    @llm_completion_callback()
+    def stream_complete(self, prompt, formatted=False, **kwargs) -> CompletionResponseGen:
+        for piece in ("one", "two"): yield CompletionResponse(text=piece, delta=piece)
+
+
+@pytest.mark.parametrize("asynchronous", [False, True])
+@pytest.mark.parametrize("plain_decorator", [False, True])
+def test_recording_a_streaming_response_leaves_its_stream_to_the_caller(recorder, plain_decorator, asynchronous):
+    """Its str() reads the stream. Plain `trace_agent` meets the same object, also with a guard."""
+    if plain_decorator: get_dispatcher().span_handlers.clear(), get_dispatcher().event_handlers.clear()  # no instrumentation
+    async def run():
+        async def answer(llm):
+            if not plain_decorator: return await ask(llm, True) if asynchronous else ask(llm, False)
+            @uncoil.trace_agent(client=recorder, guard=uncoil.GuardPolicy(max_steps=20))
+            async def agent(): return await ask(llm, True) if asynchronous else ask(llm, False)
+            return await agent()
+
+        async def read(response):
+            if asynchronous: return [piece async for piece in response.async_response_gen()]
+            return list(response.response_gen)
+
+        assert await read(await answer(Pieces())) == ["one", "two"]
+        with pytest.raises(ValueError, match="model unavailable"): await read(await answer(Down()))
+
+    asyncio.run(run())
+
+
+def test_a_chat_reply_that_is_still_streaming_is_not_read_to_record_it():
+    from llama_index.core.chat_engine.types import StreamingAgentChatResponse
+    reply = StreamingAgentChatResponse(chat_stream=iter([]))
+    reply.put_in_queue("hello")
+    reply.is_done = True
+    recorder = Recorder()
+    with uncoil.span("run", client=recorder) as step: step.set_output({"reply": reply})
+    assert reply.queue.qsize() == 1 and "[streamed answer not read]" in recorder.sent[0]["output"]

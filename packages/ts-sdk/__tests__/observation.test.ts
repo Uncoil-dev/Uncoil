@@ -48,6 +48,18 @@ describe("observation", () => {
     expect(sent[0]).toMatchObject({ errorType: "RateLimitError", errorMessage: "slow down" });
   });
 
+  it("types an error by its class when the class sets no name, as openai's do", () => {
+    class NotFoundError extends Error {}
+    const named = setup();
+    named.obs.finish("", new NotFoundError("no such model"));
+    expect(named.sent[0].errorType).toBe("NotFoundError");
+    // A minified build shortens class names to a few letters, which say less than "Error".
+    class Qe extends Error {}
+    const minified = setup();
+    minified.obs.finish("", new Qe("no such model"));
+    expect(minified.sent[0].errorType).toBe("Error");
+  });
+
   it("honors captureInput and captureOutput false", () => {
     const { sent, obs } = setup({ captureInput: false, captureOutput: false });
     obs.finish("secret");

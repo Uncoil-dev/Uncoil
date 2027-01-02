@@ -75,6 +75,22 @@ it("prices an unpriced step, with the higher rate for one long prompt", async ()
   expect(withLivePrice(reported, step)).toBe(reported);
 });
 
+it("prices a step of a known host by the host's own row of the public list", async () => {
+  serve({
+    ...list,
+    "together_ai/qwen/qwen3-32b": row("together_ai", 3, 4),
+    "openrouter/moonshotai/kimi-new": row("openrouter", 5, 6),
+  });
+  await refreshLivePrices();
+  const step = { spanType: "llm_call", inputTokens: 1_000_000, outputTokens: 0 };
+  const cost = (modelId: string, provider: string) => withLivePrice({ costUsd: 0, source: "unpriced" }, { ...step, modelId, metadata: { provider } }).costUsd;
+  expect(cost("openai/gpt-oss-120b", "groq")).toBeCloseTo(0.33);
+  expect(cost("Qwen/Qwen3-32B", "together")).toBeCloseTo(3);
+  // The host's row wins over the model maker's price, which still applies where the host has no row.
+  expect(cost("moonshotai/kimi-new", "openrouter")).toBeCloseTo(5);
+  expect(cost("kimi-new", "groq")).toBeCloseTo(3);
+});
+
 it("keeps the last good list when a read fails or comes back nearly empty", async () => {
   vi.spyOn(console, "warn").mockImplementation(() => {});
   serve(list);

@@ -17,6 +17,7 @@ def all_text(monkeypatch):
     """These tests look at text that is only sent with this setting on. test_all_text.py covers the default."""
     monkeypatch.setenv("UNCOIL_CAPTURE_ALL_TEXT", "true")
 
+from types import SimpleNamespace
 CHAT = dict(id='chat-test', object='chat.completion', created=1, model='test-model', choices=[dict(index=0,message=dict(role='assistant',content='hello'),finish_reason='stop')],usage=dict(prompt_tokens=8,completion_tokens=3,total_tokens=11))
 MESSAGE = dict(id='msg-test', type='message', role='assistant',model='test-model',content=[dict(type='text',text='hello')], stop_reason='end_turn',stop_sequence=None,usage=dict(input_tokens=8,output_tokens=3))
 def transport(body, status=200):
@@ -776,3 +777,53 @@ def test_other_refusals_and_the_callers_own_option_are_not_sent_again(own,status
         uncoil.wrap_openai(raw,client=recorder).chat.completions.create(model='own-option',messages=[],stream=True,**own)
     assert len(bodies)==1 and llms(recorder)[0]['errorType']
     raw.close()
+
+
+class _Chunk:
+    def __init__(self, **body): self.body = body
+    def model_dump(self): return self.body
+
+class _GroqCompletions:
+    """The shape of Groq's client: `create` has no `stream_options`, and the counts ride on the last chunk under `x_groq`."""
+    def __init__(self, asynchronous): self.asynchronous = asynchronous
+    def create(self, *, model, messages, stream=False):
+        chunks = [_Chunk(choices=[dict(delta=dict(content='hi'))]), _Chunk(choices=[dict(delta={}, finish_reason='stop')], x_groq=dict(usage=dict(prompt_tokens=8, completion_tokens=3)))]
+        if not self.asynchronous: return (chunk for chunk in chunks)
+        async def pieces():
+            for chunk in chunks: yield chunk
+        async def send(): return pieces()
+        return send()
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('asynchronous', [False, True])
+async def test_a_client_without_stream_options_streams_and_counts_its_tokens(asynchronous):
+    recorder = Recorder()
+    raw = SimpleNamespace(base_url='https://api.groq.com', chat=SimpleNamespace(completions=_GroqCompletions(asynchronous)))
+    call = uncoil.wrap_openai(raw, client=recorder).chat.completions.create(model='test-model', messages=[], stream=True)
+    chunks = [chunk async for chunk in await call] if asynchronous else list(call)
+    step = llms(recorder)[0]
+    assert len(chunks) == 2 and (step['output'], step['inputTokens'], step['outputTokens']) == ('hi', 8, 3)
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('asynchronous', [False, True])
+async def test_anthropics_refusal_to_send_without_streaming_is_no_failed_step_inside_a_run(asynchronous):
+    """Pydantic AI tries a plain call first and streams when the library refuses it. Nothing was sent."""
+    recorder = Recorder()
+    kind, http = (AsyncAnthropic, httpx.AsyncClient) if asynchronous else (Anthropic, httpx.Client)
+    wrapped = uncoil.wrap_anthropic(kind(api_key='test', http_client=http(transport=transport(MESSAGE))), client=recorder)
+    async def ask():
+        result = wrapped.messages.create(model='test-model', max_tokens=100_000, messages=[])
+        return await result if asynchronous else result
+    watched = set(uncoil._unfinished._open)  # other tests can leave a step open
+    with uncoil.span('run', type='agent', client=recorder):
+        guard = uncoil.guard.SpendGuard(uncoil.GuardPolicy(max_steps=1))
+        token = uncoil.guard._current.set(guard)
+        try:
+            for _ in range(2):  # a refused call does not use up the guard's only step
+                with pytest.raises(ValueError, match='Streaming is required'): await ask()
+        finally: uncoil.guard._current.reset(token)
+    assert [step['spanType'] for step in recorder.sent] == ['run_end']
+    assert set(uncoil._unfinished._open) <= watched
+    # With no run around it the step is all there is to see of the failure.
+    with pytest.raises(ValueError, match='Streaming is required'): await ask()
+    assert llms(recorder)[0]['errorType'] == 'ValueError'

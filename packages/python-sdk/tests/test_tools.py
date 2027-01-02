@@ -190,3 +190,13 @@ def test_exception_without_a_message_is_recorded_by_its_name():
     with pytest.raises(TimeoutError):
         trace_tools({"slow": slow}, client=recorder)["slow"]()
     assert tool_spans(recorder)[0]["errorMessage"] == "TimeoutError"
+
+
+def test_a_tool_step_is_dated_from_when_the_tool_started(monkeypatch):
+    import time
+    from datetime import datetime
+    recorder = Recorder()
+    monkeypatch.setattr(time, "time", iter([1000.0, 1002.0]).__next__)
+    trace_tools({"slow": lambda: 1}, client=recorder)["slow"]()
+    step = tool_spans(recorder)[0]
+    assert datetime.fromisoformat(step["createdAt"]).timestamp() == 1000.0 and step["latencyMs"] == 2000

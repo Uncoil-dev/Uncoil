@@ -151,3 +151,33 @@ def test_input_capture_off_leaves_the_arguments_out_of_the_models_step():
     callback = uncoil.smolagents_callback(client=recorder, capture_input=False)
     ToolCallingAgent(tools=[Adder()], model=Scripted(), step_callbacks=callback.step_callbacks, max_steps=3).run("hi")
     assert json.loads(recorder.sent[0]["output"]) == [{"type": "function", "id": "c1", "function": {"name": "add"}}]
+
+
+def test_a_planning_step_belongs_to_the_run_of_the_steps_after_it():
+    recorder = Recorder()
+
+    class Planning(Scripted):
+        def generate(self, messages, stop_sequences=None, **kwargs):
+            if not kwargs.get("tools_to_call_from"): return ChatMessage(role="assistant", content="plan", token_usage=TokenUsage(input_tokens=3, output_tokens=1))
+            return super().generate(messages, **kwargs)
+
+    callback = uncoil.smolagents_callback(client=recorder)
+    ToolCallingAgent(tools=[Adder()], model=Planning(), step_callbacks=callback.step_callbacks, max_steps=3, planning_interval=5).run("2 + 3?")
+    assert [s["spanType"] for s in recorder.sent].count("run_end") == 1 and not any("errorType" in s for s in recorder.sent)
+    assert len({s["runId"] for s in recorder.sent}) == 1 and callback.runs == {}
+
+
+@pytest.mark.parametrize("prompt_tokens, details", [(10, {"cached_tokens": 6}), (99, None)])
+def test_cached_tokens_come_from_the_providers_reply_when_its_totals_match(prompt_tokens, details):
+    recorder = Recorder()
+
+    class Cached(Scripted):
+        def generate(self, messages, **kwargs):
+            message = super().generate(messages, **kwargs)
+            message.raw = {"usage": {"prompt_tokens": prompt_tokens, "completion_tokens": 4, "prompt_tokens_details": {"cached_tokens": 6}}}
+            return message
+
+    ToolCallingAgent(tools=[Adder()], model=Cached(), step_callbacks=uncoil.smolagents_callback(client=recorder).step_callbacks, max_steps=3).run("2 + 3?")
+    model, tool = recorder.sent[:2]
+    assert (model["inputTokens"], model["metadata"]["usage"].get("prompt_tokens_details")) == (10, details)
+    assert tool["createdAt"] > model["createdAt"]

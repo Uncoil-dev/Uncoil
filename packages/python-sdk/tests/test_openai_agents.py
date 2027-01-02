@@ -398,3 +398,12 @@ def test_a_program_that_exits_with_an_error_inside_a_trace_fails_the_run(run, co
         with agents_tracing.trace("flow"):
             raise SystemExit(code)
     assert ended(recorder)["spanType"] == ends_as
+
+
+def test_a_handoff_is_named_for_the_agent_that_the_sdk_fills_in_later(run):
+    recorder, _ = run
+    with agents_tracing.trace("support"):
+        with agents_tracing.agent_span("triage"):
+            with agents_tracing.handoff_span(from_agent="triage") as handoff:
+                handoff.span_data.to_agent = "billing"
+    assert by_type(recorder, "tool_call")[0]["toolName"] == "handoff: triage -> billing"

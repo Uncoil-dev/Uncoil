@@ -115,6 +115,12 @@ class Observation:
         self.started = at
         self.data["createdAt"] = __import__("datetime").datetime.fromtimestamp(at, __import__("datetime").timezone.utc).isoformat()
 
+    def drop(self):
+        """Take back a step whose call never happened: nothing is sent, watched or counted."""
+        self.ended = True
+        step_closed(self.data["spanId"])
+        self.leave_guard()
+
     def usage(self, raw, model=None, input_tokens=None):
         """Record a call's tokens. `input_tokens` is the full input with cached tokens, when a framework already worked it out."""
         usage = _dict(raw)
@@ -158,6 +164,9 @@ class Observation:
         result = next((part for part in (event.get("response"), event.get("message")) if isinstance(part, dict) and part), event)
         if result.get("usage") and event.get("type") != "message_delta": self.usage(result["usage"], result.get("model"))
         if result.get("model"): self.data["modelId"] = result["model"]
+        # Groq counts a stream's tokens on its last chunk, under `x_groq`, and has no option to ask for them.
+        groq = event.get("x_groq")
+        if isinstance(groq, dict) and groq.get("usage"): self.usage(groq["usage"])
         delta = event.get("delta") or {}
         choices = event.get("choices") or []
         text = (choices[0].get("delta", {}).get("content") if choices else None) or (delta.get("text") if isinstance(delta, dict) else delta if event.get("type") == "response.output_text.delta" else "") or ""
@@ -539,6 +548,20 @@ def _refused_usage(error):
     return "stream_options" in reason or "include_usage" in reason
 
 
+def _takes(call, name):
+    """True when `call` accepts the argument `name`, by name or through ``**kwargs``. Also when its signature cannot be read."""
+    try: parameters = inspect.signature(call).parameters
+    except Exception: return True
+    return name in parameters or any(parameter.kind is parameter.VAR_KEYWORD for parameter in parameters.values())
+
+
+def _failed_call(provider, obs, error):
+    """End the step of a call that raised. The Anthropic library refuses a long request without streaming before it sends it,
+    and callers such as Pydantic AI then stream, so inside a run that is no step. Alone, the step is all that shows it."""
+    if provider == "anthropic" and not obs.implicit and isinstance(error, ValueError) and str(error).startswith("Streaming is required"): obs.drop()
+    else: obs.finish(error=error)
+
+
 def _traced_call(provider, path, value, args, kwargs, options, label=None, observed=None, resource=None, hold=False, report=None):
     """Run one provider call (`value`) and record it. Shared by wrapped clients and `auto_instrument`.
 
@@ -553,7 +576,7 @@ def _traced_call(provider, path, value, args, kwargs, options, label=None, obser
     # The caller can read the bytes of a raw response, where nothing can be hidden, so nothing is added to that request.
     raw = "with_raw_response" in path or "X-Stainless-Raw-Response" in (params.get("extra_headers") or {})
     usage_key = _usage_key(resource, params.get("model"))
-    if provider == "openai" and path.startswith("chat.") and params.get("stream") and not raw and not _counts_unasked(usage_key) and "include_usage" not in (params.get("stream_options") or {}) and usage_key not in _refuses_usage:
+    if provider == "openai" and path.startswith("chat.") and params.get("stream") and not raw and not _counts_unasked(usage_key) and "include_usage" not in (params.get("stream_options") or {}) and usage_key not in _refuses_usage and _takes(value, "stream_options"):
         if not params.get("stream_options"): own_params = dict(params)
         params["stream_options"] = dict(params.get("stream_options") or {}, include_usage=True)
         hide_usage = True
@@ -586,7 +609,7 @@ def _traced_call(provider, path, value, args, kwargs, options, label=None, obser
             result = send_own()
             accepted_own()
     except BaseException as error:
-        obs.finish(error=error)
+        _failed_call(provider, obs, error)
         raise
     if inspect.isawaitable(result):
         async def receive():
@@ -599,7 +622,7 @@ def _traced_call(provider, path, value, args, kwargs, options, label=None, obser
         async def resolve():
             try: return _observe_result(await receive(), obs)
             except BaseException as error:
-                obs.finish(error=error)
+                _failed_call(provider, obs, error)
                 raise
         return resolve()
     return _observe_result(result, obs)

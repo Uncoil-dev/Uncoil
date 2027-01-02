@@ -81,3 +81,15 @@ test("a call without a model name keeps its usage", () => {
   const second = countCallsOnce(state, [{ ...step, spanId: "framework", scope: "pydantic", responseId: "r1" }]);
   expect(second.verdicts.get("framework")).toMatchObject({ tokens: false, cost: false });
 });
+
+test("two instrumentations that give one response id report one call, also when their token counts differ", () => {
+  const step = { parentSpanId: "root", models: ["claude-sonnet-5-6"], startMs: 0, endMs: 9, priced: 1, hasText: true, responseId: "m1" };
+  const first = { ...step, spanId: "sdk", scope: "com.anthropic.sdk.python", tokens: "1000:50" };
+  const second = { ...step, spanId: "openllmetry", scope: "opentelemetry.instrumentation.anthropic", tokens: "1000:51" };
+  const counted = { tokens: true, cost: true }, repeat = { tokens: false, cost: false };
+  expect(countCallsOnce(null, [first, second]).verdicts.get("openllmetry")).toMatchObject(repeat);
+  // In a later export.
+  expect(countCallsOnce(countCallsOnce(null, [first]).state, [second]).verdicts.get("openllmetry")).toMatchObject(repeat);
+  // One instrumentation that repeats an id reports two calls.
+  expect(countCallsOnce(null, [first, { ...second, scope: first.scope }]).verdicts.get("openllmetry")).toMatchObject(counted);
+});

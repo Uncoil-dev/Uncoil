@@ -35,6 +35,8 @@ const OPEN_WEIGHTS = /^(?!ministral-).*[-_]\d+(?:\.\d+)?b(?:$|[-_:])|^deepseek-(
 const MORE_THAN_TOKENS = /audio|tts|realtime|voxtral|image|deep-research|search-(?:preview|api)|sonar/;
 /** Servers people run themselves. The same model name at a provider says nothing about their cost. */
 const OWN_HARDWARE = /^(?:ollama|ollama_chat|vllm|hosted_vllm|lm_studio|lmstudio|llamafile|local|localhost)\//;
+/** Hosts the SDK names in metadata.provider that have their own rows in the public list, with the list's prefix for each. */
+const HOSTS = new Map([["groq", "groq"], ["mistral", "mistral"], ["together", "together_ai"], ["openrouter", "openrouter"]]);
 const BEDROCK_ID = /(?:^|\/)(?:(?:us-gov|us|eu|apac|au|ca|in|jp|global)\.)?(?:anthropic|meta|amazon|mistral|cohere|ai21|deepseek|openai|qwen|writer)\./;
 
 function rowPrice(pattern: string, row: Record<string, unknown>): ModelPrice | null {
@@ -139,7 +141,9 @@ type Step = { modelId?: string; inputTokens: number; outputTokens: number; spanT
 /** Fills in a cost that our own list and the project's prices could not. Fast mode has its own rates, which the public list does not give. */
 export function withLivePrice(cost: { costUsd: number; source: CostSource }, step: Step): { costUsd: number; source: CostSource } {
   if (cost.source !== "unpriced" || !(step.inputTokens > 0 || step.outputTokens > 0) || isFastMode(step.metadata)) return cost;
-  const found = findLivePrice(step.modelId);
+  // A host sets its own price, so its row comes first. The prefixed name still falls back to the model's other names.
+  const host = HOSTS.get(String((step.metadata as { provider?: unknown } | undefined)?.provider));
+  const found = findLivePrice(host && step.modelId ? `${host}/${step.modelId}` : step.modelId);
   if (!found) return cost;
   const oneCall = isOneModelCall(step);
   const price = (oneCall && found.tiers?.findLast((tier) => step.inputTokens > tier.over)?.price) || found;

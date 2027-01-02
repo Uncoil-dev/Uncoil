@@ -75,8 +75,10 @@ function parse(state: string | null): Call[] {
  * This says which of the steps count, so a call adds up once also when its reports come in different exports.
  *
  * `state` is what earlier exports of this trace left behind. A step that was looked at before gets the same answer.
- * Steps only match when they come from different instrumentations and report the same token counts, and one call takes
- * at most one step of each instrumentation, so calls that merely look alike are all counted.
+ * Steps only match when they come from different instrumentations, and one call takes at most one step of each
+ * instrumentation. Without a shared response id they must also report the same token counts, so calls that merely look
+ * alike are all counted. With one, the counts may differ: OpenLLMetry adds a token to a streamed Anthropic call. The report
+ * counted first stays counted, since an earlier export is already stored and the larger count is not the surer one.
  */
 export function countCallsOnce(state: string | null, reports: CallReport[]) {
   const calls = parse(state);
@@ -89,7 +91,9 @@ export function countCallsOnce(state: string | null, reports: CallReport[]) {
       member = { spanId, parentSpanId, scope, responseId, models, startMs, endMs, priced: priced > 0, countsTokens: false, countsCost: false };
       const step = member;
       const alike = calls.filter((call) => call.tokens === tokens);
-      const call = alike.find((known) => nearest(step, known) < BY_TIME && !known.members.some((other) => other.scope === step.scope))
+      const sameId = calls.find((known) => responseId && known.members.some((other) => other.responseId === responseId)
+        && !known.members.some((other) => other.scope === step.scope));
+      const call = sameId ?? alike.find((known) => nearest(step, known) < BY_TIME && !known.members.some((other) => other.scope === step.scope))
         ?? pairByTime(step, alike, new Set());
       if (call) call.members.push(step);
       else calls.push({ tokens, members: [step] });
@@ -97,7 +101,7 @@ export function countCallsOnce(state: string | null, reports: CallReport[]) {
       // Steps can be paired again later, so what counts is compared over all calls with this usage and model.
       const home = calls.find((known) => known.members.includes(step))!;
       const names = new Set(home.members.flatMap((other) => other.models));
-      const group = calls.filter((known) => known === home || (known.tokens === tokens && known.members.some((other) => other.models.some((model) => names.has(model)))));
+      const group = calls.filter((known) => known === home || (known.tokens === home.tokens && known.members.some((other) => other.models.some((model) => names.has(model)))));
       const members = group.flatMap((known) => known.members);
       step.countsTokens = members.filter((other) => other.countsTokens).length < group.length;
       // The first report may not know the price, so the cost can come from a later one.

@@ -520,7 +520,7 @@ const coreIntegrationPages: readonly IntegrationPage[] = [
     language: "typescript",
     code: `import { UncoilLangGraphHandler } from "@uncoil.dev/sdk";
 
-await graph.invoke(input, { callbacks: [new UncoilLangGraphHandler()] });`,
+await graph.invoke(input, { callbacks: [new UncoilLangGraphHandler({ name: "my-agent" })] });`,
     doc: "provider-integrations",
     troubleshooting: [
       {
@@ -659,7 +659,8 @@ const model = wrapLanguageModel({
   middleware: uncoilMiddleware() as never,
 });`,
     steps: [
-      { title: "Install", body: "The Uncoil SDK sits next to the AI SDK and the provider you already use.", language: "bash", code: `npm install "@uncoil.dev/sdk" ai @ai-sdk/openai zod`, time: "1 min" },
+      { title: "Install", body: "The Uncoil SDK sits next to the AI SDK and the provider you already use. The examples use top-level await, so a plain script project has to use ES modules, which the first line sets. A Next.js app does not need it.", language: "bash", code: `npm pkg set type=module
+npm install "@uncoil.dev/sdk" ai @ai-sdk/openai zod`, time: "1 min" },
       KEY_STEP,
       { title: "Wrap the model", body: "wrapLanguageModel is part of the AI SDK. uncoilMiddleware records every generateText, streamText and generateObject call made with the wrapped model: input, output, tokens and errors. In TypeScript, SDK versions before 0.9.0 need the \"as never\", because their types do not match the AI SDK's. Leave it out in plain JavaScript.", language: "typescript", code: `import { openai } from "@ai-sdk/openai";
 import { wrapLanguageModel } from "ai";
@@ -669,7 +670,7 @@ export const model = wrapLanguageModel({
   model: openai("${GUIDE_MODELS.openai}"),
   middleware: uncoilMiddleware() as never,
 });`, time: "1 min" },
-      { title: "Wrap the call in a run", body: "traceAgent turns one call into one run, so the model calls of a multi-step generation sit together in the trace.", language: "typescript", code: `import { generateText } from "ai";
+      { title: "Wrap the call in a run", body: "traceAgent turns one call into one run, so the model calls of a multi-step generation sit together in the trace. Save it as answer.ts next to model.ts and run it with npx tsx answer.ts.", language: "typescript", code: `import { generateText } from "ai";
 import { traceAgent } from "@uncoil.dev/sdk";
 import { model } from "./model";
 
@@ -773,8 +774,8 @@ response = index.as_query_engine().query("What changed in the refund policy?")`,
     slug: "autogen",
     name: "AutoGen",
     title: "AutoGen tracing for multi-agent chats",
-    description: "AutoGen tracing in Uncoil: conversations, tool execution and model calls in Uncoil with the Python SDK or OpenTelemetry.",
-    answer: "For AutoGen tracing in Uncoil, call uncoil.init(), pass your tools through trace_tools and wrap the conversation in trace_agent, or send AutoGen's OpenTelemetry spans to Uncoil over OTLP.",
+    description: "AutoGen tracing in Uncoil: conversations, tool execution and model calls, recorded with the Python SDK.",
+    answer: "For AutoGen tracing in Uncoil, call uncoil.init(), pass your tools through trace_tools and wrap the conversation in trace_agent.",
     captures: ["One trace per conversation", "Each tool you pass through trace_tools", "Model calls with tokens and cost", "Loops and failed turns"],
     language: "python",
     code: `import uncoil
@@ -877,12 +878,13 @@ export const mastra = new Mastra({
   agents: { support }, // your own agents
   observability: new Observability({
     configs: {
-      default: { serviceName: "my-app", exporters: [new UncoilMastraExporter() as never] },
+      default: { serviceName: "my-app", exporters: [new UncoilMastraExporter({ name: "my-app" }) as never] },
     },
   }),
 });`,
     steps: [
-      { title: "Install", body: "The exporter is in the Uncoil SDK. Mastra's own observability package runs it.", language: "bash", code: `npm install "@uncoil.dev/sdk" @mastra/core @mastra/observability`, time: "1 min" },
+      { title: "Install", body: "The exporter is in the Uncoil SDK. Mastra's own observability package runs it. The call below uses top-level await, so a plain script project has to use ES modules, which the first line sets.", language: "bash", code: `npm pkg set type=module
+npm install "@uncoil.dev/sdk" @mastra/core @mastra/observability`, time: "1 min" },
       KEY_STEP,
       { title: "Add the exporter", body: "Put it in the config of the Mastra instance that holds your agents. In TypeScript, SDK versions before 0.9.0 need the \"as never\", because their types do not match Mastra's. Leave it out in plain JavaScript.", language: "typescript", code: `import { Mastra } from "@mastra/core";
 import { Observability } from "@mastra/observability";
@@ -892,11 +894,11 @@ export const mastra = new Mastra({
   agents: { support }, // your own agents
   observability: new Observability({
     configs: {
-      default: { serviceName: "my-app", exporters: [new UncoilMastraExporter() as never] },
+      default: { serviceName: "my-app", exporters: [new UncoilMastraExporter({ name: "my-app" }) as never] },
     },
   }),
 });`, time: "2 min" },
-      { title: "Call the agent through Mastra", body: "Get the agent from the mastra object, so its calls go through the exporter. An agent that is not in the agents list is not traced.", language: "typescript", code: `const agent = mastra.getAgent("support");
+      { title: "Call the agent through Mastra", body: "Get the agent from the mastra object, so its calls go through the exporter. An agent that is not in the agents list is not traced. Run your file with npx tsx, for example npx tsx run.ts.", language: "typescript", code: `const agent = mastra.getAgent("support");
 const result = await agent.generate("Where is order A1?");
 console.log(result.text);`, time: "1 min" },
       verify("Your agent"),

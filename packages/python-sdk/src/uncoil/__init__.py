@@ -758,7 +758,7 @@ def _reset_clients_after_fork() -> None:
         live._posting = 0
         if live._outage_tries:
             live._outage_tries, live._paused_until = 0, 0.0
-        live._unsent_chars = 0
+        live._unsent_chars = live._dropped = 0
         live._held = collections.deque()
         live._failing_since = live._last_failed = None
         live._gate_lock = threading.RLock()
@@ -881,7 +881,10 @@ def _retry_after_seconds(response: Any, cap: float = 5.0) -> float:
 
 class UncoilClient:
     # Spans waiting to be sent; when full, new spans are dropped instead of slowing the app.
-    MAX_QUEUED_SPANS = 1000
+    MAX_QUEUED_SPANS = 5000
+    # Room on top of that, and of the characters below, for the spans that end a run: without them a run that did end stays open.
+    MAX_EXTRA_RUN_ENDS = 1000
+    MAX_EXTRA_RUN_END_CHARS = 4 * 1024 * 1024
     SENDER_IDLE_SECONDS = 5
     # One thread sends until this many spans wait for each thread; then another one helps, so a short script is not held up by the
     # round trip of every span. More than this many at once slows Uncoil down when they all belong to one run.
@@ -892,11 +895,12 @@ class UncoilClient:
     # While Uncoil is unreachable: the first pause between tries, which doubles up to the longest.
     FIRST_OUTAGE_PAUSE_SECONDS = 2.0
     MAX_OUTAGE_PAUSE_SECONDS = 30.0
-    # How long a span is kept for another try, and how much text may wait meanwhile, so a long outage cannot fill the app's memory.
+    # How long a span is kept for another try.
     MAX_OUTAGE_WAIT_SECONDS = 600.0
     # After this much outage a flush no longer waits for the next try, whatever its timeout.
     OUTAGE_FLUSH_WAIT_SECONDS = 60.0
-    MAX_OUTAGE_CHARS = 32 * 1024 * 1024
+    # How much text may wait to be sent, so neither an outage nor a burst of large steps can fill the app's memory.
+    MAX_WAITING_CHARS = 32 * 1024 * 1024
     # A span that keeps failing while Uncoil takes others is given up on after this many times, so it cannot hold the rest back.
     MAX_FAILURES_WHILE_UP = 5
     REGION_HOSTS = {
@@ -1000,6 +1004,8 @@ class UncoilClient:
         self._outage_tries = 0  # tries in a row that found Uncoil unreachable; 0 while it answers
         self._too_old_before = 0.0  # spans queued before this monotonic time were given up on in an outage
         self._unsent_chars = 0
+        self._dropped = 0  # spans that found the queue full
+        self._told_dropped = False
         # When Uncoil was first unreachable since it last answered, and the id of the span that found out last.
         self._failing_since: Optional[float] = None
         self._last_failed: Optional[int] = None
@@ -1239,7 +1245,8 @@ class UncoilClient:
             except Exception as error:
                 if raised_by_signal(error): raise
         key = _signals.scope(self.host, self.project_id, self.api_key, span.get("runId"))
-        ticket = _signals.register(key, span.get("spanId"), not span.get("parentSpanId") and span.get("spanType") in ("run_end", "error"))
+        ends_run = not span.get("parentSpanId") and span.get("spanType") in ("run_end", "error")
+        ticket = _signals.register(key, span.get("spanId"), ends_run)
         startup_failed = counted = queued = False
         size = _text_size(span)
         try:
@@ -1257,8 +1264,11 @@ class UncoilClient:
                         self._senders.add(sender)
                 if not startup_failed:
                     with self._sent_lock:
-                        too_much = self._failing_since is not None and self._unsent_chars + size > self.MAX_OUTAGE_CHARS
-                        if not too_much and self._queue.qsize() + len(self._held) < self.MAX_QUEUED_SPANS:
+                        too_much = self._unsent_chars + size > self.MAX_WAITING_CHARS + (self.MAX_EXTRA_RUN_END_CHARS if ends_run else 0)
+                        waiting = self._queue.qsize() + len(self._held)
+                        if too_much or waiting >= self.MAX_QUEUED_SPANS + (self.MAX_EXTRA_RUN_ENDS if ends_run else 0):
+                            self._dropped += 1
+                        else:
                             self._unsent += 1
                             self._unsent_chars += size
                             counted = True
@@ -1274,8 +1284,8 @@ class UncoilClient:
                 _signals.settle(key, ticket, False)
         if startup_failed:
             return UncoilError("sender_failed", "Could not start the Uncoil sender.", "Check the process thread limits. This span was not sent.")
-        self._log(f"dropped span {span.get('toolName') or span.get('spanType')!r}: {self._queue.qsize() + len(self._held)} spans already waiting")
-        return UncoilError("queue_full", "Too many spans are waiting to be sent to Uncoil.", f"Check your network and the host setting, or lower the volume with sample_rate. For now, {self._unsent_fate('new spans')}")
+        self._log(f"dropped span {span.get('toolName') or span.get('spanType')!r}: {waiting} spans already waiting")
+        return UncoilError("queue_full", f"{waiting} spans are still waiting to be sent to Uncoil.", f"Uncoil is slow or unreachable, or your app recorded very many steps in a short time. Your app keeps running. For now, {self._unsent_fate('new spans')}")
 
     def _take_held(self) -> Optional[_Waiting]:
         with self._sent_lock:
@@ -1329,6 +1339,12 @@ class UncoilClient:
                 try:
                     if self._spool and self._unsent <= 1:
                         self._spool.compact()
+                finally:
+                    tell_dropped = self._dropped > 0 and self._unsent <= 1
+                    if not tell_dropped: self._span_done(item.size)
+            if tell_dropped:
+                try:
+                    self._report_dropped()
                 finally:
                     self._span_done(item.size)
 
@@ -1392,6 +1408,16 @@ class UncoilClient:
             self._unsent_chars -= size
             if self._unsent <= 0:
                 self._all_sent.notify_all()
+
+    def _report_dropped(self) -> None:
+        """The warning about a full queue comes at the first span that is dropped. How many it were is known once the queue is empty.
+        Said once."""
+        dropped, self._dropped = self._dropped, 0
+        if self._told_dropped: return
+        self._told_dropped = True
+        self._warned.discard("queue_full")
+        kept = self._spool is not None and self._spool.keeps_spans
+        self._report(UncoilError("queue_full", f"{dropped} {'span was' if dropped == 1 else 'spans were'} not sent, because too many were waiting.", "They are kept on disk and sent at the next start." if kept else "To record fewer runs, lower sample_rate."))
 
     def _report_unsent(self) -> None:
         """Say how many spans were still waiting when the program ended."""
@@ -2350,7 +2376,7 @@ def span(name: str, type: str = "span", input: Any = None, metadata: Optional[Di
             record(error)
         except Exception as problem:
             if raised_by_signal(problem): raise
-            if isinstance(step_client, UncoilClient): step_client._log(f"step {name!r} was not recorded: {type(problem).__name__}")
+            if isinstance(step_client, UncoilClient): step_client._log(f"step {name!r} was not recorded: {problem.__class__.__name__}")
         finally:
             if deadline is not None:
                 deadline.cancel()

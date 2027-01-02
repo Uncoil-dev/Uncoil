@@ -9,7 +9,10 @@ def raised_by_signal(error: BaseException) -> bool:
     own code, and then it has to go on to the app instead of being dropped like a problem of ours."""
     if threading.current_thread() is not threading.main_thread():
         return False  # Python runs signal handlers on the main thread only
-    handlers = {getattr(signal.getsignal(number), "__code__", None) for number in signal.valid_signals()}
+    try:
+        handlers = {getattr(signal.getsignal(number), "__code__", None) for number in signal.valid_signals()}
+    except RecursionError:  # the app is at Python's recursion limit
+        return False
     entry = error.__traceback__
     while entry is not None:
         if entry.tb_frame.f_code in handlers:

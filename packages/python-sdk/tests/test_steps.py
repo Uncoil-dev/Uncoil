@@ -1235,3 +1235,16 @@ def test_no_part_of_a_secret_from_any_place_in_a_long_text_is_sent(client):
         for sent in (client.sent[0]["input"], client.sent[0]["errorMessage"]):
             assert len(sent) <= uncoil.MAX_PAYLOAD_CHARS and "\ue000" not in sent
             assert [part for part in parts if part in sent] == []
+
+
+@pytest.mark.parametrize("what", ["record fails", "recursion"])
+def test_the_app_gets_its_own_error_when_its_step_cannot_be_recorded(client, monkeypatch, what):
+    def deeper():
+        with uncoil.span("step", client=client): deeper()
+
+    if what == "recursion":
+        with pytest.raises(RecursionError): deeper()
+        return
+    monkeypatch.setattr(client, "ingest", lambda **step: 1 / 0)
+    with pytest.raises(KeyError):
+        with uncoil.span("step", client=client): raise KeyError("own")

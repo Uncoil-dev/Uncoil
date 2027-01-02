@@ -257,6 +257,7 @@ def test_queue_full_and_shutdown_drain_without_orphaning_signals(monkeypatch):
                 signals.append(kw["json"])
             return SimpleNamespace(status_code=201)
     monkeypatch.setattr(UncoilClient, "MAX_QUEUED_SPANS", 1)
+    monkeypatch.setattr(UncoilClient, "MAX_EXTRA_RUN_ENDS", 0)
     sdk = UncoilClient(api_key=KEY, project_id="p", spool=False, on_error=errors.append)
     sdk._http = Transport()
     sdk.ingest(runId="one", spanId="one", spanType="run_end")

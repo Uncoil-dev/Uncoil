@@ -1095,7 +1095,7 @@ def test_the_user_name_and_password_in_an_address_are_masked():
 
 
 class _Outage:
-    """A local Uncoil that answers 503 until ``up`` is set, and always for the span named ``broken``."""
+    """A local Uncoil that answers 503 until ``up`` is set, and always for the span named ``broken``. With ``up`` None it does not answer yet."""
 
     def __init__(self, monkeypatch, wait=30.0):
         import http.server
@@ -1106,6 +1106,8 @@ class _Outage:
             def do_POST(self):
                 name = json.loads(self.rfile.read(int(self.headers["Content-Length"]))).get("toolName")
                 outage.requests += 1
+                while outage.up is None:
+                    time.sleep(0.01)
                 taken = outage.up and name != "broken"
                 if taken:
                     outage.stored.add(name)
@@ -1125,7 +1127,7 @@ class _Outage:
         self.client = UncoilClient(api_key=KEY, host=f"http://127.0.0.1:{self.server.server_port}", on_error=self.errors.append, spool=False)
 
     def step(self, name, **fields):
-        self.client.ingest(spanType="tool_call", runId="r1", toolName=name, **fields)
+        self.client.ingest(**{"spanType": "tool_call", "runId": "r1", "toolName": name, **fields})
 
 
 @pytest.fixture
@@ -1209,7 +1211,7 @@ def test_a_web_request_that_flushes_does_not_wait_for_the_next_try(outage, monke
 
 
 def test_an_outage_keeps_a_limited_amount_of_text_in_memory(outage, monkeypatch):
-    monkeypatch.setattr(UncoilClient, "MAX_OUTAGE_CHARS", 100_000)
+    monkeypatch.setattr(UncoilClient, "MAX_WAITING_CHARS", 100_000)
     down = outage()
     down.step("first")
     down.step("second")
@@ -1222,6 +1224,22 @@ def test_an_outage_keeps_a_limited_amount_of_text_in_memory(outage, monkeypatch)
     down.up = True
     assert down.client.flush(20) and len(down.stored) >= 10
     assert down.client._unsent_chars == 0
+
+
+@pytest.mark.parametrize("limit", ["MAX_QUEUED_SPANS", "MAX_WAITING_CHARS"])
+def test_a_burst_keeps_the_end_of_the_run_and_says_how_many_steps_it_lost(outage, monkeypatch, limit):
+    monkeypatch.setattr(UncoilClient, limit, 10 if limit == "MAX_QUEUED_SPANS" else 100_000)
+    down = outage()
+    down.up = None  # answers once it is set
+    for i in range(50):
+        down.step(f"s{i}", input="x" * 9_000)
+    down.step("end", spanType="run_end", parentSpanId=None)
+    assert [e.code for e in down.errors] == ["queue_full"] and "very many steps" in down.errors[0].hint
+    down.up = True
+    assert down.client.flush(20)
+    lost = 51 - len(down.stored)
+    assert "end" in down.stored and lost > 20
+    assert [e.code for e in down.errors] == ["queue_full"] * 2 and f"{lost} spans were not sent" in str(down.errors[1])
 
 
 def test_the_exit_tries_once_more_and_does_not_wait_out_an_outage(outage, monkeypatch):

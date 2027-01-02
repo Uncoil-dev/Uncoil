@@ -53,7 +53,8 @@ import requests as _requests_fallback
 
 from .images import extract_images, hide_image_data, without_images, without_image_data
 from ._rerun import note as note_for_rerun, running as rerun_running
-from .cut import cut_text, with_rule
+from ._budget import within_budget
+from .cut import clean_and_cut, clean_long, cut_text, with_rule
 from ._safe import raised_by_signal, say, text_of
 from .privacy import content_off_for_app, resolve_capture_all_text, resolve_capture_content, resolve_capture_images, resolve_enabled, mask_feedback_content, strip_feedback_content, strip_span_content, turns_content_off, with_error_code
 from .cause import cause_step_id, next_moment
@@ -352,13 +353,14 @@ def sample_bucket(run_id: str) -> float:
     return h / 4294967296
 
 
-def _clean_text(value: Any) -> str:
-    """Serialise an input or output and remove obvious secrets and image data. Images that may be sent travel as attachments."""
+def _as_text(value: Any) -> str:
+    """Serialise an input or output and leave image data out. Images that may be sent travel as attachments."""
     if value is None:
         return ""
     if isinstance(value, str):
         value = hide_image_data(value)
     else:
+        value = within_budget(value)
         try:
             value = json.dumps(without_images(value), default=str)
         except Exception as error:
@@ -366,12 +368,17 @@ def _clean_text(value: Any) -> str:
             value = hide_image_data(str(value))
     if not value.isascii():
         value = value.encode("utf-8", "replace").decode("utf-8")  # half of a character pair cannot be sent
-    return _redact(value)
+    return value
+
+
+def _clean_text(value: Any) -> str:
+    """The text of a value without obvious secrets. Of a very long one only a part that is far longer than what is sent."""
+    return clean_long(_as_text(value), MAX_PAYLOAD_CHARS, _redact)
 
 
 def _payload(value: Any) -> str:
     """An input or output as it is sent: cleaned and cut to size."""
-    return cut_text(_clean_text(value), MAX_PAYLOAD_CHARS)
+    return clean_and_cut(_as_text(value), MAX_PAYLOAD_CHARS, _redact)
 
 
 def _cap_metadata(metadata: Dict[str, Any]) -> Dict[str, Any]:
@@ -380,7 +387,7 @@ def _cap_metadata(metadata: Dict[str, Any]) -> Dict[str, Any]:
     for key, value in metadata.items():
         text: Optional[str] = None
         try:
-            value = without_images(value)
+            value = without_images(within_budget(value))
         except Exception as error:
             if raised_by_signal(error): raise
             try:
@@ -928,6 +935,7 @@ class UncoilClient:
             raise UncoilError("bad_sample_rate", f"sample_rate must be a number from 0 to 1, but got {sample_rate!r}.", "Use 1 to record every run, 0.1 to record about one in ten.")
         self.sample_rate = float(sample_rate)
         self.keep_errors = keep_errors
+        self._own_rules = bool(redact and (redact.get("patterns") or redact.get("fn")))
         self._redactor = _redactor_for(lambda text, rule: with_rule(text, MAX_PAYLOAD_CHARS, rule), **(redact or {}))
         key_region = self._api_key_region(self.api_key)
         # With no region set, the key's own region picks the host, so a US key works without extra config.
@@ -1563,14 +1571,20 @@ class UncoilClient:
         """Text cleaned of secrets, passed through the caller's own redaction and then cut to size, so no half of a secret is left at
         a cut. ``cleaned`` text only gets the redaction."""
         saved = cleaned and isinstance(value, str)
-        text = value if saved else _clean_text(value)
-        masked = text
-        if self._redactor and text:
-            with _not_recorded():
-                masked = self._redactor(text)
-        if not isinstance(masked, str):
-            raise TypeError("redact did not return a string")
-        return masked if saved else cut_text(masked, limit)
+
+        def clean(text: str) -> str:
+            text = text if saved else _redact(text)
+            masked: Any = text
+            if self._redactor and text:
+                with _not_recorded():
+                    masked = self._redactor(text)
+            if not isinstance(masked, str):
+                raise TypeError("redact did not return a string")
+            return masked
+
+        if saved: return clean(value)
+        # The rules of the user get the whole text, because nobody knows what a cut would take from them.
+        return cut_text(clean(_as_text(value)), limit) if self._own_rules else clean_and_cut(_as_text(value), limit, clean)
 
     def _report_redact_failed(self, error: Exception, what: str):
         self._report(UncoilError("redact_failed", f"The redact function raised {error.__class__.__name__}, so this {what} was sent without its content.", "Fix the function passed as redact={'fn': ...}; it must accept a string and return a string."))
@@ -1606,7 +1620,7 @@ class UncoilClient:
             if allowed.get("attachments") and not self.capture_images:
                 allowed["attachments"] = without_image_data(allowed["attachments"])
             if "input" in allowed:
-                allowed["input"], images = extract_images(allowed["input"], keep=self.capture_images)
+                allowed["input"], images = extract_images(within_budget(allowed["input"]), keep=self.capture_images)
                 if images:
                     allowed["attachments"] = [*(allowed.get("attachments") or []), *images]
             calls = (allowed.get("metadata") or {}).get("toolCalls")

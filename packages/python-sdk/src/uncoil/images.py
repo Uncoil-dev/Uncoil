@@ -85,15 +85,15 @@ def extract_images(value: Any, keep: bool = True) -> Tuple[Any, List[Dict[str, A
         seen = seen | {id(node)}
         out = dict(node)
         source = node.get("source")
-        if node.get("type") == "image" and isinstance(source, dict) and source.get("type") == "base64" and isinstance(source.get("data"), str):
+        if _is(node.get("type"), "image") and isinstance(source, dict) and source.get("type") == "base64" and isinstance(source.get("data"), str):
             out["source"] = {**source, "data": add(_str(source.get("media_type")), source["data"])}
             return out
         for key, mime_key in (("inlineData", "mimeType"), ("inline_data", "mime_type")):
             inline = node.get(key)
-            if isinstance(inline, dict) and isinstance(inline.get("data"), str) and str(inline.get(mime_key) or "").lower().startswith("image/"):
+            if isinstance(inline, dict) and isinstance(inline.get("data"), str) and (_str(inline.get(mime_key)) or "").lower().startswith("image/"):
                 out[key] = {**inline, "data": add(_str(inline.get(mime_key)), inline["data"])}
                 return out
-        if node.get("type") in ("image_url", "input_image"):
+        if _is(node.get("type"), "image_url", "input_image"):
             field = node.get("image_url")
             if isinstance(field, str):
                 match = _DATA_URI.match(field)
@@ -198,6 +198,11 @@ def _is_image_start(data: Any) -> bool:
     return first[:4] in ([137, 80, 78, 71], [71, 73, 70, 56]) or first[:3] == [255, 216, 255] or (first[:4] == [82, 73, 70, 70] and first[8:] == [87])
 
 
+def is_image_list(value: Any) -> bool:
+    """Whether the value is the bytes of a picture, as a list of numbers."""
+    return isinstance(value, (list, tuple)) and len(value) >= 40 and all(type(item) in (int, float) for item in value[:9]) and _is_image_start(value)
+
+
 def _bytes_note(data: Any) -> str:
     data = bytes(data)
     if _is_image_start(data):
@@ -236,7 +241,7 @@ def without_images(value: Any, inside_of: Tuple[int, ...] = ()) -> Any:
         raise ValueError("circular reference")
     inside_of += (id(value),)
     if isinstance(value, dict):
-        is_image = value.get("type") == "image" or any(isinstance(value.get(name), str) and value[name].lower().startswith("image/") for name in _MIME_KEYS)
+        is_image = _is(value.get("type"), "image") or any(isinstance(value.get(name), str) and value[name].lower().startswith("image/") for name in _MIME_KEYS)
         return {key: IMAGE_NOTE if is_image and key in _DATA_KEYS and isinstance(child, str) and len(child) >= 100 and not _ADDRESS.match(child) else without_images(child, inside_of) for key, child in value.items()}
     if value and type(value[0]) in (int, float) and all(type(item) in (int, float) for item in value):
         return IMAGE_NOTE if len(value) >= 40 and _is_image_start(value) else value
@@ -250,6 +255,11 @@ def without_images(value: Any, inside_of: Tuple[int, ...] = ()) -> Any:
             clean, in_pieces = without_images(item, inside_of), False
         out.append(clean)
     return out
+
+
+def _is(value: Any, *names: str) -> bool:
+    """Only compares text: comparing an array of numpy or pandas gives no yes or no."""
+    return isinstance(value, str) and value in names
 
 
 def _str(value: Any) -> Optional[str]:

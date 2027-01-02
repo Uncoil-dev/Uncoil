@@ -1,6 +1,8 @@
 import asyncio
 import os
+import random
 import contextvars
+import dataclasses
 import json
 import re
 import sys
@@ -10,7 +12,7 @@ from concurrent.futures import ThreadPoolExecutor
 import pytest
 import uncoil
 from uncoil import UncoilClient
-from uncoil.cut import add_text
+from uncoil.cut import add_text, clean_and_cut, cut_text
 
 
 class Recorder(UncoilClient):
@@ -1125,3 +1127,111 @@ def test_no_half_of_a_short_hidden_value_is_left_at_the_end_of_that_start():
         client.ingest(spanType="tool", runId="r", input=[{"role": "user", "content": text}], output=text, errorMessage=text)
     assert len(client.sent) == 85
     assert not any(re.search("CUST|mnop", span["input"] + span["output"] + span["errorMessage"]) for span in client.sent)
+
+
+@dataclasses.dataclass
+class Person:
+    name: str
+    friends: list
+    pin: str = dataclasses.field(default="4711-hidden", repr=False)
+
+
+@pytest.mark.parametrize("make", [lambda name: {"name": name, "friends": []}, lambda name: Person(name, [])])
+def test_a_step_ends_quickly_for_objects_that_point_at_each_other(client, make):
+    people = [make(f"person {i}") for i in range(12)]
+    for person in people:
+        friends = person["friends"] if isinstance(person, dict) else person.friends
+        friends.extend(other for other in people if other is not person)
+    started = time.perf_counter()
+    client.ingest(spanType="tool", runId="r", input=people, output={"people": people}, metadata={"people": people})
+    assert time.perf_counter() - started < 5
+    span = client.sent[0]
+    for text in (span["input"], span["output"], json.dumps(span["metadata"])):
+        assert "person 0" in text and "truncated" in text and "hidden" not in text
+
+
+def test_a_list_too_large_to_write_in_full_keeps_its_first_and_its_last_items():
+    rows = json.loads(uncoil._payload([{"id": i} for i in range(300_000)]))
+    assert rows[:2] == [{"id": 0}, {"id": 1}] and rows[-1] == {"id": 299_999}
+
+
+def test_an_object_that_holds_itself_is_written_as_before():
+    loop = {"name": "loop"}
+    loop["self"] = loop
+    assert uncoil._payload(loop) == str(loop)
+
+
+class Column(list):
+    """Compares like a column of numpy or pandas: item by item, without one yes or no."""
+
+    def __eq__(self, other): return Column([item == other for item in self])
+    def __bool__(self): raise ValueError("The truth value is ambiguous")
+    __hash__ = None
+
+
+def test_a_value_named_type_that_cannot_be_compared_does_not_cost_the_step_its_content(client):
+    client.ingest(spanType="tool", runId="r", input={"type": Column(["image"]), "city": "Oslo"}, output={"type": Column(["image"]), "city": "Oslo"})
+    assert "Oslo" in client.sent[0]["input"] and "Oslo" in client.sent[0]["output"]
+
+
+def test_the_same_of_a_long_text_is_sent_as_when_the_whole_of_it_is_cleaned():
+    def say(words, count): return f"{words} and then some more. " * count
+    chat = [{"role": "user" if i == 150 else "tool" if i % 2 else "assistant", "content": say(f"message {i}", 5 if i % 7 else 900)} for i in range(400)]
+    rows = [{"id": i, "state": f"shipped {i}", "note": say("fine", i % 9)} for i in range(4_000)]
+    for value in (chat, rows, {"model": "m", "messages": chat, "rows": rows}, say("plain", 20_000), json.dumps({"args": json.dumps(rows)})):
+        whole = value if isinstance(value, str) else json.dumps(value)
+        assert uncoil._payload(value) == cut_text(whole, uncoil.MAX_PAYLOAD_CHARS)
+
+
+def test_only_a_part_of_a_chat_with_long_messages_goes_through_the_rules():
+    lengths, message = [], "a line about order 7\n" * 3_000
+
+    def clean(text):
+        lengths.append(len(text))
+        return text
+    chat = [item for _ in range(30) for item in ({"role": "user", "content": message}, {"role": "assistant", "content": "ok"})]
+    clean_and_cut(json.dumps(chat), uncoil.MAX_PAYLOAD_CHARS, clean)
+    assert sum(lengths) < 200_000
+
+
+def test_no_part_of_a_secret_from_any_place_in_a_long_text_is_sent(client):
+    dice, parts = random.Random(1), []
+
+    def token(length): return "".join(dice.choice("ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789") for _ in range(length))
+    def words(length):
+        text = ""
+        while len(text) < length: text += dice.choice(["the", "order", "was", "sent", "back", "in", "May,", "7"]) + dice.choice([" "] * 11 + ["\n"])
+        return text
+    def note(secret):
+        """Keep the start and the end of a secret, which is what a cut through it would leave."""
+        parts.extend((secret[:16], secret[-16:]))
+        return secret
+    def long(): return token(40 + dice.randrange(200) if dice.randrange(8) else 5_000 + dice.randrange(20_000))
+    secrets = [
+        lambda: f"sk-proj-{note(long())}",
+        lambda: f"password={note(long())}",
+        lambda: f"Authorization: Bearer {note(long())}",
+        lambda: f'"token": "{note(long())}"',
+        lambda: f"eyJ{note(token(20))}.{note(long())}.{note(token(40))}",
+        lambda: f"{note(token(20).lower())}@example.com",
+        lambda: note("4111 1111 1111 1111"),
+        lambda: "-----BEGIN RSA PRIVATE KEY-----\n" + "\n".join(note(token(64)) for _ in range(10 + dice.randrange(90))) + "\n-----END RSA PRIVATE KEY-----",
+    ]
+    def text(length):
+        written = ""
+        while len(written) < length: written += f"{words(dice.randrange(200 if dice.randrange(3) else 5_000))} {dice.choice(secrets)()} "
+        return written
+    shapes = [
+        text,
+        lambda length: [{"role": "user" if i % 2 else "assistant", "content": text(dice.randrange(length // 8))} for i in range(2 + dice.randrange(30))],
+        lambda length: {"args": json.dumps({"body": text(length)}), "list": [text(300) for _ in range(40)]},
+        lambda length: {f"field {i}": text(dice.randrange(length // 10)) for i in range(2 + dice.randrange(60))},
+    ]
+    for turn in range(60):
+        parts.clear()
+        client.sent.clear()
+        value = shapes[turn % len(shapes)](40_000 + dice.randrange(120_000))
+        client.ingest(spanType="tool", runId="r", input=value, errorMessage=uncoil._clean_text(value))
+        for sent in (client.sent[0]["input"], client.sent[0]["errorMessage"]):
+            assert len(sent) <= uncoil.MAX_PAYLOAD_CHARS and "\ue000" not in sent
+            assert [part for part in parts if part in sent] == []

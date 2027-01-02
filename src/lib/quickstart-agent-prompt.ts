@@ -33,8 +33,8 @@ export function buildAgentPrompt({ lang, ...options }: { lang: QuickstartLang | 
   const host = ownOrigin();
   const login = loginCommand(lang, region);
   const install = python
-    ? `pip install "uncoil-sdk[login]" (version 0.9.0 or later, in the project's virtual environment, with its own tool, such as uv, if it has one). Add uncoil-sdk to requirements.txt or pyproject.toml.`
-    : "npm install \"@uncoil.dev/sdk\" (version 0.9.0 or later, with the project's own package manager)";
+    ? `pip install "uncoil-sdk[login]" (version 0.9.0 or later, in the project's virtual environment, with its own tool, such as uv, if it has one). Add uncoil-sdk to requirements.txt or pyproject.toml. If PowerShell says that running scripts is disabled, do not change that setting: start the programs in .venv\\Scripts by their path, without activating it. If uncoil is not found, python -m uncoil is the same command.`
+    : "npm install \"@uncoil.dev/sdk\" (version 0.9.0 or later, with the project's own package manager). If PowerShell says that running scripts is disabled, do not change that setting: use npm.cmd and npx.cmd.";
   const tracing = python
     ? "Call uncoil.init() once at startup, before the first model call. Skip init() for Gemini and any library step 7 does not name:\n     import uncoil\n     uncoil.init()"
     : 'Call init() once at startup, before the first model call. Skip init() for Gemini, the Vercel AI SDK, the Claude Agent SDK, plain fetch and any library step 7 does not name. In a CommonJS file write init(); without await:\n     import { init } from "@uncoil.dev/sdk";\n     await init().ready;\n   In a Next.js app put this in instrumentation.ts instead, in the folder that holds the app folder:\n     export async function register() { if (process.env.NEXT_RUNTIME === "nodejs") { const { init } = await import("@uncoil.dev/sdk"); await init().ready; } }\n   and add this to next.config, or init() does not see the calls. Keep names that are already in the list:\n     serverExternalPackages: ["@uncoil.dev/sdk", "openai", "@anthropic-ai/sdk"],';
@@ -71,7 +71,7 @@ export function buildAgentPrompt({ lang, ...options }: { lang: QuickstartLang | 
   // Node's fetch ignores proxy variables unless told otherwise, so curl can pass where the SDK fails. The Python SDK follows them, like curl.
   const reach = python
     ? `curl -sSI ${address} (curl.exe in PowerShell)`
-    : `node -e "fetch('${address}').then(r=>console.log('reached',r.status),e=>console.log('failed',e.cause?.code||e.message))"\n   If it fails and HTTPS_PROXY is set, try once more with NODE_USE_ENV_PROXY=1 (Node 22.21 or later; with an older one, run npx -y -p node@24 -c "node -p process.execPath" and put the folder it prints first in PATH). If that works, do the same for every command below that talks to Uncoil, and tell me the app needs it on this network.`;
+    : `node -e "fetch('${address}').then(r=>console.log('reached',r.status),e=>console.log('failed',e.cause?.code||e.message))"\n   If it fails and HTTPS_PROXY is set or the error is about a certificate, try once more with NODE_USE_ENV_PROXY=1 and NODE_USE_SYSTEM_CA=1 (Node 22.21 or later; with an older one, run npx -y -p node@24 -c "node -p process.execPath" and put the folder it prints first in PATH). If that works, do the same for every command below that talks to Uncoil, and tell me the app needs it on this network.`;
 
   const where = host
     ? `This project is on a self-hosted Uncoil, so the SDK needs UNCOIL_HOST=${host}.`

@@ -6,6 +6,7 @@ import os
 import sys
 from typing import Any, Dict, List, Optional
 
+from ._tls import trusted
 from .doctor import REGION_HOSTS, _key_region
 
 FIX_NOTE_LIMIT = 500
@@ -16,7 +17,7 @@ def _post(url: str, key: str, payload: Dict[str, Any], timeout: float):
     headers = {"Authorization": f"Bearer {key}", "Content-Type": "application/json"}
     try:
         import httpx
-        sent = httpx.post(url, headers=headers, json=payload, timeout=timeout, follow_redirects=False)
+        sent = httpx.post(url, headers=headers, json=payload, timeout=timeout, follow_redirects=False, verify=trusted())
         return sent.status_code, sent.text
     except ImportError:
         import requests

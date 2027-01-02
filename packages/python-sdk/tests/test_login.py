@@ -191,6 +191,15 @@ def test_ensure_gitignored_appends_on_its_own_line_and_is_idempotent(tmp_path):
     assert (tmp_path / ".gitignore").read_text() == "dist\n.env\n"
 
 
+@pytest.mark.parametrize("before, after", [("dist\r\n", b"dist\r\n.env.local\r\n"), ("dist\r\n.env.local\r\n", b"dist\r\n.env.local\r\n")])
+def test_a_gitignore_made_with_powershell_is_rewritten_so_git_can_read_it(tmp_path, before, after):
+    (tmp_path / ".git").mkdir()
+    (tmp_path / ".gitignore").write_bytes(before.encode("utf-16"))
+    assert login.ensure_gitignored(str(tmp_path), ".env.local") is True
+    assert (tmp_path / ".gitignore").read_bytes() == after
+    assert login.ensure_gitignored(str(tmp_path), ".env.local") is False
+
+
 def test_missing_cryptography_names_the_published_package(monkeypatch):
     import builtins
 
@@ -223,3 +232,67 @@ def test_the_address_shows_at_once_when_output_goes_to_a_file(tmp_path):
             waiting.kill()
             waiting.wait()
             server.close()
+
+
+def test_a_gitignore_that_cannot_be_written_keeps_the_key_and_warns(run, tmp_path):
+    (tmp_path / ".git").mkdir()
+    (tmp_path / ".gitignore").mkdir()
+    result, *_ = run([approved])
+    assert result["ok"] is True
+    assert "Could not write .gitignore: add .env.local to it yourself" in result["message"]
+
+
+def test_an_env_file_that_cannot_be_written_is_named(run, tmp_path):
+    (tmp_path / ".env.local").mkdir()  # a folder refuses the write on every system
+    result, *_ = run([approved])
+    assert result["ok"] is False
+    assert result["message"].startswith("Could not write ") and "read-only, hidden" in result["message"]
+
+
+def test_a_company_certificate_from_the_system_store_is_trusted(tmp_path, monkeypatch):
+    import datetime
+    import ipaddress
+    import ssl
+
+    import httpx
+    from cryptography import x509
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from uncoil._tls import trusted
+
+    for name in ("SSL_CERT_FILE", "SSL_CERT_DIR"):
+        monkeypatch.delenv(name, raising=False)
+    key, name = ec.generate_private_key(ec.SECP256R1()), x509.Name([x509.NameAttribute(x509.NameOID.COMMON_NAME, "company")])
+    now = datetime.datetime.now(datetime.timezone.utc)
+    cert = (
+        x509.CertificateBuilder().subject_name(name).issuer_name(name).public_key(key.public_key()).serial_number(1)
+        .not_valid_before(now - datetime.timedelta(days=1)).not_valid_after(now + datetime.timedelta(days=1))
+        .add_extension(x509.SubjectAlternativeName([x509.IPAddress(ipaddress.ip_address("127.0.0.1"))]), False)
+        .add_extension(x509.SubjectKeyIdentifier.from_public_key(key.public_key()), False)
+        .add_extension(x509.BasicConstraints(ca=True, path_length=None), True).sign(key, hashes.SHA256())
+    )
+    pem = tmp_path / "company.pem"
+    pem.write_bytes(cert.public_bytes(serialization.Encoding.PEM) + key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()))
+
+    class Quiet(BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(204)
+            self.end_headers()
+
+        def log_message(self, *args):
+            pass
+
+    server = HTTPServer(("127.0.0.1", 0), Quiet)
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
+    context.load_cert_chain(pem)
+    server.socket = context.wrap_socket(server.socket, server_side=True)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        url = f"https://127.0.0.1:{server.server_port}"
+        with pytest.raises(httpx.ConnectError):
+            httpx.get(url, verify=trusted(), trust_env=False)
+        # Stands in for the system's store, which a test cannot write to.
+        monkeypatch.setattr(ssl.SSLContext, "load_default_certs", lambda self, *a: self.load_verify_locations(pem))
+        assert httpx.get(url, verify=trusted(), trust_env=False).status_code == 204
+    finally:
+        server.shutdown()

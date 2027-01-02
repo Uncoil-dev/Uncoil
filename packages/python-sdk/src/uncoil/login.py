@@ -4,6 +4,7 @@ The terminal sends a throwaway RSA public key, the person confirms in the browse
 and the key comes back encrypted so it never appears in a URL or a log.
 """
 import base64
+import codecs
 import json
 import os
 import re
@@ -12,6 +13,7 @@ import time
 import webbrowser
 from typing import Any, Callable, Dict, List, Optional
 
+from ._tls import trusted
 from ._env_file import read_env_text
 from ._cli import Parser, fail, with_error
 from .doctor import REGION_HOSTS
@@ -58,18 +60,26 @@ def _gitignore_covers(content: str, file_name: str) -> bool:
     return False
 
 
+def _is_utf16(path: str) -> bool:
+    """True for a file made with PowerShell 5's `>`. Git cannot read a .gitignore in this encoding, so nothing in it is ignored."""
+    with open(path, "rb") as handle:
+        return handle.read(2) in (codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)
+
+
 def ensure_gitignored(directory: str, env_file: str) -> bool:
-    """Adds the env file to .gitignore when this is a git repo that would otherwise commit the key."""
+    """Adds the env file to .gitignore when this is a git repo that would otherwise commit the key. Rewrites a UTF-16 one as UTF-8."""
     if not _inside_git_repo(directory):
         return False
     target = os.path.join(directory, ".gitignore")
-    existing = open(target, encoding="utf-8").read() if os.path.exists(target) else ""
+    existing, encoding = read_env_text(target) if os.path.exists(target) else ("", "utf-8")
     name = os.path.basename(env_file)
-    if _gitignore_covers(existing, name):
+    covered = _gitignore_covers(existing, name)
+    if covered and not _is_utf16(target):
         return False
-    prefix = "" if existing == "" or existing.endswith("\n") else "\n"
-    with open(target, "w", encoding="utf-8") as handle:
-        handle.write(f"{existing}{prefix}{name}\n")
+    eol = "\r\n" if "\r\n" in existing else "\n"
+    addition = "" if covered else ("" if existing == "" or existing.endswith("\n") else eol) + name + eol
+    with open(target, "w", encoding=encoding, newline="") as handle:
+        handle.write(existing + addition)
     return True
 
 
@@ -78,7 +88,7 @@ def _post(url: str, body: Dict[str, Any]):
     response: Any
     try:
         import httpx
-        response = httpx.post(url, json=body, timeout=15.0, follow_redirects=False)
+        response = httpx.post(url, json=body, timeout=15.0, follow_redirects=False, verify=trusted())
     except ImportError:
         import requests
         response = requests.post(url, json=body, timeout=15.0, allow_redirects=False)
@@ -184,19 +194,26 @@ def run_login(
             except Exception:
                 return {"ok": False, "message": "Could not read the key Uncoil sent. Run the command again."}
             target = os.path.abspath(os.path.join(cwd or os.getcwd(), env_file))
-            before, encoding = read_env_text(target) if os.path.exists(target) else ("", "utf-8")
-            os.makedirs(os.path.dirname(target), exist_ok=True)
-            text = upsert_env(before, {"UNCOIL_API_KEY": api_key, "UNCOIL_PROJECT_ID": str(data.get("projectId")), "UNCOIL_REGION": "us" if chosen == "us" else None})
-            fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
             try:
-                os.chmod(target, 0o600)
+                before, encoding = read_env_text(target) if os.path.exists(target) else ("", "utf-8")
+                os.makedirs(os.path.dirname(target), exist_ok=True)
+                text = upsert_env(before, {"UNCOIL_API_KEY": api_key, "UNCOIL_PROJECT_ID": str(data.get("projectId")), "UNCOIL_REGION": "us" if chosen == "us" else None})
+                fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+                try:
+                    os.chmod(target, 0o600)
+                except OSError:
+                    pass
+                with os.fdopen(fd, "w", encoding=encoding, newline="") as handle:
+                    handle.write(text)
+            except OSError as error:
+                # Windows also refuses this for a hidden file.
+                return {"ok": False, "message": f"Could not write {error.filename or target} ({error.strerror}). Check that the file is not read-only, hidden or open in another program, then run the command again."}
+            try:
+                note = f" Added {os.path.basename(env_file)} to .gitignore." if ensure_gitignored(os.path.dirname(target), env_file) else ""
             except OSError:
-                pass
-            with os.fdopen(fd, "w", encoding=encoding, newline="") as handle:
-                handle.write(text)
-            ignored = ensure_gitignored(os.path.dirname(target), env_file)
+                note = f" Could not write .gitignore: add {os.path.basename(env_file)} to it yourself before you commit, or the key goes into git."
             name = str(data.get("projectName") or "")
-            message = f'Connected to project "{name}" ({chosen.upper()}). Key saved to {env_file}.' + (f" Added {os.path.basename(env_file)} to .gitignore." if ignored else "")
+            message = f'Connected to project "{name}" ({chosen.upper()}). Key saved to {env_file}.' + note
             say("connected", message, projectId=str(data.get("projectId")), projectName=name, envFile=env_file)
             if not as_json:
                 out("Next: call uncoil.init() once at startup and run your agent, then run `uncoil doctor` to confirm its run arrived.")

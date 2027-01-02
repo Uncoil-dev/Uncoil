@@ -521,7 +521,7 @@ it("says which tool a model asked for that the agent does not have, and opens on
     step("ends", 2, { input: JSON.stringify([{ type: "tool_result", tool_use_id: "t1", content: "Unknown tool: web_search" }]), output: "Order A1 shipped." }),
   ] as never);
   const html = renderToStaticMarkup(createElement(TracePanel, { projectId: "p1", runId: "run_unknown_tool", summary: undefined, view: "tree", onView: () => {}, onClose: () => {}, onFilter: () => {}, onStep: () => {} }));
-  expect(strip(html)).toContain("gpt-5-mini asked for web_search , a tool your agent doesn't have".replace("'", "&#x27;"));
+  expect(strip(html)).toContain("gpt-5-mini asked for web_search , a tool your agent doesn&#x27;t have");
   expect(strip(html)).toContain("It could use lookup_order . Add the tool, or tell the model which tools it has.");
   expect(html).toMatch(/id="step-asks"[\s\S]*?aria-current="true"[\s\S]*?id="step-ends"/);
   expect(html).not.toContain("1 error");

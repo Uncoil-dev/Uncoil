@@ -4,6 +4,7 @@ import json
 import os
 from typing import Any, Dict, List, Optional
 
+from ._tls import trusted
 from ._cli import Parser, fail, with_error
 from .doctor import REGION_HOSTS, _key_region
 
@@ -14,7 +15,7 @@ def _get(url: str, key: str, timeout: float):
     response: Any
     try:
         import httpx
-        response = httpx.get(url, headers=headers, timeout=timeout, follow_redirects=False)
+        response = httpx.get(url, headers=headers, timeout=timeout, follow_redirects=False, verify=trusted())
     except ImportError:
         import requests
         response = requests.get(url, headers=headers, timeout=timeout, allow_redirects=False)

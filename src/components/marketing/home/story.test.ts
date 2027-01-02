@@ -86,6 +86,8 @@ test("the setup prompt checks the connection before it changes files, and keeps 
   assert.match(SETUP_STEPS[4], /only when an error leaves that function.*wrap that one instead, and call it inside the try/);
   assert.match(SETUP_STEPS[4], /if it has none, leave them out and never make them up/);
   assert.match(SETUP_STEPS[2], /Never ask me to paste a key in this chat/);
+  assert.match(SETUP_STEPS[0], /about a certificate, try once more with NODE_USE_ENV_PROXY=1 and NODE_USE_SYSTEM_CA=1/);
+  assert.match(SETUP_STEPS[1], /scripts is disabled, do not change that setting: use npm\.cmd and npx\.cmd.*\.venv\\Scripts by their path/);
 });
 
 test("the setup prompt only names CLI commands that both SDKs have", () => {

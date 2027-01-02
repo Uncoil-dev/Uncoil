@@ -1,5 +1,6 @@
 import {
   UncoilClient,
+  createId,
   currentTraceContext,
   defaultClient,
   currentRunId,
@@ -10,10 +11,6 @@ import { causeStepId, nextMoment } from "../cause";
 import type { GuardStep } from "../guard";
 import { stepOpened } from "../unfinished";
 import { holdBack, mapToolArguments, withErrorCode, type SpanPart } from "../privacy";
-/** Web Crypto is available on Node 19+, edge runtimes and Workers, so no Node-only import is needed. */
-function randomUUID(): string {
-  return globalThis.crypto.randomUUID();
-}
 
 export type IntegrationOptions = {
   client?: UncoilClient;
@@ -69,9 +66,9 @@ export function observation(
   const context = scope?.context ?? currentTraceContext(),
     inheritedRun = currentRunId();
   const implicit = !scope && inheritedRun === "unknown";
-  const runId = scope?.runId ?? (implicit ? randomUUID() : inheritedRun);
-  const id = scope?.spanId ?? randomUUID(),
-    rootId = implicit ? randomUUID() : undefined;
+  const runId = scope?.runId ?? (implicit ? createId() : inheritedRun);
+  const id = scope?.spanId ?? createId(),
+    rootId = implicit ? createId() : undefined;
   const client = clientFor(options, context);
   // Calls observed before they run (no scope) are checked by the run's guard first; a stop throws before the call.
   // Model and tool steps reported by a framework's callbacks (scoped) are checked and counted the same way; the

@@ -81,7 +81,7 @@ function id() {
   return `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
 }
 
-function errorText(error: unknown) {
+export function errorText(error: unknown) {
   const err = error as { name?: string; message?: string; cause?: { code?: string; message?: string } };
   if (err?.name === "TimeoutError" || err?.name === "AbortError") return "the request timed out";
   return err?.cause?.code || err?.cause?.message || err?.message || String(error);
@@ -198,8 +198,10 @@ function otlpProblems(host: string) {
 }
 
 /** Why the host cannot be reached. Behind a proxy the direct error says little, so the proxy is asked for the host too. */
-async function unreachable(host: string, reason: string, timeoutMs: number): Promise<{ message: string; hint: string }> {
+export async function unreachable(host: string, reason: string, timeoutMs: number): Promise<{ message: string; hint: string }> {
   const { hostname, host: name } = new URL(host);
+  // Companies that inspect traffic sign it with their own certificate. It is in the system's store, which Node does not read by itself.
+  if (/CERT|UNABLE_TO_(GET|VERIFY)/.test(reason)) return { message: `Could not reach ${host}: Node does not know the certificate it got (${reason}).`, hint: "Your network probably uses a certificate of its own. Set NODE_USE_SYSTEM_CA=1 where your agent runs and here (Node 22.19 or later), or set NODE_EXTRA_CA_CERTS to the certificate file." };
   const proxy = proxyFor(host);
   const answer = proxy && await proxyAnswer(proxy, host, timeoutMs);
   if (proxy && answer) {
@@ -207,7 +209,7 @@ async function unreachable(host: string, reason: string, timeoutMs: number): Pro
     if (answer.status === 403 || answer.status === 451) return { message: `Your network or sandbox blocks this host: the proxy (${proxy.host}) refused ${name} (HTTP ${answer.status}).`, hint: `Allow ${hostname} in the network settings of your sandbox or proxy, or run this on a machine that can reach it.` };
     if (answer.status !== undefined && answer.status < 300) {
       return process.env.NODE_USE_ENV_PROXY === "1"
-        ? { message: `Could not reach ${host} (${reason}), though your proxy (${proxy.host}) lets it through.`, hint: "The proxy may use a certificate that Node does not know. Set NODE_EXTRA_CA_CERTS to its certificate file." }
+        ? { message: `Could not reach ${host} (${reason}), though your proxy (${proxy.host}) lets it through.`, hint: "Check that this is Node 22.21 or later: an older one ignores NODE_USE_ENV_PROXY." }
         : { message: `Could not reach ${host} directly (${reason}). Your proxy (${proxy.host}) lets it through, but Node does not use it.`, hint: "Set NODE_USE_ENV_PROXY=1 where your agent runs and here (Node 22.21 or later)." };
     }
     return { message: `Could not reach ${host} directly (${reason}), and your proxy (${proxy.host}) did not get through either (${answer.status ? `HTTP ${answer.status}` : answer.error}).`, hint: "Check that the proxy address in HTTPS_PROXY is right and that the proxy is running." };

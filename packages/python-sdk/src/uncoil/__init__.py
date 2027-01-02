@@ -23,6 +23,7 @@ import inspect
 from urllib.parse import quote, urlsplit
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
+from ._tls import trusted
 from ._env_file import MASKED_KEY_FIX as _MASKED_KEY_FIX, ODD_KEY_FIX as _ODD_KEY_FIX, is_masked_key as _is_masked_key, key_under_another_name as _key_under_another_name, read_env_text as _read_env_text, where_env_was_looked_for as _where_env_was_looked_for
 from .region import region_of_host
 from .release import resolve_release
@@ -617,7 +618,7 @@ def _reset_clients_after_fork() -> None:
             # Open connections are shared with the parent, so an answer could reach the wrong process. The old client is
             # kept, not closed: closing it could end the parent's connections.
             _PARENT_HTTP.append(live._http)
-            live._http = httpx.Client(timeout=INGEST_TIMEOUT_SECONDS)
+            live._http = httpx.Client(timeout=INGEST_TIMEOUT_SECONDS, verify=trusted())
 
 
 if hasattr(os, "register_at_fork"):
@@ -826,7 +827,7 @@ class UncoilClient:
         self.debug = debug if debug is not None else (os.environ.get("UNCOIL_DEBUG") or "").strip().lower() in ("1", "true", "yes", "on")
         self.ingest_url = f"{self.host}/api/ingest"
         self.check_cost_url = f"{self.host}/api/orchestration/check-cost"
-        self._http = httpx.Client(timeout=INGEST_TIMEOUT_SECONDS) if _HAS_HTTPX else None
+        self._http = httpx.Client(timeout=INGEST_TIMEOUT_SECONDS, verify=trusted()) if _HAS_HTTPX else None
         self._last_fail_open = False
         self._own_spend: Dict[str, float] = {}
         self._own_spend_lock = threading.RLock()  # the garbage collector can end a step while this thread holds it

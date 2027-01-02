@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { UncoilClient, UncoilError, buildRedactor, sampleBucket, span, traceAgent } from "../src/index";
+import { whereEnvWasLookedFor } from "../src/env-file";
 
 const make = (config: Record<string, unknown> = {}) => new UncoilClient({ apiKey: "test-key", onError: () => {}, ...config });
 const sampledOut = (client: UncoilClient, runId: string, data: Record<string, unknown> = {}) =>
@@ -128,6 +129,16 @@ describe("client config validation", () => {
     const { seen } = clientInFolder({ ".env.txt": "UNCOIL_API_KEY=x\n" });
     expect(String(seen[0])).toContain("Looked for .env.local and .env in ");
     expect(String(seen[0])).toContain("Found .env.txt there: rename it to .env.");
+  });
+
+  it("names a file that Notepad saved with .txt behind .env.local", () => {
+    const { seen } = clientInFolder({ ".env.local.txt": "UNCOIL_API_KEY=x\n" });
+    expect(String(seen[0])).toContain("Found .env.local.txt there: rename it to .env.local.");
+  });
+
+  it("says that an old Node cannot read the file, instead of only that no key was found", () => {
+    vi.stubGlobal("process", Object.assign(Object.create(process), { getBuiltinModule: undefined }));
+    try { expect(whereEnvWasLookedFor("/app")).toMatch(/cannot read \.env files.*Node 20\.16/); } finally { vi.unstubAllGlobals(); }
   });
 
   it("never throws when Node may not look into the folder", () => {

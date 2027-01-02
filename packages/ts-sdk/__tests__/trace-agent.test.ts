@@ -16,6 +16,14 @@ function recordFetch() {
 }
 
 describe("traceAgent", () => {
+  it("runs the agent on Node 18, which has no global crypto", async () => {
+    const sent = recordFetch();
+    vi.stubGlobal("crypto", undefined);
+    await expect(traceAgent(async () => span("search", () => "doc", { type: "tool" }), { apiKey })()).resolves.toBe("doc");
+    await flush();
+    expect(new Set(sent.map((s) => s.runId)).size).toBe(1);
+  });
+
   it("gives each call a new run that its steps share and hang from", async () => {
     const sent = recordFetch();
     const agent = traceAgent(async function answer() {

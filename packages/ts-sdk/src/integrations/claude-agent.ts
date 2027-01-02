@@ -1,4 +1,4 @@
-import { currentTraceContext } from "../index";
+import { createId, currentTraceContext } from "../index";
 import { GuardStopError } from "../guard";
 import { observation, type Observation, type IntegrationOptions } from "./observation";
 
@@ -22,8 +22,8 @@ type Turn = { step: Observation; lastAt: number; closed?: boolean; text: string;
  * Agent SDK always starts one more model turn, so the query then ends at the tool call after it.
  */
 export class UncoilClaudeAgent {
-  readonly runId = globalThis.crypto.randomUUID();
-  private rootId = globalThis.crypto.randomUUID();
+  readonly runId = createId();
+  private rootId = createId();
   private root?: Observation;
   private tools = new Map<string, Observation>();
   private watching = false;
@@ -156,7 +156,7 @@ export class UncoilClaudeAgent {
   private turn(m: Value) {
     const message: Value = m.message ?? {};
     const model = message.model ?? "";
-    const id: string = message.id ?? globalThis.crypto.randomUUID();
+    const id: string = message.id ?? createId();
     let turn = this.turns.get(id);
     const isNew = !turn;
     const calls = (message.content ?? []).flatMap((block: Value) => (block?.type === "tool_use" && this.calls.get(block.id)) || []);

@@ -26,11 +26,12 @@ export function decodeEnvFile(raw: Buffer): { text: string; encoding: "utf8" | "
 /** Names the folder the env files are read from, and one saved there under a name that is not read. */
 export function whereEnvWasLookedFor(cwd: string | undefined): string {
   const node = nodeModules();
+  if (!node && typeof process !== "undefined" && process.versions?.node) return ` Node ${process.versions.node} cannot read .env files for the SDK: use Node 20.16 or later, or set UNCOIL_API_KEY in the environment.`;
   if (!node || !cwd) return "";
-  const misnamed = [".env.txt", "env.txt"].find((name) => {
+  const misnamed = [".env.local.txt", "env.local.txt", ".env.txt", "env.txt"].find((name) => {
     try { return node.fs.existsSync(node.path.resolve(cwd, name)); } catch { return false; } // Node's permission mode throws here
   });
-  return ` Looked for .env.local and .env in ${cwd}.${misnamed ? ` Found ${misnamed} there: rename it to .env.` : ""}`;
+  return ` Looked for .env.local and .env in ${cwd}.${misnamed ? ` Found ${misnamed} there: rename it to ${misnamed.includes("local") ? ".env.local" : ".env"}.` : ""}`;
 }
 
 /** Names an environment variable that holds an Uncoil key while UNCOIL_API_KEY is empty. Never shows the key itself. */

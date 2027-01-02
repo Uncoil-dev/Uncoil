@@ -81,6 +81,13 @@ describe("buildAgentPrompt", () => {
     }
   });
 
+  it("gets past a fresh Windows, where PowerShell runs no scripts, without changing that setting", () => {
+    const [python, typescript] = (["python", "typescript"] as const).map((lang) => buildAgentPrompt({ lang, region: "eu", projectId: "p1" }));
+    expect(typescript).toMatch(/scripts is disabled, do not change that setting: use npm\.cmd and npx\.cmd/);
+    expect(python).toMatch(/scripts is disabled, do not change that setting: start the programs in \.venv\\Scripts by their path/);
+    expect(typescript).toContain("the error is about a certificate, try once more with NODE_USE_ENV_PROXY=1 and NODE_USE_SYSTEM_CA=1");
+  });
+
   it("has an agent that catches its own errors traced inside the catch, and no made-up token counts", () => {
     for (const lang of ["python", "typescript", "both"] as const) {
       const prompt = buildAgentPrompt({ lang, region: "eu", projectId: "p1" });

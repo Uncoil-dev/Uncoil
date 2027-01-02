@@ -42,6 +42,13 @@ describe("env file helpers", () => {
     expect(fs.readFileSync(path.join(repo, ".gitignore"), "utf8")).toBe("dist\n.env.local\n");
     expect(ensureGitignored(repo, ".env.local")).toBe(false);
   });
+  it.each(["dist\r\n", "dist\r\n.env.local\r\n"])("rewrites a .gitignore made with PowerShell so git can read it", (before) => {
+    const repo = tmp(); fs.mkdirSync(path.join(repo, ".git"));
+    fs.writeFileSync(path.join(repo, ".gitignore"), Buffer.from(`\ufeff${before}`, "utf16le"));
+    expect(ensureGitignored(repo, ".env.local")).toBe(true);
+    expect(fs.readFileSync(path.join(repo, ".gitignore"), "utf8")).toBe("dist\r\n.env.local\r\n");
+    expect(ensureGitignored(repo, ".env.local")).toBe(false);
+  });
   it("loads only UNCOIL_ values and never overrides the environment", () => {
     const dir = tmp();
     fs.writeFileSync(path.join(dir, ".env.local"), 'OTHER=1\nUNCOIL_PROJECT_ID="abc"\nexport UNCOIL_REGION=us\n');
@@ -184,10 +191,21 @@ describe("login flow", () => {
       expect(fs.existsSync(path.join(dir, ".env.local"))).toBe(false);
     }
   });
-  it("suggests the region or host when the server cannot be reached", async () => {
+  it("says why the server cannot be reached, and names the setting for a company certificate", async () => {
+    vi.stubEnv("HTTPS_PROXY", ""); vi.stubEnv("https_proxy", "");
     vi.stubGlobal("fetch", vi.fn(async () => { throw new Error("getaddrinfo ENOTFOUND"); }));
     const { result } = await run(tmp(), { region: "us" });
-    expect(result.message).toBe("Could not reach https://us.cloud.uncoil.dev (getaddrinfo ENOTFOUND). Check your internet connection, then try --region eu or us, or --host <url>.");
+    expect(result.message).toBe("Could not reach https://us.cloud.uncoil.dev (getaddrinfo ENOTFOUND). Check your internet connection, firewall and the host setting.");
+    vi.stubGlobal("fetch", vi.fn(async () => { throw Object.assign(new TypeError("fetch failed"), { cause: { code: "UNABLE_TO_GET_ISSUER_CERT_LOCALLY" } }); }));
+    expect((await run(tmp())).result.message).toMatch(/UNABLE_TO_GET_ISSUER_CERT_LOCALLY.*NODE_USE_SYSTEM_CA=1/);
+    expect((await run(tmp(), { host: "uncoil" })).result).toMatchObject({ ok: false, message: expect.stringContaining("not a valid web address") });
+  });
+  it("says which file it could not write instead of stopping with a stack trace", async () => {
+    const dir = tmp(); fs.mkdirSync(path.join(dir, ".env.local")); // a folder refuses the write on every system
+    server("approved");
+    const { result } = await run(dir);
+    expect(result.ok).toBe(false);
+    expect(result.message).toMatch(/^Could not write .*read-only, hidden/);
   });
   it("suggests --no-browser when the browser sign-in times out", async () => {
     server("approved");

@@ -27,9 +27,9 @@ export const BY_HAND = [
   {
     id: "py",
     label: "Python",
-    shell: "pip install uncoil-sdk\nexport UNCOIL_API_KEY=uncoil_sk_live_...",
+    shell: "pip install \"uncoil-sdk[login]\"\nuncoil login",
     code: "import uncoil\n\n# Once, at startup. OpenAI, Anthropic and LangChain calls are traced.\nuncoil.init()",
-    note: "copy a key from the API keys page",
+    note: "login saves the key to .env.local",
   },
 ] as const;
 

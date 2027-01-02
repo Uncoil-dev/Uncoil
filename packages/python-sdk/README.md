@@ -607,7 +607,7 @@ Images in prompts are not sent unless you turn it on: the trace shows a short no
 client = uncoil.UncoilClient(capture_content=False)  # overrides the environment variable
 ```
 
-The variable is read when the client is created. Spans sent this way carry `contentRecorded: false` in their metadata. The run page labels their input and output "Content not recorded".
+The variable is read when the client is created. `uncoil.init(capture_content=False)` does the same for everything the SDK sends in this process, also for clients that say otherwise and for `trace_agent`. It stays off until `uncoil.init(capture_content=True)`. Spans sent this way carry `contentRecorded: false` in their metadata. The run page labels their input and output "Content not recorded".
 
 ## Sending spans in the background
 

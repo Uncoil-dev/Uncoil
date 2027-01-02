@@ -5,6 +5,7 @@ import { calledByAgentModel, openAgentTraces } from "./agents-context";
 import { calledByChainModel } from "./langchain-context";
 import { clientFor, type IntegrationOptions } from "./observation";
 import { noteStart } from "../recent-runs";
+import { saysOff, setContentOffForApp } from "../privacy";
 
 type Target = { provider: string; endpoint: string; module: string; exportName: string };
 
@@ -88,8 +89,17 @@ function patch(cls: any, target: Target, options: IntegrationOptions): boolean {
  * `uncoilMiddleware()`. With the LangChain handler, a LangChain model is recorded once even when `init()` is on too.
  */
 export function init(options: IntegrationOptions = {}): (() => void) & { ready: Promise<void> } {
+  if (options.captureContent !== undefined && options.captureContent !== null) setContentOffForApp(saysOff(options.captureContent));
+  const unused = Object.keys(options).filter((key) => !OPTIONS.has(key)).sort();
+  if (unused.length) {
+    const stillOn = (options as { enabled?: unknown }).enabled === false ? "Runs are still recorded: to stop that, set UNCOIL_DISABLED=true in the environment. " : "";
+    console.warn(`Uncoil Warning: init() does not use ${unused.join(", ")}. ${stillOn}Settings of UncoilClient go on a client for init(), init({ client }), and in the options of traceAgent.`);
+  }
   return initTargets(TARGETS, options);
 }
+
+/** What the integrations read from the options of init(). TypeScript refuses others, but plain JavaScript does not. */
+const OPTIONS = new Set(["client", "name", "calculateCost", "captureContent", "captureInput", "captureOutput"]);
 
 /**
  * True when a bundler put this file inside the app's own files. The app's model library is then bundled as well, and

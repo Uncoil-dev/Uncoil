@@ -7,10 +7,31 @@ import { readEnv } from "./env";
 
 const FALSE_VALUES = new Set(["false", "0", "no", "off"]);
 
+/** Whether an option turns something off. Plain JavaScript can pass a text such as "false", which is read like the environment variable. */
+export function saysOff(option: unknown): boolean {
+  if (option === undefined || option === null) return false;
+  return typeof option === "string" ? FALSE_VALUES.has(option.trim().toLowerCase()) : !option;
+}
+
 /** An explicit option wins; otherwise UNCOIL_CAPTURE_CONTENT decides. Unset or unknown values capture. */
 export function resolveCaptureContent(option?: boolean): boolean {
-  if (option !== undefined) return option;
+  if (option !== undefined) return option !== null && !saysOff(option);
   return !FALSE_VALUES.has((readEnv("UNCOIL_CAPTURE_CONTENT") ?? "").trim().toLowerCase());
+}
+
+// On globalThis, because an app can load both the CommonJS and the ES-module build of this package.
+const CONTENT_OFF = Symbol.for("uncoil.contentOff");
+
+/**
+ * Keep message text out of everything this process sends, whatever client records it. `init({ captureContent: false })` turns
+ * it on, and it stays on until `init({ captureContent: true })`, so a later `init()` or `uninit()` does not send text again.
+ */
+export function setContentOffForApp(off: boolean): void {
+  (globalThis as Record<symbol, unknown>)[CONTENT_OFF] = off;
+}
+
+export function contentOffForApp(): boolean {
+  return (globalThis as Record<symbol, unknown>)[CONTENT_OFF] === true;
 }
 
 const TRUE_VALUES = new Set(["true", "1", "yes", "on"]);

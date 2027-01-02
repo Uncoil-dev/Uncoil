@@ -19,7 +19,7 @@ import { ActionBar, ActionLink, SETUP_BOX, SETUP_LINK, SetupColumns, SetupFrame,
 import { ProjectNameField, SETUP_FIELD, STARTER_PROJECT_NAME } from "@/components/onboarding/project-name-field";
 import { DomainJoinOffer } from "@/components/dashboard/domain-join";
 import { useConvexAuthReadiness } from "@/hooks/use-convex-auth-readiness";
-import { queuedSubmitAction, verificationSentMessage } from "@/components/onboarding/project-step-queue";
+import { queuedSubmitAction, resendConfirmation } from "@/components/onboarding/project-step-queue";
 
 const PROJECT_ID_STORAGE_KEY = "uncoil.onboarding.projectId";
 const PROJECT_NAME_STORAGE_KEY = "uncoil.onboarding.projectName";
@@ -53,13 +53,15 @@ export function ProjectStep() {
   const [verificationSent, setVerificationSent] = useState(false);
   const [isCreating, setIsCreating] = useState(false);
   const readyWaiter = useRef<((status: typeof auth.status) => void) | null>(null);
-  const [sentTo, setSentTo] = useState("");
+  const [sentNote, setSentNote] = useState("");
 
   async function resendVerification() {
     if (!session?.user.email) return;
     const email = session.user.email;
-    await authClient.sendVerificationEmail({ email, callbackURL: "/onboarding/project" }).catch(() => undefined);
-    setSentTo(email);
+    const { sent, note } = await resendConfirmation(() => authClient.sendVerificationEmail({ email, callbackURL: "/onboarding/project" }), email);
+    if (!sent) return setError(note);
+    setError("");
+    setSentNote(note);
     setVerificationSent(true);
   }
 
@@ -183,7 +185,7 @@ export function ProjectStep() {
                 disabled={verificationSent}
                 className="inline-flex min-h-11 items-center text-left text-[14px] leading-5 !text-[#ECEAE3] underline underline-offset-4 outline-none focus-visible:outline-2 focus-visible:outline-[#f4d44d] disabled:!text-[#ECEAE3]/70 disabled:no-underline"
               >
-                {verificationSent ? verificationSentMessage(sentTo) : "Send the confirmation email again"}
+                {verificationSent ? sentNote : "Send the confirmation email again"}
               </button>
             ) : null}
             <details className="group mt-1.5">

@@ -126,7 +126,7 @@ export function CliLoginConfirm() {
   else if (request === undefined || projects === undefined) body = <Notice>Loading…</Notice>;
   else if (!request || request.state === "invalid") body = <Notice>We do not know this code. Run <Mono>npx &quot;@uncoil.dev/sdk&quot; login</Mono> again and open the new link.</Notice>;
   else if (request.state === "expired") body = <Notice>This code has expired. Run <Mono>npx &quot;@uncoil.dev/sdk&quot; login</Mono> again.</Notice>;
-  else if (request.state === "done") body = <Notice>This code was already used.</Notice>;
+  else if (request.state === "done") body = <Notice>This code was already connected or cancelled. If your terminal is still waiting, run the sign-in command there again for a new code.</Notice>;
   else {
     body = (
       <>

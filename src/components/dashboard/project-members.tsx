@@ -105,11 +105,11 @@ export function ProjectMembers({ seatLimit }: { /** People the plan allows (null
 
   const people = organization.members?.length ?? 0;
   const limitHint = memberLimitHint(status);
-  const inviteForm = <>
+  const inviteForm = <form onSubmit={(event) => { event.preventDefault(); void invite(); }} className="contents">
     <input value={inviteEmail} onChange={(event) => setInviteEmail(event.target.value)} placeholder="teammate@example.com" type="email" aria-label="Teammate email" className={`${field} h-8 !w-52 !py-0`} />
     <select value={inviteRole} onChange={(event) => setInviteRole(event.target.value as Role)} aria-label="Role" className={selectClass}><option value="member">Developer</option><option value="annotator">Annotator</option><option value="viewer">Viewer</option><option value="admin">Admin</option></select>
-    <Button tone="primary" onClick={() => void invite()} disabled={inviting || !inviteEmail.trim()}><UserPlus className="size-4" />{inviting ? "Creating..." : "Invite by email"}</Button>
-  </>;
+    <Button type="submit" tone="primary" disabled={inviting || !inviteEmail.trim()}><UserPlus className="size-4" />{inviting ? "Creating..." : "Invite by email"}</Button>
+  </form>;
 
   return <>
     {seatLimit === undefined ? null : <SettingsBlock title="Seats"><div className="p-4"><Seats people={(organization.members ?? []).map((member) => ({ id: member.userId, name: member.user.name, image: member.user.image }))} invited={canManage ? invitations.length : 0} limit={seatLimit} /></div></SettingsBlock>}

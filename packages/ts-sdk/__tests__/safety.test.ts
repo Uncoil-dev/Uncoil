@@ -456,6 +456,19 @@ describe("in-flight limit", () => {
     expect(await client.flush()).toBe(true);
     expect(calls).toHaveBeenCalledTimes(MAX_IN_FLIGHT_SPANS + 1);
   });
+  it("keeps room for the end of a run, and says how many spans a burst lost", async () => {
+    const { calls, open } = closedHost();
+    const seen: UncoilError[] = [];
+    const client = new UncoilClient({ apiKey: KEY, onError: (e) => seen.push(e) });
+    await span("agent", async () => { for (let i = 0; i < MAX_IN_FLIGHT_SPANS + 7; i++) void client.ingest({ spanType: "tool_call" }); }, { client, root: true });
+    open();
+    expect(await client.flush()).toBe(true);
+    const bodies = (calls.mock.calls as unknown as Array<[string, { body: string }]>).map(([, init]) => JSON.parse(init.body));
+    expect(bodies).toHaveLength(MAX_IN_FLIGHT_SPANS + 1);
+    expect(bodies.filter((body) => body.spanType === "run_end")).toHaveLength(1);
+    expect(seen.map((e) => e.code)).toEqual(["queue_full", "queue_full"]);
+    expect(seen[1].message).toContain("7 spans were not sent");
+  });
   it("opens a few requests per run and does not let a busy run hold up another one", async () => {
     const { calls, open } = closedHost();
     const client = new UncoilClient({ apiKey: KEY });

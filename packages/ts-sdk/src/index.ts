@@ -640,7 +640,10 @@ const ROUNDING_USD = 1e-9;
 /** Runs, days and users whose spend one client remembers; the least recently used is dropped past this. */
 const MAX_OWN_SPEND_PERIODS = 1_000;
 /** Most spans one client keeps waiting or in flight; further spans are dropped so a slow or unreachable host cannot grow memory without bound. */
-export const MAX_IN_FLIGHT_SPANS = 1_000;
+export const MAX_IN_FLIGHT_SPANS = 5_000;
+/** Room on top of that, and of the characters below, for the spans that end a run: without them a run that did end stays open. */
+const MAX_EXTRA_RUN_ENDS = 1_000;
+const MAX_EXTRA_RUN_END_CHARS = 4 * 1024 * 1024;
 /** Requests one client has open at once, and how many of them for the same run. Uncoil adds up a run one span at a time, so more of them only get in each other's way. */
 const MAX_OPEN_REQUESTS = 100;
 const MAX_OPEN_REQUESTS_PER_RUN = 16;
@@ -659,9 +662,9 @@ const MAX_RATE_LIMIT_PAUSE_MS = 60_000;
 const FIRST_OUTAGE_PAUSE_MS = 2_000;
 const MAX_OUTAGE_PAUSE_MS = 30_000;
 const MAX_OPEN_REQUESTS_IN_OUTAGE = 8;
-/** How long a span is kept for another try, and how much text may wait meanwhile, so a long outage cannot fill the app's memory. */
+/** How long a span is kept for another try, and how much text may wait, so a long outage or a burst of steps cannot fill the app's memory. */
 const MAX_OUTAGE_WAIT_MS = 10 * 60_000;
-const MAX_OUTAGE_CHARS = 32 * 1024 * 1024;
+const MAX_WAITING_CHARS = 32 * 1024 * 1024;
 /** A span that keeps failing while Uncoil takes others is given up on after this many times, so it cannot hold the rest back. */
 const MAX_FAILURES_WHILE_UP = 5;
 /** How long a finished script waits for an outage to end. */
@@ -1071,6 +1074,7 @@ export class UncoilClient {
   private hangs = false;
   private acceptedSpans = 0;
   private pendingChars = 0;
+  private droppedSpans = 0;
   private waiting: WaitingSpan[] = [];
   private openRequests = 0;
   private openRequestsByRun = new Map<string, number>();
@@ -1205,13 +1209,15 @@ export class UncoilClient {
     let body: string;
     try { body = JSON.stringify(span, safeReplacer(true)); } catch { return; } // telemetry must never throw into the app
     this.spool?.write(span.spanId, body);
-    if (this.pending.size >= MAX_IN_FLIGHT_SPANS || (this.failingSince !== undefined && this.pendingChars + body.length > MAX_OUTAGE_CHARS)) {
+    const endsRun = !span.parentSpanId && (span.spanType === "run_end" || span.spanType === "error");
+    if (this.pending.size >= MAX_IN_FLIGHT_SPANS + (endsRun ? MAX_EXTRA_RUN_ENDS : 0) || this.pendingChars + body.length > MAX_WAITING_CHARS + (endsRun ? MAX_EXTRA_RUN_END_CHARS : 0)) {
+      this.droppedSpans++;
       this.log(`dropped span "${span.toolName ?? span.spanType}": ${this.pending.size} sends already in flight`);
-      this.report(new UncoilError("queue_full", `${this.pending.size} spans are still waiting to be sent to Uncoil.`, `Uncoil is slow or unreachable. Your app keeps running; until sends finish, ${this.unsentFate("new spans")}`));
+      this.report(new UncoilError("queue_full", `${this.pending.size} spans are still waiting to be sent to Uncoil.`, `Uncoil is slow or unreachable, or your app recorded very many steps in a short time. Your app keeps running; until sends finish, ${this.unsentFate("new spans")}`));
       return;
     }
 
-    const settle = signals.register(signals.scope(this.host, this.projectId, this.apiKey, span.runId ?? ""), span.spanId, !span.parentSpanId && (span.spanType === "run_end" || span.spanType === "error"));
+    const settle = signals.register(signals.scope(this.host, this.projectId, this.apiKey, span.runId ?? ""), span.spanId, endsRun);
     const unsent: UnsentSpan = { url: this.ingestUrl, apiKey: this.apiKey, body, spanId: span.spanId, spool: this.spool, heldUntil: () => (this.outageTries > 0 ? 0 : this.pausedUntil) };
     if (this.flushOnExit) unsentSpans.add(unsent);
     let finish = () => {};
@@ -1230,11 +1236,22 @@ export class UncoilClient {
         this.pendingChars -= body.length;
         this.pendingAll.delete(send);
         pendingSends.delete(send);
-        if (this.pending.size === 0) this.spool?.compact();
+        if (this.pending.size === 0) {
+          this.spool?.compact();
+          this.reportDropped();
+        }
         finish();
       },
     });
     this.sendWaiting();
+  }
+
+  /** The warning about a full queue comes at the first span that is dropped. How many it were is known once the queue is empty. Said once. */
+  private reportDropped() {
+    if (this.droppedSpans === 0 || this.warned.has("queue_full_count")) return;
+    this.warned.add("queue_full_count");
+    const dropped = `${this.droppedSpans} ${this.droppedSpans === 1 ? "span was" : "spans were"}`;
+    this.report(new UncoilError("queue_full", `${dropped} not sent, because too many were waiting.`, this.spool?.keepsSpans ? "They are kept on disk and sent at the next start." : "To record fewer runs, lower sampleRate."), true);
   }
 
   private sendsHeldUntil(waitsForNextTry: boolean) {

@@ -331,8 +331,17 @@ const MORE_SECRET_PATTERNS: RegExp[] = [
   new RegExp(START + String.raw`(?:gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{22,}|AKIA[0-9A-Z]{16}|xox[abposr]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{35}|npm_[A-Za-z0-9]{36})` + END, "g"),
 ];
 // The optional backslashes let it match JSON that was serialised into a string first, such as model tool call arguments.
-const SECRET_FIELD = /((?:api[_-]?key|password|secret|token)\\*["']?\s*[:=]\s*(?:\\*["'])?)(?:\\+(?!["'\\])|[^\s"',}\\]){6,}/gi;
+const SECRET_FIELD = /((?:api[_-]?key|password|secret|token)\\*["']?\s*[:=]\s*(?:\\*["'])?)((?:\\+(?!["'\\])|[^\s"',}\\]){6,})/gi;
 // A backslash belongs to the value unless it is the escape of a closing quote, so passwords with backslashes are masked whole.
+
+/** The mask for a secret field. JSON writes a number or a list of them without quotes, so the mask brings the quotes of the field name along. */
+function hideField(match: string, name: string, value: string): string {
+  const quote = /(\\{0,32}["'])\s*[:=]\s*$/.exec(name)?.[1];
+  // Line breaks and tabs between the parts are written out in JSON that was serialised into a string first.
+  if (quote && /^(?:[[\]{]|\\+[nrt])+$/.test(value)) return match;
+  const bare = quote && /^((?:\[|\\+[nrt])*)(?:-?\d[\d.eE+-]*|true|false|null)((?:\]|\\+[nrt])*)$/.exec(value);
+  return bare ? `${name}${bare[1]}${quote}[redacted]${quote}${bare[2]}` : `${name}[redacted]`;
+}
 
 const MESSAGE_ROLES: Record<string, string> = { AIMessage: 'assistant', HumanMessage: 'user', SystemMessage: 'system', ToolMessage: 'tool', FunctionMessage: 'tool' };
 
@@ -389,7 +398,7 @@ function cleanText(value: unknown): string {
   // Without a group the second argument is the position of the match, a number.
   const hide = (_match: string, kept: unknown) => (typeof kept === "string" ? kept : "") + "[redacted]";
   for (const pattern of SECRET_PATTERNS) text = text.replace(pattern, hide);
-  text = text.replace(SECRET_FIELD, '$1[redacted]');
+  text = text.replace(SECRET_FIELD, hideField);
   for (const pattern of MORE_SECRET_PATTERNS) text = text.replace(pattern, hide);
   return text;
 }
@@ -433,7 +442,7 @@ function trailingEnd(text: string, chars: string): number {
 
 const CARD_NUMBER = /\b(?:\d[ -]?){13,19}\b/g;
 // These run beside the ones above and hide more. See START.
-const MORE_EMAILS = /[A-Za-z0-9\u00c0-\u024f._%+-]{1,64}@[A-Za-z0-9\u00c0-\u024f.-]{1,255}\.[A-Za-z]{2,}/g;
+const MORE_EMAILS = /(?:[A-Za-z0-9\u00c0-\u024f._%+-]{1,64}|[^\x00-\x7f]{1,64})@[A-Za-z0-9\u00c0-\u024f.-]{1,255}\.[A-Za-z]{2,}/g;
 const MORE_PHONES = new RegExp(START + String.raw`(?<!\.)(?:\+(?!\d+\.\d+(?![\d.]))[1-9](?:[ .()-]{0,2}\d){8,14}|\+?\d{1,3}[\s.-]?\(?\d{2,4}\)?[\s.-]\d{3,4}[\s.-]\d{3,4})` + END, "g");
 const MORE_CARDS = new RegExp(START + String.raw`(?:\d[ -]?){13,19}` + END, "g");
 /** The usual groups of a card number, so it is also found beside another number, such as its expiry date. */
@@ -455,6 +464,29 @@ function passesLuhn(digits: string): boolean {
 function areDecimals(digits: string, text: string, at: number): boolean {
   const before = /(?<![\w.])(\d{1,9})\.$/.exec(text.slice(Math.max(0, at - 11), at));
   return !!before && /^\d{7}/.test(digits) && (/^0+$/.test(before[1]) || digits.search(CARD_GROUPS) !== 0);
+}
+
+/** Every email has an "@", and every phone or card number has nine digits close together. Most lines have neither. */
+const MAYBE_PERSONAL = /@|(?:\d\D{0,3}){8}\d/;
+/** A string in JSON text, or a number outside one that is long enough for a card. */
+const JSON_VALUE = /"[^"\\]*(?:\\.[^"\\]*)*"|-?\d[\d.eE+-]{12,}/g;
+
+/**
+ * Masks the strings and numbers of a JSON text one by one, as the values they stand for, so a mask never takes a piece of an
+ * escape such as "\n" or leaves a number without quotes. Returns undefined for any other text.
+ */
+function maskJson(text: string, mask: (value: string) => string): string | undefined {
+  if (!/^\s*["{[]/.test(text)) return undefined;
+  try { JSON.parse(text); } catch { return undefined; }
+  // Letters stay written as they were, so a pattern of the caller that is written for escapes still finds them.
+  const isEscaped = !/[^\x00-\x7f]/.test(text);
+  return text.replace(JSON_VALUE, (raw) => {
+    const value: string = raw[0] === '"' ? JSON.parse(raw) : raw;
+    const masked = /[@\d]/.test(value) ? mask(value) : value;
+    if (masked === value) return raw;
+    const written = JSON.stringify(masked);
+    return isEscaped ? written.replace(/[^\x00-\x7f]/g, (letter) => `\\u${letter.charCodeAt(0).toString(16).padStart(4, "0")}`) : written;
+  });
 }
 
 /** Build the clean-up for `redact`. Emails, phone numbers and card numbers are masked unless `pii: false`. */
@@ -482,16 +514,20 @@ function redactorFor(options: RedactionOptions | undefined, run: (text: string, 
     for (const pattern of patterns) text = text.replace(pattern, replacement);
     return options!.fn ? options!.fn(text) : text;
   };
+  const maskPersonal = (text: string) => {
+    text = redactNumericParts(text, (part) => part.replace(CARD_NUMBER, maskCard).replace(CARD_GROUPS, maskCard));
+    // The email rules are slow on a long word, such as an encoded file.
+    if (text.includes("@")) text = text.replace(PII_PATTERNS[0], replacement);
+    text = redactNumericParts(text, (part) => part.replace(PII_PATTERNS[1], replacement));
+    if (text.includes("@")) text = text.replace(MORE_EMAILS, replacement);
+    text = redactNumericParts(text, (part) => part.replace(MORE_PHONES, replacement));
+    return redactNumericParts(text, (part) => part.replace(MORE_CARDS, maskCard));
+  };
+  // Line by line and column by column, so the numbers of a table do not add up to a phone number.
+  const maskLines = (text: string) => text.split(/([\b\f\n\r\t])/).map((line) => MAYBE_PERSONAL.test(line) ? maskPersonal(line) : line).join("");
+  const maskValue = (value: string): string => maskJson(value, maskValue) ?? maskLines(value);
   return (text: string) => {
-    if (maskPii) {
-      text = redactNumericParts(text, (part) => part.replace(CARD_NUMBER, maskCard).replace(CARD_GROUPS, maskCard));
-      // The email rules are slow on a long word, such as an encoded file.
-      if (text.includes("@")) text = text.replace(PII_PATTERNS[0], replacement);
-      text = redactNumericParts(text, (part) => part.replace(PII_PATTERNS[1], replacement));
-      if (text.includes("@")) text = text.replace(MORE_EMAILS, replacement);
-      text = redactNumericParts(text, (part) => part.replace(MORE_PHONES, replacement));
-      text = redactNumericParts(text, (part) => part.replace(MORE_CARDS, maskCard));
-    }
+    if (maskPii) text = maskJson(text, maskValue) ?? maskPersonal(text);
     return patterns.length || options!.fn ? run(text, ownRules) : text;
   };
 }

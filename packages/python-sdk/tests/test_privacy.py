@@ -600,3 +600,50 @@ def test_capture_content_on_one_wrapped_client_covers_its_calls(requests_sent, o
     uncoil.wrap_openai(raw, client=client, capture_content=off).chat.completions.create(model="test-model", messages=[dict(role="user", content=SECRET)])
     sent = json.dumps(spans(requests_sent, client))
     assert "test-model" in sent and SECRET not in sent and "hello" not in sent
+
+
+@pytest.mark.parametrize("value, masked", [
+    ("Ask\nbob@example.test or call\n+1 (555) 123-4567", "Ask\n[redacted] or call\n[redacted]"),
+    ("caf\u00e9@example.test, \u8054\u7cfbbob@example.test", "[redacted], \u8054\u7cfb[redacted]"),
+    ("C:\\bob@example.test", "C:\\[redacted]"),
+    ("\u0438\u0432\u0430\u043d@example.test", "[redacted]"),
+    (4111111111111111, "[redacted]"),
+    # Two lines of a table, which are no phone number together.
+    ("10 200\n300 4000\t5000", "10 200\n300 4000\t5000"),
+])
+def test_json_stays_json_when_a_value_in_it_is_masked(value, masked):
+    redact = uncoil.build_redactor()
+    assert json.loads(redact(json.dumps({"a": value, "\u00e9": [value]}))) == {"a": masked, "\u00e9": [masked]}
+    # The arguments of a model's tool call are JSON in JSON.
+    nested = json.loads(redact(json.dumps({"arguments": json.dumps({"a": value})})))
+    assert json.loads(nested["arguments"]) == {"a": masked}
+
+
+def test_json_stays_json_when_a_secret_is_a_number():
+    from uncoil import _payload
+    value = {"token": 12345678, "secret": [12345678], "arguments": json.dumps({"password": 12345678}), "n": 1}
+    masked = json.loads(_payload(value))
+    assert json.loads(masked.pop("arguments")) == {"password": "[redacted]"}
+    assert masked == {"token": "[redacted]", "secret": ["[redacted]"], "n": 1}
+
+
+@pytest.mark.parametrize("indent", [None, 2, "\t"])
+@pytest.mark.parametrize("secret", [12345678, None, True, [12345678], [[[[[[]]]]]], {"a": 1}])
+def test_indented_json_in_json_stays_json(secret, indent):
+    from uncoil import _payload
+    text = _payload({"arguments": json.dumps({"user": "a", "password": secret}, indent=indent)})
+    assert json.loads(json.loads(text)["arguments"])["user"] == "a"
+    assert isinstance(secret, list) or "12345678" not in text
+
+
+def test_values_that_are_not_masked_keep_their_exact_text():
+    text = '{ "id": 12345678901234567890, "n": 1.50e3, "s": "a\\/\\u00e9 1", "e": "a@example.test" }'
+    assert uncoil.build_redactor()(text) == text.replace("a@example.test", "[redacted]")
+
+
+def test_masking_does_not_make_text_longer_by_escaping_its_letters():
+    redact = uncoil.build_redactor()
+    text = json.dumps({"text": "\u5ba2\u6237 a@example.test"}, ensure_ascii=False)
+    assert redact(text) == text.replace("a@example.test", "[redacted]")
+    half = '{"text": "\u5ba2 \\ud800 a@example.test"}'
+    assert redact(half) == half.replace("a@example.test", "[redacted]")

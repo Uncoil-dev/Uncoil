@@ -791,19 +791,25 @@ let openInProcess = 0;
 let lastTimeoutAt = 0;
 let lastAcceptedAt = 0;
 /**
- * For each address of Uncoil, over all clients: whether it answers, as far as known. Until it does, one request at a time finds out.
- * Node.js looks up names on a few threads that the whole app shares, and a name that gets no answer holds one of them for many
- * seconds, so several requests at once would stop the app's own connections. An answer that is slow for another reason does not
- * hold the others back: `askedAt` is when the first of the `tries` under way began. `hangs`: the last request that failed got no answer in time, so another one could take as long.
+ * For each address of Uncoil, over all clients. Node.js looks up names on a few threads that the whole app shares, and a name that gets
+ * no answer holds one of them for many seconds, so several requests at once would stop the app's own connections. So one request goes
+ * first. Its try shows that names are found in time (`isOpen`) when it gets an answer or fails quickly, and then all clients send.
+ * `askedAt` is when the first of the `tries` under way began. `hangs`: the last request that failed got no answer in time, so another
+ * one could take as long.
  */
-type Address = { answers: boolean; hangs: boolean; open: number; tries: number; askedAt: number; waiting: Set<() => void> };
-/** How long only one request is open, so a name that is found in time is not looked up by many at once. */
-const FIRST_ANSWER_WAIT_MS = 250;
+type Address = { isOpen: boolean; hangs: boolean; requests: number; tries: number; askedAt: number; waiting: Set<() => void> };
+/** A try that fails sooner than this did not wait for a name, and one that takes longer without a name to look up waits for its answer. */
+const SLOW_NAME_MS = 250;
 const addresses = new Map<string, Address>();
 function addressOf(url: string): Address {
   let address = addresses.get(url);
-  if (!address) addresses.set(url, address = { answers: false, hangs: false, open: 0, tries: 0, askedAt: Infinity, waiting: new Set() });
+  if (!address) addresses.set(url, address = { isOpen: false, hangs: false, requests: 0, tries: 0, askedAt: Infinity, waiting: new Set() });
   return address;
+}
+function wakeAll(address: Address) {
+  const waiting = [...address.waiting];
+  address.waiting.clear();
+  for (const wake of waiting) wake();
 }
 /** Whether a name is being looked up somewhere in the app. */
 const isLookingUp = () => typeof process !== "undefined" && process.getActiveResourcesInfo?.().includes("GetAddrInfoReqWrap") === true;
@@ -1315,7 +1321,6 @@ export class UncoilClient {
     this.lastFailed = span;
     // When others got through meanwhile, or none but this one failed yet, it may be about this span, so only that one is held back.
     if (now < this.pausedUntil || this.acceptedSpans > span.acceptedAtStart || (mayBeTheSpan && !another && this.outageTries === 0)) return;
-    addressOf(this.ingestUrl).answers = false;
     const pause = Math.min(FIRST_OUTAGE_PAUSE_MS * 2 ** this.outageTries++, MAX_OUTAGE_PAUSE_MS);
     // The random part keeps many apps from coming back at the same moment.
     this.pausedUntil = now + Math.max(pause * (1 + Math.random() / 4), retryAfter);
@@ -1356,28 +1361,28 @@ export class UncoilClient {
     // Waits for the last answers of the try before, so a finished script is not kept running by one slow request after another.
     if (this.outageTries > 0 && this.openRequests > 0) return;
     const address = addressOf(this.ingestUrl);
-    const isSlow = address.open > 0 && now >= address.askedAt + FIRST_ANSWER_WAIT_MS && !isLookingUp();
-    if (!address.answers && address.open > 0 && !isSlow) {
+    const isSlow = now >= address.askedAt + SLOW_NAME_MS && !isLookingUp();
+    if (!address.isOpen && address.requests > 0 && !isSlow) {
       if (this.waiting.length === 0) return;
       address.waiting.add(this.wake);
-      const left = address.askedAt + FIRST_ANSWER_WAIT_MS - now;
-      this.wakeAt(now + (left > 0 && left < FIRST_ANSWER_WAIT_MS ? left : FIRST_ANSWER_WAIT_MS));
+      const left = address.askedAt + SLOW_NAME_MS - now;
+      this.wakeAt(now + (left > 0 && left < SLOW_NAME_MS ? left : SLOW_NAME_MS));
       return;
     }
-    const maxOpen = address.answers || isSlow ? this.maxOpen : 1;
+    const maxOpen = this.outageTries === 0 && (address.isOpen || isSlow) ? this.maxOpen : 1;
     for (let i = 0; i < this.waiting.length && this.openRequests < maxOpen;) {
       const open = this.openRequestsByRun.get(this.waiting[i].runId) ?? 0;
       if (open >= MAX_OPEN_REQUESTS_PER_RUN || this.waiting[i].notBefore > now) { i++; continue; }
       const [span] = this.waiting.splice(i, 1);
       this.openRequests++;
       openInProcess++;
-      address.open++;
+      address.requests++;
       span.acceptedAtStart = this.acceptedSpans;
       this.openRequestsByRun.set(span.runId, open + 1);
       void this.post(span).catch(() => "done" as const).then((result) => {
         this.openRequests--;
         openInProcess--;
-        address.open--;
+        address.requests--;
         const left = (this.openRequestsByRun.get(span.runId) ?? 1) - 1;
         if (left > 0) this.openRequestsByRun.set(span.runId, left);
         else this.openRequestsByRun.delete(span.runId);
@@ -1387,9 +1392,7 @@ export class UncoilClient {
         else if (again) this.waiting.push(span);
         else span.done(span.accepted === true);
         this.sendWaiting();
-        const others = [...address.waiting];
-        address.waiting.clear();
-        for (const wake of others) wake();
+        wakeAll(address);
       });
     }
     if (this.openRequests === 0 && this.waiting.length > 0) {
@@ -1404,8 +1407,10 @@ export class UncoilClient {
     const address = addressOf(this.ingestUrl);
     const doFetch = async () => {
       if (address.tries++ === 0) address.askedAt = clock();
+      const start = clock();
+      let isAnswered = false;
       try {
-        return await unrecordedRequest(() => fetch(this.ingestUrl, {
+        const response = await unrecordedRequest(() => fetch(this.ingestUrl, {
           method: 'POST',
           signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
           headers: {
@@ -1414,7 +1419,13 @@ export class UncoilClient {
           },
           body: span.body,
         }));
-      } finally { if (--address.tries === 0) address.askedAt = Infinity; }
+        isAnswered = true;
+        return response;
+      } finally {
+        if (--address.tries === 0) address.askedAt = Infinity;
+        address.isOpen = isAnswered || clock() - start < SLOW_NAME_MS;
+        if (address.isOpen) wakeAll(address);
+      }
     };
     try {
       // A dropped connection (reset, DNS blip) is retried once; a timeout is not, so a hung host cannot hold a span for two full timeouts.
@@ -1424,7 +1435,7 @@ export class UncoilClient {
         return doFetch();
       });
       // Most of these are over in a moment, so try once more after Retry-After (at most 5s) before holding everything back.
-      if (isOutageStatus(statusOf(response)) && this.outageTries === 0 && (this.failingSince === undefined || address.answers)) {
+      if (isOutageStatus(statusOf(response)) && this.outageTries === 0) {
         await sleep(retryAfterMs(response.headers.get("Retry-After")));
         response = await doFetch();
       }
@@ -1437,7 +1448,6 @@ export class UncoilClient {
         this.hangs = false;
         this.pauseForOutage(span, retryAfterMs(response.headers.get("Retry-After")), true);
       } else {
-        address.answers = true;
         if (this.outageTries > 0) this.outageTries = this.pausedUntil = 0;
         this.failingSince = this.lastFailed = undefined;
       }

@@ -489,16 +489,35 @@ describe("in-flight limit", () => {
     expect(most).toBe(36);
   });
 
-  it("keeps to one request while the first waits for its second try", async () => {
-    let requests = 0;
-    vi.stubGlobal("fetch", vi.fn(async () => { requests++; throw new TypeError("fetch failed"); }));
-    const clients = Array.from({ length: 12 }, () => new UncoilClient({ apiKey: KEY, host: "http://127.0.0.1:5", onError: () => {}, flushOnExit: false }));
-    for (const client of clients) for (let i = 0; i < 10; i++) void client.ingest({ spanType: "tool_call", runId: `r${i}` });
-    await new Promise((resolve) => setTimeout(resolve, 800));
-    expect(requests).toBe(1);
+  it("keeps to one request after a slow lookup that failed, and not after a quick failure", async () => {
+    vi.spyOn(process, "getActiveResourcesInfo").mockReturnValue(["GetAddrInfoReqWrap"]);
+    onTestFinished(() => { vi.restoreAllMocks(); });
+    for (const [failsAfter, expected] of [[300, 1], [0, 20]]) {
+      let requests = 0;
+      vi.stubGlobal("fetch", vi.fn(async () => { requests++; await new Promise((resolve) => setTimeout(resolve, failsAfter)); throw new TypeError("fetch failed"); }));
+      const clients = [1, 2].map(() => new UncoilClient({ apiKey: KEY, host: `http://127.0.0.1:5/${failsAfter}`, onError: () => {}, flushOnExit: false }));
+      for (const client of clients) for (let i = 0; i < 10; i++) void client.ingest({ spanType: "tool_call", runId: `r${i}` });
+      await new Promise((resolve) => setTimeout(resolve, 800));
+      expect(requests).toBe(expected);
+      mockFetch();
+      await Promise.all(clients.map((client) => client.flush(15_000)));
+    }
+  }, 30_000);
+
+  it("ends ten clients of a refused port in about the time of one", async () => {
+    const took: number[] = [];
+    vi.stubGlobal("fetch", vi.fn(async () => { throw new TypeError("fetch failed"); }));
+    for (const count of [1, 10]) {
+      const clients = Array.from({ length: count }, () => new UncoilClient({ apiKey: KEY, host: `http://127.0.0.1:6/${count}`, onError: () => {}, flushOnExit: false }));
+      for (const client of clients) void client.ingest({ spanType: "tool_call", runId: "r" });
+      const start = performance.now();
+      await Promise.all(clients.map((client) => client.flush()));
+      took.push(performance.now() - start);
+    }
+    expect(took[1] - took[0]).toBeLessThan(700);
     mockFetch();
-    await Promise.all(clients.map((client) => client.flush(15_000)));
-  }, 20_000);
+    await flushAll(15_000);
+  }, 30_000);
 
   it("takes many large steps at once while Uncoil answers", async () => {
     const { calls, open } = closedHost();

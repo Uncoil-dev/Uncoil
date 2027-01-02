@@ -450,6 +450,13 @@ function passesLuhn(digits: string): boolean {
   return sum % 10 === 0;
 }
 
+/** Whether the digits at `at` are the decimals of a number such as 0.5647800668523641. After any whole number but 0, digits
+ *  with the shape of a real card still count as a card, as in "1.4242424242424242". */
+function areDecimals(digits: string, text: string, at: number): boolean {
+  const before = /(?<![\w.])(\d{1,9})\.$/.exec(text.slice(Math.max(0, at - 11), at));
+  return !!before && /^\d{7}/.test(digits) && (/^0+$/.test(before[1]) || digits.search(CARD_GROUPS) !== 0);
+}
+
 /** Build the clean-up for `redact`. Emails, phone numbers and card numbers are masked unless `pii: false`. */
 export function buildRedactor(options?: RedactionOptions): ((text: string) => string) | undefined {
   return redactorFor(options, (text, rule) => rule(text));
@@ -466,7 +473,11 @@ function redactorFor(options: RedactionOptions | undefined, run: (text: string, 
     } else patterns.push(new RegExp(pattern.source, pattern.flags.includes("g") ? pattern.flags : `${pattern.flags}g`));
   }
   if (!patterns.length && !maskPii && !options.fn) return undefined;
-  const maskCard = (m: string) => { const d = m.replace(/\D/g, ""); return d.length >= 13 && passesLuhn(d) ? replacement + m.slice(trailingEnd(m, " -")) : m; };
+  const maskCard = (m: string, ...rest: unknown[]) => {
+    const d = m.replace(/\D/g, "");
+    if (d.length < 13 || !passesLuhn(d) || areDecimals(m, rest[rest.length - 1] as string, rest[rest.length - 2] as number)) return m;
+    return replacement + m.slice(trailingEnd(m, " -"));
+  };
   const ownRules = (text: string) => {
     for (const pattern of patterns) text = text.replace(pattern, replacement);
     return options!.fn ? options!.fn(text) : text;

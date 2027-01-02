@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import OpenAI from "openai";
-import { UncoilClient, span, llmCall, toolCall, traceTools, wrapAnthropic, wrapOpenAI, init, uninit, traceAgent, uncoilMiddleware, UncoilLangGraphHandler } from "../src/index";
+import { UncoilClient, buildRedactor, span, llmCall, toolCall, traceTools, wrapAnthropic, wrapOpenAI, init, uninit, traceAgent, uncoilMiddleware, UncoilLangGraphHandler } from "../src/index";
 import { setContentOffForApp } from "../src/privacy";
 
 const KEY = "uncoil_sk_live_eu_abcdefghijklmnop";
@@ -465,4 +465,13 @@ it.each([
   await client.flush();
   expect(spansSent().length).toBeGreaterThan(0);
   expect(JSON.stringify(sent)).not.toMatch(new RegExp(`${SECRET}|hello`));
+});
+
+it("does not take decimals for a card number", () => {
+  const redact = buildRedactor({})!;
+  for (const text of ['{"durationSeconds": 0.5647800668523641}', "[-0.5647800668523641, 12.5647800668523641]", "0.5647800668523641 3"]) expect(redact(text)).toBe(text);
+  expect(redact("0.5647800668523641 4242 4242 4242 4242")).toBe("0.5647800668523641 [redacted]");
+  expect(redact("$0.4242 4242 4242 4242")).toBe("$0.[redacted]");
+  expect(redact("1.4242424242424242")).toBe("1.[redacted]");
+  expect(redact("card.4242424242424242")).toBe("card.[redacted]");
 });

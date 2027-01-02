@@ -166,6 +166,7 @@ _MORE_PHONES = re.compile(_START + r"(?<!\.)(?:\+(?!\d+\.\d+(?![\d.]))[1-9](?:[ 
 _MORE_CARDS = re.compile(_START + r"(?:\d[ -]?){13,19}" + _END)
 # The usual groups of a card number, so it is also found beside another number, such as its expiry date.
 _CARD_GROUPS = re.compile(_START + r"(?:(?:4\d|5[1-5]|2[2-7]|6\d|3[0-9])\d\d([ -]?)\d{4}\1\d{4}\1\d{4}|3[47]\d\d([ -]?)\d{6}\2\d{5})" + _END)
+_BEFORE_DECIMALS = re.compile(r"(?<![\w.])(\d{1,9})\.$")
 _ESCAPED_LETTER = re.compile(r"\\+u(?:([dD][89abAB][0-9a-fA-F]{2})\\+u([dD][c-fC-F][0-9a-fA-F]{2})|(?![dD][89a-fA-F])([0-9a-fA-F]{4}))")
 
 
@@ -193,6 +194,15 @@ def _passes_luhn(digits: str) -> bool:
     return total % 10 == 0
 
 
+def _are_decimals(match: "re.Match[str]") -> bool:
+    """Whether the digits are the decimals of a number such as 0.5647800668523641. After any whole number but 0, digits
+    with the shape of a real card still count as a card, as in "1.4242424242424242"."""
+    before = _BEFORE_DECIMALS.search(match.string[max(0, match.start() - 11):match.start()])
+    if not before or not match.group(0)[:7].isdigit():
+        return False
+    return not before.group(1).strip("0") or not _CARD_GROUPS.match(match.group(0))
+
+
 def build_redactor(pii: bool = True, patterns: Optional[List[Any]] = None, fn: Optional[Callable[[str], str]] = None, replacement: str = "[redacted]") -> Optional[Callable[[str], str]]:
     """Build the clean-up applied to prompts and answers. Emails, phone numbers and card numbers are masked unless pii=False."""
     return _redactor_for(lambda text, rule: rule(text), pii, patterns, fn, replacement)
@@ -212,7 +222,7 @@ def _redactor_for(run: Callable[[str, Callable[[str], str]], str], pii: bool = T
     def _card(match: "re.Match[str]") -> str:
         text = match.group(0)
         digits = re.sub(r"\D", "", text)
-        if len(digits) < 13 or not _passes_luhn(digits):
+        if len(digits) < 13 or not _passes_luhn(digits) or _are_decimals(match):
             return text
         # The pattern can end on a separator; keep it so the next word stays apart.
         return replacement + text[len(text.rstrip(" -")):]

@@ -276,6 +276,19 @@ def test_deterministic_diagnostic_corpus_and_mixed_values():
     assert redact("12345678-1234-4234-8234-123456789012, 4111 1111 1111 1111") == "12345678-1234-4234-8234-123456789012, [redacted]"
 
 
+def test_decimals_are_not_taken_for_a_card_number():
+    redact = uncoil.build_redactor()
+    for text in ('{"durationSeconds": 0.5647800668523641}', "[-0.5647800668523641, 12.5647800668523641]", "0.5647800668523641 3"):
+        assert redact(text) == text
+    for text, masked in (
+        ("0.5647800668523641 4242 4242 4242 4242", "0.5647800668523641 [redacted]"),
+        ("$0.4242 4242 4242 4242", "$0.[redacted]"),
+        ("1.4242424242424242", "1.[redacted]"),
+        ("card.4242424242424242", "card.[redacted]"),
+    ):
+        assert redact(text) == masked
+
+
 def test_serialized_secrets_remain_masked_with_diagnostics(requests_sent):
     client = make()
     identifier = "12345678-1234-4234-8234-123456789012"

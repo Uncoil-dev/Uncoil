@@ -75,6 +75,9 @@ ROUNDING_USD = 1e-9
 MAX_OWN_SPEND_PERIODS = 1_000
 
 
+_T = TypeVar("_T")
+_F = TypeVar("_F", bound=Callable[..., Any])
+
 # The current run and step for this thread or async task. Context variables keep concurrent runs apart, so
 # steps from two agents running at once never land in each other's trace.
 _current_run: "Var[Optional[str]]" = Var("uncoil_run", default=None)
@@ -85,24 +88,40 @@ _opened_in: "Var[Optional[str]]" = Var("uncoil_opened_in", default=None)
 
 _current_client: "Var[Optional[UncoilClient]]" = Var("uncoil_client", default=None)
 _current_trace: "Var[Optional[str]]" = Var("uncoil_trace", default=None)
-# Set while the SDK makes its own requests and while it runs the app's redact function. An app can trace the HTTP client we send with,
+# True on the SDK's own threads, and on a thread of the app the frame that makes a request or runs the app's redact function. An app can trace the HTTP client we send with,
 # a log handler that client writes to, or a helper of its redact function: recording those would make a new step for every step.
-_own_work: "Var[bool]" = Var("uncoil_own_work", default=False)
+_own_work: "Var[Any]" = Var("uncoil_own_work", default=False)
 # Identity fields (sessionId, endUserId, ...) given to trace_agent for the current call; they apply to every step in it.
 _trace_fields: "Var[Dict[str, Any]]" = Var("uncoil_trace_fields", default={})
 
 
-@contextlib.contextmanager
-def _not_recorded() -> Iterator[None]:
-    token = _own_work.set(True)
+def _not_recorded(work: Callable[[], _T]) -> _T:
+    """Run something whose steps are not recorded."""
+    frame = sys._getframe()
+    token = _own_work.set(frame)
     try:
-        yield
+        return work()
     finally:
-        restore(_own_work, token, True)
+        restore(_own_work, token, frame)
+
+
+def _is_own_work() -> bool:
+    """An error raised by a signal handler of the app can stop `_not_recorded` before it takes its mark back. So the mark only counts
+    while its frame is still running: without that, nothing would be recorded or guarded any more."""
+    mark = _own_work.get()
+    if isinstance(mark, bool):
+        return mark
+    frame: Any = sys._getframe()
+    while frame is not None:
+        if frame is mark:
+            return True
+        frame = frame.f_back
+    if not in_collection(): _own_work.keep(False)
+    return False
 
 
 def _keep_last_run(run_id: str) -> None:
-    if not _own_work.get(): _last_run.keep(run_id)
+    if not _is_own_work(): _last_run.keep(run_id)
 
 
 class _AgentScope:
@@ -124,7 +143,6 @@ def _same_project(one: Any, other: Any) -> bool:
     return one is other or isinstance(one, UncoilClient) and isinstance(other, UncoilClient) and one._sends_with(other)
 
 
-_F = TypeVar("_F", bound=Callable[..., Any])
 
 MAX_PAYLOAD_CHARS = 10_000
 # Most tags, and longest tag, the ingest route accepts on one span.
@@ -608,8 +626,7 @@ def _within(seconds: float, request: Callable[[], Any]) -> Any:
     try:
         thread.start()
     except RuntimeError:  # no more threads: the client's own timeout has to do
-        with _not_recorded():
-            return request()
+        return _not_recorded(request)
     thread.join(seconds)
     if failure:
         raise failure[0]
@@ -972,6 +989,9 @@ class UncoilClient:
         self.sample_rate = float(sample_rate)
         self.keep_errors = keep_errors
         self._own_rules = bool(redact and (redact.get("patterns") or redact.get("fn")))
+        if redact and callable(redact.get("fn")):
+            users_fn = redact["fn"]
+            redact = {**redact, "fn": lambda text: _not_recorded(lambda: users_fn(text))}
         self._redactor = _redactor_for(lambda text, rule: with_rule(text, MAX_PAYLOAD_CHARS, rule), **(redact or {}))
         key_region = self._api_key_region(self.api_key)
         # With no region set, the key's own region picks the host, so a US key works without extra config.
@@ -1107,10 +1127,13 @@ class UncoilClient:
                 return
             self._warned.add(error.code)
         if self.on_error:
+            token = _own_work.set(False)  # the handler is the app's code, so its steps are recorded also on a thread of ours
             try:
                 self.on_error(error)
             except Exception as problem:  # a faulty handler must never break the app
                 if raised_by_signal(problem): raise
+            finally:
+                restore(_own_work, token, False)
         else:
             say(f"Uncoil Warning: {error}")
 
@@ -1651,10 +1674,7 @@ class UncoilClient:
 
         def clean(text: str) -> str:
             text = text if saved else _redact(text)
-            masked: Any = text
-            if self._redactor and text:
-                with _not_recorded():
-                    masked = self._redactor(text)
+            masked: Any = self._redactor(text) if self._redactor and text else text
             if not isinstance(masked, str):
                 raise TypeError("redact did not return a string")
             return masked
@@ -1741,7 +1761,7 @@ class UncoilClient:
     def ingest(self, **kwargs):
         """Send one step. Outside any run, and without a ``runId``, it becomes a run of its own that is closed right away,
         like a wrapped provider call. Otherwise all such steps would pile up in one run that never ends."""
-        if not self.api_key or _own_work.get():
+        if not self.api_key or _is_own_work():
             return
         try:
             self._ingest(kwargs)
@@ -1857,7 +1877,7 @@ class UncoilClient:
             return strip_feedback_content(payload)
 
     def _send_feedback(self, payload: Dict[str, Any]):
-        if not self.api_key or _own_work.get():
+        if not self.api_key or _is_own_work():
             return
         if not self.project_id:
             say("Uncoil Warning: project_id is required for feedback and score helpers. Pass project_id= to UncoilClient; the id is in the dashboard URL and in project settings.")
@@ -1909,8 +1929,7 @@ class UncoilClient:
         try:
             headers = {"Authorization": f"Bearer {self.api_key}", "Content-Type": "application/json"}
             transport = self._http or _requests_fallback
-            with _not_recorded():
-                response = transport.post(f"{self.host}/api/feedback", headers=headers, json={"projectId": self.project_id, **body}, timeout=5)
+            response = _not_recorded(lambda: transport.post(f"{self.host}/api/feedback", headers=headers, json={"projectId": self.project_id, **body}, timeout=5))
         except Exception as exc:
             self._report(UncoilError(f"{signal}_failed", f"Failed to record evaluation signal: {type(exc).__name__}.", "Check your connection and host."))
             return
@@ -2339,7 +2358,7 @@ def span(name: str, type: str = "span", input: Any = None, metadata: Optional[Di
     adds the Spend Guard (`guard="safe"` uses the default limits): cost cap, loop stop and kill switch checked before every step of the run.
     `nested` marks an agent called inside another one, which can have limits of its own (used by `trace_agent`).
     """
-    if _own_work.get():
+    if _is_own_work():
         yield Span(name, type)
         return
     is_agent = root or nested

@@ -1184,14 +1184,24 @@ def test_the_same_of_a_long_text_is_sent_as_when_the_whole_of_it_is_cleaned():
 
 
 def test_only_a_part_of_a_chat_with_long_messages_goes_through_the_rules():
-    lengths, message = [], "a line about order 7\n" * 3_000
+    lengths = []
 
     def clean(text):
         lengths.append(len(text))
         return text
-    chat = [item for _ in range(30) for item in ({"role": "user", "content": message}, {"role": "assistant", "content": "ok"})]
-    clean_and_cut(json.dumps(chat), uncoil.MAX_PAYLOAD_CHARS, clean)
-    assert sum(lengths) < 200_000
+    def without_counts(text): return re.sub(r"truncated \d+ chars", "", text)
+    for lines in (1_200, 2_500, 10_000):
+        lengths.clear()
+        chat = [item for _ in range(30) for item in ({"role": "user", "content": "a line about order 7\n" * lines}, {"role": "assistant", "content": "ok"})]
+        sent = clean_and_cut(json.dumps(chat), uncoil.MAX_PAYLOAD_CHARS, clean)
+        assert sum(lengths) < 200_000
+        assert without_counts(sent) == without_counts(cut_text(json.dumps(chat), uncoil.MAX_PAYLOAD_CHARS))
+
+
+def test_short_items_after_a_long_first_one_stay():
+    for lines in (1_200, 2_500, 10_000):
+        result = ["a line about order 7\n" * lines, "ok", "second"] + [f"row {i} " * 2_000 for i in range(60)]
+        assert json.loads(uncoil._payload(result))[1:3] == ["ok", "second"]
 
 
 def test_no_part_of_a_secret_from_any_place_in_a_long_text_is_sent(client):
@@ -1243,8 +1253,52 @@ def test_the_app_gets_its_own_error_when_its_step_cannot_be_recorded(client, mon
         with uncoil.span("step", client=client): deeper()
 
     if what == "recursion":
-        with pytest.raises(RecursionError): deeper()
+        # At the limit Python has no room left to take the innermost steps back, so they stay open in this context.
+        with pytest.raises(RecursionError): contextvars.copy_context().run(deeper)
         return
     monkeypatch.setattr(client, "ingest", lambda **step: 1 / 0)
     with pytest.raises(KeyError):
         with uncoil.span("step", client=client): raise KeyError("own")
+
+
+@pytest.mark.parametrize("redact", [None, {"fn": str.lower}])
+def test_recording_and_the_guard_stay_on_after_an_error_of_a_signal_handler_in_our_masking(monkeypatch, redact):
+    class TooLate(Exception): pass
+    recorder, restore, late = Recorder(redact=redact), uncoil.restore, [True]
+
+    def interrupted(var, *rest):
+        # Where a time limit of the app can stop us: just before the mark for the redact function is taken back.
+        if var is uncoil._own_work and late: raise late.pop() and TooLate()
+        restore(var, *rest)
+
+    monkeypatch.setattr(uncoil, "restore", interrupted)
+
+    def job():
+        try: recorder.ingest(spanType="tool", runId="r", input="x")
+        except TooLate: pass
+        recorder.sent.clear()
+        with pytest.raises(uncoil.GuardStopError):
+            with uncoil.span("job", client=recorder, root=True, guard=uncoil.GuardPolicy(max_steps=2)):
+                for _ in range(5):
+                    with uncoil.span("step", client=recorder): pass
+    contextvars.copy_context().run(job)
+    assert len([span for span in recorder.sent if span.get("toolName") == "step"]) >= 2
+
+
+def test_steps_of_the_app_in_on_error_are_recorded_and_guarded():
+    stopped = []
+
+    def on_error(error):
+        try:
+            with uncoil.span("tell the team", client=recorder, root=True, guard=uncoil.GuardPolicy(max_steps=1)):
+                for _ in range(3):
+                    with uncoil.span("step", client=recorder): pass
+        except uncoil.GuardStopError: stopped.append(error.code)
+
+    recorder = Recorder(on_error=on_error)
+
+    def sender():
+        uncoil._own_work.set(True)
+        recorder._report(uncoil.UncoilError("outage", "", ""))
+    contextvars.copy_context().run(sender)
+    assert stopped == ["outage"] and "step" in by_name(recorder.sent)

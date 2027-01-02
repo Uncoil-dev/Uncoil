@@ -4,6 +4,8 @@ type Leaf = { from: number; to: number; key: string; frame: Frame; text?: string
 export type JsonRules = {
   /** Cleans one decoded string, or one number as it is written. */
   clean: (text: string) => string;
+  /** True for a number that is a measurement and not a phone or card number. */
+  isMeasurement: (raw: string, key: string) => boolean;
   /** True for a field such as `tokens`, where only strings that look like credentials are hidden. */
   isTokenList: (key: string) => boolean;
   looksLikeCredential: (text: string) => boolean;
@@ -185,7 +187,7 @@ export function redactJson(source: string, rules: JsonRules): string | undefined
     let next = value;
     if (leaf.masked) next = rules.secret(leaf.key, null, false)!;
     else {
-      next = rules.clean(value);
+      next = isNumber && rules.isMeasurement(value, leaf.key) ? value : rules.clean(value);
       if (!leaf.isKey && !leaf.frame.array && !/^\[REDACTED_[A-Z_]+\]$/.test(next)) next = rules.secret(leaf.key, value, isNumber) ?? next;
     }
     if (leaf.frame.tokens && !leaf.isKey && leaf.text !== undefined && next === value && rules.looksLikeCredential(value)) next = "[REDACTED_SECRET]";

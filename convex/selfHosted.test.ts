@@ -9,7 +9,7 @@ const COPY = { UNCOIL_SELF_HOSTED: "true", SITE_URL: "https://traces.acme.exampl
 const use = (env: Record<string, string | undefined>) => { for (const [name, value] of Object.entries(env)) vi.stubEnv(name, value); };
 
 beforeEach(() => vi.stubEnv("UNCOIL_API_KEY_HASH_SECRET", "api-key-secret-for-tests"));
-afterEach(() => vi.unstubAllEnvs());
+afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
 
 /** What a brand new account can do, asked through the same functions the app, the SDKs and the ingest route call. */
 async function newAccount() {
@@ -126,4 +126,21 @@ test.each([
   await t.mutation(api.retention.purgeExperiments, asked);
   const left = await t.run(async (ctx) => [(await ctx.db.query("agentRuns").collect()).length, (await ctx.db.query("experiments").collect()).length]);
   expect(left).toEqual([kept, kept]);
+});
+
+describe("a copy with an empty database", () => {
+  // The first session token makes the key it is signed with, so the key table must take every field Better Auth writes.
+  test("gives its first person a session the app accepts", async () => {
+    use({ ...COPY, BETTER_AUTH_SECRET: "test-secret-".padEnd(40, "x") });
+    vi.stubGlobal("fetch", async () => new Response(""));
+    const t = convexTest(schema, modules);
+    t.registerComponent("betterAuth", authSchema, import.meta.glob("./betterAuth/**/*.ts"));
+    const headers = { host: "traces.acme.example", origin: COPY.SITE_URL, "content-type": "application/json", "cf-connecting-ip": "203.0.113.7" };
+    const signUp = await t.fetch("/api/auth/sign-up/email", { method: "POST", headers, body: JSON.stringify({ name: "Boss", email: "boss@acme.com", password: "long-enough-password" }) });
+    expect(signUp.status).toBe(200);
+    const cookie = /([^\s,;]*session_token=[^;]+)/.exec(signUp.headers.get("set-cookie") ?? "")?.[1] ?? "";
+    const token = await t.fetch("/api/auth/convex/token", { headers: { ...headers, cookie } });
+    expect(token.status).toBe(200);
+    expect(((await token.json()) as { token: string }).token.split(".")).toHaveLength(3);
+  });
 });

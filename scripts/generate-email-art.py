@@ -95,7 +95,18 @@ def banner():
     render(c, "strip", px=3)
 
 
+def ground():
+    """The site's paper and its grid as a see-through tint: paper on white, near-black on a mail app's own dark page."""
+    grid = np.asarray(Image.open(os.path.join(art.OUT, "paper.png")).convert("RGBA")).astype(float)
+    line = grid[..., 3:] / 255
+    paper = np.array([231, 229, 225]) * (1 - line) + grid[..., :3] * line
+    alpha = np.ceil(255 - paper.min(axis=2, keepdims=True))
+    tint = 255 - (255 - paper) * 255 / alpha
+    Image.fromarray(np.concatenate([tint, alpha], axis=2).clip(0, 255).round().astype("uint8"), "RGBA").save(os.path.join(art.OUT, "ground.png"), optimize=True)
+
+
 if __name__ == "__main__":
     welcome_hero()
     no_trace_hero()
     banner()
+    ground()

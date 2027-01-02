@@ -3,11 +3,12 @@ import { ownerEmail, projectContact } from "./ownerEmail";
 import type { Id } from "./_generated/dataModel";
 import { internalAction, internalMutation, internalQuery } from "./_generated/server";
 import { v } from "convex/values";
-import { escapeHtml, sendEmail } from "./notify";
+import { sendEmail } from "./notify";
 import { siteBase } from "./alertMessages";
 import { createUnsubscribeToken, unsubscribeUrl } from "./emailUnsubscribe";
 import { isInternalProject } from "../src/lib/internal-test";
 import { isSetupCheckRun } from "../src/lib/onboarding-runs";
+import { renderNotice, type NoticeBlock } from "../src/lib/email-templates";
 
 const HOUR = 60 * 60_000;
 
@@ -45,7 +46,7 @@ const SITE = siteBase(process.env.SITE_URL);
 
 /**
  * The one setup reminder, listing every quiet project the owner has.
- * Plain text, no tracking. Asks for a real agent run, because a passing setup check only proves the connection.
+ * No tracking. Asks for a real agent run, because a passing setup check only proves the connection.
  */
 export function setupNudgeEmail(projects: readonly { name: string; projectId: string }[], unsubscribeLink?: string) {
   const checklistUrl = `${SITE}/docs/troubleshooting`;
@@ -57,17 +58,28 @@ export function setupNudgeEmail(projects: readonly { name: string; projectId: st
     "Run your agent once. The test trace from the setup check does not count: only a run from your own agent shows that it is traced.",
   ];
   const detail = steps.join("\n");
-  const htmlDetail = steps.map((step) => `<p>${escapeHtml(step).replace(/`([^`]+)`/g, "<code>$1</code>")}</p>`).join("");
+  const checklist = "If the run does not show up, work through";
   const tail = "This is the only reminder we send. Reply to this email if you are stuck.";
   const stop = unsubscribeLink ? `Stop setup reminders: ${unsubscribeLink}` : "";
   const textProjects = one ? `Your project: ${lines[0].url}` : lines.map((l) => `- ${l.name}: ${l.url}`).join("\n");
-  const htmlProjects = one
-    ? `<a href="${lines[0].url}">Your project</a>`
-    : `<ul>${lines.map((l) => `<li><a href="${l.url}">${escapeHtml(l.name)}</a></li>`).join("")}</ul>`;
+  const blocks: NoticeBlock[] = [
+    ...(one ? [] : lines.map((l): NoticeBlock => ({ link: { label: l.name, url: l.url } }))),
+    { steps: steps.map((text) => ({ text })) },
+    ...(one ? [{ button: { label: "Open your project", url: lines[0].url } }] : []),
+    { link: { before: checklist, label: "this checklist", url: checklistUrl } },
+    { text: tail },
+  ];
   return {
     subject: one ? `Send your first trace to Uncoil for "${projects[0].name}"` : "Send your first trace to Uncoil",
-    text: `${headline}\n\n${one ? "" : `${textProjects}\n\n`}${detail}\n\nIf the run does not show up, work through this checklist: ${checklistUrl}${one ? `\n${textProjects}` : ""}\n\n${tail}${stop ? `\n${stop}` : ""}`,
-    html: `<p>${escapeHtml(headline)}</p>${one ? "" : htmlProjects}${htmlDetail}<p><a href="${checklistUrl}">Checklist for a run that does not show up</a>${one ? ` · ${htmlProjects}` : ""}</p><p>${escapeHtml(tail)}</p>${unsubscribeLink ? `<p><a href="${escapeHtml(unsubscribeLink)}">Stop setup reminders</a></p>` : ""}`,
+    text: `${headline}\n\n${one ? "" : `${textProjects}\n\n`}${detail}\n\n${checklist} this checklist: ${checklistUrl}${one ? `\n${textProjects}` : ""}\n\n${tail}${stop ? `\n${stop}` : ""}`,
+    html: renderNotice({
+      heading: "Send your first trace.",
+      intro: headline,
+      blocks,
+      why: "You get this once because you made a project in Uncoil.",
+      whyLink: unsubscribeLink ? { label: "Stop setup reminders", url: unsubscribeLink } : undefined,
+      origin: SITE,
+    }),
   };
 }
 

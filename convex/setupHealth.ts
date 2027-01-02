@@ -2,11 +2,12 @@ import { v } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { internalAction, internalMutation, internalQuery, query, type MutationCtx } from "./functions";
-import { escapeHtml, sendEmail } from "./notify";
+import { sendEmail } from "./notify";
 import { siteBase } from "./alertMessages";
 import { isInternalProject } from "../src/lib/internal-test";
 import { firstAgentRun } from "../src/lib/onboarding-runs";
 import { maskAddressesIn } from "../src/lib/mask-address";
+import { renderNotice } from "../src/lib/email-templates";
 
 const HOUR = 60 * 60_000;
 const DAY = 24 * HOUR;
@@ -117,7 +118,13 @@ export function setupBrokeEmail(item: { name: string; projectId: string; message
   return {
     subject: `Your Uncoil setup for "${item.name}" needs a look`,
     text: `${item.message}\n\nOpen your project: ${url}`,
-    html: `<p>${escapeHtml(item.message)}</p><p><a href="${url}">Open your project</a></p>`,
+    html: renderNotice({
+      heading: "Your setup needs a look.",
+      intro: item.message,
+      blocks: [{ button: { label: "Open your project", url } }],
+      why: `You get this because your address is on an alert rule in "${item.name}".`,
+      origin: SITE,
+    }),
   };
 }
 

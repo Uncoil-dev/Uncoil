@@ -42,7 +42,8 @@ test("the email asks for a real agent run, says a setup check does not count, an
   }
   expect(email.text).toContain("/docs/troubleshooting");
   expect(email.html).toContain("Demo &lt;agent&gt;");
-  expect(email.html).not.toMatch(/<img/i);
+  // Pictures come from our own fixed addresses, which say nothing about who opened the email.
+  for (const [, src] of email.html.matchAll(/<img src="([^"]+)"/g)) expect(src).toMatch(/^https:\/\/www\.uncoil\.dev\/images\/email\/[\w-]+\.png$/);
 });
 
 test("an owner with several quiet projects gets one email that lists them all", () => {

@@ -5,7 +5,7 @@ import type { QueryCtx } from "./_generated/server";
 import { internal } from "./_generated/api";
 import { ownerEmail, projectContact } from "./ownerEmail";
 import { canAccessProject, canAdminProject } from "./projects";
-import { escapeHtml, sendEmail } from "./notify";
+import { sendEmail } from "./notify";
 import { siteBase } from "./alertMessages";
 import { budgetUsedUp, canGiveBack } from "./freeAiBudget";
 import { DEFAULT_JUDGE_MODEL } from "./autoScoring";
@@ -21,6 +21,7 @@ import { projectPlanTier } from "../src/lib/past-due-grace";
 import { AI_CHECKS_ON_SALE } from "../src/lib/ai-check-packs";
 import { aiCheckDailyLimit, aiCheckMonthlyLimit, monthKey, utcDay } from "../src/lib/plan-limits";
 import { isInternalProject } from "../src/lib/internal-test";
+import { renderNotice } from "../src/lib/email-templates";
 
 const CHART_DAYS = 30;
 const DAY_MS = 86_400_000;
@@ -148,7 +149,8 @@ export const noticeTarget = internalQuery({
 
 /** The AI check email: at 80% of the month's checks, or when they and all top-ups are used. */
 export function aiCheckNoticeEmail(item: { name: string; projectId: string; kind: "warn" | "empty" }) {
-  const url = `${siteBase(process.env.SITE_URL)}/dashboard/${item.projectId}/billing#ai-checks`;
+  const origin = siteBase(process.env.SITE_URL);
+  const url = `${origin}/dashboard/${item.projectId}/billing#ai-checks`;
   const headline = item.kind === "warn"
     ? `"${item.name}" has used 80% of this month's AI checks on Uncoil's model.`
     : `"${item.name}" has used all of this month's AI checks and top-ups, so AI checks are paused.`;
@@ -156,7 +158,13 @@ export function aiCheckNoticeEmail(item: { name: string; projectId: string; kind
   return {
     subject: item.kind === "warn" ? `AI checks for "${item.name}" are at 80%` : `AI checks for "${item.name}" are paused`,
     text: `${headline}\n\n${detail}\n${url}\n\nYou can turn these emails off on the same page.`,
-    html: `<p>${escapeHtml(headline)}</p><p>${escapeHtml(detail)} <a href="${url}">Open Billing</a>.</p><p>You can turn these emails off on the same page.</p>`,
+    html: renderNotice({
+      heading: item.kind === "warn" ? "80% of your AI checks are used." : "AI checks are paused.",
+      intro: headline,
+      blocks: [{ meter: { label: "This month's AI checks", percent: item.kind === "warn" ? 80 : 100 } }, { text: detail }, { button: { label: "Open Billing", url } }],
+      why: "You can turn these emails off on the Billing page.",
+      origin,
+    }),
   };
 }
 

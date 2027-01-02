@@ -10,7 +10,6 @@ import { planById } from "./pricing-plans.ts";
 import { freeDay, latePayment, latePaymentText, oldRunsDeleted, type PaymentState } from "./late-payment.ts";
 
 const CREAM = "#eceae3";
-const PAPER = "#e7e5dd";
 const RULE = "#b9b7ad";
 const INK = "#090909";
 const YELLOW = "#f4d44d";
@@ -29,7 +28,7 @@ function firstName(name?: string) {
 }
 
 function button(label: string, url: string) {
-  return `<table role="presentation" cellpadding="0" cellspacing="0"><tr><td bgcolor="${YELLOW}" style="background:${YELLOW};border:2px solid ${INK};border-right-width:6px;border-bottom-width:6px;padding:13px 20px;"><a href="${escapeHtml(url)}" style="color:${INK};text-decoration:none;font-family:${SANS};font-size:16px;font-weight:700;">${escapeHtml(label)}&nbsp; &rarr;</a></td></tr></table>`;
+  return `<table role="presentation" cellpadding="0" cellspacing="0"><tr><td bgcolor="${INK}" style="background:${INK};border:2px solid ${YELLOW};border-right-width:6px;border-bottom-width:6px;padding:13px 20px;"><a href="${escapeHtml(url)}" style="color:${YELLOW};text-decoration:none;font-family:${SANS};font-size:16px;font-weight:700;">${escapeHtml(label)}&nbsp;&nbsp;&rarr;</a></td></tr></table>`;
 }
 
 function codePanel(label: string, lines: string[], wrap = false) {
@@ -37,10 +36,10 @@ function codePanel(label: string, lines: string[], wrap = false) {
   return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" bgcolor="${INK}" style="background:${INK};margin:0 0 10px;"><tr><td style="padding:16px 20px 4px;font-family:${SANS};font-size:14px;line-height:22px;color:${YELLOW};">${escapeHtml(label)}</td></tr><tr><td style="padding:0 20px 18px;font-family:${MONO};font-size:14px;line-height:23px;color:${CREAM};">${body}</td></tr></table>`;
 }
 
-/** A light ruled box with a bold label above each line. */
+/** A ruled box with a bold label above each line. */
 function notePanel(rows: [label: string, body: string][]) {
   const row = (label: string, body: string) => `<tr><td style="padding:16px 20px 0;font-family:${SANS};font-size:15px;line-height:23px;font-weight:700;color:${INK};">${escapeHtml(label)}</td></tr><tr><td style="padding:2px 20px 0;font-family:${SANS};font-size:15px;line-height:24px;color:#33332f;">${escapeHtml(body)}</td></tr>`;
-  return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" bgcolor="#f6f4ee" style="background:#f6f4ee;border:1px solid ${INK};margin:0 0 10px;">${rows.map(([label, body]) => row(label, body)).join("")}<tr><td style="height:18px;"></td></tr></table>`;
+  return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border:1px solid ${RULE};margin:0 0 10px;">${rows.map(([label, body]) => row(label, body)).join("")}<tr><td style="height:18px;"></td></tr></table>`;
 }
 
 /** Why it failed and the fix, the same two lines the failing step shows in the dashboard. */
@@ -52,37 +51,34 @@ function step(n: number, title: string, body: string) {
   return `<tr><td width="40" valign="top" style="padding:16px 0 0;border-top:1px solid ${RULE};font-family:${SANS};font-size:16px;line-height:24px;color:#77776f;">${n}</td><td style="padding:16px 0;border-top:1px solid ${RULE};"><p style="margin:0 0 3px;font-family:${SANS};font-size:16px;line-height:24px;font-weight:700;color:${INK};">${escapeHtml(title)}</p><p style="margin:0;font-family:${SANS};font-size:15px;line-height:24px;color:#4a4a45;">${body}</p></td></tr>`;
 }
 
-/**
- * Outlook.com and the new Outlook repaint light emails in dark mode and ignore the
- * color-scheme meta. They mark each repainted element with data-ogsb (background) or
- * data-ogsc (text), so a class per inline colour plus an !important rule under those
- * attributes puts the original colours back.
- */
-function lockColors(html: string): string {
-  const backgrounds = new Set<string>();
-  const texts = new Set<string>();
+/** Dark text and its light twin, for mail apps that let an email bring its own dark colours (Apple Mail, Outlook on a Mac). */
+const DARK_TEXT: Record<string, string> = { [INK]: "#f4f2ea", "#33332f": "#d6d4cb", "#4a4a45": "#bdbbb1", "#66645d": "#a9a79d", "#77776f": "#a9a79d" };
+
+/** Gives each element with dark text a class, and the head the rules that turn those classes light in dark mode. */
+function darkMode(html: string, assets: string): string {
   const body = html.replace(/<(\w+)((?:(?!style=)[^>])*)style="([^"]*)"/g, (tag, name: string, attrs: string, style: string) => {
-    const classes: string[] = [];
-    const bg = /(?:^|;)\s*background(?:-color)?:\s*#([0-9a-f]{6})/i.exec(style)?.[1]?.toLowerCase();
-    const fg = /(?:^|;)\s*color:\s*#([0-9a-f]{6})/i.exec(style)?.[1]?.toLowerCase();
-    if (bg) { backgrounds.add(bg); classes.push(`ub-${bg}`); }
-    if (fg) { texts.add(fg); classes.push(`uc-${fg}`); }
-    if (!classes.length || /\sclass=/.test(attrs)) return tag;
-    return `<${name}${attrs.trimEnd()} class="${classes.join(" ")}" style="${style}"`;
+    const colour = /(?:^|;)\s*color:\s*(#[0-9a-f]{6})/i.exec(style)?.[1]?.toLowerCase() ?? "";
+    return DARK_TEXT[colour] ? `<${name}${attrs.trimEnd()} class="t${colour.slice(1)}" style="${style}"` : tag;
   });
-  const rules = [...[...backgrounds].map((c) => `[data-ogsb] .ub-${c},.ub-${c}[data-ogsb]{background-color:#${c} !important}`), ...[...texts].map((c) => `[data-ogsc] .uc-${c},.uc-${c}[data-ogsc]{color:#${c} !important}`)].join("");
-  return body.replace("</head>", `<style>${rules}</style></head>`);
+  const text = Object.entries(DARK_TEXT).map(([from, to]) => `.t${from.slice(1)}{color:${to} !important}`).join("");
+  return body.replace("</head>", `<style>:root{color-scheme:light dark;supported-color-schemes:light dark}@media (prefers-color-scheme:dark){.ground{background:#141412 url(${assets}/images/email/ink.png) center top repeat !important}${text}}</style></head>`);
 }
 
+/**
+ * Most mail apps recolour an email in dark mode, and a style sheet can't stop them. Outlook turns every light background
+ * into the same mid grey, so the paper has no background colour at all: ground.png is a see-through tint that makes paper
+ * on white, and stays near-black on the app's own dark page. Dark panels and the text on them are left as they are, and so
+ * are pictures, which is why the button is dark and the logo brings its own dark tile.
+ */
 function shell(args: { heading: string; greeting?: string; intro: string; content: string; footer: string; assets: string }) {
-  const at = (file: string) => `${escapeHtml(args.assets)}/images/email/${file}`;
-  // The grid is a picture that repeats. Where a mail app leaves it out, the plain colour under it stays.
-  const ground = (colour: string, file: string, padding: string, body: string) => `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" bgcolor="${colour}" background="${at(file)}" style="background:${colour} url(${at(file)}) center top repeat;"><tr><td align="center" style="padding:${padding};"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:520px;"><tr><td align="left" style="word-break:break-word;font-family:${SANS};">${body}</td></tr></table></td></tr></table>`;
-  const logo = `<img src="${at("logo-on-light.png")}" width="140" alt="Uncoil" style="display:block;border:0;outline:none;width:140px;height:auto;font-family:${SANS};font-size:22px;color:${INK};">`;
+  const assets = escapeHtml(args.assets);
+  const at = (file: string) => `${assets}/images/email/${file}`;
+  const ground = (attrs: string, file: string, padding: string, body: string) => `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" ${attrs} background="${at(file)}" style="background-image:url(${at(file)});background-position:center top;"><tr><td align="center" style="padding:${padding};"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:520px;"><tr><td align="left" style="word-break:break-word;font-family:${SANS};">${body}</td></tr></table></td></tr></table>`;
+  const logo = `<img src="${at("logo-tile.png")}" width="164" alt="Uncoil" style="display:block;border:0;outline:none;width:164px;height:auto;font-family:${SANS};font-size:22px;color:${INK};">`;
   const greeting = args.greeting ? `<p style="margin:0 0 14px;font-size:16px;line-height:27px;color:#33332f;">${escapeHtml(args.greeting)}</p>` : "";
   const main = `${logo}<div style="height:36px;line-height:36px;font-size:0;">&nbsp;</div>${greeting}<h1 style="margin:0 0 16px;font-family:${SANS};font-size:32px;line-height:38px;letter-spacing:-1px;font-weight:400;color:${INK};">${args.heading}</h1><p style="margin:0 0 26px;font-size:16px;line-height:27px;color:#33332f;">${args.intro}</p>${args.content}`;
   const footer = `<p style="margin:0;font-size:13px;line-height:21px;color:${RULE};">${args.footer}</p>`;
-  return lockColors(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light only"><meta name="supported-color-schemes" content="light only"></head><body style="margin:0;background:${PAPER};">${ground(PAPER, "paper.png", "40px 24px 26px", main)}${ground(INK, "ink.png", "28px 24px 34px", footer)}</body></html>`);
+  return darkMode(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><meta name="supported-color-schemes" content="light dark"></head><body style="margin:0;">${ground(`class="ground"`, "ground.png", "40px 24px 26px", main)}${ground(`bgcolor="${INK}"`, "ink.png", "28px 24px 34px", footer)}</body></html>`, assets);
 }
 
 function signoff() {
@@ -292,4 +288,43 @@ export function renderKeyPausedEmail(args: { projectName: string; projectId: str
   const html = shell({ assets: args.assets ?? args.origin, heading: "Your API keys are paused.", intro: `We paused the API keys of <strong>${escapeHtml(project)}</strong>. ${escapeHtml(key[0].toUpperCase() + key.slice(1))} ${kept} ${why}`, content, footer: `You get this once each time keys are paused. Questions? <a href="mailto:hello@uncoil.dev" style="color:${CREAM};">hello@uncoil.dev</a>.` });
   const text = `We paused the API keys of "${project}". ${key[0].toUpperCase() + key.slice(1)} ${kept} ${why}\n\n${next}\n\nAPI keys page: ${keys}\n\nKristoffer\nFounder, Uncoil`;
   return { subject: `Uncoil: the API keys of ${project} are paused`, html, text };
+}
+
+/** One part of a notice email. All text is plain and escaped here. `meter` is a bar for a share of a limit that is used. */
+export type NoticeBlock =
+  | { text: string }
+  | { title: string }
+  | { meter: { label: string; percent: number; partial?: boolean } }
+  | { rows: [label: string, body: string][] }
+  /** Numbered lines. A line can be a link, and words between backticks are shown as code. */
+  | { steps: { text: string; url?: string }[] }
+  | { button: { label: string; url: string } }
+  | { link: { label: string; url: string; before?: string } };
+
+/** The bar is made of cell borders: Outlook dulls a yellow fill in dark mode, and leaves borders on a dark panel alone. */
+function meter(label: string, percent: number, partial = false) {
+  const filled = percent >= 100 ? 20 : Math.max(1, Math.floor(percent / 5));
+  const cells = Array.from({ length: 20 }, (_, i) => `<td width="5%" style="border-top:12px solid ${i < filled ? YELLOW : "#3a3933"};font-size:0;line-height:0;"></td>`).join("");
+  return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" bgcolor="${INK}" style="background:${INK};margin:0 0 26px;"><tr><td style="padding:16px 8px 8px 20px;font-family:${SANS};font-size:14px;line-height:22px;color:${CREAM};">${escapeHtml(label)}</td><td align="right" style="padding:16px 20px 8px 8px;font-family:${MONO};font-size:16px;line-height:22px;font-weight:700;color:${YELLOW};white-space:nowrap;">${partial ? "at least " : ""}${percent}%</td></tr><tr><td colspan="2" style="padding:0 17px 17px;"><table role="presentation" width="100%" cellpadding="0" cellspacing="3"><tr>${cells}</tr></table></td></tr></table>`;
+}
+
+function noticeBlock(block: NoticeBlock): string {
+  const paragraph = (html: string) => `<p style="margin:0 0 20px;font-family:${SANS};font-size:16px;line-height:27px;color:#33332f;">${html}</p>`;
+  const link = (label: string, url: string) => `<a href="${escapeHtml(url)}" style="color:${INK};font-weight:700;">${escapeHtml(label)}</a>`;
+  if ("text" in block) return paragraph(escapeHtml(block.text));
+  if ("title" in block) return `<p style="margin:26px 0 12px;font-family:${SANS};font-size:16px;line-height:24px;font-weight:700;color:${INK};">${escapeHtml(block.title)}</p>`;
+  if ("meter" in block) return meter(block.meter.label, block.meter.percent, block.meter.partial);
+  if ("rows" in block) return notePanel(block.rows);
+  if ("button" in block) return `${button(block.button.label, block.button.url)}<div style="height:26px;line-height:26px;font-size:0;">&nbsp;</div>`;
+  if ("link" in block) return paragraph(`${block.link.before ? `${escapeHtml(block.link.before)} ` : ""}${link(block.link.label, block.link.url)}${block.link.before ? "." : ""}`);
+  const line = ({ text, url }: { text: string; url?: string }) => (url ? link(text, url) : escapeHtml(text).replace(/`([^`]+)`/g, `<code style="font-family:${MONO};font-size:14px;color:${INK};">$1</code>`));
+  const cell = `padding:12px 0;border-top:1px solid ${RULE};font-family:${SANS};font-size:15px;line-height:24px;`;
+  return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:0 0 20px;">${block.steps.map((item, i) => `<tr><td width="32" valign="top" style="${cell}color:#77776f;">${i + 1}</td><td style="${cell}color:#33332f;">${line(item)}</td></tr>`).join("")}</table>`;
+}
+
+/** The look for short notices about usage, budgets and setup. The caller writes the words; `why` says why it was sent and can end in a link. */
+export function renderNotice(args: { heading: string; intro: string; blocks: NoticeBlock[]; why: string; whyLink?: { label: string; url: string }; origin: string }): string {
+  const link = (label: string, url: string) => `<a href="${escapeHtml(url)}" style="color:${CREAM};">${escapeHtml(label)}</a>`;
+  const footer = `${escapeHtml(args.why)} ${args.whyLink ? `${link(args.whyLink.label, args.whyLink.url)}. ` : ""}Questions? ${link("hello@uncoil.dev", "mailto:hello@uncoil.dev")}.`;
+  return shell({ assets: args.origin, heading: escapeHtml(args.heading), intro: escapeHtml(args.intro), content: args.blocks.map(noticeBlock).join(""), footer });
 }

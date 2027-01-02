@@ -9,10 +9,11 @@ import { recordAudit } from "./settingsAccess";
 import { catchUp, loadSpend } from "./alertStats";
 import { EMAIL_PATTERN, MAX_BUDGETS_PER_PROJECT, cleanSlackUrl, cleanWebhookUrl } from "./alertRules";
 import { budgetSlackPayload, siteBase } from "./alertMessages";
-import { escapeHtml, postJson, sendEmail } from "./notify";
+import { postJson, sendEmail } from "./notify";
 import { budgetLevel, describeBudget, describeSpender, describeUnknown, earliestPeriodStart, periodBounds, projectSpend, spendBetween, spendInDays } from "./spendMetrics";
 import { isInternalProject } from "../src/lib/internal-test";
 import { maskEmail } from "../src/lib/mask-address";
+import { renderNotice } from "../src/lib/email-templates";
 
 /** Newest runs read by the weekly summary, and by a budget in its first minutes, before its spend is added up. */
 export const MAX_RUNS_SCANNED = 5000;
@@ -330,12 +331,25 @@ export const checkAll = internalAction({
   },
 });
 
-function budgetEmail(heading: string, name: string, message: string, links: { label: string; url: string }[]) {
+type BudgetState = Pick<Notice, "name" | "spent" | "limitUsd" | "period" | "unknownSteps">;
+
+export function budgetEmail(heading: string, budget: BudgetState, message: string, links: { label: string; url: string }[]) {
   const fallback = "Open your Uncoil dashboard to see where the spend is coming from.";
+  const [first, ...others] = links;
   return {
-    subject: `Uncoil ${heading.toLowerCase()}: ${name}`,
+    subject: `Uncoil ${heading.toLowerCase()}: ${budget.name}`,
     text: `${message}\n\n${links.map((link) => `${link.label}: ${link.url}`).join("\n") || fallback}`,
-    html: `<p>${escapeHtml(message)}</p><p>${links.map((link) => `<a href="${escapeHtml(link.url)}">${escapeHtml(link.label)}</a>`).join(" | ") || fallback}</p>`,
+    html: renderNotice({
+      heading: `${heading}.`,
+      intro: message,
+      blocks: [
+        { meter: { label: `Budget for this ${budget.period}`, percent: Math.round((budget.spent / budget.limitUsd) * 100), partial: budget.unknownSteps > 0 } },
+        first ? { button: first } : { text: fallback },
+        ...others.map((link) => ({ link })),
+      ],
+      why: `You get this because your address is on the budget "${budget.name}".`,
+      origin: SITE,
+    }),
   };
 }
 
@@ -353,8 +367,8 @@ async function act(ctx: ActionCtx, projectId: Id<"projects">, { budgetId, enviro
     if (notice.emailTo.length > 0) {
       sends.push(sendEmail({
         to: notice.emailTo,
-        ...budgetEmail(heading, notice.name, notice.message, links),
-        ...(notice.behind.user ? { withoutRunText: budgetEmail(heading, notice.name, notice.messageWithoutUser, [{ label: "See spend by user", url: `${SITE}/dashboard/${notice.projectId}/users` }, ...runLinks]) } : {}),
+        ...budgetEmail(heading, notice, notice.message, links),
+        ...(notice.behind.user ? { withoutRunText: budgetEmail(heading, notice, notice.messageWithoutUser, [{ label: "See spend by user", url: `${SITE}/dashboard/${notice.projectId}/users` }, ...runLinks]) } : {}),
         idempotencyKey: `budget-${budgetId}-${notice.periodKey}-${notice.level}`,
       }));
     }

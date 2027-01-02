@@ -3,10 +3,10 @@ import { internal } from "./_generated/api";
 import { ownerEmail, projectContact } from "./ownerEmail";
 import type { Id } from "./_generated/dataModel";
 import { internalAction, internalMutation, internalQuery, mutation, type ActionCtx, type MutationCtx, type QueryCtx } from "./functions";
-import { escapeHtml, sendEmail } from "./notify";
+import { sendEmail } from "./notify";
 import { enforcedSpanLimit, hasNoSpanCap, monthKey, usageLevel } from "../src/lib/plan-limits";
 import { trialDaysFor, trialLine } from "../src/lib/checkout-trial";
-import { renderDayLimitEmail } from "../src/lib/email-templates";
+import { renderDayLimitEmail, renderNotice } from "../src/lib/email-templates";
 import { planById } from "../src/lib/pricing-plans";
 import { siteBase } from "./alertMessages";
 import { requireServer } from "./serverAuth";
@@ -98,6 +98,9 @@ function usedBy(item: { name: string; projects?: number }) {
   };
 }
 
+/** Each of these goes out once per account per month, see `markPool`. */
+const WHY_USAGE = "You get each usage email at most once a month, because you manage the plan for this account.";
+
 /** The 80% email. Upgrade links go to the project's billing page, so the upgrade lands on the right project. */
 export function usageWarningEmail(item: { name: string; projectId: string; spans: number; tier?: string; projects?: number }) {
   if (item.tier === "pro" || item.tier === "team") return paidUsageEmail({ ...item, tier: item.tier }, "warn");
@@ -111,7 +114,13 @@ export function usageWarningEmail(item: { name: string; projectId: string; spans
   return {
     subject: `${who.subject} at ${percent}% of the free limit`,
     text: `${headline}\n\n${detail}\n${billingUrl}\n\nNothing to do if you are fine with the limit.`,
-    html: `<p>${escapeHtml(headline)}</p><p>${escapeHtml(detail)} <a href="${billingUrl}">${who.plansLink}</a>.</p><p>Nothing to do if you are fine with the limit.</p>`,
+    html: renderNotice({
+      heading: "You are close to the free limit.",
+      intro: headline,
+      blocks: [{ meter: { label: "This month's free spans", percent } }, { text: detail }, { button: { label: who.plansLink, url: billingUrl } }, { text: "Nothing to do if you are fine with the limit." }],
+      why: WHY_USAGE,
+      origin: SITE,
+    }),
   };
 }
 
@@ -136,7 +145,13 @@ export function paidUsageEmail(item: { name: string; projectId: string; spans: n
         ? `${who.subject} at ${percent}% of ${who.several ? "their" : "its"} ${plan.name} spans`
         : who.several ? `Your Uncoil projects have used all their ${plan.name} spans` : `Your Uncoil project "${item.name}" has used all its ${plan.name} spans`,
     text: `${headline}\n\n${detail}\n${billingUrl}`,
-    html: `<p>${escapeHtml(headline)}</p><p>${escapeHtml(detail)} <a href="${billingUrl}">${who.several ? "See usage and plans" : "See usage and plans for this project"}</a>.</p>`,
+    html: renderNotice({
+      heading: kind === "warn" ? `Your ${plan.name} spans are almost used.` : `Your ${plan.name} spans are used.`,
+      intro: headline,
+      blocks: [{ meter: { label: `This month's ${plan.name} spans`, percent } }, { text: detail }, { button: { label: "See usage and plans", url: billingUrl } }],
+      why: WHY_USAGE,
+      origin: SITE,
+    }),
   };
 }
 
@@ -151,7 +166,13 @@ export function usagePausedEmail(item: { name: string; projectId: string; projec
   return {
     subject: `New data for ${who.several ? "your Uncoil projects" : `"${item.name}"`} is paused until next month`,
     text: `${headline}\n\n${detail}\n${billingUrl}`,
-    html: `<p>${escapeHtml(headline)}</p><p>${escapeHtml(detail)} <a href="${billingUrl}">${who.plansLink}</a>.</p>`,
+    html: renderNotice({
+      heading: "New data is paused.",
+      intro: headline,
+      blocks: [{ meter: { label: "This month's free spans", percent: 100 } }, { text: detail }, { button: { label: who.plansLink, url: billingUrl } }],
+      why: WHY_USAGE,
+      origin: SITE,
+    }),
   };
 }
 

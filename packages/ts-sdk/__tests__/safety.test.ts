@@ -489,10 +489,10 @@ describe("in-flight limit", () => {
     expect(most).toBe(36);
   });
 
-  it("keeps to one request after a slow lookup that failed, and not after a quick failure", async () => {
+  it("keeps to one request after a slow lookup that failed, and lets every client try after a quick failure", async () => {
     vi.spyOn(process, "getActiveResourcesInfo").mockReturnValue(["GetAddrInfoReqWrap"]);
     onTestFinished(() => { vi.restoreAllMocks(); });
-    for (const [failsAfter, expected] of [[300, 1], [0, 20]]) {
+    for (const [failsAfter, expected] of [[300, 1], [0, 2]]) {
       let requests = 0;
       vi.stubGlobal("fetch", vi.fn(async () => { requests++; await new Promise((resolve) => setTimeout(resolve, failsAfter)); throw new TypeError("fetch failed"); }));
       const clients = [1, 2].map(() => new UncoilClient({ apiKey: KEY, host: `http://127.0.0.1:5/${failsAfter}`, onError: () => {}, flushOnExit: false }));
@@ -502,6 +502,30 @@ describe("in-flight limit", () => {
       mockFetch();
       await Promise.all(clients.map((client) => client.flush(15_000)));
     }
+  }, 30_000);
+
+  it("makes one request when a name that failed quickly gets no answer any more", async () => {
+    vi.spyOn(process, "getActiveResourcesInfo").mockReturnValue(["GetAddrInfoReqWrap"]);
+    onTestFinished(() => { vi.restoreAllMocks(); });
+    let hanging = 0;
+    let hangs = false;
+    const host = "http://127.0.0.1:7";
+    vi.stubGlobal("fetch", vi.fn(async () => {
+      if (hangs) { hanging++; await new Promise((resolve) => setTimeout(resolve, 3_000)); }
+      throw new TypeError("fetch failed");
+    }));
+    const clients = Array.from({ length: 8 }, () => new UncoilClient({ apiKey: KEY, host, onError: () => {}, flushOnExit: false }));
+    for (const client of clients) void client.ingest({ spanType: "tool_call", runId: "r" });
+    await new Promise((resolve) => setTimeout(resolve, 500)); // each failed in a moment, and its second try comes later
+    hangs = true;
+    for (let i = 0; i < 8; i++) { // as an app that makes a client for each call
+      clients.push(new UncoilClient({ apiKey: KEY, host, onError: () => {}, flushOnExit: false }));
+      void clients.at(-1)!.ingest({ spanType: "tool_call", runId: "r" });
+    }
+    await new Promise((resolve) => setTimeout(resolve, 2_000));
+    expect(hanging).toBe(1);
+    mockFetch();
+    await Promise.all(clients.map((client) => client.flush(15_000)));
   }, 30_000);
 
   it("ends ten clients of a refused port in about the time of one", async () => {

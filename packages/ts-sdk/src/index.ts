@@ -793,17 +793,18 @@ let lastAcceptedAt = 0;
 /**
  * For each address of Uncoil, over all clients. Node.js looks up names on a few threads that the whole app shares, and a name that gets
  * no answer holds one of them for many seconds, so several requests at once would stop the app's own connections. So one request goes
- * first. Its try shows that names are found in time (`isOpen`) when it gets an answer or fails quickly, and then all clients send.
+ * first, and all clients send once a try got an answer. After a try that failed quickly the next one starts at once, still one at a
+ * time: a name that failed in a moment can get no answer at all a second later. After a slow failure one request is made at a time.
  * `askedAt` is when the first of the `tries` under way began. `hangs`: the last request that failed got no answer in time, so another
  * one could take as long.
  */
-type Address = { isOpen: boolean; hangs: boolean; requests: number; tries: number; askedAt: number; waiting: Set<() => void> };
+type Address = { lastTry: "answered" | "failed quickly" | "failed slowly"; hangs: boolean; requests: number; tries: number; askedAt: number; waiting: Set<() => void> };
 /** A try that fails sooner than this did not wait for a name, and one that takes longer without a name to look up waits for its answer. */
 const SLOW_NAME_MS = 250;
 const addresses = new Map<string, Address>();
 function addressOf(url: string): Address {
   let address = addresses.get(url);
-  if (!address) addresses.set(url, address = { isOpen: false, hangs: false, requests: 0, tries: 0, askedAt: Infinity, waiting: new Set() });
+  if (!address) addresses.set(url, address = { lastTry: "failed slowly", hangs: false, requests: 0, tries: 0, askedAt: Infinity, waiting: new Set() });
   return address;
 }
 function wakeAll(address: Address) {
@@ -813,6 +814,8 @@ function wakeAll(address: Address) {
 }
 /** Whether a name is being looked up somewhere in the app. */
 const isLookingUp = () => typeof process !== "undefined" && process.getActiveResourcesInfo?.().includes("GetAddrInfoReqWrap") === true;
+/** Whether the first try under way takes long for another reason than a name: then others need not wait for it. */
+const isSlowAnswer = (address: Address) => clock() >= address.askedAt + SLOW_NAME_MS && !isLookingUp();
 
 // Node.js emits beforeExit when the event loop empties, so a short script finishes its sends before it ends.
 // process.exit() and uncaught errors skip beforeExit and only emit exit, where nothing asynchronous runs any more.
@@ -1361,15 +1364,16 @@ export class UncoilClient {
     // Waits for the last answers of the try before, so a finished script is not kept running by one slow request after another.
     if (this.outageTries > 0 && this.openRequests > 0) return;
     const address = addressOf(this.ingestUrl);
-    const isSlow = now >= address.askedAt + SLOW_NAME_MS && !isLookingUp();
-    if (!address.isOpen && address.requests > 0 && !isSlow) {
+    const isSlow = isSlowAnswer(address);
+    const ahead = address.lastTry === "failed quickly" ? address.tries : address.requests;
+    if (address.lastTry !== "answered" && ahead > 0 && !isSlow) {
       if (this.waiting.length === 0) return;
       address.waiting.add(this.wake);
       const left = address.askedAt + SLOW_NAME_MS - now;
       this.wakeAt(now + (left > 0 && left < SLOW_NAME_MS ? left : SLOW_NAME_MS));
       return;
     }
-    const maxOpen = this.outageTries === 0 && (address.isOpen || isSlow) ? this.maxOpen : 1;
+    const maxOpen = this.outageTries === 0 && (address.lastTry === "answered" || isSlow) ? this.maxOpen : 1;
     for (let i = 0; i < this.waiting.length && this.openRequests < maxOpen;) {
       const open = this.openRequestsByRun.get(this.waiting[i].runId) ?? 0;
       if (open >= MAX_OPEN_REQUESTS_PER_RUN || this.waiting[i].notBefore > now) { i++; continue; }
@@ -1423,8 +1427,8 @@ export class UncoilClient {
         return response;
       } finally {
         if (--address.tries === 0) address.askedAt = Infinity;
-        address.isOpen = isAnswered || clock() - start < SLOW_NAME_MS;
-        if (address.isOpen) wakeAll(address);
+        address.lastTry = isAnswered ? "answered" : clock() - start < SLOW_NAME_MS ? "failed quickly" : "failed slowly";
+        if (address.lastTry !== "failed slowly") wakeAll(address);
       }
     };
     try {
@@ -1432,6 +1436,11 @@ export class UncoilClient {
       let response = await doFetch().catch(async (err) => {
         if (err?.name === "TimeoutError" || err?.name === "AbortError" || this.outageTries > 0) throw err;
         await sleep(1000);
+        // One at a time here too. When the one ahead takes long, this span waits with the others.
+        for (const until = clock() + SLOW_NAME_MS; address.lastTry !== "answered" && address.tries > 0 && !isSlowAnswer(address);) {
+          if (clock() > until) throw err;
+          await sleep(10);
+        }
         return doFetch();
       });
       // Most of these are over in a moment, so try once more after Retry-After (at most 5s) before holding everything back.

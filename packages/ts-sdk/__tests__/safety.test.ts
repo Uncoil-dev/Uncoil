@@ -483,11 +483,22 @@ describe("in-flight limit", () => {
   it("does not hold requests back behind a slow first answer that needs no name", async () => {
     let open = 0, most = 0;
     vi.stubGlobal("fetch", vi.fn(async () => { most = Math.max(most, ++open); await new Promise((resolve) => setTimeout(resolve, 600)); open--; return new Response("{}"); }));
-    const clients = [1, 2].map(() => new UncoilClient({ apiKey: KEY, host: "http://127.0.0.1:3" }));
+    const clients = Array.from({ length: 12 }, () => new UncoilClient({ apiKey: KEY, host: "http://127.0.0.1:3" }));
     for (const client of clients) for (let i = 0; i < 3; i++) void client.ingest({ spanType: "tool_call", runId: `r${i}` });
-    expect(await Promise.all(clients.map((client) => client.flush(1_150)))).toEqual([true, true]);
-    expect(most).toBe(6);
+    expect(await Promise.all(clients.map((client) => client.flush(1_150)))).not.toContain(false);
+    expect(most).toBe(36);
   });
+
+  it("keeps to one request while the first waits for its second try", async () => {
+    let requests = 0;
+    vi.stubGlobal("fetch", vi.fn(async () => { requests++; throw new TypeError("fetch failed"); }));
+    const clients = Array.from({ length: 12 }, () => new UncoilClient({ apiKey: KEY, host: "http://127.0.0.1:5", onError: () => {}, flushOnExit: false }));
+    for (const client of clients) for (let i = 0; i < 10; i++) void client.ingest({ spanType: "tool_call", runId: `r${i}` });
+    await new Promise((resolve) => setTimeout(resolve, 800));
+    expect(requests).toBe(1);
+    mockFetch();
+    await Promise.all(clients.map((client) => client.flush(15_000)));
+  }, 20_000);
 
   it("takes many large steps at once while Uncoil answers", async () => {
     const { calls, open } = closedHost();
@@ -1023,6 +1034,17 @@ describe("an app that traces its own fetch", () => {
     await client.flush();
     await worker;
     expect(steps).toEqual(["first", "a", "b", "end"]);
+  });
+  it("does not call the redact function for a step that it starts and does not wait for", async () => {
+    mockFetch();
+    let cleaned = 0;
+    const audit = async () => { await new Promise((resolve) => setTimeout(resolve, 1)); await span("audit", () => 1, { client, input: "x" }); };
+    const client = new UncoilClient({ apiKey: KEY, redact: { fn: (text) => { if (++cleaned < 50) void audit(); return text; } } });
+    await client.ingest({ spanType: "llm_call", runId: "r", input: "a" });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    await client.flush();
+    expect(sent).toHaveLength(1);
+    expect(cleaned).toBe(1);
   });
   it("runs the redact function outside the trace, so a step in it does not call it again", async () => {
     mockFetch();

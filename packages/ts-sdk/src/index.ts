@@ -21,7 +21,7 @@ import { noteStart, notesAreOff, rememberRun } from "./recent-runs";
 import * as signals from "./signals";
 import { noteOpenSteps, setKeepContext, stepOpened } from "./unfinished";
 import { redactNumericParts, SECRET_CONTEXT } from "./diagnostic-tokens";
-import { isUnrecorded, unrecorded } from "./unrecorded";
+import { isUnrecorded, unrecorded, unrecordedRequest } from "./unrecorded";
 import { warn } from "./warn";
 import { GuardStopError, SpendGuard, describeStop, resolveGuard, setCurrentAgent, type GuardPolicy, type GuardReceipt, type GuardStepResult } from "./guard";
 
@@ -794,15 +794,15 @@ let lastAcceptedAt = 0;
  * For each address of Uncoil, over all clients: whether it answers, as far as known. Until it does, one request at a time finds out.
  * Node.js looks up names on a few threads that the whole app shares, and a name that gets no answer holds one of them for many
  * seconds, so several requests at once would stop the app's own connections. An answer that is slow for another reason does not
- * hold the others back. `hangs`: the last request that failed got no answer in time, so another one could take as long.
+ * hold the others back: `askedAt` is when the first of the `tries` under way began. `hangs`: the last request that failed got no answer in time, so another one could take as long.
  */
-type Address = { answers: boolean; hangs: boolean; open: number; askedAt: number; waiting: Set<() => void> };
+type Address = { answers: boolean; hangs: boolean; open: number; tries: number; askedAt: number; waiting: Set<() => void> };
 /** How long only one request is open, so a name that is found in time is not looked up by many at once. */
 const FIRST_ANSWER_WAIT_MS = 250;
 const addresses = new Map<string, Address>();
 function addressOf(url: string): Address {
   let address = addresses.get(url);
-  if (!address) addresses.set(url, address = { answers: false, hangs: false, open: 0, askedAt: 0, waiting: new Set() });
+  if (!address) addresses.set(url, address = { answers: false, hangs: false, open: 0, tries: 0, askedAt: Infinity, waiting: new Set() });
   return address;
 }
 /** Whether a name is being looked up somewhere in the app. */
@@ -1360,7 +1360,8 @@ export class UncoilClient {
     if (!address.answers && address.open > 0 && !isSlow) {
       if (this.waiting.length === 0) return;
       address.waiting.add(this.wake);
-      this.wakeAt((now < address.askedAt + FIRST_ANSWER_WAIT_MS ? address.askedAt : now) + FIRST_ANSWER_WAIT_MS);
+      const left = address.askedAt + FIRST_ANSWER_WAIT_MS - now;
+      this.wakeAt(now + (left > 0 && left < FIRST_ANSWER_WAIT_MS ? left : FIRST_ANSWER_WAIT_MS));
       return;
     }
     const maxOpen = address.answers || isSlow ? this.maxOpen : 1;
@@ -1370,7 +1371,7 @@ export class UncoilClient {
       const [span] = this.waiting.splice(i, 1);
       this.openRequests++;
       openInProcess++;
-      if (address.open++ === 0) address.askedAt = now;
+      address.open++;
       span.acceptedAtStart = this.acceptedSpans;
       this.openRequestsByRun.set(span.runId, open + 1);
       void this.post(span).catch(() => "done" as const).then((result) => {
@@ -1400,15 +1401,21 @@ export class UncoilClient {
   /** Sends one span. "refused" (too many this minute) and "unreachable" mean it should be sent again after a pause. */
   private async post(span: WaitingSpan): Promise<"done" | "refused" | "unreachable"> {
     this.log(`sending span "${span.name}" to ${this.ingestUrl} (${this.openRequests} in flight)`);
-    const doFetch = async () => unrecorded(() => fetch(this.ingestUrl, {
-      method: 'POST',
-      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-      headers: {
-        'Authorization': `Bearer ${this.apiKey}`,
-        'Content-Type': 'application/json',
-      },
-      body: span.body,
-    }));
+    const address = addressOf(this.ingestUrl);
+    const doFetch = async () => {
+      if (address.tries++ === 0) address.askedAt = clock();
+      try {
+        return await unrecordedRequest(() => fetch(this.ingestUrl, {
+          method: 'POST',
+          signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+          headers: {
+            'Authorization': `Bearer ${this.apiKey}`,
+            'Content-Type': 'application/json',
+          },
+          body: span.body,
+        }));
+      } finally { if (--address.tries === 0) address.askedAt = Infinity; }
+    };
     try {
       // A dropped connection (reset, DNS blip) is retried once; a timeout is not, so a hung host cannot hold a span for two full timeouts.
       let response = await doFetch().catch(async (err) => {
@@ -1417,7 +1424,7 @@ export class UncoilClient {
         return doFetch();
       });
       // Most of these are over in a moment, so try once more after Retry-After (at most 5s) before holding everything back.
-      if (isOutageStatus(statusOf(response)) && this.outageTries === 0 && (this.failingSince === undefined || addressOf(this.ingestUrl).answers)) {
+      if (isOutageStatus(statusOf(response)) && this.outageTries === 0 && (this.failingSince === undefined || address.answers)) {
         await sleep(retryAfterMs(response.headers.get("Retry-After")));
         response = await doFetch();
       }
@@ -1430,7 +1437,7 @@ export class UncoilClient {
         this.hangs = false;
         this.pauseForOutage(span, retryAfterMs(response.headers.get("Retry-After")), true);
       } else {
-        addressOf(this.ingestUrl).answers = true;
+        address.answers = true;
         if (this.outageTries > 0) this.outageTries = this.pausedUntil = 0;
         this.failingSince = this.lastFailed = undefined;
       }
@@ -1469,7 +1476,7 @@ export class UncoilClient {
     const cached = this.promptCache.get(key);
     if (cached && cached.expiresAt > Date.now()) return cached.value;
     try {
-      const response = await unrecorded(() => fetch(`${this.host}/api/prompts/${encodeURIComponent(name)}?environment=${encodeURIComponent(environment)}`, { signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS), headers: { Authorization: `Bearer ${this.apiKey}` } }));
+      const response = await unrecordedRequest(() => fetch(`${this.host}/api/prompts/${encodeURIComponent(name)}?environment=${encodeURIComponent(environment)}`, { signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS), headers: { Authorization: `Bearer ${this.apiKey}` } }));
       const data = await response.json().catch(() => ({}));
       if (!response.ok) throw promptError(name, environment, response.status, data?.error);
       // A proxy or a sign-in page can answer 200 as well.
@@ -1536,7 +1543,7 @@ export class UncoilClient {
         return;
       }
       try {
-        const response = await unrecorded(() => fetch(`${this.host}/api/feedback`, {
+        const response = await unrecordedRequest(() => fetch(`${this.host}/api/feedback`, {
           method: "POST", signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
           headers: { Authorization: `Bearer ${this.apiKey}`, "Content-Type": "application/json" }, body: payload,
         }));
@@ -1578,7 +1585,7 @@ export class UncoilClient {
     if (this.setupError) throw this.setupError;
     if (!this.apiKey) throw new UncoilError("missing_key", "The kill switch needs an Uncoil API key.", "Set UNCOIL_API_KEY, or turn remoteKillSwitch off.");
     const query = new URLSearchParams({ runId, ...(agent ? { agent } : {}) });
-    const response = await unrecorded(() => fetch(`${this.host}/api/guard/halts?${query}`, { signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS), headers: { Authorization: `Bearer ${this.apiKey}` } }));
+    const response = await unrecordedRequest(() => fetch(`${this.host}/api/guard/halts?${query}`, { signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS), headers: { Authorization: `Bearer ${this.apiKey}` } }));
     if (!response.ok) throw new UncoilError("kill_switch_failed", `The kill switch check failed (${response.status}).`, "Check the API key and host.", response.status);
     const body = await response.json() as { halted?: unknown; scope?: "run" | "agent" | "project"; reason?: unknown; maxCostUsd?: unknown };
     if (typeof body?.halted !== "boolean") throw new UncoilError("kill_switch_failed", "The kill switch answer was not readable.", "Check the host setting.");
@@ -1640,7 +1647,7 @@ export class UncoilClient {
     if (!this.apiKey) return { allowed: true, reason: "no_api_key" };
     let failure: string;
     try {
-      const res = await unrecorded(() => fetch(this.checkCostUrl, {
+      const res = await unrecordedRequest(() => fetch(this.checkCostUrl, {
         method: 'POST',
         headers: {
           'Authorization': `Bearer ${this.apiKey}`,

@@ -66,6 +66,9 @@ INGEST_TIMEOUT_SECONDS = 10
 COST_CHECK_TIMEOUT_SECONDS = 5
 HALT_CHECK_TIMEOUT_SECONDS = 5
 PROMPT_TIMEOUT_SECONDS = 10
+# Most that is read of an answer, and of one that holds a prompt.
+MAX_ANSWER_BYTES = 64 * 1024
+MAX_PROMPT_BYTES = 10 * 1024 * 1024
 # Sums of floats fall just short (ten $0.10 calls make 0.9999999999999999), which has to count as reached.
 ROUNDING_USD = 1e-9
 # Runs, days and users whose spend one client remembers; the least recently used is dropped past this.
@@ -774,7 +777,7 @@ def _reset_clients_after_fork() -> None:
             # Open connections are shared with the parent, so an answer could reach the wrong process. The old client is
             # kept, not closed: closing it could end the parent's connections.
             _PARENT_HTTP.append(live._http)
-            live._http = httpx.Client(timeout=INGEST_TIMEOUT_SECONDS, verify=trusted())
+            live._http = live._open_http()
 
 
 if hasattr(os, "register_at_fork"):
@@ -857,6 +860,35 @@ def _text_size(value: Any) -> int:
     if isinstance(value, (list, tuple)):
         return sum(_text_size(item) for item in list(value))
     return 0
+
+
+class _LimitedBody(httpx.SyncByteStream if _HAS_HTTPX else object):  # type: ignore[misc]
+    """An answer that is read up to a limit. A proxy or a wrong address can answer with a body that never ends."""
+
+    def __init__(self, stream: Any, chars: int, seconds: float):
+        self._stream, self._chars, self._deadline = stream, chars, time.monotonic() + seconds
+
+    def __iter__(self) -> Iterator[bytes]:
+        for piece in self._stream:
+            yield piece
+            self._chars -= len(piece)
+            if self._chars <= 0 or time.monotonic() > self._deadline:
+                return
+
+    def close(self) -> None:
+        self._stream.close()
+
+
+def _limit_body(response: Any) -> None:
+    """What is left out of a longer answer makes it unreadable as JSON, which counts as no answer. A prompt can be long."""
+    chars = MAX_ANSWER_BYTES if response.request.method == "POST" else MAX_PROMPT_BYTES
+    response.stream = _LimitedBody(response.stream, chars, INGEST_TIMEOUT_SECONDS)
+
+
+def _is_json(response: Any) -> bool:
+    """Whether an answer says it is JSON, as every answer of Uncoil does. One without any headers comes from a test."""
+    headers = getattr(response, "headers", None)
+    return headers is None or "json" in str(headers.get("content-type") or "").lower()
 
 
 def _has_small_limit(response: Any) -> bool:
@@ -988,7 +1020,7 @@ class UncoilClient:
         self.debug = debug if debug is not None else (os.environ.get("UNCOIL_DEBUG") or "").strip().lower() in ("1", "true", "yes", "on")
         self.ingest_url = f"{self.host}/api/ingest"
         self.check_cost_url = f"{self.host}/api/orchestration/check-cost"
-        self._http = httpx.Client(timeout=INGEST_TIMEOUT_SECONDS, verify=trusted()) if _HAS_HTTPX else None
+        self._http = self._open_http()
         self._last_fail_open = False
         self._own_spend: Dict[str, float] = {}
         self._own_spend_lock = threading.RLock()  # the garbage collector can end a step while this thread holds it
@@ -1082,6 +1114,20 @@ class UncoilClient:
         else:
             say(f"Uncoil Warning: {error}")
 
+    def _open_http(self) -> Any:
+        """The HTTP client, or None when nothing is sent. httpx refuses proxy settings it cannot use, and needs a free file handle
+        for the certificates. Neither may end the app, so the client then records nothing."""
+        if not self.api_key or not _HAS_HTTPX:
+            return None
+        try:
+            return httpx.Client(timeout=INGEST_TIMEOUT_SECONDS, verify=trusted(), event_hooks={"response": [_limit_body]})
+        except Exception as error:
+            if raised_by_signal(error): raise
+            self.api_key = ""
+            self._setup_error = UncoilError("connection_failed", f"The connection to Uncoil could not be set up ({type(error).__name__}), so nothing will be recorded.", "Check the proxy settings (HTTPS_PROXY, HTTP_PROXY, ALL_PROXY, NO_PROXY) and the limit on open files. Your app keeps running.")
+            self._report(self._setup_error)
+            return None
+
     def _report_plan_limit(self, response: Any) -> bool:
         """A 429 with a plan or daily limit code means the project ran out of spans, which a lower sample_rate does not fix."""
         try:
@@ -1131,6 +1177,8 @@ class UncoilClient:
             self._report(UncoilError("rate_limited", "This project reached its spans per minute limit (429), so Uncoil is getting the rest more slowly.", "Waiting spans are sent again when the minute is over. To stay under the limit, lower the volume with sample_rate (for example 0.2) or upgrade your plan.", status))
         elif status == 413:
             self._report(UncoilError("payload_too_large", "A span was over the size limit and was not accepted (413).", "Shorten large inputs or outputs, or set capture_content=False to send spans without their content.", status))
+        elif status == 404 and not _is_json(response):
+            self._report(UncoilError("network", f"{urlsplit(self.host).hostname} answered with a 404 page that is not from Uncoil.", f"Check the host setting. Your app keeps running. {self._outage_fate()}", status))
         elif status >= 500:
             self._report(UncoilError("server_error", f"Uncoil had a problem on its side ({status}).", f"Your app keeps running. {self._outage_fate()}" if _is_outage_status(status) else "Your app is not affected; data from this moment may be missing. Check the status page if it keeps happening.", status))
         else:
@@ -1513,14 +1561,16 @@ class UncoilClient:
                     response = _requests_fallback.post(self.ingest_url, headers=headers, json=span, timeout=INGEST_TIMEOUT_SECONDS)
                 status = getattr(response, "status_code", 200)
                 self._log(f"ingest responded with status {status}")
-                if _is_outage_status(status) and attempt == 0 and not self._outage_tries:
+                # Uncoil answers in JSON. A 404 page comes from a proxy, a hosting platform or a wrong address, so it says nothing about the span.
+                outage = _is_outage_status(status) or status == 404 and not _is_json(response)
+                if outage and attempt == 0 and not self._outage_tries:
                     time.sleep(_retry_after_seconds(response))
                     continue
                 break
-            # An answer other than a 5xx, 408 or 429 is final, so the span leaves the disk copy; those are tried again on the next start.
-            if self._spool and status < 500 and status not in (408, 429):
+            # An answer other than an outage, a 5xx, 408 or 429 is final, so the span leaves the disk copy; those are tried again on the next start.
+            if self._spool and not outage and status < 500 and status not in (408, 429):
                 self._spool.done(span.get("spanId", ""))
-            if _is_outage_status(status):
+            if outage:
                 self._pause_for_outage(span, accepted_at_start, True, _retry_after_seconds(response))
                 self._check_response(status, response)
                 return _UNREACHABLE
@@ -1533,7 +1583,8 @@ class UncoilClient:
                     return False
                 # Repeated 429s pause the key, so every sender holds back until Retry-After has passed. The limit is per minute.
                 with self._gate_lock:
-                    self._paused_until = time.monotonic() + _retry_after_seconds(response, 60.0)
+                    # With no wait at all, every try of a span can be over before Uncoil takes spans again.
+                    self._paused_until = time.monotonic() + max(1.0, _retry_after_seconds(response, 60.0))
                     if _has_small_limit(response):
                         self._max_open, self._taken_since_growth = 1, 0
             elif self._max_open < self.MAX_SENDERS and 200 <= status < 300:
@@ -1773,6 +1824,8 @@ class UncoilClient:
         try:
             if self._setup_error:
                 raise self._setup_error
+            if not self.api_key:
+                raise UncoilError("missing_key", "Prompts are read from Uncoil, which needs an API key.", "Set UNCOIL_API_KEY, or pass a fallback.")
             response: Any = _within(PROMPT_TIMEOUT_SECONDS, lambda: (self._http or _requests_fallback).get(f"{self.host}/api/prompts/{quote(name, safe='')}", headers={"Authorization": f"Bearer {self.api_key}"}, params={"environment": environment}, timeout=PROMPT_TIMEOUT_SECONDS))
             if response.status_code >= 400:
                 status = response.status_code

@@ -7,7 +7,7 @@ import subprocess
 import sys
 import threading
 import time
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, HTTPServer, ThreadingHTTPServer
 
 import httpx
 import pytest
@@ -694,6 +694,96 @@ assert client.flush(5)
 """
     subprocess.run([sys.executable, "-c", script], check=True, timeout=15)
     assert sorted(step["toolName"] for step in received) == ["in the handler", "step"]
+
+
+@pytest.fixture
+def answering():
+    """A local address that gives each request the next of a list of answers, and the last one from then on."""
+    servers = []
+
+    def start(*answers):
+        seen = []
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *args): pass
+
+            def do_POST(self):
+                body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                status, headers, text = answers[min(len(seen), len(answers) - 1)]
+                seen.append((status, body["spanId"]))
+                self.send_response(status)
+                for name, value in headers.items(): self.send_header(name, value)
+                self.end_headers()
+                try:
+                    for piece in text: self.wfile.write(piece)
+                except OSError: pass
+
+            do_GET = do_POST
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        servers.append(server)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        return f"http://127.0.0.1:{server.server_port}", seen
+
+    yield start
+    for server in servers:
+        server.shutdown()
+        server.server_close()
+
+
+TAKEN = (200, {"Content-Type": "application/json", "Content-Length": "2"}, [b"{}"])
+
+
+def test_a_404_page_of_a_proxy_is_tried_again_and_stays_on_disk(answering, tmp_path, monkeypatch):
+    monkeypatch.setattr(UncoilClient, "FIRST_OUTAGE_PAUSE_SECONDS", 0.05)
+    page = (404, {"Content-Type": "text/html", "Content-Length": "13", "Retry-After": "0"}, [b"<h1>none</h1>"])
+    host, seen = answering(page, page, page, TAKEN)
+    errors = []
+    client = UncoilClient(api_key=KEY, host=host, on_error=errors.append, spool=str(tmp_path))
+    client.ingest(spanType="tool", runId="r", spanId="kept", input="x", output="y", latencyMs=1)
+    assert client.flush(20)
+    assert seen[-1] == (200, "kept") and [e.code for e in errors] == ["network"]
+    assert "404 page that is not from Uncoil" in str(errors[0]) and "host setting" in errors[0].hint
+
+
+def test_steps_are_kept_when_uncoil_says_wait_zero_seconds(answering):
+    busy = (429, {"Content-Type": "application/json", "Content-Length": "2", "Retry-After": "0"}, [b"{}"])
+    host, seen = answering(busy, busy, TAKEN)
+    client = UncoilClient(api_key=KEY, host=host, on_error=lambda error: None, spool=False)
+    started = time.monotonic()
+    client.ingest(spanType="tool", runId="r", spanId="kept", input="x", output="y", latencyMs=1)
+    assert client.flush(20) and [status for status, _ in seen] == [429, 429, 200]
+    assert time.monotonic() - started > 1.9
+
+
+def test_an_answer_that_never_ends_is_read_up_to_a_limit(answering):
+    def endless():
+        while True: yield b" " * 65_536
+    host, seen = answering((400, {"Content-Type": "application/json"}, endless()))
+    errors = []
+    client = UncoilClient(api_key=KEY, host=host, on_error=errors.append, spool=False)
+    client.ingest(spanType="tool", runId="r", input="x", output="y", latencyMs=1)
+    assert client.flush(5) and [e.code for e in errors] == ["rejected"]
+
+
+def test_a_proxy_setting_that_cannot_be_used_does_not_end_the_app(monkeypatch, capsys):
+    for name in ("http_proxy", "HTTP_PROXY"): monkeypatch.setenv(name, "nonsense://user:hunter22@127.0.0.1:1")
+    client = UncoilClient(api_key=KEY, host="http://127.0.0.1:9")
+
+    @uncoil.trace_agent(client=client)
+    def agent(): return "done"
+
+    assert agent() == "done" and client.flush(1)
+    warnings = capsys.readouterr().err
+    assert warnings.count("Uncoil Warning") == 1 and "proxy settings" in warnings and "hunter22" not in warnings
+
+
+@pytest.mark.parametrize("options", [{"api_key": KEY, "enabled": False}, {"api_key": ""}])
+def test_a_client_that_sends_nothing_opens_no_http_client(monkeypatch, options):
+    monkeypatch.delenv("UNCOIL_API_KEY", raising=False)
+    monkeypatch.setattr(httpx, "Client", lambda **kw: pytest.fail("opened a client"))
+    client = UncoilClient(**options)
+    assert client.get_prompt("greeting", fallback={"template": "Hi"}) == {"template": "Hi"}
 
 
 def test_a_step_keeps_its_length_when_the_machine_sets_its_clock_back(ingest_server, monkeypatch):

@@ -207,8 +207,8 @@ const KEY_START = "-----BEGIN ", KEY_END = "-----END ";
 /** The name that shows the word after it to be a secret. */
 const SECRET_NAME = String.raw`(?:bearer|basic|api[_-]?key|password|secret|token)\\*["']?\s*[:=]?\s*(?:\\*["'])?`;
 const NAME_BEFORE = new RegExp(`${SECRET_NAME}$`, "i");
-/** A word that a token starts in, or that stands right after the name of one. No rule recognises a token by its end alone. */
-const LONG_SECRET = new RegExp(String.raw`^\S*\s*${SECRET_NAME}[^\s"',}]*$|(?:sk|pk|rk)[-_]|gh[pousr]_|github_pat_|xox[abposr]-|(?:api[_-]?key|password|secret|token)\\*["']?[:=]`, "i");
+/** The start of a token inside a word. No rule recognises a token by its end alone. */
+const IN_SECRET = /(?:sk|pk|rk)[-_]|gh[pousr]_|github_pat_|xox[abposr]-|(?:api[_-]?key|password|secret|token)\\*["']?[:=]/i;
 /** The start or the end of a number in groups, such as a phone or a card number. */
 const NUMBER_AFTER = /^[\d+(]/;
 const NUMBER_BEFORE = /[\d+(][\d\s().+-]{0,40}$/;
@@ -216,10 +216,13 @@ const MAX_WORDS_SKIPPED = 20;
 
 class Uncuttable extends Error {}
 
+/** Whether the word that starts here stands right after a name that shows it to be a secret. */
+const isNamed = (text: string, at: number) => NAME_BEFORE.test(text.slice(Math.max(0, at - 60), at));
+
 /** A cut inside this very long word. That is fine for encoded data, and not for a token: its second half would look like any text. */
 function checkLongWord(text: string, from: number, to: number) {
   const jwt = text.indexOf("eyJ", from), dot = jwt < 0 ? -1 : text.indexOf(".", jwt);
-  if ((dot >= 0 && dot < to && text.slice(dot + 1, to).includes(".")) || LONG_SECRET.test(text.slice(Math.max(0, from - 40), to))) throw new Uncuttable();
+  if ((dot >= 0 && dot < to && text.slice(dot + 1, to).includes(".")) || isNamed(text, from) || IN_SECRET.test(text.slice(from, to))) throw new Uncuttable();
 }
 
 function wordStart(text: string, at: number): number {
@@ -258,7 +261,7 @@ function safeStart(text: string, at: number): number {
     }
     start = end;
     while (start < text.length && endsWord(text, start)) start++;
-    if (!NUMBER_AFTER.test(text[start] ?? "") && !NAME_BEFORE.test(text.slice(Math.max(0, start - 60), start))) break;
+    if (!NUMBER_AFTER.test(text[start] ?? "") && !isNamed(text, start)) break;
   }
   return start;
 }

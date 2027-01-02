@@ -246,6 +246,18 @@ describe("integrationPayload", () => {
     }
   });
 
+  it("leaves no part of a very long token behind, whatever stands before it", () => {
+    const end = "TheEndOfTheToken";
+    for (const name of ["Authorization: Bearer ", '{"token": "', "password: "]) {
+      for (const before of ["", "sent with ", "the request that failed was sent with "]) {
+        for (const length of [30_000, 90_000]) {
+          const text = `${"some words. ".repeat(3_000)}${before}${name}${"aB3x".repeat(length / 4)}${end}`;
+          for (const value of [text, [{ role: "user", content: text }]]) expect(integrationPayload(value), name + before).not.toContain(end);
+        }
+      }
+    }
+  });
+
   it("leaves no part of a secret from any place in a long text", async () => {
     let sent = "";
     vi.stubGlobal("fetch", async (_url: string, init: { body: string }) => { sent = JSON.parse(init.body).input; return new Response("{}"); });

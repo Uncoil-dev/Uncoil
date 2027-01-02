@@ -1,5 +1,6 @@
 import warnings
 import asyncio
+import copy
 import json
 import re
 import types
@@ -827,3 +828,93 @@ async def test_anthropics_refusal_to_send_without_streaming_is_no_failed_step_in
     # With no run around it the step is all there is to see of the failure.
     with pytest.raises(ValueError, match='Streaming is required'): await ask()
     assert llms(recorder)[0]['errorType'] == 'ValueError'
+
+
+def delta_chunk(**choice): return dict(id='a',object='chat.completion.chunk',created=1,model='test-model',choices=[dict(index=0,**choice)])
+
+@pytest.mark.parametrize('asynchronous',[False,True])
+@pytest.mark.parametrize('setup',['wrap','init'])
+@pytest.mark.parametrize('odd,text,arguments',[
+    (delta_chunk(finish_reason=None),'hello',None),
+    (delta_chunk(delta=None),'hello',None),
+    (delta_chunk(delta=dict(content=[dict(type='thinking',thinking=[]),dict(type='text',text='Oh, ')])),'Oh, hello',None),
+    (delta_chunk(delta=dict(tool_calls=[dict(index=0,id='c1',function=dict(name='look',arguments=dict(q=1)))])),'hello','{"q": 1}'),
+    (delta_chunk(delta=dict(tool_calls=[None,dict(index=None,id='c1',function=dict(name='look',arguments='{}'))])),'hello','{}'),
+    (dict(delta_chunk(delta=dict(content='lost')),usage=dict(prompt_tokens='n/a')),'hello',None),
+],ids=['no delta','null delta','content list','arguments object','null tool part','unreadable usage'])
+@pytest.mark.asyncio
+async def test_an_unusual_stream_chunk_reaches_the_caller_and_the_rest_is_recorded(odd,text,arguments,setup,asynchronous):
+    recorder=Recorder(); network=streaming_transport([odd,*chat_events()]); request=dict(model='test-model',messages=[],stream=True,stream_options=dict(include_usage=True))
+    async def read(wrap):
+        if asynchronous: return [chunk async for chunk in await wrap(AsyncOpenAI(api_key='test',http_client=httpx.AsyncClient(transport=network))).chat.completions.create(**request)]
+        return list(wrap(OpenAI(api_key='test',http_client=httpx.Client(transport=network))).chat.completions.create(**request))
+    plain=await read(lambda raw: raw)
+    assert await read(lambda raw: set_up(setup,raw,recorder))==plain and len(plain)==3
+    step,=llms(recorder)
+    assert step['outputTokens']==3 and 'errorType' not in step
+    if arguments is None: assert step['output']==text
+    else:
+        message=json.loads(step['output'])[0]['message']
+        assert message['content']==text and message['tool_calls'][0]['function']==dict(name='look',arguments=arguments)
+
+@pytest.mark.asyncio
+async def test_an_unusual_gemini_reply_or_chunk_reaches_the_caller():
+    recorder=Recorder(); odd=dict(_gemini_reply([dict(text='Hi')]),usage_metadata=dict(prompt_token_count='n/a'))
+    client=uncoil.wrap_google_genai(_FakeGenai(_FakeModels([odd]),_FakeAsyncModels([odd])),client=recorder)
+    assert client.models.generate_content(model='m',contents='x') is odd
+    assert list(client.models.generate_content_stream(model='m',contents='x'))==[odd]
+    assert [chunk async for chunk in await client.aio.models.generate_content_stream(model='m',contents='x')]==[odd]
+    assert [step['output'] for step in llms(recorder)]==['Hi']*3
+
+
+@pytest.mark.parametrize('wrap,make,reply,ask',[
+    (uncoil.wrap_openai,OpenAI,CHAT,lambda client: client.chat.completions.create(model='test-model',messages=[])),
+    (uncoil.wrap_anthropic,Anthropic,MESSAGE,lambda client: client.messages.create(model='test-model',max_tokens=5,messages=[])),
+],ids=['openai','anthropic'])
+def test_settings_changed_on_a_wrapped_client_or_its_copy_are_used(wrap,make,reply,ask):
+    recorder=Recorder(); keys=[]
+    def answer(request):
+        keys.append(request.headers.get('x-api-key') or request.headers['authorization'][len('Bearer '):])
+        return httpx.Response(200,json=reply,request=request)
+    client=wrap(make(api_key='A',http_client=httpx.Client(transport=httpx.MockTransport(answer))),client=recorder)
+    copied=copy.copy(client)
+    copied.api_key='C'
+    ask(client); client.api_key='B'; ask(client); ask(client.with_options(timeout=3)); ask(copied)
+    assert keys==['A','B','B','C'] and len(llms(recorder))==4
+    client.added=1
+    del client.added
+    assert not hasattr(client,'added')
+
+def test_a_method_replaced_on_a_wrapped_client_is_used_and_recorded_once(monkeypatch):
+    recorder=Recorder(); client=uncoil.wrap_openai(OpenAI(api_key='A',http_client=httpx.Client(transport=transport(CHAT))),client=recorder)
+    recorded=client.chat.completions.create; seen=[]
+    with monkeypatch.context() as patch:
+        patch.setattr(client.chat.completions,'create',lambda **request: seen.append(1) or recorded(**request))
+        patch.setattr(client,'chat',client.chat)
+        client.chat.completions.create(model='test-model',messages=[])
+    client.chat.completions.create(model='test-model',messages=[])
+    assert len(seen)==1 and len(llms(recorder))==2
+
+
+@pytest.mark.parametrize('beta',[False,True])
+@pytest.mark.parametrize('setup',['wrap','init'])
+@pytest.mark.asyncio
+async def test_an_async_stream_helper_that_another_tracing_tool_wrapped_still_works(monkeypatch,setup,beta):
+    class StandIn:
+        """Like Datadog's: it stands in for a stream and for the manager that opens one, so it can always be iterated."""
+        __class__=property(lambda self: type(self.wrapped))
+        def __init__(self,wrapped): self.wrapped=wrapped
+        def __getattr__(self,key): return getattr(self.wrapped,key)
+        async def __aiter__(self):
+            async for event in self.wrapped: yield event
+        async def __aenter__(self): return StandIn(await self.wrapped.__aenter__())
+        async def __aexit__(self,*error): return await self.wrapped.__aexit__(*error)
+    recorder=Recorder(); raw=AsyncAnthropic(api_key='test',http_client=httpx.AsyncClient(transport=streaming_transport(message_events(),True)))
+    resource=type(raw.beta.messages if beta else raw.messages); stream=resource.stream
+    monkeypatch.setattr(resource,'stream',lambda *args,**kwargs: StandIn(stream(*args,**kwargs)))
+    if setup=='init': uncoil.init(client=recorder)
+    client=raw if setup=='init' else uncoil.wrap_anthropic(raw,client=recorder)
+    async with (client.beta if beta else client).messages.stream(model='test-model',max_tokens=5,messages=[]) as events:
+        assert [text async for text in events.text_stream]==['hello']
+    step,=llms(recorder)
+    assert step['output']=='hello' and step['outputTokens']==3 and 'errorType' not in step

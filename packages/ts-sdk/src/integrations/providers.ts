@@ -35,8 +35,18 @@ function captureAnthropicTools(obs: Observation, value: Value, result: Value) {
     obs.data.metadata = { ...obs.data.metadata, toolCalls: calls };
   }
 }
-/** `partial` is the text streamed so far, kept as the output when the stream reports a failure. */
+/**
+ * Record a reply or an event of a stream. One that cannot be read is left out, because the app still has to get it.
+ * `partial` is the text streamed so far, kept as the output when the stream reports a failure.
+ */
 function capture(obs: Observation, value: Value, partial = "") {
+  try {
+    return read(obs, value, partial);
+  } catch {
+    return "";
+  }
+}
+function read(obs: Observation, value: Value, partial: string) {
   const result = value.response ?? value.message ?? value;
   if (result.usage && value.type !== "message_delta")
     obs.usage(result.usage, result.model ?? obs.data.modelId);
@@ -51,6 +61,7 @@ function capture(obs: Observation, value: Value, partial = "") {
     obs.token();
     const calls: Value[] = [...(obs.data.metadata?.toolCalls ?? [])];
     for (const part of toolDeltas) {
+      if (!part) continue;
       const index = part.index ?? 0;
       const call = (calls[index] ??= { name: "", arguments: "" });
       if (part.id) call.id = part.id;
@@ -367,8 +378,18 @@ function observePromise(promise: any, obs: Observation, consume: (value: any) =>
     if (stopped) obs.finish(undefined, undefined, true);
     else obs.finish(undefined, error);
   };
+  // Datadog replaces helpers of this promise on every call, with functions that call the ones they found here. So ours call the
+  // promise's own, read before that, and a replaced helper is the one the app gets.
+  const { asResponse, withResponse, _thenUnwrap, _responseProps } = promise;
+  const replaced = new Set<PropertyKey>();
+  let withParsed = 0; // `withResponse()` runs, and it calls `asResponse()` itself
   return new Proxy(promise, {
+      defineProperty(target, key, descriptor) {
+        if (["asResponse", "withResponse", "_thenUnwrap", "_responseProps"].includes(key as string)) replaced.add(key);
+        return Reflect.defineProperty(target, key, descriptor);
+      },
       get(target, key) {
+        if (replaced.has(key)) return target[key].bind(target);
         const parse = () =>
           (parsed ??= Promise.resolve(target)
             .then(consume)
@@ -377,12 +398,12 @@ function observePromise(promise: any, obs: Observation, consume: (value: any) =>
               throw error;
             }));
         // OpenAI's `.parse()` and `responses.stream()` read the reply through this method of its promise.
-        if (key === "_thenUnwrap" && typeof target._thenUnwrap === "function")
+        if (key === "_thenUnwrap" && typeof _thenUnwrap === "function")
           return (transform: (value: any, ...rest: any[]) => any) => {
             // Versions before 0.9.0 lost sight of the call here when it was seen by `init()`.
             if (settings.viaInit) obs.hold();
             return observePromise(
-              target._thenUnwrap((value: any, ...rest: any[]) => transform(consume(value), ...rest)),
+              _thenUnwrap.call(target, (value: any, ...rest: any[]) => transform(consume(value), ...rest)),
               obs,
               (value) => value,
               settings,
@@ -394,32 +415,35 @@ function observePromise(promise: any, obs: Observation, consume: (value: any) =>
         if (key === "finally") return (done: any) => parse().finally(done);
         if (key === "withResponse")
           return async (...args: any[]) => {
+            withParsed++;
             try {
-              const full = await target.withResponse(...args);
+              const full = await withResponse.apply(target, args);
               return { ...full, response: rawReply(full.response), data: await parse() };
             } catch (error) {
               fail(error);
               throw error;
+            } finally {
+              withParsed--;
             }
           };
         if (key === "asResponse")
           return async (...args: any[]) => {
             try {
-              const response = await target.asResponse(...args);
-              obs.finish("[raw response not consumed]");
+              const response = await asResponse.apply(target, args);
+              if (!withParsed) obs.finish("[raw response not consumed]");
               return rawReply(response);
             } catch (error) {
               fail(error);
               throw error;
             }
           };
-        if (key === "_responseProps" && typeof target._responseProps === "function")
+        if (key === "_responseProps" && typeof _responseProps === "function")
           return async () => {
             // Read by Anthropic's message threads and tool runner. Versions before 0.9.0 did not follow their streams.
             if (settings.streamed) obs.hold();
             let props;
             try {
-              props = await target._responseProps();
+              props = await _responseProps.call(target);
             } catch (error) {
               fail(error);
               throw error;

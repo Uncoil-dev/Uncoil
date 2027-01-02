@@ -363,6 +363,17 @@ export async function setStrings(entries: Array<[string, string]>, ttlSeconds: n
   }
 }
 
+/** Writes the entries and then reads the keys, in one step. Nothing is found without Redis; throws when Redis fails. */
+export async function exchangeStrings(entries: Array<[string, string]>, keys: string[], ttlSeconds: number): Promise<Map<string, string>> {
+  const client = entries.length || keys.length ? await connectRedis() : null;
+  if (!client) return new Map();
+  const multi = client.multi();
+  for (const [key, value] of entries) multi.set(key, value, { EX: ttlSeconds });
+  for (const key of keys) multi.get(key);
+  const values = (await multi.exec()).slice(entries.length);
+  return new Map(keys.flatMap((key, index) => (typeof values[index] === "string" ? [[key, values[index] as string] as [string, string]] : [])));
+}
+
 /** Removes keys for good. Throws when Redis is configured but cannot be reached, so a deletion is never reported as done while a copy is left. */
 export async function deleteKeys(keys: string[]) {
   const client = await connectRedis();

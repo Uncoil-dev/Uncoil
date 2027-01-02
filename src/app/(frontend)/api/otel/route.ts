@@ -19,12 +19,13 @@ import { DEFAULT_REDACTION_RULES, encodedLimit, redactErrorText, redactPayload, 
 import { apiKeyProjectCache, cachedProjectForKey, noEvaluatorsCache } from "@/lib/ingest-cache";
 import { planLimitResponse, recordRateLimitStrike, refundPlanUsage } from "@/lib/plan-limits-server";
 import { ingestLimitPerMinute, MAX_SPANS_PER_REQUEST } from "@/lib/plan-limits";
-import { claimOnce, consumeBatchLimit, consumeRateLimit, extendClaim, getStrings, releaseClaim, updateString } from "@/lib/redis-cache";
+import { claimOnce, consumeBatchLimit, consumeRateLimit, exchangeStrings, extendClaim, getStrings, releaseClaim, updateString } from "@/lib/redis-cache";
 import { exceptionFromEvents } from "@/lib/otel-exception";
 import { getStoredUsage, storedRunIds } from "@/lib/tinybird";
 import { idleAgentLoads, withoutHealthChecks } from "@/lib/otel-health-checks";
 import { failUnanswered, rememberCalls } from "@/lib/otel-call-memory";
 import { failDeadRuns } from "@/lib/otel-run-outcome";
+import { readWebRequests } from "@/lib/otel-web-requests";
 import { idleJobSteps, liveKitTraces, readLiveKitCalls } from "@/lib/otel-livekit";
 import { pipecatTraces, readPipecatCalls } from "@/lib/otel-pipecat";
 import { CALL_SCOPES } from "@/lib/voice-calls/call-ending";
@@ -44,6 +45,8 @@ const PAID_RETRIES = 20;
 const PAID_RETRY_TTL_SECONDS = 10 * 60;
 /** How long a voice call is remembered after its last export with a model request. */
 const VOICE_CALL_TTL_SECONDS = 2 * 60 * 60;
+/** How long a web request without an agent step waits for an agent that goes on after the answer. */
+const WEB_REQUEST_TTL_SECONDS = 60 * 60;
 /** How long the model calls of a trace are remembered, to recognize a second report of the same call. */
 const REPORTED_CALLS_TTL_SECONDS = 60 * 60;
 /**
@@ -243,7 +246,7 @@ function semconvMessages(value: string, isInput: boolean): string {
 
 // `gen_ai.operation.name` says what a GenAI step did. Other operations fall back to the span kind.
 const GENAI_OPERATION_TYPES = new Map([
-  ["chat", "llm_call"], ["text_completion", "llm_call"], ["generate_content", "llm_call"], ["embeddings", "llm_call"],
+  ["chat", "llm_call"], ["text_completion", "llm_call"], ["generate_content", "llm_call"], ["completion", "llm_call"], ["acompletion", "llm_call"], ["embeddings", "llm_call"],
   ["execute_tool", "tool_call"],
   ["invoke_agent", "internal"], ["create_agent", "internal"], ["invoke_workflow", "internal"],
 ]);
@@ -640,6 +643,20 @@ async function handlePost(request: NextRequest) {
     );
   }
 
+  const webKey = `otel-web:${project._id}:`;
+  let web;
+  try {
+    web = await readWebRequests(body.resourceSpans, pipecatTraces(body.resourceSpans), {
+    exchange: async (entries, keys) => {
+      const found = await exchangeStrings(entries.map(([key, text]) => [webKey + key, text]), keys.map((key) => webKey + key), WEB_REQUEST_TTL_SECONDS);
+      return new Map([...found].map(([key, text]) => [key.slice(webKey.length), text]));
+    },
+    stored: async (traceIds) => (await storedRunIds(String(project._id), traceIds.map((traceId) => `otel_${traceId}`))).map((runId) => runId.slice("otel_".length)),
+    });
+  } catch {
+    return tryAgainResponse("Uncoil could not look up the start of these runs right now. Retry this export.");
+  }
+  body.resourceSpans = web.resourceSpans;
   // After the limit per minute, because this writes to Redis for every call in the export.
   const calls = await rememberCalls(body.resourceSpans, (traceId, change) => updateString(`otel-voice:${project._id}:${traceId}`, VOICE_CALL_TTL_SECONDS, change));
   body.resourceSpans = failUnanswered(readPipecatCalls(readLiveKitCalls(body.resourceSpans), calls, MAX_SPANS_PER_REQUEST - sentSpanCount), calls);
@@ -649,8 +666,9 @@ async function handlePost(request: NextRequest) {
   for (const { scope, spans } of body.resourceSpans.flatMap((resource) => resource.scopeSpans ?? [])) {
     if (CALL_SCOPES.has(scope?.name ?? "")) for (const span of spans ?? []) platformCalls.add(span.traceId);
   }
+  // The agent of a request that was kept aside still works, so its failures so far say nothing about how the run ends.
   const outcomeKeyOf = (traceId: string) => `otel-outcome:${project._id}:${traceId}`;
-  body.resourceSpans = await failDeadRuns(body.resourceSpans, new Set([...voiceCalls, ...platformCalls]), {
+  body.resourceSpans = await failDeadRuns(body.resourceSpans, new Set([...voiceCalls, ...platformCalls, ...web.joined]), {
     update: (traceId, change) => updateString(outcomeKeyOf(traceId), SEEN_SPAN_TTL_SECONDS, change),
     read: (traceIds) => getStrings(traceIds.map(outcomeKeyOf)),
   });
@@ -774,7 +792,9 @@ async function handlePost(request: NextRequest) {
         const inputTokens = repeatsChildUsage ? 0 : attrs.inputTokens ?? Number(attrs.metadata.inputTokens ?? 0);
         const outputTokens = repeatsChildUsage ? 0 : attrs.outputTokens ?? Number(attrs.metadata.outputTokens ?? 0);
         // In a voice call only a model request may look like one, so the turns and checks around it have none. A failed one gives its name to the failure.
-        const modelId = attrs.modelId ?? (voiceCalls.has(otelSpan.traceId) && mappedSpanType !== "llm_call" ? (isErrorSpan && !attrs.toolName ? otelSpan.name : "") : defaultServiceName);
+        // A failed step that names no model is no failed model call, so it does not get the service name as one.
+        const isOwnFailure = isErrorSpan && !fromCall && attrs.spanType !== "llm_call";
+        const modelId = attrs.modelId ?? (isOwnFailure ? "" : voiceCalls.has(otelSpan.traceId) && mappedSpanType !== "llm_call" ? (isErrorSpan && !attrs.toolName ? otelSpan.name : "") : defaultServiceName);
         const call = { spanType: mappedSpanType, tags: attrs.tags, metadata: { ...attrs.metadata, otelSpanType: mappedSpanType } };
         const listed = resolveCost(repeatsChildUsage ? 0 : attrs.costUsd, modelId, inputTokens, outputTokens, project.modelPrices, currentListPrices(nanoToIso(otelSpan.startTimeUnixNano, otelSpan.endTimeUnixNano)), [true, "true"].includes(attrs.metadata.costKnown as never), cacheTokensFrom(attrs.metadata), isOneModelCall(call));
         const cost = withLivePrice(listed, { ...call, modelId, inputTokens, outputTokens });

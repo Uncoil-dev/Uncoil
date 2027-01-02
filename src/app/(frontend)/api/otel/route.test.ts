@@ -49,6 +49,11 @@ const stubs: Record<string, string> = {
       return true;
     };
     export const extendClaim = async () => undefined;
+    export const exchangeStrings = async (entries, keys) => {
+      if (globalThis.__exchangeDown) throw new Error("Redis is down");
+      for (const [key, value] of entries) globalThis.__strings.set(key, value);
+      return new Map(keys.flatMap((key) => globalThis.__strings.has(key) ? [[key, globalThis.__strings.get(key)]] : []));
+    };
     export const updateString = async (key, ttl, change) => {
       if (globalThis.__cacheDown) throw new Error("Redis is down");
       globalThis.__strings.set(key, change(globalThis.__strings.get(key) ?? null));
@@ -77,7 +82,7 @@ type Event = { name?: string; data: Record<string, unknown> };
 const g = globalThis as unknown as {
   __sent: Event[]; __queued: Event[]; __after: Promise<unknown>[]; __reported: string[]; __claims: Set<string>;
   __project: Record<string, unknown>; __queueDown: boolean; __inFlight: number; __maxInFlight: number; __refunded: number[]; __counted: number[]; __groups: number[];
-  __strings: Map<string, string>; __cacheDown: boolean; __stored?: string[]; __lookupDown?: boolean; __alerts: Record<string, unknown>[];
+  __strings: Map<string, string>; __cacheDown: boolean; __exchangeDown?: boolean; __stored?: string[]; __lookupDown?: boolean; __alerts: Record<string, unknown>[];
 };
 const { POST } = await import("./route.ts");
 const { classifyRun } = await import("../../../../lib/failure-types.ts");
@@ -1325,4 +1330,96 @@ test("the load step Docker Agent sends beside every run is no run of its own, un
   assert.deepEqual(await send([load("mine", { name: "my.load" })]), ["mine-load"]);
   g.__stored = ["otel_split"];
   try { assert.deepEqual(await send([load("split")]), ["split-load"]); } finally { g.__stored = undefined; }
+});
+
+const attrs = (values: Record<string, string | number>) => Object.entries(values).map(([key, value]) => ({ key, value: typeof value === "number" ? { intValue: value } : { stringValue: value } }));
+/** The step a web server sends for a request it answered. */
+const webRequest = (traceId: string, method = "GET", status = 200, extra: Record<string, unknown> = {}) => span({
+  traceId, spanId: `${traceId}-web`, parentSpanId: undefined, name: `${method} /${traceId}`, kind: 2,
+  attributes: attrs({ "http.request.method": method, "http.response.status_code": status }), ...extra,
+});
+const inside = (traceId: string, spanId: string, values: Record<string, string>, extra: Record<string, unknown> = {}) =>
+  span({ traceId, spanId, parentSpanId: `${traceId}-web`, name: spanId, attributes: attrs({ "input.value": "hi", ...values }), ...extra });
+/** Sends one export with the steps of each tracer and returns the stored steps so far. */
+async function exportScopes(scopes: Record<string, Record<string, unknown>[]>, service = "shop-api") {
+  const resource = { attributes: attrs({ "service.name": service }) };
+  const body = JSON.stringify({ resourceSpans: [{ resource, scopeSpans: Object.entries(scopes).map(([name, spans]) => ({ scope: { name }, spans })) }] });
+  const headers = { authorization: "Bearer uncoil_sk_live_eu_test", "content-type": "application/json" };
+  assert.equal((await POST(new Request("https://uncoil.test/api/otel", { method: "POST", headers, body }) as never)).status, 202);
+  return Object.fromEntries(g.__sent.map(({ data }) => [data.spanId, data]));
+}
+
+test("a web request without an agent, model or tool step is no run, unless it failed, called a service or says more", async () => {
+  for (const scope of ["fastapi", "opentelemetry.instrumentation.fastapi", "@opentelemetry/instrumentation-http", "next.js", "litellm"]) {
+    g.__sent = []; g.__strings.clear(); g.__claims.clear();
+    const step = inside("page", "endpoint", {}, { attributes: [], kind: 1 });
+    const sent = await exportScopes({ [scope]: [
+      step, webRequest("page"), webRequest("missing", "GET", 404), webRequest("form", "POST"),
+      webRequest("down", "GET", 503), webRequest("raised", "POST", 500, { status: { code: 2 } }),
+      webRequest("noted", "GET", 200, { attributes: attrs({ "http.request.method": "GET", "input.value": "hi" }) }),
+      webRequest("called"), inside("called", "out", {}, { attributes: [], kind: 3 }),
+    ] });
+    assert.deepEqual(Object.keys(sent).sort(), ["called-web", "down-web", "noted-web", "raised-web"], scope);
+  }
+  g.__sent = [];
+  assert.deepEqual(Object.keys(await exportScopes({ "my-app": [webRequest("own")] })), ["own-web"]);
+});
+
+test("an agent that goes on after its request was answered gets the request back, and a failed first try does not fail the run", async () => {
+  g.__sent = []; g.__strings.clear(); g.__claims.clear();
+  assert.deepEqual(await exportScopes({ fastapi: [webRequest("late", "POST", 200, { attributes: attrs({ "http.request.method": "POST", "url.query": "token=secret" }) })] }), {});
+  const first = inside("late", "try-1", { "openinference.span.kind": "LLM" }, down);
+  const sent = await exportScopes({ tracer: [first] });
+  assert.deepEqual([sent["late-web"].spanType, sent["late-web"].traceName, sent["try-1"].spanType], ["run_end", "POST /late", "error"]);
+  await exportScopes({ tracer: [inside("late", "try-2", { "openinference.span.kind": "LLM" })] });
+  assert.deepEqual(g.__sent.map(({ data }) => data.spanId).sort(), ["late-web", "try-1", "try-2"]);
+  assert.ok(![...g.__strings.values()].some((text) => text.includes("secret")), "the address and headers stay out of the cache");
+});
+
+test("a request that ends after an earlier export stored steps of its run is kept, and so is any request while the cache is down", async () => {
+  g.__sent = []; g.__strings.clear(); g.__claims.clear();
+  g.__stored = ["otel_stream"];
+  try { assert.deepEqual(Object.keys(await exportScopes({ fastapi: [webRequest("stream")] })), ["stream-web"]); } finally { g.__stored = undefined; }
+  // The steps are on their way to storage, so only the cache knows of them yet.
+  await exportScopes({ tracer: [inside("race", "ask_model", { "openinference.span.kind": "LLM" })] });
+  assert.equal((await exportScopes({ fastapi: [webRequest("race")] }))["race-web"].spanType, "run_end");
+  g.__exchangeDown = true;
+  try {
+    assert.equal((await exportScopes({ fastapi: [webRequest("uncached")] }))["uncached-web"].spanType, "run_end");
+    // These steps may belong to a request that was kept aside, so they are sent again.
+    await assert.rejects(exportScopes({ tracer: [inside("lost", "ask_model", { "openinference.span.kind": "LLM" })] }), /503 !== 202/);
+  } finally { g.__exchangeDown = false; }
+});
+
+test("a run inside a web request is named after its agent, or after the service for a Pipecat call", async () => {
+  const nameOf = async (steps: Record<string, unknown>[], scope = "tracer", extra = {}) => {
+    g.__sent = []; g.__strings.clear(); g.__claims.clear();
+    return (await exportScopes({ [scope]: steps, fastapi: [webRequest("ask", "POST", 200, extra)] }))["ask-web"].traceName;
+  };
+  const helper = inside("ask", "helper", { "openinference.span.kind": "AGENT" }, { parentSpanId: "support_agent" });
+  const agent = inside("ask", "support_agent", { "openinference.span.kind": "AGENT" });
+  assert.equal(await nameOf([helper, agent]), "support_agent");
+  assert.equal(await nameOf([inside("ask", "invoke_agent", { "gen_ai.operation.name": "invoke_agent", "gen_ai.agent.name": "refunds" }, down)]), "refunds");
+  assert.equal(await nameOf([inside("ask", "invoke_agent", { "gen_ai.operation.name": "invoke_agent", "gen_ai.agent.name": "LangGraph" })]), "POST /ask");
+  assert.equal(await nameOf([inside("ask", "chat", { "gen_ai.operation.name": "chat" })]), "POST /ask");
+  assert.equal(await nameOf([agent], "tracer", { attributes: attrs({ "uncoil.trace.name": "mine" }) }), "mine");
+  assert.equal(await nameOf([inside("ask", "turn", {})], "pipecat.turn"), "shop-api");
+  // A streamed answer ends after its agent, which can be in an earlier export.
+  g.__sent = []; g.__strings.clear(); g.__claims.clear();
+  await exportScopes({ tracer: [agent] });
+  assert.equal((await exportScopes({ fastapi: [webRequest("ask", "POST")] }))["ask-web"].traceName, "support_agent");
+});
+
+test("a failed step without a model is no failed model call, and the web request under a model call is", async () => {
+  g.__sent = []; g.__strings.clear(); g.__claims.clear();
+  const typeOf = (...steps: Record<string, unknown>[]) => classifyRun(steps as never, { status: "failed" });
+  const sent = await exportScopes({ app: [span({ spanId: "load_config", name: "load_config", parentSpanId: undefined, attributes: [], ...down })] });
+  assert.deepEqual([sent.load_config.modelId, typeOf(sent.load_config)?.type, typeOf(sent.load_config)?.evidence], ["", "other_error", "load_config failed with otel_error"]);
+  const all = await exportScopes({ app: [
+    span({ spanId: "model", parentSpanId: undefined, attributes: attrs({ "gen_ai.operation.name": "acompletion", "gen_ai.request.model": "gpt-4o" }), ...down }),
+    span({ spanId: "http", parentSpanId: "model", name: "POST", kind: 3, attributes: [], ...down }),
+  ] });
+  const parsing = { ...all.http, traceName: "parse_answer" };
+  assert.equal(typeOf({ ...all.model, spanType: "llm_call", errorType: "" }, parsing)?.evidence, "parse_answer failed with otel_error");
+  assert.deepEqual([typeOf(all.model, all.http)?.type, typeOf(all.model, all.http)?.evidence], ["model_call_failed", "The call to gpt-4o failed with otel_error"]);
 });

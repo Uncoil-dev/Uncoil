@@ -27,6 +27,7 @@ const stubs: Record<string, string> = {
     export const consumeRateLimit = async () => ({ allowed: true, remaining: 100, retryAfterSeconds: 0 });
     export const consumeBatchLimit = async () => ({ allowed: true, remaining: 100, retryAfterSeconds: 0 });
     export const getStrings = async (keys) => keys.map(() => null);
+    export const exchangeStrings = async () => new Map();
     export const claimOnce = async () => { throw new Error("Redis is not set up in this test"); };
     export const extendClaim = async () => undefined;
     export const releaseClaim = async () => undefined;`,

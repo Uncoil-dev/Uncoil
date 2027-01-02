@@ -17,7 +17,8 @@ type Outcome = { agents: Agent[]; answered?: number; lastFailed?: { id: string; 
 const OK_STATUS = 1;
 const ERROR_STATUS = 2;
 const MAX_AGENTS = 50;
-const MODEL_OPERATIONS = new Set(["chat", "text_completion", "generate_content"]);
+/** The last two are LiteLLM's own names. */
+const MODEL_OPERATIONS = new Set(["chat", "text_completion", "generate_content", "completion", "acompletion"]);
 const AGENT_OPERATIONS = new Set(["invoke_agent", "invoke_workflow"]);
 /** Somebody stopped the work, or it waits for a person. Neither is a failure. */
 const STOPPED = /(?:^|\.)(?:CancelledError|AbortError|APIUserAbortError|KeyboardInterrupt|GraphInterrupt|NodeInterrupt)$|(?:^|: )(?:context canceled|Request was aborted\.?|This operation was aborted)$/;

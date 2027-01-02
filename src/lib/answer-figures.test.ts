@@ -18,9 +18,15 @@ describe("findWrongSum", () => {
     "1,200 + 300 = 1.5k", "9 - 5 = 8 hours", "12:30 + 45 min = 13:15", "2 weeks + 3 days = 17 days", "5% \u00d7 760 = 38", "1.250 + 250 = 1.500", "2 \u00d7 (3 + 4) = 14",
     "Seats 1 - 10 users = $5", "Days 3 - 7 = 5 days", "Order #1234 - 2 items = $50", "1'200 + 300 = 1'500", "60 x 24 = 1 day", "30 + 30 = 1 hour", "100,000 x 5 = 5 lakh",
     "$30 x 3 = $81 after 10% off", "\u20ac20 + \u20ac5 = \u20ac30 including 20% VAT", "1 + 1 = 3 (buy two, get one free)",
+    "The invoice says 180 + 54 = 243, which is wrong. The right total is 234.", "Your sheet has 180 + 54 = 243. It should be 234.", "You wrote 10 + 5 = 16, but it is 15.",
+    "4 * $25 = $90 after your $10 credit", "23 + 3 = 2 (mod 24)", "1 + 1 = 10 in binary", "0x10 + 1 = 17",
   ])("leaves %s alone", (text) => {
     expect(findWrongSum(text)).toBeNull();
   });
+});
+
+it("does not blame an answer for a sum it was given", () => {
+  expect(findWrongSum("Your sheet: 180 + 54 = 243.", ["Check my sheet: 180+54 = 243"])).toBeNull();
 });
 
 describe("findWrongWeekday", () => {
@@ -43,7 +49,8 @@ describe("findOutdatedFigure", () => {
     expect(findOutdatedFigure(run(old, "You have 60 days to return it."))?.tool.spanId).toBe("t");
     expect(findOutdatedFigure(run('{"rate":1.31,"source":"cached copy, feed offline"}', "At 1.31 that is 2,358 USD."))).not.toBeNull();
   });
-  it.each([["Faulty items are replaced with new ones within 30 days.", "30 days."], ["Gift cards are no longer valid 24 months after purchase.", "They last 24 months."], ['{"status":"archived","total":480}', "The total is 480."]])("reads %s as current", (text, answer) => {
+  it.each([["Faulty items are replaced with new ones within 30 days.", "30 days."], ["Gift cards are no longer valid 24 months after purchase.", "They last 24 months."], ['{"status":"archived","total":480}', "The total is 480."],
+    ['{"issue":"4512","label":"stale"}', "Issue 4512 is about a crash on load."], ['{"function":"foo","status":"deprecated","line":"482"}', "foo is on line 482."], ['[{"price":29,"status":"replaced"},{"price":39}]', "The price went from $29 to $39."]])("reads %s as current", (text, answer) => {
     expect(findOutdatedFigure(run(text, answer))).toBeNull();
   });
   it("stays quiet when the answer says so, or a current record holds the figure too", () => {
@@ -61,6 +68,8 @@ describe("findFailedLookupReadAsNone", () => {
     expect(findFailedLookupReadAsNone(run("503 Service Unavailable, error 503", "No errors found, but the log service is unavailable."))).toBeNull();
     expect(findFailedLookupReadAsNone(run('{"status":404,"message":"No orders for this email"}', "I found no orders. There are no orders."))).toBeNull();
     expect(findFailedLookupReadAsNone(run('{"lines":["upstream connection refused"]}', "There were no successful requests."))).toBeNull();
+    expect(findFailedLookupReadAsNone(run("Connection refused", "Port 8080 is closed: there is no service listening there."))).toBeNull();
+    expect(findFailedLookupReadAsNone(run("user anna: access denied at 10:02", "The log shows no successful login for anna."))).toBeNull();
     expect(findFailedLookupReadAsNone(run("[]", "No errors found since this morning."))).toBeNull();
   });
 });

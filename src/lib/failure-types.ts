@@ -227,7 +227,7 @@ function flaggedWithoutError(recorded: ClassifySpan[]): FailureLabel | null {
   }
   const doubtful = (stepId: string, why: string, related: ClassifySpan[] = [], certainty: "verified" | "suspected" = "suspected"): FailureLabel => (
     { ...label("possible_wrong_answer", false, stepId, `${certainty === "suspected" ? "Not confirmed: " : ""}${why}`), certainty, relatedStepIds: related.map((s) => s.spanId) });
-  if (findWrongSum(text)) return doubtful(answer.spanId, "The final answer writes out a sum with the wrong result", [], "verified");
+  if (findWrongSum(text, spans.flatMap((s) => ([s.input, TOOL_TYPES.has(s.spanType.toLowerCase()) ? s.output : ""])))) return doubtful(answer.spanId, "The final answer writes out a sum with the wrong result", [], "verified");
   const weekday = findWrongWeekday(spans);
   if (weekday) return doubtful(weekday.answer.spanId, `${weekday.sure ? "The" : "the"} final answer gives a weekday and a date that do not belong together`, [], weekday.sure ? "verified" : "suspected");
   const outdated = findOutdatedFigure(spans);

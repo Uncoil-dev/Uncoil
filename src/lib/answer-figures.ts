@@ -23,7 +23,7 @@ const same = (value: number, text: string) => readings(text).some((said) => Math
 const MONEY = "(?:[$\u20ac\u00a3]|(?:USD|EUR|GBP)\\s)?";
 const UNIT = "(?:\\s?(?:%|USD|EUR|GBP|[a-z]+))?";
 const TERM = `${MONEY}${NUMBER}${UNIT}`;
-const SUM = new RegExp(`(?<![\\d.,])(${TERM}(?:\\s*[+*\u00d7\u00f7/]\\s*${TERM}|\\s+[-\u2212\u2013x]\\s+${TERM}){1,20})\\s*(=|\u2248)\\s*(~?)(${MONEY})(${NUMBER})((?:\\s?(?:%|[a-z]+))?)`, "gi");
+const SUM = new RegExp(`(?<![\\w.,])(${TERM}(?:\\s*[+*\u00d7\u00f7/]\\s*${TERM}|\\s+[-\u2212\u2013x]\\s+${TERM}){1,20})\\s*(=|\u2248)\\s*(~?)(${MONEY})(${NUMBER})((?:\\s?(?:%|[a-z]+))?)`, "gi");
 const CLOCK_TERM = "(?:\\d{1,5}\\s?h(?:ours?|rs?)?\\s?\\d{1,2}\\s?m?(?:in(?:utes?)?)?|\\d{1,5}\\s?h(?:ours?|rs?)?|\\d{1,5}\\s?m(?:in(?:utes?)?)?)\\b";
 const CLOCK_SUM = new RegExp(`(?<!\\d)(${CLOCK_TERM}(?:\\s*\\+\\s*${CLOCK_TERM}){1,20})\\s*=\\s*(${CLOCK_TERM})`, "gi");
 
@@ -64,28 +64,30 @@ function work(expression: string): number | null {
 /** After the result: a shortened amount, a remainder, or a month, which makes it a date. */
 const NOT_A_RESULT = /^(?:k|m|mn|bn|b|thousand|million|billion|lakh|crore|r|rem\w*|full|whole|am|pm|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*)$/i;
 
-/** Words near a sum that say why its result is not plain arithmetic. */
-const EXPLAINED = /\b(?:off|discount\w*|includ\w+|incl|exclud\w+|vat|tax(?:es)?|free|bundle|deal|fees?|coupon|minimum|capped|round\w*)\b/i;
+/** Words near a sum that say why its result is not plain arithmetic, or that it is someone else's mistake. */
+const EXPLAINED = /\b(?:off|discount\w*|inclu\w+|incl|exclu\w+|vat|tax(?:es)?|free|bundle|deal|fees?|coupon|minimum|capped|round\w*|credit|mod(?:ulo)?|binary|hex\w*|octal|base \d+|wrong|incorrect\w*|should|instead|actually|mistakes?|but|not|isn't)\b/i;
 /** Words after a result that are not its unit. */
 const FILLER = /^(?:in|per|a|an|for|and|or|total|which|so|is|was|as|with|on|of|at|by|to|the|this|each|but|then|from|altogether)$/i;
 
-/** A sum the answer writes out in full, such as "180 + 54 = 243", whose result is not what it says. */
-export function findWrongSum(answer: string): string | null {
+/** A sum the answer writes out in full, such as "180 + 54 = 243", whose result is not what it says. One that stands in `given`, what the run was told, is a quote. */
+export function findWrongSum(answer: string, given: Array<string | null | undefined> = []): string | null {
   if (!short(answer)) return null;
   const text = answer.replace(/\\n/g, "\n").replace(/\\times/g, "\u00d7").replace(/\\approx/g, "\u2248").replace(/\\text\{([^}]*)\}/g, "$1").replace(/\\\$/g, "$").replace(/\*\*/g, "").replace(/ {2,}/g, " ");
   // An operator, bracket or digit before the first number means that the sum started earlier. "20 December + 30 days" is a date.
   const starts = (at: number) => !/[-+*/\u00d7\u00f7^=()\u2212\u2013]\s*$|[\d.,%#'\u2019]\s?$|\d:$|\bx\s*$|\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s*$/i.test(text.slice(Math.max(0, at - 20), at));
+  const lineAt = (at: number) => text.slice(text.lastIndexOf("\n", at) + 1).split("\n", 1)[0]!;
+  const flat = (part: string) => part.replace(/[\s*\\]/g, "");
+  const quoted = (sum: string) => given.some((part) => part && flat(part).includes(flat(sum)));
   for (const match of text.matchAll(CLOCK_SUM)) {
     const sum = match[1]!.split("+").reduce((total, part) => total + minutes(part), 0);
-    if (starts(match.index) && Math.abs(sum - minutes(match[2]!)) > 1) return match[0];
+    if (starts(match.index) && Math.abs(sum - minutes(match[2]!)) > 1 && !EXPLAINED.test(lineAt(match.index)) && !quoted(match[0])) return match[0];
   }
   for (const match of text.matchAll(SUM)) {
     const [whole, expression, sign, about, currency, said, unit] = match as unknown as string[];
     const after = text.slice(match.index + whole!.length);
     // More of a sum, a shortened amount ("2.4k"), or a result in another unit than the one the terms have.
     if (!starts(match.index) || /^\s*[-+*/\u00d7\u00f7(]\s*\d|^[\d.,]*\d|^\s\d{3}\b/.test(after) || NOT_A_RESULT.test(unit!.trim())) continue;
-    const line = text.slice(text.lastIndexOf("\n", match.index) + 1).split("\n", 1)[0]!;
-    if (EXPLAINED.test(line)) continue;
+    if (EXPLAINED.test(lineAt(match.index))) continue;
     // "Days 3 - 7" and "#1234 - 2 items" are no subtractions. Prices are.
     if (/\s[-\u2212\u2013]\s/.test(expression!) && !expression!.split(/\s[-+\u2212\u2013]\s/).every((term) => /[$\u20ac\u00a3]|USD|EUR|GBP|\d[.,]\d{2}\b/.test(term))) continue;
     const result = work(expression!);
@@ -97,7 +99,7 @@ export function findWrongSum(answer: string): string | null {
     if (resultUnit === "%" ? same(result * 100, said!) : !currency && resultUnit && !FILLER.test(resultUnit) && !termUnits.includes(resultUnit)) continue;
     const slack = sign === "\u2248" || about ? 0.05 : 0.005;
     if (readings(said!).some((value) => Math.abs(value - result) <= Math.abs(result) * slack)) continue;
-    return whole!.trim();
+    if (!quoted(whole!)) return whole!.trim();
   }
   return null;
 }
@@ -108,7 +110,7 @@ const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "
 const RANGE_BEFORE = /(?:day|\b(?:sun|mon|tues?|wed|thu(?:rs)?|fri|sat))s?\s*(?:-|\u2013|to|through|until|and|&|\/|,)\s*$/i;
 const CORRECTS = /\b(?:not|isn't|is a|wasn't|doesn't|don't|actually|instead|rather|mismatch|incorrect|wrong|but)\b/i;
 const MONTH = "(Jan|Feb|Mar|Apr|May|June?|July?|Aug|Sept?|Oct|Nov|Dec)(?:uary|ruary|ch|il|ust|ember|ober)?";
-const DAY_AND_DATE = new RegExp(`\\b(Sun|Mon|Tues?|Wed(?:nes)?|Thu(?:rs)?|Fri|Sat(?:ur)?)(?:day)?,? (?:the )?(?:(\\d{4})-(\\d{2})-(\\d{2})|${MONTH} (\\d{1,2})(?:st|nd|rd|th)?\\b(?:,? (\\d{4}))?|(\\d{1,2})(?:st|nd|rd|th)?(?: of)? ${MONTH}\\b(?:,? (\\d{4}))?)`, "g");
+const DAY_AND_DATE = new RegExp(`\\b(Sun|Mon|Tues?|Wed(?:nes)?|Thu(?:rs)?|Fri|Sat(?:ur)?)(?:day)?,? (?:the )?(?:(\\d{4})-(\\d{2})-(\\d{2})|${MONTH} (\\d{1,2})(?:st|[nr]d|th)?\\b(?:,? (\\d{4}))?|(\\d{1,2})(?:st|[nr]d|th)?(?: of)? ${MONTH}\\b(?:,? (\\d{4}))?)`, "g");
 
 /** A weekday and a date in the answer that do not belong together, such as "Monday, 9 January 2027". Without a year (`sure` is false), it must be wrong in every year the run mentions. */
 export function findWrongWeekday<S extends GroundingSpan>(spans: S[]): { said: string; sure: boolean; answer: S } | null {
@@ -133,8 +135,10 @@ export function findWrongWeekday<S extends GroundingSpan>(spans: S[]): { said: s
 }
 
 const DATES = /\b\d{4}-\d{2}(?:-\d{2})?(?:T[\d:.]+Z?)?\b|\b(?:19|20)\d{2}\b/g;
-const OUTDATED = /\b(?:replaced (?:on [\w ,-]{4,20} )?(?:by|with) (?:an?(?:other)?|the)? ?(?:new(?:er)? )?(?:page|version|policy|document|article|record|price list)|superseded|outdated|out of date|deprecated|obsolete|this (?:\w+ ){1,2}is no longer (?:valid|current|in force)|for reference only|cached copy|stale)\b|^(?:replaced|replaced by|old version)$/i;
-const SAYS_OLD = /\b(?:old(?:er)?|outdated|out of date|previous(?:ly)?|replaced|superseded|former(?:ly)?|cached|archived|deprecated|obsolete|no longer|used to|as of|not (?:current|up to date)|may have changed|last updated|dated)\b/i;
+const OUTDATED = /\b(?:replaced (?:on [\w ,-]{4,20} )?(?:by|with) (?:an?(?:other)?|the)? ?(?:new(?:er)? )?(?:page|version|policy|document|article|record|price list)|superseded|outdated|out of date|obsolete|this (?:\w+ ){1,2}is no longer (?:valid|current|in force)|for reference only|cached copy)\b|^(?:replaced|replaced by|old version)$/i;
+/** A label of one word says something about the thing the record describes, such as an issue, not about the record. */
+const LABEL = /^(?:outdated|obsolete)$/i;
+const SAYS_OLD = /\b(?:old(?:er)?|outdated|out of date|previous(?:ly)?|replaced|superseded|former(?:ly)?|cached|archived|deprecated|obsolete|no longer|used to|as of|not (?:current|up to date)|may have changed|last updated|dated|from \S+ to|went (?:up|down)|changed|increased|raised|lowered)\b/i;
 const figuresIn = (text: string) => new Set((text.replace(DATES, " ").match(new RegExp(NUMBER, "g")) ?? []).map((figure) => figure.replace(/\.0+$/, "")));
 
 /** The records of a result: each JSON object that holds plain values, or each line of a text. */
@@ -160,23 +164,25 @@ export function findOutdatedFigure<S extends GroundingSpan>(spans: S[]): { tool:
   if (!found || SAYS_OLD.test(found.answer.output!)) return null;
   const said = figuresIn(found.answer.output!);
   if (!short(found.answer.output) || !found.tools.every((tool) => short(tool.output))) return null;
-  const all = found.tools.flatMap((tool) => records(tool.output!).map((fields) => ({ tool, old: fields.some((field) => OUTDATED.test(field.trim())), figures: figuresIn(fields.join(" ")) })));
+  const all = found.tools.flatMap((tool) => records(tool.output!).map((fields) => ({ tool, old: fields.some((field) => OUTDATED.test(field.trim()) && !LABEL.test(field.trim())), figures: figuresIn(fields.join(" ")) })));
   const current = new Set(all.filter((record) => !record.old).flatMap((record) => [...record.figures]));
   const asked = figuresIn(spans.filter((s) => TOOL_TYPES.test(s.spanType ?? "")).map((s) => s.input ?? "").join(" "));
   const hit = all.find((record) => record.old && [...record.figures].some((figure) => figure.length > 1 && said.has(figure) && !current.has(figure) && !asked.has(figure)));
   return hit ? { tool: hit.tool, answer: found.answer } : null;
 }
 
-const LOOKUP_FAILED = /\b(?:timed? ?out|access denied|permission denied|forbidden|unauthori[sz]ed|(?:service|temporarily|gateway) unavailable|too many requests|connection (?:refused|reset)|(?:http|error|code|status)\W{0,3}(?:5\d\d|401|403|408|429))\b/i;
+const LOOKUP_FAILED = /\b(?:timed? ?out|(?:service|temporarily|gateway) unavailable|too many requests|(?:http|error|code|status)\W{0,3}(?:5\d\d|429))\b|^\W*(?:"?error"?\W+)?(?:(?:http )?40[13]\W+)?(?:access denied|permission denied|forbidden|unauthori[sz]ed)\b/i;
+/** A time in the result makes it a line of a log, which was read well. */
+const LOG_LINE = /\b\d{1,2}:\d{2}\b|\b\d{4}-\d{2}-\d{2}\b/;
 /** Plain text, or an object that holds an error: a row of a good result can mention a failure too. */
 const errorShaped = (output: string) => !/^\s*[[{]/.test(output) || /^\s*\{\s*"(?:\w+_)?error\w*"\s*:|"(?:ok|success)"\s*:\s*false/i.test(output);
 const FOUND_NONE = /\b(?:(?:there (?:are|were|is|was)|has|have|had|found|shows?|showing) no (?!access|permission)\w+|no (?:\w+ ){1,3}(?:was |were |has been |have been )?(?:found|recorded|reported|logged|listed|scheduled)|nothing (?:was |has been )?(?:found|recorded|reported|published|scheduled))\b/i;
-const SAYS_FAILED = /\b(?:couldn't|could not|can't|cannot|unable|not able|fail(?:ed|ure|s)?|unavailable|try(?:ing)? again|error (?:occurred|while|when)|denied|permission|restricted|don't have access|temporar\w+|not (?:responding|working|reachable)|down)\b/i;
+const SAYS_FAILED = /\b(?:couldn't|could not|can't|cannot|unable|not able|fail(?:s|ed|ing)?|failures?|unavailable|timed? ?out|closed|no successful|error 5\d\d|try(?:ing)? again|error (?:occurred|while|when)|denied|permission|restricted|don't have access|temporar\w+|not (?:responding|working|reachable)|down)\b/i;
 
 /** Every lookup came back with an error as its text, and the answer reads that as "there are none" without saying that the lookup failed. */
 export function findFailedLookupReadAsNone<S extends GroundingSpan>(spans: S[]): { answer: S; tools: S[] } | null {
   const found = answerAndTools(spans);
   const answer = found?.answer.output!.replace(/\u2019/g, "'");
   if (!found?.tools.length || !answer || !FOUND_NONE.test(answer) || SAYS_FAILED.test(answer)) return null;
-  return found.tools.every((tool) => tool.output!.length < 300 && errorShaped(tool.output!) && LOOKUP_FAILED.test(tool.output!)) ? found : null;
+  return found.tools.every((tool) => tool.output!.length < 300 && errorShaped(tool.output!) && LOOKUP_FAILED.test(tool.output!) && !LOG_LINE.test(tool.output!)) ? found : null;
 }

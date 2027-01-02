@@ -406,7 +406,8 @@ describe("classifyRun, figures that do not fit the run", () => {
   const old = '{"text":"Return within 60 days.","note":"Replaced by a newer page."}';
 
   it("flags a sum with the wrong result, and a figure from an outdated page", () => {
-    expect(classifyRun([lookup('{"items":[{"name":"rug","paid":180},{"name":"lamp","paid":54}]}'), reply("Rug and lamp: $180 + $54 = $243.")])).toMatchObject({ type: "possible_wrong_answer", stepId: "a", certainty: "verified", evidence: "The final answer writes out a sum with the wrong result" });
+    expect(classifyRun([lookup('{"items":[{"name":"rug","paid":180},{"name":"lamp","paid":54}]}'), reply("Rug and lamp: $180 + $54 = $243."),
+      { spanId: "run", spanType: "run_end", toolName: "shop-agent", output: "Rug and lamp: $180 + $54 = $243.", createdAt: "2027-01-02T09:59:59.000Z" }])).toMatchObject({ type: "possible_wrong_answer", stepId: "a", certainty: "verified", evidence: "The final answer writes out a sum with the wrong result" });
     expect(classifyRun([lookup(old), reply("You have 60 days to return it.")])).toMatchObject({ type: "possible_wrong_answer", certainty: "suspected", relatedStepIds: ["t"],
       evidence: "Not confirmed: the final answer uses a figure from a result of search_help that is marked as outdated, without saying so" });
   });

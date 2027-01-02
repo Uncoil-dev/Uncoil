@@ -8,6 +8,7 @@ import {
   type SpanData,
 } from "../index";
 import { createId } from "../id";
+import { ignoreRejection } from "../callback";
 import { causeStepId, nextMoment, readableError } from "../cause";
 import type { GuardStep } from "../guard";
 import { stepOpened } from "../unfinished";
@@ -179,13 +180,13 @@ export function observation(
       data.metadata = { ...data.metadata, usage: raw };
       if (options.calculateCost)
         try {
-          const cost = options.calculateCost({
+          const cost = ignoreRejection(options.calculateCost({
             provider,
             model: actualModel,
             inputTokens: data.inputTokens,
             outputTokens: data.outputTokens,
             usage: raw,
-          });
+          }));
           if (Number.isFinite(cost) && cost >= 0) {
             data.costUsd = cost;
             data.metadata.costKnown = true;

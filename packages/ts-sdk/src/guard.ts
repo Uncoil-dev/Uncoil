@@ -3,6 +3,7 @@
  * starts and throw a GuardStopError, so the model never gets a say. Once a run is stopped it stays stopped.
  */
 
+import { ignoreRejection } from "./callback";
 import { readableError } from "./cause";
 import { warn } from "./warn";
 
@@ -498,7 +499,7 @@ export class SpendGuard {
       const elapsed = Date.now() - this.startedAt;
       if (p.maxDurationMs !== undefined && elapsed >= p.maxDurationMs) this.limit(step, "max_duration_ms", p.maxDurationMs, elapsed, "The run has used up its time limit.");
       if (p.maxSteps !== undefined && this.steps + 1 > p.maxSteps) this.limit(step, "max_steps", p.maxSteps, this.steps + 1, "The run would start more steps than allowed.");
-      const reserve = p.estimateCostUsd ? p.estimateCostUsd(step) : step.type === "llm" ? this.maxStepCost : 0;
+      const reserve = p.estimateCostUsd ? ignoreRejection(p.estimateCostUsd(step)) : step.type === "llm" ? this.maxStepCost : 0;
       if (!(Number.isFinite(reserve) && reserve >= 0)) throw new Error(`estimateCostUsd returned ${reserve}`);
       const maxCost = this.remoteCapUsd === undefined ? p.maxCostUsd : Math.min(p.maxCostUsd ?? Infinity, this.remoteCapUsd);
       if (maxCost !== undefined) {
@@ -670,7 +671,7 @@ export class SpendGuard {
     };
     if (this.policy.dryRun) {
       this.wouldStop = receipt;
-      try { this.policy.onStop?.(receipt); } catch { /* a failing listener cannot affect the run */ }
+      try { ignoreRejection(this.policy.onStop?.(receipt)); } catch { /* a failing listener cannot affect the run */ }
       return new GuardStopError(receipt);
     }
     this.receipt = receipt;
@@ -678,7 +679,7 @@ export class SpendGuard {
     this.remoteTimer = undefined;
     const error = new GuardStopError(this.receipt);
     this.controller.abort(error);
-    try { this.policy.onStop?.(this.receipt); } catch { /* a failing listener cannot reopen the run */ }
+    try { ignoreRejection(this.policy.onStop?.(this.receipt)); } catch { /* a failing listener cannot reopen the run */ }
     return error;
   }
 }

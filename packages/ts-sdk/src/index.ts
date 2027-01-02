@@ -1,5 +1,6 @@
 import { createId } from "./id";
 import { wasAborted } from './aborted';
+import { ignoreRejection } from "./callback";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { extractImages, hideImageData, IMAGE_NOTE, withoutImage, withoutImageData } from "./images";
 import { causeStepId, nextMoment, thrownName, errorText, readableError } from "./cause";
@@ -942,7 +943,7 @@ export class UncoilClient {
     if (!force && this.warned.has(error.code)) return;
     this.warned.add(error.code);
     if (this.onError) {
-      try { this.onError(error); } catch { /* a faulty handler must never break the app */ }
+      try { ignoreRejection(this.onError(error)); } catch { /* a faulty handler must never break the app */ }
     } else warn(`Uncoil Warning: ${error.message}`);
   }
 
@@ -1623,7 +1624,7 @@ export class UncoilClient {
           let costUsd = 0;
           if (calculateCost) {
             // The model already answered, so a cost function that throws must not look like a failed call and run it again.
-            try { costUsd = calculateCost(result, currentModel); } catch (error) {
+            try { costUsd = ignoreRejection(calculateCost(result, currentModel)); } catch (error) {
               costUsd = Number.NaN;
               this.report(new UncoilError("bad_number", `calculateCost threw (${error instanceof Error ? error.message : String(error)}) for ${currentModel}, so the step was sent with its cost marked unknown and does not count toward a cost cap.`, "Fix the cost function. A model with no price in your table is a common cause."));
             }
@@ -1966,7 +1967,7 @@ function startGuard(policy: GuardPolicy, agent: string, context: StepContext, cl
         ...(receipt.dryRun ? {} : { errorType: 'GuardStopError', errorMessage: receipt.message }),
       }));
       if (receipt.dryRun) warn(`Uncoil Spend Guard dry run: would have stopped "${agent}" (${receipt.reason}). ${describeStop(receipt)}`);
-      policy.onStop?.(receipt);
+      return policy.onStop?.(receipt);
     },
   }, { runId, agent, userId: fields.endUserId, sessionId: fields.sessionId }, outer, context.agent);
 }

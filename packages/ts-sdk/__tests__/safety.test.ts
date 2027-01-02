@@ -6,7 +6,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { UncoilClient, UncoilError, span, buildRedactor, sampleBucket, MAX_IN_FLIGHT_SPANS, uncoilMiddleware, integrationPayload, traceTools, traceAgent, flush as flushAll, toolCall } from "../src/index";
+import { UncoilClient, UncoilError, span, buildRedactor, sampleBucket, MAX_IN_FLIGHT_SPANS, uncoilMiddleware, integrationPayload, traceTools, traceAgent, flush as flushAll, toolCall, wrapOpenAI } from "../src/index";
 
 const KEY = "uncoil_sk_live_eu_abcdefghijklmnop";
 let sent: any[] = [];
@@ -870,6 +870,30 @@ describe("templates", () => {
       expect(output).toBe("");
     } finally { rmSync(work, { recursive: true, force: true }); }
   }, 60_000);
+});
+
+describe("an async callback that fails", () => {
+  const fails = (async () => { throw new Error("callback failed"); }) as () => any;
+  const model = { chat: { completions: { create: async () => ({ model: "m", choices: [{ message: { content: "answer" } }], usage: { prompt_tokens: 1, completion_tokens: 1 } }) } } };
+  const policy = { enforcementMode: "observe" as const, fallbackChain: [], retryPolicy: { maxAttempts: 0, backoffMs: 1, backoffMultiplier: 1, retryableErrors: [] } };
+  const costly = (client: UncoilClient) => client.ingest({ spanType: "llm_call", runId: "r", costUsd: NaN });
+  const uses: Record<string, () => Promise<unknown>> = {
+    onError: () => costly(new UncoilClient({ apiKey: KEY, onError: fails })),
+    "calculateCost of a wrapped client": () => wrapOpenAI(model, { client: new UncoilClient({ apiKey: KEY }), calculateCost: fails }).chat.completions.create(),
+    "calculateCost of orchestrate": () => new UncoilClient({ apiKey: KEY, onError: () => {} }).orchestrate({ model: "m", call: async () => "answer", calculateCost: fails, policy }),
+    "onStop of a guard": () => traceAgent(async () => { await span("a", async () => 1); await span("b", async () => 1); }, { apiKey: KEY, guard: { maxSteps: 1, dryRun: true, onStop: fails } })(),
+  };
+  it.each(Object.keys(uses))("does not reach the process from %s", async (name) => {
+    mockFetch();
+    const rejections: unknown[] = [];
+    const onRejection = (reason: unknown) => rejections.push(reason);
+    process.on("unhandledRejection", onRejection);
+    try {
+      await uses[name]();
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    } finally { process.off("unhandledRejection", onRejection); }
+    expect(rejections).toEqual([]);
+  });
 });
 
 describe("an app that traces its own fetch", () => {

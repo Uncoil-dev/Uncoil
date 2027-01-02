@@ -1,7 +1,7 @@
 import { findEmptySearchAnswer, findMadeUpReference, findMissingTool, findValueMismatch, replyText } from "./answer-grounding.ts";
-import { findUnknownTool, unknownToolBehind, type UnknownTool } from "./unknown-tool.ts";
 import { endingFailure, usedUpTime } from "./ending-failure.ts";
 import { failedStepIds } from "./failed-steps.ts";
+import { findUnknownTool, unknownToolBehind, type UnknownTool } from "./unknown-tool.ts";
 import { findDeliveryDateMismatch } from "./delivery-date.ts";
 import { falseDoneClaim, ruleFacets } from "./trace-facets.ts";
 import { findRepeatedToolCalls } from "./trace-loops.ts";
@@ -149,11 +149,11 @@ export function classifyRun(spans: ClassifySpan[], run: ClassifyRun = {}): Failu
   if (ending && dated.some((span) => !span.parentSpanId && usedUpTime(dated, span) === ending)) {
     return label("timed_out", recovered, firstFailed.spanId, `${name} was still running when the time limit was hit`);
   }
+  const unknown = unknownToolBehind(ordered, firstFailed);
+  if (unknown) return label("bad_tool_input", recovered, unknown.spanId, askedFor(unknown));
   if (firstFailed.timedOut || TIMEOUT.test(error)) {
     return label("timed_out", recovered, firstFailed.spanId, `${name} ran out of time`);
   }
-  const unknown = unknownToolBehind(ordered, firstFailed);
-  if (unknown) return label("bad_tool_input", recovered, unknown.spanId, askedFor(unknown));
   if (isModel(firstFailed)) {
     return label("model_call_failed", recovered, firstFailed.spanId, `The call to ${name} failed${firstFailed.errorType ? ` with ${firstFailed.errorType}` : ""}`);
   }

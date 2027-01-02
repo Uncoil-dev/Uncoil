@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any, Callable, Dict, List, Optional, Tuple, Union
 from ._collecting import Var
+from ._budget import within_budget
 from ._safe import raised_by_signal, say, text_of
 from .images import streamed_reply
 
@@ -168,9 +169,12 @@ _NUM = re.compile(r"[0-9]{6,}")
 
 def fingerprint(value: Any) -> str:
     """Fingerprint text so near-identical repeats match: ids, timestamps and long numbers do not count as progress."""
-    raw = _stable(value) if value is not None else ""
-    # Cap at 4000 UTF-16 units like the TypeScript SDK.
-    raw = raw.encode("utf-16-le", "surrogatepass")[:8000].decode("utf-16-le", "surrogatepass")
+    raw = _stable(within_budget(value)) if value is not None else ""
+    # A long input often starts with the same instructions every time, so its end counts as well. The first and the last 4,000
+    # UTF-16 units, two bytes each, like the TypeScript SDK.
+    units = raw.encode("utf-16-le", "surrogatepass")
+    if len(units) > 16_000:
+        raw = (units[:8_000] + "\n".encode("utf-16-le") + units[-8_000:]).decode("utf-16-le", "surrogatepass")
     text = raw.lower()
     text = _ID.sub("<id>", text)
     text = _TIME.sub("<time>", text)
@@ -182,6 +186,8 @@ def fingerprint(value: Any) -> str:
 def _exact(value: Any) -> Optional[str]:
     """Hash of the complete value, so calls for different records never match. None when it cannot be read in full."""
     try:
+        if within_budget(value) is not value:
+            return None
         text = value if isinstance(value, str) else json.dumps(_plain(value), sort_keys=True, default=str)
         return hashlib.sha256(text.encode("utf-8", "surrogatepass")).hexdigest()
     except Exception as error:
@@ -198,7 +204,8 @@ def _error_text(error: Any) -> str:
 
 
 def _now_ms() -> float:
-    return time.time() * 1000
+    """For durations only, on a clock that does not jump when the machine sets its time."""
+    return time.monotonic() * 1000
 
 
 # Guards of runs in progress in this process, and the agents that stay stopped until someone resumes them.
@@ -639,7 +646,7 @@ class SpendGuard:
         if capped and not _warned_no_cost and step.type == "llm" and raw_cost is None and error is None:
             _warned_no_cost = True
             say("Uncoil Warning: this run has a dollar cap, but its model calls report no cost, so the cap cannot stop them. Pass calculate_cost to the provider wrapper, or call step.set(cost_usd=...).")
-        # Calls whose input or result was not recorded may all be different, so they never count as repeats across model turns.
+        # Calls whose input or result was not recorded may all be different, so they never count as repeats.
         unknown_input = step.input is None or step.input == ""
         unknown = unknown_input or (error is None and result.get("output") is None)
         with self._lock:
@@ -668,7 +675,7 @@ class SpendGuard:
                     outcome = _exact(result.get("output")) if error is None else f"error:{_exact(error)}"
                     seen = {"signature": exact_input, "outcome": outcome} if exact_input and outcome else {"signature": unique, "outcome": unique}
                     tools = (tools + [{**entry, **seen}])[-(MAX_PERIOD * self._tool_repeats() + 1):]
-                self._windows[self._agent_of(step)] = ((steps + [entry])[-size:], tools)
+                self._windows[self._agent_of(step)] = ((steps + [{**entry, "signature": unique} if unknown_input else entry])[-size:], tools)
 
     def _agent_of(self, step: GuardStep) -> Any:
         return step.agent or _current_agent.get() or self._owner or self

@@ -553,6 +553,29 @@ class TestPerUserAndSessionCaps:
         assert caught.value.reason == "user_cap"
 
 
+def test_the_end_of_a_long_input_counts_as_well_as_its_start():
+    rules, guard = "Follow the house style. " * 500, SpendGuard()
+
+    def write(email):
+        step = GuardStep(name="chat", type="llm", input=rules + email)
+        guard.before_step(step)
+        guard.after_step(step, {"output": "spam"})
+    for email in "abcdexxx": write(email)
+    with pytest.raises(GuardStopError) as stop: write("x")
+    assert stop.value.receipt["reason"] == "repeated_action"
+
+
+def test_the_guard_reads_objects_that_point_at_each_other_quickly():
+    people = [{"name": f"p{i}", "friends": []} for i in range(12)]
+    for person in people: person["friends"].extend(other for other in people if other is not person)
+    guard, started = SpendGuard(), time.perf_counter()
+    for _ in range(3):
+        step = GuardStep(name="count", type="tool", input=people)
+        guard.before_step(step)
+        guard.after_step(step, {"output": people})
+    assert time.perf_counter() - started < 10
+
+
 PARITY = json.loads((pathlib.Path(__file__).resolve().parents[2] / "guard-parity.json").read_text())
 
 

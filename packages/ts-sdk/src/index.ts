@@ -6,6 +6,7 @@ import { extractImages, hideImageData, IMAGE_NOTE, withoutImage, withoutImageDat
 import { causeStepId, nextMoment, thrownName, errorText, readableError } from "./cause";
 import { addText, cutText, withRule, cutFirst, firstPart, isCutFirst, FIRST_CUT_CHARS } from "./cut";
 import { contentOffForApp, mapToolArguments, maskFeedbackContent, resolveCaptureAllText, resolveCaptureContent, resolveCaptureImages, resolveEnabled, stripFeedbackContent, withErrorCode, stripSpanContent } from "./privacy";
+import { lookLike } from "./look-like";
 import { boundedJson, createBudget } from "./json";
 import { regionOfHost } from "./region";
 import { resolveRelease } from "./release";
@@ -2081,9 +2082,9 @@ function failedStepName(error: unknown): string | undefined {
 /** Wrap a function so each call is recorded as a step, with its arguments and result. A wrapped method keeps its `this`. */
 export function observe<A extends any[], R>(fn: (...args: A) => R | Promise<R>, options: StepOptions & { name?: string; captureInput?: boolean } = {}) {
   const name = options.name || fn.name || 'step';
-  return function (this: unknown, ...args: A): Promise<R> {
+  return lookLike(function (this: unknown, ...args: A): Promise<R> {
     return span(name, () => fn.apply(this, args), { ...options, input: options.captureInput === false ? undefined : args });
-  };
+  }, fn);
 }
 
 /**
@@ -2292,7 +2293,7 @@ function reportedFailure<R>(failedWhen: (result: R) => unknown, result: R, clien
 }
 
 /** Marks what `traceAgent` returns, so `uncoil rerun` traces only a function that is not traced yet. */
-const markTraced = <T>(agent: T): T => Object.defineProperty(agent as object, Symbol.for('uncoil.tracedAgent'), { value: true }) as T;
+const markTraced = <T extends Function>(agent: T, original: Function): T => Object.defineProperty(lookLike(agent, original), Symbol.for('uncoil.tracedAgent'), { value: true }) as T;
 
 /**
  * Wrap an agent's entry point. Each call is one trace: a new run id, and a root step that every step recorded
@@ -2326,7 +2327,7 @@ export function traceAgent<T extends (...args: any[]) => Promise<any> | AsyncGen
     if (config.failedWhen) streamNotChecked();
     return markTraced(function (this: unknown, ...args: any[]) {
       return traceStream(func.apply(this, args) as AsyncGenerator, client.captureAllText, (body) => record(args, body));
-    }) as unknown as T;
+    }, func) as unknown as T;
   }
   return markTraced(function (this: unknown, ...args: any[]) {
     return new Promise((resolve, reject) => {
@@ -2344,7 +2345,7 @@ export function traceAgent<T extends (...args: any[]) => Promise<any> | AsyncGen
       });
       run.then(resolve, reject);
     });
-  }) as unknown as T;
+  }, func) as unknown as T;
 }
 
 /** The client of the active trace (for example the one traceAgent was given), or the shared default. */

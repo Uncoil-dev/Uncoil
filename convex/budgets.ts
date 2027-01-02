@@ -343,7 +343,7 @@ export function budgetEmail(heading: string, budget: BudgetState, message: strin
       heading: `${heading}.`,
       intro: message,
       blocks: [
-        { meter: { label: `Budget for this ${budget.period}`, percent: Math.round((budget.spent / budget.limitUsd) * 100), atLeast: budget.unknownSteps > 0 } },
+        { meter: { label: `Budget for this ${budget.period}`, percent: Math.round((budget.spent / budget.limitUsd) * 100), partial: budget.unknownSteps > 0 } },
         first ? { button: first } : { text: fallback },
         ...others.map((link) => ({ link })),
       ],

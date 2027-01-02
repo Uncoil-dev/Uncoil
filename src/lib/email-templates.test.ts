@@ -106,7 +106,7 @@ test("emails have no light background, which Outlook turns mid grey in dark mode
 
 test("notice emails escape every part, fill the bar by the share used and show backticks as code", () => {
   const evil = '<i>x</i>';
-  const notice = (percent: number, atLeast = false) => renderNotice({ heading: evil, intro: evil, blocks: [{ meter: { label: evil, percent, atLeast } }, { text: evil }, { title: evil }, { rows: [[evil, evil]] }, { steps: [{ text: `${evil} \`npx <x>\`` }, { text: evil, url: 'https://x/"' }] }, { button: { label: evil, url: origin } }, { link: { before: evil, label: evil, url: origin } }], why: evil, whyLink: { label: evil, url: origin }, origin });
+  const notice = (percent: number, partial = false) => renderNotice({ heading: evil, intro: evil, blocks: [{ meter: { label: evil, percent, partial } }, { text: evil }, { title: evil }, { rows: [[evil, evil]] }, { steps: [{ text: `${evil} \`npx <x>\`` }, { text: evil, url: 'https://x/"' }] }, { button: { label: evil, url: origin } }, { link: { before: evil, label: evil, url: origin } }], why: evil, whyLink: { label: evil, url: origin }, origin });
   const html = notice(81, true);
   assert.ok(!html.includes("<i>") && !html.includes("npx <x>") && html.includes("https://x/&quot;"));
   assert.match(html, /<code [^>]*>npx &lt;x&gt;<\/code>/);

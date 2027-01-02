@@ -294,7 +294,7 @@ export function renderKeyPausedEmail(args: { projectName: string; projectId: str
 export type NoticeBlock =
   | { text: string }
   | { title: string }
-  | { meter: { label: string; percent: number; atLeast?: boolean } }
+  | { meter: { label: string; percent: number; partial?: boolean } }
   | { rows: [label: string, body: string][] }
   /** Numbered lines. A line can be a link, and words between backticks are shown as code. */
   | { steps: { text: string; url?: string }[] }
@@ -302,10 +302,10 @@ export type NoticeBlock =
   | { link: { label: string; url: string; before?: string } };
 
 /** The bar is made of cell borders: Outlook dulls a yellow fill in dark mode, and leaves borders on a dark panel alone. */
-function meter(label: string, percent: number, atLeast = false) {
+function meter(label: string, percent: number, partial = false) {
   const filled = percent >= 100 ? 20 : Math.max(1, Math.floor(percent / 5));
   const cells = Array.from({ length: 20 }, (_, i) => `<td width="5%" style="border-top:12px solid ${i < filled ? YELLOW : "#3a3933"};font-size:0;line-height:0;"></td>`).join("");
-  return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" bgcolor="${INK}" style="background:${INK};margin:0 0 26px;"><tr><td style="padding:16px 8px 8px 20px;font-family:${SANS};font-size:14px;line-height:22px;color:${CREAM};">${escapeHtml(label)}</td><td align="right" style="padding:16px 20px 8px 8px;font-family:${MONO};font-size:16px;line-height:22px;font-weight:700;color:${YELLOW};white-space:nowrap;">${atLeast ? "at least " : ""}${percent}%</td></tr><tr><td colspan="2" style="padding:0 17px 17px;"><table role="presentation" width="100%" cellpadding="0" cellspacing="3"><tr>${cells}</tr></table></td></tr></table>`;
+  return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" bgcolor="${INK}" style="background:${INK};margin:0 0 26px;"><tr><td style="padding:16px 8px 8px 20px;font-family:${SANS};font-size:14px;line-height:22px;color:${CREAM};">${escapeHtml(label)}</td><td align="right" style="padding:16px 20px 8px 8px;font-family:${MONO};font-size:16px;line-height:22px;font-weight:700;color:${YELLOW};white-space:nowrap;">${partial ? "at least " : ""}${percent}%</td></tr><tr><td colspan="2" style="padding:0 17px 17px;"><table role="presentation" width="100%" cellpadding="0" cellspacing="3"><tr>${cells}</tr></table></td></tr></table>`;
 }
 
 function noticeBlock(block: NoticeBlock): string {
@@ -313,7 +313,7 @@ function noticeBlock(block: NoticeBlock): string {
   const link = (label: string, url: string) => `<a href="${escapeHtml(url)}" style="color:${INK};font-weight:700;">${escapeHtml(label)}</a>`;
   if ("text" in block) return paragraph(escapeHtml(block.text));
   if ("title" in block) return `<p style="margin:26px 0 12px;font-family:${SANS};font-size:16px;line-height:24px;font-weight:700;color:${INK};">${escapeHtml(block.title)}</p>`;
-  if ("meter" in block) return meter(block.meter.label, block.meter.percent, block.meter.atLeast);
+  if ("meter" in block) return meter(block.meter.label, block.meter.percent, block.meter.partial);
   if ("rows" in block) return notePanel(block.rows);
   if ("button" in block) return `${button(block.button.label, block.button.url)}<div style="height:26px;line-height:26px;font-size:0;">&nbsp;</div>`;
   if ("link" in block) return paragraph(`${block.link.before ? `${escapeHtml(block.link.before)} ` : ""}${link(block.link.label, block.link.url)}${block.link.before ? "." : ""}`);

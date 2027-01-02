@@ -15,7 +15,7 @@ import { currentChainId, openChainSteps } from "./integrations/langchain-context
 import { isFinalStatus, sendUnsentSpans, unsentSpans, type UnsentSpan } from "./exit-send";
 import { noteStart, notesAreOff, rememberRun } from "./recent-runs";
 import * as signals from "./signals";
-import { setKeepContext, stepOpened } from "./unfinished";
+import { noteOpenSteps, setKeepContext, stepOpened } from "./unfinished";
 import { redactNumericParts, SECRET_CONTEXT } from "./diagnostic-tokens";
 import { GuardStopError, SpendGuard, describeStop, resolveGuard, setCurrentAgent, type GuardPolicy, type GuardReceipt, type GuardStepResult } from "./guard";
 
@@ -722,7 +722,10 @@ function installExitFlush() {
   if (typeof proc?.on !== "function") return;
   exitFlushInstalled = true;
   proc.on("beforeExit", () => { finishedAt ??= Date.now(); return waitFor(pendingSends, DEFAULT_FLUSH_MS, true); });
-  proc.on("exit", () => sendUnsentSpans());
+  proc.on("exit", () => {
+    noteOpenSteps(); // without them a run cut off here has only its good steps, and reads as completed
+    sendUnsentSpans();
+  });
 }
 
 function isLatencyAbort(error: unknown): boolean {
@@ -1755,7 +1758,10 @@ export class Step {
 
 /** What went wrong, in words. An error without a message still gives its name, so a failed step is never blank. */
 function errorText(error: unknown): string {
-  return (error instanceof Error && error.message) || String(error);
+  if (error instanceof Error && error.message) return error.message;
+  // Some libraries throw a plain object with a message, which String() turns into "[object Object]".
+  const message = error && typeof error === "object" ? (error as { message?: unknown }).message : undefined;
+  return typeof message === "string" && message ? message : String(error);
 }
 
 export interface StepOptions {

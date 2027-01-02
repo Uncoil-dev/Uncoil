@@ -1,4 +1,6 @@
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { UncoilClient, span, traceAgent } from "../src/index";
 import { observation } from "../src/integrations/observation";
@@ -81,5 +83,28 @@ describe("a step that hangs", () => {
     const script = `const { span, UncoilClient } = require(${JSON.stringify(`${__dirname}/../dist/index.js`)});
       span("stuck", () => new Promise(() => {}), { client: new UncoilClient({ apiKey: "uncoil_sk_live_eu_abcdefghijklmnop" }) });`;
     expect(spawnSync(process.execPath, ["-e", script], { timeout: 10_000 }).status).toBe(0);
+  });
+
+  it.each([
+    ["an uncaught error", 'setTimeout(() => { throw new Error("boom"); }, 20); await wait(5000);'],
+    ["process.exit()", "process.exit(1);"],
+    ["nothing left to do", "await new Promise(() => {});"],
+  ])("is named when the process ends with %s", async (_how, code) => {
+    vi.useRealTimers();
+    const got: Sent[] = [];
+    const server = createServer((req, res) => {
+      let body = "";
+      req.on("data", (chunk) => (body += chunk)).on("end", () => { got.push(JSON.parse(body)); res.writeHead(202).end("{}"); });
+    });
+    await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+    const script = `const { span, traceAgent } = require(${JSON.stringify(`${__dirname}/../dist/index.js`)});
+      const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+      traceAgent(async () => {
+        await span("search", async () => "ok", { type: "tool" });
+        await span("charge_card", async () => { ${code} }, { type: "tool" });
+      }, { name: "agent", apiKey: "${config.apiKey}", host: "http://127.0.0.1:${(server.address() as AddressInfo).port}" })();`;
+    await new Promise((done) => spawn(process.execPath, ["-e", script], { stdio: "ignore" }).on("exit", done));
+    server.close();
+    expect(got.map((step) => step.toolName)).toContain("charge_card (not finished)");
   });
 });

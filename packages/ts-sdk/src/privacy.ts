@@ -129,7 +129,10 @@ export function safeErrorCode(error: unknown): string | undefined {
   for (const value of [source.status, source.statusCode, response.status]) {
     if (typeof value === "number" && Number.isInteger(value) && value >= 100 && value <= 599) return String(value);
   }
-  return typeof source.code === "string" && CODE_PATTERN.test(source.code) ? source.code : undefined;
+  if (typeof source.code === "string" && CODE_PATTERN.test(source.code)) return source.code;
+  // Node's fetch says only "fetch failed"; the reason, such as ECONNREFUSED, is the code of its cause.
+  const cause = source.cause && typeof source.cause === "object" ? (source.cause as Record<string, unknown>).code : undefined;
+  return typeof cause === "string" && CODE_PATTERN.test(cause) ? cause : undefined;
 }
 
 /** Add the failure's safe error code to span metadata, when it has one. */

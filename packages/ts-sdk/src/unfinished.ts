@@ -50,6 +50,14 @@ export function stepOpened(spanId: string, started: number, read: () => Named, c
   };
 }
 
+/** Sends the notes that are still due, because the process ends now and these steps never will. Steps with one inside are not named. */
+export function noteOpenSteps() {
+  for (const step of [...open.values()]) {
+    clearTimeout(step.timer);
+    if (step.inside === 0) step.note?.();
+  }
+}
+
 function wait(step: OpenStep) {
   if (!step.note) return;
   try {

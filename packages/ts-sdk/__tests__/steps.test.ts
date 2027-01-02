@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, afterEach, onTestFinished } from "vitest";
+import { withErrorCode } from "../src/privacy";
 import { UncoilClient, span, observe, traceAgent, llmCall, currentRunId, currentSpanId, type SpanData } from "../src/index";
 
 class Recorder extends UncoilClient {
@@ -240,5 +241,19 @@ describe("failed run link", () => {
     expect(await lines({ failureLinks: false }, false)).toEqual([]);
     vi.stubEnv("UNCOIL_RUN_LINKS", "0");
     expect(await lines({}, false)).toEqual([]);
+  });
+});
+
+describe("the reason of a failure", () => {
+  it("keeps the code in the cause of a failed fetch", () => {
+    const error = new TypeError("fetch failed", { cause: Object.assign(new Error("connect ECONNREFUSED"), { code: "ECONNREFUSED" }) });
+    expect(withErrorCode({}, error)).toEqual({ errorCode: "ECONNREFUSED" });
+  });
+
+  it("is read from a thrown plain object with a message", async () => {
+    const client = new Recorder();
+    const thrown = { message: "quota used up", code: 42 };
+    await expect(span("search", () => { throw thrown; }, { client })).rejects.toBe(thrown);
+    expect(client.sent[0]).toMatchObject({ errorMessage: "quota used up", output: "quota used up" });
   });
 });

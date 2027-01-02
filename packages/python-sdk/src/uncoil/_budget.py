@@ -27,7 +27,7 @@ def _writes_its_fields(kind: type) -> bool:
     written = kind.__repr__
     code = getattr(written, "__code__", None)
     place = code.co_filename if code else ""
-    generated = place.endswith("reprlib.py") or "<attrs generated" in place or str(getattr(written, "__module__", "")).startswith("pydantic")
+    generated = place.endswith(("reprlib.py", "dataclasses.py")) or "<attrs generated" in place or str(getattr(written, "__module__", "")).startswith("pydantic")
     return generated and (kind.__str__ is object.__str__ or str(getattr(kind.__str__, "__module__", "")).startswith("pydantic"))
 
 

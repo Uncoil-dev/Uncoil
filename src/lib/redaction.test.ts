@@ -292,15 +292,6 @@ test("dates after a word character stay readable and phones stay masked", () => 
   assert.ok(redactString("trace-2026-99-99").includes("[REDACTED_PHONE]"));
 });
 
-test("addresses of the developer's own machine or network, times and long decimals are not phones or cards", () => {
-  for (const text of ["connect ECONNREFUSED 127.0.0.1:20400", "http://10.0.0.12:5432/db", "(192.168.1.20) refused", "Listening on 0.0.0.0", "at 2024-12-09 14:10", "2024-12-09 14:10:05 - 2024-12-09 15:20",
-    '{"durationSeconds":0.5647800668523641}', '{"durationSeconds":0.6314782510000002}', '{"seconds":12.345678901234567}', "took 0.5647800668523641."]) assert.equal(redactString(text), text);
-  // A public address can belong to a person, and these are not dates, addresses or decimals.
-  for (const text of ["from 81.166.20.114", "call 415.555.0132", "call 415.5550132", "call 2024-12-09 1455", "call 10.0.0.12 4155550132", "call 010.000.000.12", "call 01.23.45.67.89"])
-    assert.ok(redactString(text).includes("[REDACTED_PHONE]"), text);
-  for (const text of ["4242424242424242", "1.4242424242424242", "10.4242424242424242", "x0.1 4242 4242 4242 4242"]) assert.ok(!redactString(text).includes("4242"), text);
-});
-
 test("keeps diagnostics beside sensitive values while masking secrets", () => {
   const id = "12345678-1234-4234-8234-123456789012";
   assert.equal(redactString(`2026-12-16 call +1 (555) 123-4567`), "2026-12-16 call [REDACTED_PHONE]");

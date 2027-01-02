@@ -622,6 +622,11 @@ describe("redaction", () => {
       if (!Array.isArray(password)) expect(text).not.toContain("12345678");
     }
   });
+  it("masks an email with a name in other letters and the phone number before it", () => {
+    const redact = buildRedactor({ replacement: "HIDDEN" })!;
+    expect(redact("\u8bf7\uff0c\u7528\u6237@example.test ok")).toBe("\u8bf7\uff0cHIDDEN ok");
+    expect(redact("\u6253+15551234567\u6216\u7528\u6237@example.test")).not.toContain("5551234567");
+  });
   it("keeps escaped letters escaped, so a pattern written for them still finds them", () => {
     const text = String.raw`{"p":"Jos\u00e9 a@example.test"}`;
     expect(buildRedactor()!(text)).toBe(text.replace("a@example.test", "[redacted]"));

@@ -178,7 +178,9 @@ _PII_PATTERNS = [
 
 _CARD_NUMBER = re.compile(r"\b(?:\d[ -]?){13,19}\b")
 # These run beside the ones above and hide more. See _START.
-_MORE_EMAILS = re.compile(r"(?:[A-Za-z0-9\u00c0-\u024f._%+-]{1,64}|[^\x00-\x7f]{1,64})@[A-Za-z0-9\u00c0-\u024f.-]{1,255}\.[A-Za-z]{2,}")
+_MORE_EMAILS = re.compile(r"[A-Za-z0-9\u00c0-\u024f._%+-]{1,64}@[A-Za-z0-9\u00c0-\u024f.-]{1,255}\.[A-Za-z]{2,}")
+# A name in letters such as Cyrillic or Chinese, up to the punctuation before it. This one runs last: a phone number right before it would no longer stand alone.
+_OTHER_EMAILS = re.compile(r"[^\x00-\xbf\u2000-\u206f\u3000-\u303f\uff00-\uff20]{1,64}@[A-Za-z0-9\u00c0-\u024f.-]{1,255}\.[A-Za-z]{2,}")
 _MORE_PHONES = re.compile(_START + r"(?<!\.)(?:\+(?!\d+\.\d+(?![\d.]))[1-9](?:[ .()-]{0,2}\d){8,14}|\+?\d{1,3}[\s.-]?\(?\d{2,4}\)?[\s.-]\d{3,4}[\s.-]\d{3,4})" + _END)
 _MORE_CARDS = re.compile(_START + r"(?:\d[ -]?){13,19}" + _END)
 # The usual groups of a card number, so it is also found beside another number, such as its expiry date.
@@ -289,7 +291,8 @@ def _redactor_for(run: Callable[[str, Callable[[str], str]], str], pii: bool = T
         if "@" in text:
             text = _MORE_EMAILS.sub(replacement, text)
         text = redact_numeric_parts(text, lambda part: _MORE_PHONES.sub(replacement, part))
-        return redact_numeric_parts(text, lambda part: _MORE_CARDS.sub(_card, part))
+        text = redact_numeric_parts(text, lambda part: _MORE_CARDS.sub(_card, part))
+        return _OTHER_EMAILS.sub(replacement, text) if "@" in text else text
 
     def one_value(value: str) -> str:
         masked = _mask_json(value, one_value)

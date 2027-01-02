@@ -442,7 +442,9 @@ function trailingEnd(text: string, chars: string): number {
 
 const CARD_NUMBER = /\b(?:\d[ -]?){13,19}\b/g;
 // These run beside the ones above and hide more. See START.
-const MORE_EMAILS = /(?:[A-Za-z0-9\u00c0-\u024f._%+-]{1,64}|[^\x00-\x7f]{1,64})@[A-Za-z0-9\u00c0-\u024f.-]{1,255}\.[A-Za-z]{2,}/g;
+const MORE_EMAILS = /[A-Za-z0-9\u00c0-\u024f._%+-]{1,64}@[A-Za-z0-9\u00c0-\u024f.-]{1,255}\.[A-Za-z]{2,}/g;
+/** A name in letters such as Cyrillic or Chinese, up to the punctuation before it. This one runs last: a phone number right before it would no longer stand alone. */
+const OTHER_EMAILS = /(?<![\ud800-\udbff])[^\x00-\xbf\u2000-\u206f\u3000-\u303f\uff00-\uff20]{1,64}@[A-Za-z0-9\u00c0-\u024f.-]{1,255}\.[A-Za-z]{2,}/g;
 const MORE_PHONES = new RegExp(START + String.raw`(?<!\.)(?:\+(?!\d+\.\d+(?![\d.]))[1-9](?:[ .()-]{0,2}\d){8,14}|\+?\d{1,3}[\s.-]?\(?\d{2,4}\)?[\s.-]\d{3,4}[\s.-]\d{3,4})` + END, "g");
 const MORE_CARDS = new RegExp(START + String.raw`(?:\d[ -]?){13,19}` + END, "g");
 /** The usual groups of a card number, so it is also found beside another number, such as its expiry date. */
@@ -521,7 +523,8 @@ function redactorFor(options: RedactionOptions | undefined, run: (text: string, 
     text = redactNumericParts(text, (part) => part.replace(PII_PATTERNS[1], replacement));
     if (text.includes("@")) text = text.replace(MORE_EMAILS, replacement);
     text = redactNumericParts(text, (part) => part.replace(MORE_PHONES, replacement));
-    return redactNumericParts(text, (part) => part.replace(MORE_CARDS, maskCard));
+    text = redactNumericParts(text, (part) => part.replace(MORE_CARDS, maskCard));
+    return text.includes("@") ? text.replace(OTHER_EMAILS, replacement) : text;
   };
   // Line by line and column by column, so the numbers of a table do not add up to a phone number.
   const maskLines = (text: string) => text.split(/([\b\f\n\r\t])/).map((line) => MAYBE_PERSONAL.test(line) ? maskPersonal(line) : line).join("");

@@ -647,3 +647,9 @@ def test_masking_does_not_make_text_longer_by_escaping_its_letters():
     assert redact(text) == text.replace("a@example.test", "[redacted]")
     half = '{"text": "\u5ba2 \\ud800 a@example.test"}'
     assert redact(half) == half.replace("a@example.test", "[redacted]")
+
+
+def test_an_email_with_a_name_in_other_letters_is_masked_and_hides_no_phone():
+    redact = uncoil.build_redactor(replacement="HIDDEN")
+    assert redact("\u8bf7\uff0c\u7528\u6237@example.test ok") == "\u8bf7\uff0cHIDDEN ok"
+    assert "5551234567" not in redact("\u6253+15551234567\u6216\u7528\u6237@example.test")

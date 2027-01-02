@@ -517,3 +517,49 @@ def test_a_few_steps_are_still_sent_in_order(tmp_path):
         client.ingest(spanId=span_id, runId="r", spanType="tool", input="x")
     assert client.flush(5)
     assert server.ids == ids
+
+
+@pytest.mark.parametrize("method", ["fork", "forkserver", "spawn"])
+def test_a_worker_process_sends_its_steps_before_it_ends(tmp_path, method):
+    import http.server
+    import multiprocessing
+    import subprocess
+    import sys
+    import threading
+    if method not in multiprocessing.get_all_start_methods(): pytest.skip("not on this system")
+    got = []
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_POST(self):
+            got.append(json.loads(self.rfile.read(int(self.headers["Content-Length"])))["spanType"])
+            self.send_response(202), self.send_header("Content-Length", "2"), self.end_headers()
+            self.wfile.write(b"{}")
+
+        def log_message(self, *args): pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    script = tmp_path / "batch.py"
+    script.write_text(f"""
+import multiprocessing, uncoil
+@uncoil.trace_agent(client=uncoil.UncoilClient(api_key="uncoil_sk_live_xxxxxxxxxxxx", host="http://127.0.0.1:{server.server_port}"))
+def agent(n): return n
+if __name__ == "__main__":
+    workers = [multiprocessing.get_context("{method}").Process(target=agent, args=(n,)) for n in range(3)]
+    for worker in workers: worker.start()
+    for worker in workers: worker.join()
+""")
+    subprocess.run([sys.executable, str(script)], check=True, timeout=60)
+    server.shutdown()
+    assert got == ["run_end"] * 3
+
+
+@pytest.mark.parametrize("value, kept", [
+    (float("nan"), "nan"), ({"a": [1, float("inf")], "b": 2}, {"a": [1, "inf"], "b": 2}), ({(1, 2): 3}, {"(1, 2)": 3}),
+    ("half \ud83d", "half ?"), ({"half \ud83d": ["\ud83d"]}, {"half ?": ["?"]}), ([10 ** 5000], ["[int could not be read]"]),
+])
+def test_metadata_that_json_cannot_hold_does_not_lose_the_step(value, kept):
+    sent = uncoil._cap_metadata({"score": value, ("a", "b"): 1, "plain": 1})
+    assert sent["plain"] == sent["('a', 'b')"] == 1
+    assert sent["score"] == kept
+    json.dumps(sent, allow_nan=False, ensure_ascii=False).encode("utf-8")

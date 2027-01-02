@@ -375,8 +375,33 @@ def _cap_metadata(metadata: Dict[str, Any]) -> Dict[str, Any]:
                 text = None
         if text is not None and len(text) > MAX_PAYLOAD_CHARS:
             value = cut_text(text, MAX_PAYLOAD_CHARS)
+        try:
+            json.dumps({key: value}, allow_nan=False, ensure_ascii=False).encode("utf-8")
+        except (TypeError, ValueError):  # sent as it is, the whole step would be lost
+            key, value = _json_text(key), _for_json(value)
         capped[key] = value
     return capped
+
+
+def _json_text(value: Any) -> str:
+    try:
+        return str(value).encode("utf-8", "replace").decode("utf-8")
+    except Exception:  # an object whose own text fails, or a number with too many digits
+        return f"[{type(value).__name__} could not be read]"
+
+
+def _for_json(value: Any) -> Any:
+    """The value with what JSON cannot hold written as text: NaN, infinity, a tuple as a key or half of a character pair."""
+    if value is None or isinstance(value, bool):
+        return value
+    if isinstance(value, dict):
+        return {_json_text(key): _for_json(child) for key, child in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_for_json(child) for child in value]
+    if isinstance(value, (int, float)):
+        text = _json_text(value)
+        return text if text[0] == "[" or text in ("nan", "inf", "-inf") else value
+    return _json_text(value)
 
 
 # Functions that return the run id, step id and trace name of the framework step whose code is running, or None.
@@ -657,6 +682,23 @@ atexit.register(_flush_at_exit, 2)
 atexit.register(end_open_streams)  # runs before the flush
 
 
+def _flush_when_worker_ends() -> None:
+    """A multiprocessing worker that was forked ends without atexit, so the flush is added to multiprocessing's own exit work."""
+    util = sys.modules.get("multiprocessing.util")
+    if util is not None:
+        util.Finalize(None, _end_worker, exitpriority=-1)
+
+
+def _end_worker() -> None:
+    end_open_streams()
+    _flush_at_exit(2)
+
+
+# A worker of the fork server is forked first and imports this module afterwards.
+if getattr(sys.modules.get("multiprocessing.process"), "parent_process", lambda: None)() is not None:
+    _flush_when_worker_ends()
+
+
 # HTTP clients a forked child got from its parent and must neither use nor close.
 _PARENT_HTTP: List[Any] = []
 
@@ -665,6 +707,9 @@ def _reset_clients_after_fork() -> None:
     """In a forked child, drop spans the parent already owns so they are not sent twice, and let each client start its own sender."""
     _signals.reset_after_fork()
     _forget_open_steps()
+    util = sys.modules.get("multiprocessing.util")
+    if util is not None:  # a new worker first drops the exit work of its parent, and then runs these
+        util.register_after_fork(_flush_when_worker_ends, lambda flush_at_end: flush_at_end())
     global _LIVE_CLIENTS_LOCK
     _LIVE_CLIENTS_LOCK = threading.RLock()
     for live in _live_clients():

@@ -794,15 +794,15 @@ let lastAcceptedAt = 0;
  * For each address of Uncoil, over all clients: whether it answers, as far as known. Until it does, one request at a time finds out.
  * Node.js looks up names on a few threads that the whole app shares, and a name that gets no answer holds one of them for many
  * seconds, so several requests at once would stop the app's own connections. An answer that is slow for another reason does not
- * hold the others back: `askedAt` is when the last try began, and no time while none is under way. `hangs`: the last request that failed got no answer in time, so another one could take as long.
+ * hold the others back: `askedAt` is when the first of the `tries` under way began. `hangs`: the last request that failed got no answer in time, so another one could take as long.
  */
-type Address = { answers: boolean; hangs: boolean; open: number; askedAt: number; waiting: Set<() => void> };
+type Address = { answers: boolean; hangs: boolean; open: number; tries: number; askedAt: number; waiting: Set<() => void> };
 /** How long only one request is open, so a name that is found in time is not looked up by many at once. */
 const FIRST_ANSWER_WAIT_MS = 250;
 const addresses = new Map<string, Address>();
 function addressOf(url: string): Address {
   let address = addresses.get(url);
-  if (!address) addresses.set(url, address = { answers: false, hangs: false, open: 0, askedAt: Infinity, waiting: new Set() });
+  if (!address) addresses.set(url, address = { answers: false, hangs: false, open: 0, tries: 0, askedAt: Infinity, waiting: new Set() });
   return address;
 }
 /** Whether a name is being looked up somewhere in the app. */
@@ -1403,7 +1403,7 @@ export class UncoilClient {
     this.log(`sending span "${span.name}" to ${this.ingestUrl} (${this.openRequests} in flight)`);
     const address = addressOf(this.ingestUrl);
     const doFetch = async () => {
-      address.askedAt = clock();
+      if (address.tries++ === 0) address.askedAt = clock();
       try {
         return await unrecordedRequest(() => fetch(this.ingestUrl, {
           method: 'POST',
@@ -1414,7 +1414,7 @@ export class UncoilClient {
           },
           body: span.body,
         }));
-      } finally { address.askedAt = Infinity; }
+      } finally { if (--address.tries === 0) address.askedAt = Infinity; }
     };
     try {
       // A dropped connection (reset, DNS blip) is retried once; a timeout is not, so a hung host cannot hold a span for two full timeouts.

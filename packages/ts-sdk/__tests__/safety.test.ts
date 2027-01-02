@@ -483,16 +483,16 @@ describe("in-flight limit", () => {
   it("does not hold requests back behind a slow first answer that needs no name", async () => {
     let open = 0, most = 0;
     vi.stubGlobal("fetch", vi.fn(async () => { most = Math.max(most, ++open); await new Promise((resolve) => setTimeout(resolve, 600)); open--; return new Response("{}"); }));
-    const clients = [1, 2].map(() => new UncoilClient({ apiKey: KEY, host: "http://127.0.0.1:3" }));
+    const clients = Array.from({ length: 12 }, () => new UncoilClient({ apiKey: KEY, host: "http://127.0.0.1:3" }));
     for (const client of clients) for (let i = 0; i < 3; i++) void client.ingest({ spanType: "tool_call", runId: `r${i}` });
-    expect(await Promise.all(clients.map((client) => client.flush(1_150)))).toEqual([true, true]);
-    expect(most).toBe(6);
+    expect(await Promise.all(clients.map((client) => client.flush(1_150)))).not.toContain(false);
+    expect(most).toBe(36);
   });
 
   it("keeps to one request while the first waits for its second try", async () => {
     let requests = 0;
     vi.stubGlobal("fetch", vi.fn(async () => { requests++; throw new TypeError("fetch failed"); }));
-    const clients = [1, 2].map(() => new UncoilClient({ apiKey: KEY, host: "http://127.0.0.1:5", onError: () => {}, flushOnExit: false }));
+    const clients = Array.from({ length: 12 }, () => new UncoilClient({ apiKey: KEY, host: "http://127.0.0.1:5", onError: () => {}, flushOnExit: false }));
     for (const client of clients) for (let i = 0; i < 10; i++) void client.ingest({ spanType: "tool_call", runId: `r${i}` });
     await new Promise((resolve) => setTimeout(resolve, 800));
     expect(requests).toBe(1);

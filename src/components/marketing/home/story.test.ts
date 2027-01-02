@@ -83,7 +83,7 @@ test("the setup prompt covers plain fetch calls, the wait for sign-in and the ho
 test("the setup prompt checks the connection before it changes files, and keeps failed runs and keys honest", () => {
   assert.match(SETUP_STEPS[0], /Before you change any file.*fetch\('https:\/\/eu\.cloud\.uncoil\.dev'\).*Let me lift it, before you edit anything.*approve network access.*Allow eu\.cloud\.uncoil\.dev in its network settings/);
   assert.match(SETUP_STEPS.at(-1)!, /no commands for me.*If the app stayed blocked.*setup is not finished.*one line to paste/);
-  assert.match(SETUP_STEPS[4], /only when an error leaves that function.*wrap that one instead, and call it inside the try/);
+  assert.match(SETUP_STEPS[4], /when an error leaves that function.*failedWhen: .*failed_when=lambda .*Then check each tool: .*inside the span and catch it right outside/);
   assert.match(SETUP_STEPS[4], /if it has none, leave them out and never make them up/);
   assert.match(SETUP_STEPS[2], /Never ask me to paste a key in this chat/);
 });

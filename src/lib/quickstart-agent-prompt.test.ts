@@ -81,11 +81,11 @@ describe("buildAgentPrompt", () => {
     }
   });
 
-  it("has an agent that catches its own errors traced inside the catch, and no made-up token counts", () => {
+  it("has returned failures of the agent and its tools reported, and no made-up token counts", () => {
     for (const lang of ["python", "typescript", "both"] as const) {
       const prompt = buildAgentPrompt({ lang, region: "eu", projectId: "p1" });
       const step = prompt.slice(prompt.indexOf("\n7. "), prompt.indexOf("\n8. "));
-      expect(step).toMatch(/only when an error leaves that function.*trace that one instead, and call it inside the try/);
+      expect(step).toMatch(/when an error leaves that function.*failedWhen: .*failed_when=lambda .*Then check each tool: .*inside the span and catch it right outside/);
       expect(step).toContain("If it has none, leave them out and never make them up.");
     }
   });
@@ -143,7 +143,7 @@ describe("buildAgentPrompt", () => {
     expect(python).toMatch(/- LangChain in my own loop: put @uncoil\.trace_agent.*no span on tools made with @tool/);
     expect(typescript).toMatch(/- LangChain or LangGraph: .*In my own loop, .*also use traceAgent\./);
     for (const prompt of [python, typescript]) {
-      expect(prompt).toContain("version 0.9.0 or later");
+      expect(prompt).toContain("version 0.11.0 or later");
       expect(prompt).not.toMatch(/remove (uncoil\.)?init\(\)/);
     }
   });

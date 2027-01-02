@@ -580,7 +580,7 @@ export function stepKind(type: string) {
 
 export type ProblemReason = "error" | "empty-output" | "invalid-json" | "error-result";
 
-type ProblemInput = { parentSpanId?: string; spanId: string; spanType: string; createdAt: string; errorType?: string; output?: string; metadata?: string };
+type ProblemInput = { parentSpanId?: string; spanId: string; spanType: string; createdAt: string; toolName?: string; errorType?: string; output?: string; metadata?: string };
 
 /** True for a result that is itself an error, such as {"error":"not found"}, "Error: denied" or a proxy's error page. */
 function isErrorResult(output: string): boolean {
@@ -588,11 +588,27 @@ function isErrorResult(output: string): boolean {
   const title = output.startsWith("<") ? /<title>\s*[45]\d\d ([\w -]{1,60})<\/title>/.exec(output)?.[1] : undefined;
   if (title?.trim().split(/ +/).every((word) => /^[A-Z]/.test(word))) return true;
   if (/^(?:\w*Error|Exception|Traceback \(most recent call last\)): ?\S?/.test(output)) return true;
+  if (/^Error (?:executing|calling|running|invoking|reading|writing|opening)\b[^\n:]{0,100}: /.test(output)) return true;
   const value = output.startsWith("{") ? parsePayload(output) : null;
   if (!value || typeof value !== "object") return false;
-  const { error, status } = value as Record<string, unknown>;
-  return (typeof error === "string" && !/^(?:none|no errors?|ok|null|false)?$/i.test(error.trim())) || (!!error && typeof error === "object" && Object.keys(error).length > 0) || (typeof status === "string" && status.toLowerCase() === "error");
+  const { error, status, success, failure_reason: reason } = value as Record<string, unknown>;
+  const saysError = (text: unknown) => typeof text === "string" && !/^(?:none|no errors?|ok|null|false|n\/a)?$/i.test(text.trim());
+  return success === false || saysError(reason) || saysError(error) || (!!error && typeof error === "object" && Object.keys(error).length > 0) || (typeof status === "string" && status.toLowerCase() === "error");
 }
+
+/** True for text that was meant as JSON. A list tag such as "[1] Paris", a Python dict and one JSON object per line are not. */
+function isBrokenJson(output: string): boolean {
+  // A mask in place of the digits of a number, such as 0.[redacted], was put there by the SDK.
+  // A list of numbers only counts when it stops halfway: "[1, 2] are cited" is text.
+  const isCutNumbers = /^(?:\[\s*)+-?\d+(?:\.\d+)?\s*,[\d\s.,eE+[\]-]*$/.test(output) && !output.endsWith("]");
+  if ((!isCutNumbers && !/^(?:[[{]\s*)+"/.test(output)) || /\d\.\[redacted/i.test(output)) return false;
+  if (!isMalformedJson(output)) return false;
+  const lines = output.split("\n").filter((line) => line.trim());
+  return lines.length < 2 || lines.some(isMalformedJson);
+}
+
+/** Steps that never have a result: a hand-over to another agent, and a tool that runs in the visitor's browser. */
+const NO_RESULT_STEP = /^(?:handoff|client_tool): /;
 
 function problemReason(span: ProblemInput): ProblemReason | null {
   if (span.spanType === "error" || span.errorType) return "error";
@@ -600,10 +616,8 @@ function problemReason(span: ProblemInput): ProblemReason | null {
   if (kind !== "tool" && kind !== "retrieval") return null;
   if (contentNotRecorded(span.metadata)) return null;
   const output = (span.output ?? "").trim();
-  if (output === "" || output === "null" || output === "{}" || output === "[]") return "empty-output";
-  if (output.startsWith("{") || output.startsWith("[")) {
-    try { JSON.parse(output); } catch { return "invalid-json"; }
-  }
+  if (output === "" || output === "null" || output === "{}" || output === "[]") return NO_RESULT_STEP.test(span.toolName ?? "") ? null : "empty-output";
+  if (isBrokenJson(output)) return "invalid-json";
   return isErrorResult(output) ? "error-result" : null;
 }
 

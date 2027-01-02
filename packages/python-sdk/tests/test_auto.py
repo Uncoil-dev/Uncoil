@@ -712,10 +712,10 @@ def test_a_chain_of_ended_steps_is_not_kept_in_memory():
 
 
 def test_init_warns_about_options_it_does_not_use():
-    with pytest.warns(UserWarning, match=r"does not use capture_content, tags\. .*UNCOIL_CAPTURE_CONTENT=false"):
-        uncoil.init(client=Recorder(), name="support", capture_content=False, tags=["support"])
+    with pytest.warns(UserWarning, match=r"does not use capture_contents, enabled\. Runs are still recorded.*UNCOIL_DISABLED=true"):
+        uncoil.init(client=Recorder(), name="support", capture_contents=False, enabled=False)
 
 
 def test_init_is_quiet_about_the_options_it_uses(recwarn):
-    uncoil.init(client=Recorder(), name="support", capture_input=False, capture_output=False, calculate_cost=lambda *args: 0)
+    uncoil.init(client=Recorder(), name="support", capture_content=True, capture_input=False, capture_output=False, calculate_cost=lambda *args: 0)
     assert not [w for w in recwarn if "does not use" in str(w.message)]

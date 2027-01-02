@@ -7,7 +7,7 @@ from typing import Any, List
 
 from . import _client
 from .integrations import _inside_wrapped, _traced_call, _traced_stream_helper
-from .privacy import resolve_capture_content
+from .privacy import resolve_capture_content, set_content_off_for_app
 from .recent_runs import note_start
 
 # (provider, module, class, methods) - the provider SDKs stay optional; missing ones are skipped.
@@ -24,7 +24,7 @@ _TARGETS = [
 _NEW_PATHS = {("openai.resources.beta.chat.completions", "parse"), ("anthropic.resources.messages", "parse"), ("anthropic.resources.beta.messages", "parse")}
 
 # What the integrations read from the options of init().
-_OPTIONS = {"client", "calculate_cost", "capture_input", "capture_output", "name"}
+_OPTIONS = {"client", "calculate_cost", "capture_content", "capture_input", "capture_output", "name"}
 
 _undo: List[Any] = []
 _langchain_handler = None
@@ -103,16 +103,18 @@ def init(**options: Any) -> List[str]:
     """Trace every OpenAI, Anthropic and LangChain/LangGraph call in the app. Call once at startup.
 
     Reads UNCOIL_API_KEY from the environment. Options (client=, calculate_cost=, ...) are the same as for
-    wrap_openai. Libraries that are not installed are skipped. Returns the list of what was switched on.
+    wrap_openai. `capture_content=False` keeps message text out of everything the SDK sends, also from `trace_agent` and
+    `observe`, until `init(capture_content=True)`. Libraries that are not installed are skipped. Returns the list of what was switched on.
     Call `uncoil.uninit()` to switch it off. For the Vercel AI SDK use the JavaScript SDK.
     """
     uninit()
+    capture_content = options.get("capture_content")
+    if capture_content is not None: set_content_off_for_app(not resolve_capture_content(capture_content))
     unused = sorted(set(options) - _OPTIONS)
     if unused:
-        # Every trace_agent can have a client of its own, so only the setting in the environment reaches all of them.
-        text = "Message text is still sent: to stop that everywhere, set UNCOIL_CAPTURE_CONTENT=false in the environment. " if options.get("capture_content") is False and resolve_capture_content() else ""
+        still_on = "Runs are still recorded: to stop that, set UNCOIL_DISABLED=true in the environment. " if options.get("enabled") is False else ""
         warnings.warn(
-            f"uncoil.init() does not use {', '.join(unused)}. {text}Settings of UncoilClient go on a client, "
+            f"uncoil.init() does not use {', '.join(unused)}. {still_on}Settings of UncoilClient go on a client, "
             "for init() and for trace_agent: uncoil.init(client=client), @uncoil.trace_agent(client=client).",
             stacklevel=2,
         )

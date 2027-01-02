@@ -9,7 +9,7 @@ import {
 import { causeStepId, nextMoment } from "../cause";
 import type { GuardStep } from "../guard";
 import { stepOpened } from "../unfinished";
-import { holdBack, mapToolArguments, withErrorCode, type SpanPart } from "../privacy";
+import { holdBack, mapToolArguments, stripSpanContent, withErrorCode, type SpanPart } from "../privacy";
 /** Web Crypto is available on Node 19+, edge runtimes and Workers, so no Node-only import is needed. */
 function randomUUID(): string {
   return globalThis.crypto.randomUUID();
@@ -20,6 +20,8 @@ export type IntegrationOptions = {
   name?: string;
   captureInput?: boolean;
   captureOutput?: boolean;
+  /** With false, no message text is sent for these calls. In `init()` it covers everything the SDK sends, also from `traceAgent`. */
+  captureContent?: boolean;
   calculateCost?: (usage: {
     provider: string;
     model: string;
@@ -110,7 +112,8 @@ export function observation(
   const held = new Set<SpanPart>();
   const safeSend = (value: SpanData) => {
     try {
-      void client.ingest(held.size && !client.captureAllText ? holdBack(value, held) : value).catch(() => {});
+      const sent = held.size && !client.captureAllText ? holdBack(value, held) : value;
+      void client.ingest(options.captureContent === false ? stripSpanContent(sent) : sent).catch(() => {});
     } catch {
       /* Telemetry cannot change application behavior. */
     }

@@ -13,6 +13,21 @@ export function resolveCaptureContent(option?: boolean): boolean {
   return !FALSE_VALUES.has((readEnv("UNCOIL_CAPTURE_CONTENT") ?? "").trim().toLowerCase());
 }
 
+// On globalThis, because an app can load both the CommonJS and the ES-module build of this package.
+const CONTENT_OFF = Symbol.for("uncoil.contentOff");
+
+/**
+ * Keep message text out of everything this process sends, whatever client records it. `init({ captureContent: false })` turns
+ * it on, and it stays on until `init({ captureContent: true })`, so a later `init()` or `uninit()` does not send text again.
+ */
+export function setContentOffForApp(off: boolean): void {
+  (globalThis as Record<symbol, unknown>)[CONTENT_OFF] = off;
+}
+
+export function contentOffForApp(): boolean {
+  return (globalThis as Record<symbol, unknown>)[CONTENT_OFF] === true;
+}
+
 const TRUE_VALUES = new Set(["true", "1", "yes", "on"]);
 
 /** An explicit option wins; otherwise UNCOIL_CAPTURE_IMAGES decides. Unset or unknown values send no images. */

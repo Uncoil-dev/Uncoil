@@ -53,7 +53,7 @@ import requests as _requests_fallback
 from .images import extract_images, hide_image_data, without_images, without_image_data
 from ._rerun import note as note_for_rerun, running as rerun_running
 from .cut import cut_text, with_rule
-from .privacy import resolve_capture_all_text, resolve_capture_content, resolve_capture_images, resolve_enabled, mask_feedback_content, strip_feedback_content, strip_span_content, turns_content_off, with_error_code
+from .privacy import content_off_for_app, resolve_capture_all_text, resolve_capture_content, resolve_capture_images, resolve_enabled, mask_feedback_content, strip_feedback_content, strip_span_content, turns_content_off, with_error_code
 from .cause import cause_step_id, next_moment
 from .stack import MAX_STACK_TRACE_CHARS, stack_trace
 
@@ -756,12 +756,12 @@ class UncoilClient:
         # and address in the file may belong to another key, so only UNCOIL_CAPTURE_CONTENT=false is taken from it.
         has_key = bool(api_key or os.environ.get("UNCOIL_API_KEY"))
         load_uncoil_env(only_content_off=has_key)
-        self.capture_content = resolve_capture_content(capture_content)
+        self._capture_content = resolve_capture_content(capture_content)
         self.capture_images = resolve_capture_images(capture_images)
         # Send all text. That adds what SDKs before 0.9.0 did not send: the arguments of a function wrapped as an agent and the
         # text it streams, prompts, tool inputs, error causes, session and user of the OpenAI Agents SDK, and the text of model
         # calls that were not recorded before. Off unless turned on.
-        self.capture_all_text = self.capture_content and resolve_capture_all_text(capture_all_text)
+        self._capture_all_text = resolve_capture_all_text(capture_all_text)
         self._warned: set = set()
         self._warned_lock = threading.RLock()
         enabled = resolve_enabled(enabled)
@@ -1401,6 +1401,23 @@ class UncoilClient:
 
     def _report_redact_failed(self, error: Exception, what: str):
         self._report(UncoilError("redact_failed", f"The redact function raised {error.__class__.__name__}, so this {what} was sent without its content.", "Fix the function passed as redact={'fn': ...}; it must accept a string and return a string."))
+
+    # Read at every step and not once, so that init(capture_content=False) also reaches the clients that exist already.
+    @property
+    def capture_content(self) -> bool:
+        return self._capture_content and not content_off_for_app()
+
+    @capture_content.setter
+    def capture_content(self, value: bool) -> None:
+        self._capture_content = value
+
+    @property
+    def capture_all_text(self) -> bool:
+        return self.capture_content and self._capture_all_text
+
+    @capture_all_text.setter
+    def capture_all_text(self, value: bool) -> None:
+        self._capture_all_text = value
 
     def _allowed(self, span: Dict[str, Any], saved: bool = False) -> Dict[str, Any]:
         """The step as the settings in force allow it to be sent. New steps go through here, and so do ``saved`` ones, which an

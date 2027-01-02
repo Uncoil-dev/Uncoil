@@ -493,3 +493,96 @@ def test_the_key_rules_stay_quick_on_a_long_text():
     start = time.monotonic()
     assert uncoil._redact(text) == text
     assert time.monotonic() - start < 2
+
+
+@pytest.fixture
+def app_switch(monkeypatch):
+    """A key in the environment for the clients the SDK makes itself, and the setting of init() put back afterwards."""
+    monkeypatch.setenv("UNCOIL_API_KEY", KEY)
+    monkeypatch.setattr(uncoil, "_default_client", None)
+    monkeypatch.setattr(uncoil, "_HAS_HTTPX", False)
+    yield
+    uncoil.uninit()
+    uncoil.init(capture_content=True)
+    uncoil.uninit()
+
+
+def use_everything(older, made_before):
+    """Text on every way out: both kinds of client, hand-written steps, tools, model calls, LangChain, errors, feedback, scores."""
+    from langchain_core.runnables import RunnableLambda
+    ask = dict(model="test-model", messages=[dict(role="user", content=SECRET)])
+    model = OpenAI(api_key="test", http_client=httpx.Client(transport=transport(CHAT)))
+    streaming = OpenAI(api_key="test", http_client=httpx.Client(transport=streaming_transport(chat_events())))
+    failing = OpenAI(api_key="test", max_retries=0, http_client=httpx.Client(transport=transport(dict(error=dict(message=SECRET)), 400)))
+
+    @uncoil.observe(type="tool")
+    def search(query): return query
+
+    @uncoil.trace_agent(name="made-after")
+    def agent(question):
+        with uncoil.span("lookup", type="tool", input=SECRET) as step: step.set_output(SECRET)
+        uncoil.llm_call(SECRET, SECRET, "m", 0, 1)
+        uncoil.tool_call("t", SECRET, SECRET, 1)
+        search(SECRET)
+        trace_tools({"find": lambda q: q})["find"](SECRET)
+        model.chat.completions.create(**ask)
+        list(streaming.chat.completions.create(stream=True, **ask))
+        with pytest.raises(Exception): failing.chat.completions.create(**ask)
+        RunnableLambda(lambda q: q).invoke(SECRET)
+        return question
+
+    @uncoil.trace_agent(name="failing")
+    def broken(): raise ValueError(SECRET)
+
+    made_before(SECRET)
+    agent(SECRET)
+    with pytest.raises(ValueError): broken()
+    older.feedback("t1", SECRET, comment=SECRET)
+    older.score("t1", "accuracy", 0.9, comment=SECRET)
+    older.ingest(runId="r1", spanType="llm_call", input=SECRET, output=SECRET, metadata={"toolCalls": [{"name": "f", "arguments": SECRET}]})
+    uncoil.flush()
+    assert older.flush(30)
+
+
+@pytest.mark.parametrize("options", [dict(capture_content=False), dict(capture_content="false"), {}])
+def test_capture_content_in_init_covers_everything_the_sdk_sends(requests_sent, app_switch, options):
+    older = make(capture_all_text=True)
+
+    @uncoil.trace_agent(client=make(capture_all_text=True), name="made-before")
+    def made_before(question): return question
+
+    uncoil.init(**options)
+    use_everything(older, made_before)
+    steps = [body for url, body in requests_sent if url.endswith("/api/ingest")]
+    with_text = [body for _, body in requests_sent if SECRET in json.dumps(body, default=str)]
+    assert {"made-before", "made-after", "failing", "lookup", "search", "find"} <= {s.get("toolName") for s in steps}
+    if options:
+        assert not with_text
+        assert all(s["metadata"]["contentRecorded"] is False for s in steps)
+    else:
+        assert len(with_text) > 10  # the same calls do send text without the setting
+
+
+def test_content_stays_off_after_uninit_and_a_later_init(requests_sent, app_switch):
+    client = make()
+
+    def sends_text():
+        requests_sent.clear()
+        client.ingest(runId="r1", spanType="llm_call", input=SECRET)
+        return SECRET in json.dumps(spans(requests_sent, client))
+
+    uncoil.init(capture_content=False)
+    assert not sends_text()
+    uncoil.uninit()
+    uncoil.init()
+    assert not sends_text()
+    uncoil.init(capture_content=True)
+    assert sends_text()
+
+
+def test_capture_content_on_one_wrapped_client_covers_its_calls(requests_sent):
+    client = make()
+    raw = OpenAI(api_key="test", http_client=httpx.Client(transport=transport(CHAT)))
+    uncoil.wrap_openai(raw, client=client, capture_content=False).chat.completions.create(model="test-model", messages=[dict(role="user", content=SECRET)])
+    sent = json.dumps(spans(requests_sent, client))
+    assert "test-model" in sent and SECRET not in sent and "hello" not in sent

@@ -24,6 +24,20 @@ def resolve_capture_content(option: Optional[bool] = None) -> bool:
     return (os.environ.get("UNCOIL_CAPTURE_CONTENT") or "").strip().lower() not in _FALSE_VALUES
 
 
+_off_for_app = False
+
+
+def set_content_off_for_app(off: bool) -> None:
+    """Keep message text out of everything this process sends, whatever client records it. `init(capture_content=False)` turns
+    it on, and it stays on until `init(capture_content=True)`, so a later `init()` or `uninit()` does not send text again."""
+    global _off_for_app
+    _off_for_app = off
+
+
+def content_off_for_app() -> bool:
+    return _off_for_app
+
+
 def resolve_capture_images(option: Optional[bool] = None) -> bool:
     """An explicit option wins; otherwise UNCOIL_CAPTURE_IMAGES decides. Unset or unknown values send no images."""
     if option is not None and not isinstance(option, str):

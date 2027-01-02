@@ -568,7 +568,7 @@ const uncoil = new UncoilClient({
 
 ### See why traces are missing
 
-Set `UNCOIL_DEBUG=1` (or pass `debug: true`) to print one `Uncoil debug:` line for each span that is sent, dropped by sampling or a full queue, and each HTTP status the ingest endpoint returns. Span content is never printed. `debug: false` overrides the variable.
+Set `UNCOIL_DEBUG=1` (or pass `debug: true`) to print one `Uncoil debug:` line to stderr for each span that is sent, dropped by sampling or a full queue, and each HTTP status the ingest endpoint returns. Span content is never printed. `debug: false` overrides the variable.
 
 ### Keep message content out
 ### Turn tracing off

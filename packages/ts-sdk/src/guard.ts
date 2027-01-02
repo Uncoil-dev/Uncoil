@@ -3,6 +3,9 @@
  * starts and throw a GuardStopError, so the model never gets a say. Once a run is stopped it stays stopped.
  */
 
+import { readableError } from "./cause";
+import { warn } from "./warn";
+
 export type GuardPrimitive = "cost_cap" | "loop_stop" | "kill_switch";
 
 export interface GuardStep {
@@ -198,7 +201,8 @@ function stable(value: unknown): string {
   try {
     return JSON.stringify(value, (_k, v) => v && typeof v === "object" && !Array.isArray(v)
       ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, v[k]])) : v) ?? "";
-  } catch { return String(value); }
+  } catch { /* text below */ }
+  try { return String(value); } catch { return ""; }
 }
 
 /** Fingerprint text so near-identical repeats match: ids, timestamps and long numbers do not count as progress. */
@@ -223,7 +227,8 @@ function exact(value: unknown): string | undefined {
 
 const isTool = (type: string) => type === "tool" || type === "retrieval";
 
-function errorText(error: unknown) {
+function errorText(thrown: unknown) {
+  const error = readableError(thrown);
   return error instanceof Error ? `${error.name}: ${error.message}` : String(error);
 }
 
@@ -415,7 +420,7 @@ export class SpendGuard {
     this.outer?.noteOutran(type, this.receipt ? null : howToStop);
     if (!this.receipt) return;
     // Only a model call shows the signal is missing: a tool may simply ignore it. Null means the run was already ending.
-    if (howToStop && type === "llm" && this.outran !== "llm") console.warn(`Uncoil Spend Guard: a limit was reached, but the agent framework kept going. ${howToStop}`);
+    if (howToStop && type === "llm" && this.outran !== "llm") warn(`Uncoil Spend Guard: a limit was reached, but the agent framework kept going. ${howToStop}`);
     if (this.outran !== "llm") this.outran = type === "llm" ? "llm" : "tool";
   }
 
@@ -563,7 +568,7 @@ export class SpendGuard {
     const cost = Number.isFinite(result.costUsd) && result.costUsd! > 0 ? result.costUsd! : 0;
     if (!warnedNoCost && step.type === "llm" && result.costUsd === undefined && result.error === undefined && (this.policy.maxCostUsd ?? this.remoteCapUsd) !== undefined) {
       warnedNoCost = true;
-      console.warn("Uncoil Warning: this run has a dollar cap, but its model calls report no cost, so the cap cannot stop them. Pass calculateCost to the provider wrapper, or call step.set({ costUsd }).");
+      warn("Uncoil Warning: this run has a dollar cap, but its model calls report no cost, so the cap cannot stop them. Pass calculateCost to the provider wrapper, or call step.set({ costUsd }).");
     }
     this.reservedUsd = Math.max(0, this.reservedUsd - reserved);
     this.spend(cost, (Number(result.inputTokens) || 0) + (Number(result.outputTokens) || 0), cost, this.agentOf(step));
@@ -605,7 +610,7 @@ export class SpendGuard {
     if (this.policy.loop && this.policy.loop.maxToolRepeats) return this.checkCycle(step, w, next, repeats);
     if (this.warnedRepeats || !cycle(w, next, repeats)) return;
     this.warnedRepeats = true;
-    console.warn(`Uncoil Warning: "${next.name}" keeps running with the same input and result (${repeats} times so far) in run ${this.runId}. The run goes on. To stop runs like this, set loop: { maxToolRepeats: ${repeats} } on the guard.`);
+    warn(`Uncoil Warning: "${next.name}" keeps running with the same input and result (${repeats} times so far) in run ${this.runId}. The run goes on. To stop runs like this, set loop: { maxToolRepeats: ${repeats} } on the guard.`);
   }
 
   private agentOf(step: GuardStep): object { return this.stepAgents.get(step) ?? step.agent ?? currentAgent() ?? this.owner; }

@@ -2,7 +2,7 @@ import { createId } from "./id";
 import { wasAborted } from './aborted';
 import { AsyncLocalStorage } from "node:async_hooks";
 import { extractImages, hideImageData, IMAGE_NOTE, withoutImage, withoutImageData } from "./images";
-import { causeStepId, nextMoment, thrownName } from "./cause";
+import { causeStepId, nextMoment, thrownName, errorText, readableError } from "./cause";
 import { addText, cutText, withRule } from "./cut";
 import { contentOffForApp, mapToolArguments, maskFeedbackContent, resolveCaptureAllText, resolveCaptureContent, resolveCaptureImages, resolveEnabled, stripFeedbackContent, withErrorCode, stripSpanContent } from "./privacy";
 import { regionOfHost } from "./region";
@@ -18,6 +18,7 @@ import * as signals from "./signals";
 import { noteOpenSteps, setKeepContext, stepOpened } from "./unfinished";
 import { redactNumericParts, SECRET_CONTEXT } from "./diagnostic-tokens";
 import { isUnrecorded, unrecorded } from "./unrecorded";
+import { warn } from "./warn";
 import { GuardStopError, SpendGuard, describeStop, resolveGuard, setCurrentAgent, type GuardPolicy, type GuardReceipt, type GuardStepResult } from "./guard";
 
 export { StepLimitError };
@@ -246,8 +247,10 @@ type BrokenStream = { error?: Error };
 /** True when the agent gave no answer of its own: nothing at all, or a chat response that only carries the stream's error. */
 function hasNoAnswer(output: unknown): boolean {
   if (output === undefined || output === null) return true;
-  if (Array.isArray(output)) return output.every(hasNoAnswer); // the items of an agent that streams its answer
-  if (typeof output !== 'string') return false;
+  if (typeof output !== 'string') {
+    // The items of an agent that streams its answer. Array.isArray throws for a revoked proxy.
+    try { return Array.isArray(output) && output.every(hasNoAnswer); } catch { return false; }
+  }
   return !output.trim() || (/^data: ?\{"type":"error"/m.test(output) && !/^data: ?\{"type":"text-delta"/m.test(output));
 }
 
@@ -924,7 +927,7 @@ export class UncoilClient {
 
   /** One line to the console when `debug` is on; never prints span content. */
   private log(message: string) {
-    if (this.debug) console.debug(`Uncoil debug: ${message}`);
+    if (this.debug) warn(`Uncoil debug: ${message}`);
   }
 
   /** Ingest rejects a span with more than 20 tags or a tag over 64 characters, so trim them here and say so once. */
@@ -940,7 +943,7 @@ export class UncoilClient {
     this.warned.add(error.code);
     if (this.onError) {
       try { this.onError(error); } catch { /* a faulty handler must never break the app */ }
-    } else console.warn(`Uncoil Warning: ${error.message}`);
+    } else warn(`Uncoil Warning: ${error.message}`);
   }
 
   /** Prints where a run failed, with a link to it when the project is known. Internal: called by root steps. */
@@ -948,14 +951,14 @@ export class UncoilClient {
     if (!this.failureLinks || !this.apiKey) return;
     const project = this.projectId;
     const where = project ? ` -> ${this.host}/dashboard/${encodeURIComponent(project)}/tracing/${encodeURIComponent(runId)}` : ` (run ${runId})`;
-    console.warn(`Uncoil: run failed at step "${stepName}"${where}`);
+    warn(`Uncoil: run failed at step "${stepName}"${where}`);
   }
 
   /** Prints the link to a finished run in an interactive terminal. Off in production, without a project id, and when UNCOIL_RUN_LINKS is 0, false, no or off. Internal: called by root steps. */
   announceFinishedRun(runId: string) {
     if (!this.failureLinks || !this.apiKey || !this.projectId) return;
     if (typeof process === 'undefined' || !process.stderr?.isTTY || /^(0|false|no|off)$/i.test((readEnv('UNCOIL_RUN_LINKS') ?? '').trim())) return;
-    console.warn(`Uncoil: run done -> ${this.host}/dashboard/${encodeURIComponent(this.projectId)}/tracing/${encodeURIComponent(runId)}`);
+    warn(`Uncoil: run done -> ${this.host}/dashboard/${encodeURIComponent(this.projectId)}/tracing/${encodeURIComponent(runId)}`);
   }
 
   /** True when this span should be dropped by sampling. */
@@ -1048,6 +1051,11 @@ export class UncoilClient {
    * provider call. Otherwise all such steps would pile up in one run that never ends.
    */
   async ingest(data: SpanData): Promise<void> {
+    // Callers do not wait for this, so an error in here would end the process as an unhandled rejection.
+    try { await this.record(data); } catch (error) { this.log(`dropped a span that could not be read: ${errorText(readableError(error))}`); }
+  }
+
+  private async record(data: SpanData): Promise<void> {
     if (!this.apiKey || isUnrecorded()) return;
     if (!data.runId && currentRunId() === 'unknown') return this.ingestAlone(data);
     if (Date.now() < this.planUsedUpUntil) { this.log(`dropped span "${data.toolName ?? data.spanType}": the plan's spans are used up`); return; }
@@ -1542,7 +1550,7 @@ export class UncoilClient {
       const isFallback = modelIndex > 0;
       const fallbackReason = isFallback
         ? lastError
-          ? isLatencyAbort(lastError) ? "latency_budget" : "provider_error"
+          ? isLatencyAbort(readableError(lastError)) ? "latency_budget" : "provider_error"
           : "cost_ceiling"
         : undefined;
 
@@ -1651,10 +1659,11 @@ export class UncoilClient {
           });
 
           return result;
-        } catch (error) {
+        } catch (thrown) {
           const latencyMs = Date.now() - startTime;
           if (latencyTimer) clearTimeout(latencyTimer);
-          lastError = error;
+          lastError = thrown;
+          const error = readableError(thrown);
           aTryFailed = true;
 
           const retryable = isRetryableError(error, policy.retryPolicy.retryableErrors);
@@ -1757,14 +1766,6 @@ export class Step {
   }
 }
 
-/** What went wrong, in words. An error without a message still gives its name, so a failed step is never blank. */
-function errorText(error: unknown): string {
-  if (error instanceof Error && error.message) return error.message;
-  // Some libraries throw a plain object with a message, which String() turns into "[object Object]".
-  const message = error && typeof error === "object" ? (error as { message?: unknown }).message : undefined;
-  return typeof message === "string" && message ? message : String(error);
-}
-
 export interface StepOptions {
   type?: StepType;
   input?: unknown;
@@ -1826,24 +1827,29 @@ export async function span<T>(name: string, fn: (step: Step) => T | Promise<T>, 
   // A step started under another run id has no parent there, so the trace tree never links across runs.
   const parentSpanId = options.root ? undefined : ownRunRoot ?? (parent?.runId !== runId ? undefined : parent?.spanId);
   let closed: (() => void) | undefined;
-  const finish = (error?: unknown, alreadySent = false) => {
+  const finish = (thrown?: unknown, alreadySent = false) => {
     closed?.();
-    const failed = error !== undefined;
     if (isAgent) {
       // Agents still running inside from here on are no longer held to this one's limits.
       context.agent!.open = false;
       if (context.stepLimit && context.stepLimit !== outer?.stepLimit) context.stepLimit.ended = true;
       ownGuard?.close();
     }
+    // Whatever goes wrong while the step is described, the app gets its own result or error.
+    try { send(thrown, alreadySent); } catch { /* this step is not recorded */ }
+  };
+  const send = (thrown: unknown, alreadySent: boolean) => {
+    const failed = thrown !== undefined;
+    const error = readableError(thrown);
     const hidesError = failed && step.heldError && !alreadySent && !client.captureAllText && !(error instanceof GuardStopError || error instanceof StepLimitError);
     const message = !failed ? '' : hidesError ? thrownName(error) : errorText(error);
     // Without a model, tokens or cost of its own such a step can end its run itself. That saves a second step.
     const endsOwnRun = ownRunRoot !== undefined && (step.type === 'span' || step.type === 'agent') && Object.keys(step.fields).length === 0;
     const endsRun = options.root || endsOwnRun;
-    if (failed && options.root) client.announceFailedRun(runId, failedStepName(error) ?? name);
-    else if (failed) markFailedStep(error, name);
+    if (failed && options.root) client.announceFailedRun(runId, failedStepName(thrown) ?? name);
+    else if (failed) markFailedStep(thrown, name);
     else if (options.root) client.announceFinishedRun(runId);
-    const causeId = failed ? causeStepId(error, step.id, startedAt) : undefined;
+    const causeId = failed ? causeStepId(thrown, step.id, startedAt) : undefined;
     const sent: SpanData = {
       spanId: step.id,
       runId,
@@ -1852,7 +1858,7 @@ export async function span<T>(name: string, fn: (step: Step) => T | Promise<T>, 
       toolName: step.name,
       input: step.input,
       // An agent that returned still has an answer to show next to the reason it failed.
-      output: failed && error !== step.failure ? message : client.captureAllText ? step.output : step.heldOutput ?? step.output,
+      output: failed && thrown !== step.failure ? message : client.captureAllText ? step.output : step.heldOutput ?? step.output,
       latencyMs: Date.now() - started,
       costUsd: 0,
       createdAt: new Date(started).toISOString(),
@@ -1914,7 +1920,7 @@ export async function span<T>(name: string, fn: (step: Step) => T | Promise<T>, 
     } catch (caught) {
       // An abort caused by the guard surfaces as GuardStopError, so callers always get the receipt.
       const stopping = ownGuard?.stopped ? ownGuard : guard;
-      const error = stopping?.stopped && !stopping.ranPastStop() && !(caught instanceof GuardStopError) ? new GuardStopError(stopping.stopped) : caught;
+      const error = stopping?.stopped && !stopping.ranPastStop() && !(readableError(caught) instanceof GuardStopError) ? new GuardStopError(stopping.stopped) : caught;
       report({ ...step.fields, error: caught ?? 'Unknown error' });
       finish(error ?? new Error('Unknown error'));
       throw error;
@@ -1959,7 +1965,7 @@ function startGuard(policy: GuardPolicy, agent: string, context: StepContext, cl
         },
         ...(receipt.dryRun ? {} : { errorType: 'GuardStopError', errorMessage: receipt.message }),
       }));
-      if (receipt.dryRun) console.warn(`Uncoil Spend Guard dry run: would have stopped "${agent}" (${receipt.reason}). ${describeStop(receipt)}`);
+      if (receipt.dryRun) warn(`Uncoil Spend Guard dry run: would have stopped "${agent}" (${receipt.reason}). ${describeStop(receipt)}`);
       policy.onStop?.(receipt);
     },
   }, { runId, agent, userId: fields.endUserId, sessionId: fields.sessionId }, outer, context.agent);
@@ -1968,12 +1974,12 @@ function startGuard(policy: GuardPolicy, agent: string, context: StepContext, cl
 // The innermost step that threw tags the error with its name, so the run's root can say where it failed.
 const FAILED_STEP = Symbol('uncoil.failedStep');
 function markFailedStep(error: unknown, name: string) {
-  if (error && typeof error === 'object' && !(FAILED_STEP in error)) {
-    try { Object.defineProperty(error, FAILED_STEP, { value: name }); } catch { /* frozen errors keep the root name */ }
-  }
+  try {
+    if (error && typeof error === 'object' && !(FAILED_STEP in error)) Object.defineProperty(error, FAILED_STEP, { value: name });
+  } catch { /* frozen errors keep the root name */ }
 }
 function failedStepName(error: unknown): string | undefined {
-  return error && typeof error === 'object' ? (error as Record<symbol, string | undefined>)[FAILED_STEP] : undefined;
+  try { return error && typeof error === 'object' ? (error as Record<symbol, string | undefined>)[FAILED_STEP] : undefined; } catch { return undefined; }
 }
 
 /** Wrap a function so each call is recorded as a step, with its arguments and result. A wrapped method keeps its `this`. */
@@ -2059,7 +2065,8 @@ function traceStream(stream: AsyncGenerator<any, any, any>, keepItems: boolean, 
  * and a plain ReadableStream cannot. Bun refuses that reader for every body, so there they all count as streams.
  */
 function isStreamedResponse(value: unknown): value is Response {
-  if (typeof Response !== 'function' || !(value instanceof Response) || !value.body || value.bodyUsed || value.body.locked) return false;
+  try { if (!(value instanceof Response)) return false; } catch { return false; } // no Response here, or a revoked proxy
+  if (!value.body || value.bodyUsed || value.body.locked) return false;
   const type = value.headers.get('content-type') ?? '';
   if (/event-stream|ndjson|jsonl|json-seq/i.test(type)) return true;
   if (/^application\/json\s*(;|$)/i.test(type)) return false;

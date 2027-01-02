@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, afterEach, onTestFinished } from "vitest";
 import { withErrorCode } from "../src/privacy";
-import { UncoilClient, span, observe, traceAgent, llmCall, currentRunId, currentSpanId, type SpanData } from "../src/index";
+import { UncoilClient, span, observe, traceAgent, traceTools, llmCall, currentRunId, currentSpanId, type SpanData } from "../src/index";
 
 class Recorder extends UncoilClient {
   sent: Array<Record<string, any>> = [];
@@ -255,5 +255,33 @@ describe("the reason of a failure", () => {
     const thrown = { message: "quota used up", code: 42 };
     await expect(span("search", () => { throw thrown; }, { client })).rejects.toBe(thrown);
     expect(client.sent[0]).toMatchObject({ errorMessage: "quota used up", output: "quota used up" });
+  });
+});
+
+describe("the app's own error", () => {
+  const revoked = () => { const { proxy, revoke } = Proxy.revocable(new Error("gone"), {}); revoke(); return proxy; };
+  const broken = (field: string) => Object.defineProperty(new Error("the real reason"), field, { get() { throw new Error("getter"); } });
+  const errors: Record<string, () => unknown> = {
+    "a message that cannot be read": () => broken("message"),
+    "a status that cannot be read": () => broken("status"),
+    "no text form": () => Object.create(null),
+    "a revoked proxy": revoked,
+  };
+  const wrap: Record<string, (fn: () => Promise<never>) => () => Promise<unknown>> = {
+    traceAgent: (fn) => traceAgent(fn, { apiKey: "uncoil_sk_live_eu_test", name: "step", guard: "safe" }),
+    observe: (fn) => observe(fn, { name: "step", client: new UncoilClient({ apiKey: "uncoil_sk_live_eu_test" }) }),
+    traceTools: (fn) => traceTools({ step: fn }, { client: new UncoilClient({ apiKey: "uncoil_sk_live_eu_test" }) }).step,
+  };
+  afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+  const cases = Object.keys(wrap).flatMap((how) => Object.keys(errors).map((what) => [how, what]));
+  it.each(cases)("comes out of %s as it is with %s, and the failed step is recorded", async (how, what) => {
+    const sent: Array<Record<string, any>> = [];
+    vi.stubGlobal("fetch", async (_url: string, init: { body: string }) => { sent.push(JSON.parse(init.body)); return new Response("{}"); });
+    vi.spyOn(console, "warn").mockImplementation(() => { throw new Error("console.warn is not allowed in this test suite"); });
+    const thrown = errors[what]();
+    let caught: unknown;
+    await wrap[how](async () => { throw thrown; })().catch((error) => { caught = error; });
+    expect(caught === thrown).toBe(true); // `toBe` would print the value, which cannot be read
+    await vi.waitFor(() => expect(sent.filter((step) => step.toolName === "step" && step.errorType)).not.toEqual([]));
   });
 });

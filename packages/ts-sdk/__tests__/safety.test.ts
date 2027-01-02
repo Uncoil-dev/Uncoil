@@ -1089,6 +1089,22 @@ describe("a process that ends early", () => {
     }
   }, 15_000);
 
+  it("keeps a service running whose stderr nobody reads any more", async () => {
+    const script = `
+      const { traceAgent } = require(${JSON.stringify(join(dist, "index.js"))});
+      const job = traceAgent(async () => { throw new Error("job failed"); }, { host: "http://127.0.0.1:9", apiKey: "${KEY}" });
+      setTimeout(async () => {
+        for (let i = 0; i < 4; i++) { await job().catch(() => {}); await new Promise((resolve) => setTimeout(resolve, 20)); }
+        process.stdout.write("all jobs done", () => process.exit(0));
+      }, 100);`;
+    const child = spawn(process.execPath, ["-e", script], { env: { PATH: process.env.PATH } });
+    let out = "";
+    child.stdout.on("data", (chunk) => { out += chunk; });
+    child.stderr.destroy();
+    expect(await new Promise((resolve) => child.on("exit", resolve))).toBe(0);
+    expect(out).toBe("all jobs done");
+  }, 15_000);
+
   it("sends nothing at exit when flushOnExit is false", async () => {
     expect(await runScript("process.exit(3)", { config: "{ flushOnExit: false }" })).toMatchObject({ code: 3, onDisk: 2 });
   }, 15_000);

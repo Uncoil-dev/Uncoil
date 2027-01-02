@@ -40,3 +40,31 @@ export function causeStepId(error: unknown, stepId: string, startedAt: number): 
   } catch { /* an error that cannot be read has no known cause */ }
   return undefined;
 }
+
+/** What went wrong, in words. An error without a message still gives its name, so a failed step is never blank. */
+export function errorText(error: unknown): string {
+  if (error instanceof Error && error.message) return error.message;
+  // Some libraries throw a plain object with a message, which String() turns into "[object Object]".
+  const message = error && typeof error === "object" ? (error as { message?: unknown }).message : undefined;
+  return typeof message === "string" && message ? message : String(error);
+}
+
+/**
+ * The error to describe a failed step with: the error itself, or a stand-in when reading it throws (a broken getter, an object without
+ * a text form, a revoked proxy). Only for what is sent: the app always gets its own error.
+ */
+export function readableError(error: unknown): unknown {
+  try {
+    errorText(error);
+    if (error && typeof error === "object") void [(error as Error).name, (error as Error).stack];
+    return error;
+  } catch {
+    const standIn = new Error("The error could not be read.");
+    standIn.stack = undefined;
+    try {
+      const name: unknown = (error as object).constructor.name;
+      if (typeof name === "string" && name) standIn.name = name;
+    } catch { /* it has no readable name either */ }
+    return standIn;
+  }
+}

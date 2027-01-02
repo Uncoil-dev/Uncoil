@@ -123,6 +123,10 @@ const CODE_PATTERN = /^[A-Z][A-Z0-9_]{1,40}$/;
  * Only those two shapes pass, so message text can never ride along, and it is sent whether capture is on or off.
  */
 export function safeErrorCode(error: unknown): string | undefined {
+  try { return errorCode(error); } catch { return undefined; } // a getter of the app that throws
+}
+
+function errorCode(error: unknown): string | undefined {
   if (error === null || typeof error !== "object") return undefined;
   const source = error as Record<string, unknown>;
   const response = source.response && typeof source.response === "object" ? (source.response as Record<string, unknown>) : {};

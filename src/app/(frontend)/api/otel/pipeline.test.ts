@@ -45,6 +45,10 @@ vi.mock("@/lib/redis-cache", () => ({
   },
   returnRateLimit: async (key: string, amount: number) => { services.counters.set(key, Math.max(0, (services.counters.get(key) ?? 0) - amount)); },
   getStrings: async (keys: string[]) => keys.map((key) => services.claims.get(key) ?? services.values.get(key) ?? null),
+  exchangeStrings: async (entries: [string, string][], keys: string[]) => {
+    for (const [key, value] of entries) services.values.set(key, value);
+    return new Map(keys.flatMap((key) => (services.values.has(key) ? [[key, String(services.values.get(key))] as const] : [])));
+  },
   setStrings: async (entries: [string, string][]) => { for (const [key, value] of entries) services.values.set(key, value); },
   claimOnce: async (key: string, _ttl: number, value = "1") => {
     if (services.trackingDown) throw new Error("tracking down");

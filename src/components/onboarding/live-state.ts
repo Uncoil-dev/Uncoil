@@ -148,7 +148,10 @@ function liveBody({ run, online, health, keyPaused, tab, hasKey, probe }: LiveFa
   if (health === "down") return { kind: "note", title: "Uncoil is having a problem right now, on our side.", text: "Runs may not arrive until we fix it, even if your setup is right. When this message goes away, run your agent again.", link: "status" };
   if (keyPaused) return { kind: "note", title: "This project's keys are paused.", text: "They kept sending far more than the Free plan allows. Turn them back on, then run your agent again.", link: "keys" };
   if (!quiet) return { kind: "waiting", example: true };
-  if (isConnected) return { kind: "help", title: "Your key works, but no run has come in.", points: [], text: "Run your agent once, on a task that uses a tool. If it did run, look for a line that starts with Uncoil Warning in its output.", button: null };
+  if (isConnected) return { kind: "help", title: "Your key works, but no run has come in.", points: [
+    "If your agent did run, look for a line that starts with Uncoil Warning in its output.",
+    "Using OpenTelemetry? Your app's web requests alone make no run. Turn on tracing for your agent or model library too.",
+  ], text: "Then run your agent once, on a task that uses a tool.", button: null };
   if (probe.state === "accepted") return { kind: "help", title: "Your key works.", points: [], text: "That was only our test. Now start your agent from the folder that holds .env.local.", button: null };
   if (probe.state === "failed") return { kind: "help", title: "The test run did not get in.", points: [], text: probe.message, button: hasKey ? "send" : null };
   return {

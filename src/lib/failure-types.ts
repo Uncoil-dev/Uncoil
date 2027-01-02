@@ -36,6 +36,7 @@ export type ClassifySpan = {
   spanType: string;
   toolName?: string;
   modelId?: string;
+  traceName?: string;
   input?: string | null;
   output?: string | null;
   errorType?: string;
@@ -101,8 +102,18 @@ function isModel(span: ClassifySpan) {
   return LLM_TYPES.has(span.spanType.toLowerCase()) || (Boolean(span.modelId) && !span.toolName);
 }
 
+/** What tracers call a web request, e.g. "POST" or "HTTP POST". */
+const WEB_REQUEST = /^(?:HTTP )?(?:GET|POST|PUT|PATCH)\b/;
+
+/** The model call a failed step belongs to: itself, or the step around a web request. A call that got its answer on a later try did not fail itself. */
+function modelCallOf(span: ClassifySpan, spans: ClassifySpan[]) {
+  if (isModel(span)) return span;
+  const parent = isTool(span) || !span.parentSpanId || !WEB_REQUEST.test(span.traceName ?? "") ? undefined : spans.find((other) => other.spanId === span.parentSpanId);
+  return parent && (LLM_TYPES.has(parent.spanType.toLowerCase()) || (failed(parent) && isModel(parent))) ? parent : undefined;
+}
+
 function nameOf(span: ClassifySpan) {
-  return span.toolName || span.modelId || span.spanType || "a step";
+  return span.toolName || span.modelId || span.traceName || span.spanType || "a step";
 }
 
 function label(type: FailureTypeId, recovered: boolean, stepId: string | null, evidence: string): FailureLabel {
@@ -149,8 +160,9 @@ export function classifyRun(spans: ClassifySpan[], run: ClassifyRun = {}): Failu
   if (firstFailed.timedOut || TIMEOUT.test(error)) {
     return label("timed_out", recovered, firstFailed.spanId, `${name} ran out of time`);
   }
-  if (isModel(firstFailed)) {
-    return label("model_call_failed", recovered, firstFailed.spanId, `The call to ${name} failed${firstFailed.errorType ? ` with ${firstFailed.errorType}` : ""}`);
+  const modelCall = modelCallOf(firstFailed, ordered);
+  if (modelCall) {
+    return label("model_call_failed", recovered, firstFailed.spanId, `The call to ${nameOf(modelCall)} failed${firstFailed.errorType ? ` with ${firstFailed.errorType}` : ""}`);
   }
   if (isTool(firstFailed) && BAD_INPUT.test(error)) {
     return label("bad_tool_input", recovered, firstFailed.spanId, `${name} was called with arguments it couldn't use${because}`);

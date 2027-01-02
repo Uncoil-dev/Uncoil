@@ -9,8 +9,8 @@ const PROXY_FUNCTION = "litellm.proxy.";
 
 const SERVER_KIND = 2;
 
-type Span = { traceId: string; parentSpanId?: string; kind: number; attributes?: { key: string; value?: { stringValue?: string } }[] };
-type ResourceSpans = { scopeSpans?: { spans?: Span[] }[] };
+type Span = { traceId: string; parentSpanId?: string; name: string; kind: number; status?: { code?: number }; attributes?: { key: string; value?: { stringValue?: string } }[] };
+type ResourceSpans = { scopeSpans?: { scope?: { name?: string }; spans?: Span[] }[] };
 
 const isProxyStep = (span: Span) =>
   span.attributes?.some((attr) => attr.key === "code.function.name" && typeof attr.value?.stringValue === "string" && attr.value.stringValue.startsWith(PROXY_FUNCTION)) ?? false;
@@ -41,4 +41,23 @@ export function withoutHealthChecks<T extends ResourceSpans>(resourceSpans: T[])
     ...resource,
     scopeSpans: resource.scopeSpans?.map((scope) => ({ ...scope, spans: scope.spans?.filter((span) => !probes.has(span.traceId)) })),
   }));
+}
+
+const DOCKER_AGENT_LOADER = "github.com/docker/docker-agent/pkg/teamloader";
+const ERROR_STATUS = 2;
+
+/**
+ * The traces that only say Docker Agent read its config, which would be an empty run beside every real one. A load that
+ * failed is the whole story of its run, so it is kept. Other steps can be in an earlier export, so the caller checks that.
+ */
+export function idleAgentLoads(resourceSpans: ResourceSpans[]): Set<string> {
+  const loads = new Set<string>();
+  const busy = new Set<string>();
+  for (const { scope, spans } of resourceSpans.flatMap((resource) => resource.scopeSpans ?? [])) {
+    for (const span of spans ?? []) {
+      if (scope?.name !== DOCKER_AGENT_LOADER || span.name !== "teamloader.load" || span.status?.code === ERROR_STATUS) busy.add(span.traceId);
+      else if (!span.parentSpanId) loads.add(span.traceId);
+    }
+  }
+  return new Set([...loads].filter((traceId) => !busy.has(traceId)));
 }

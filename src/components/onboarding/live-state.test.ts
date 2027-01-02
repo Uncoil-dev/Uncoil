@@ -58,7 +58,7 @@ describe("liveState while waiting", () => {
   it("gives a connected agent without a run its own hint, counted from this visit", () => {
     const at = (ms: number) => liveState(facts({ keyUsedAt: openedAt - 86_400_000, now: openedAt + ms })).body;
     expect(at(QUIET_CONNECTED_MS - 1000).kind).toBe("waiting");
-    expect(at(QUIET_CONNECTED_MS)).toMatchObject({ kind: "help", title: "Your key works, but no run has come in." });
+    expect(at(QUIET_CONNECTED_MS)).toMatchObject({ kind: "help", title: "Your key works, but no run has come in.", points: [expect.stringContaining("Uncoil Warning"), expect.stringContaining("web requests alone make no run")] });
   });
 
   it("puts an offline browser, an outage and paused keys before the tips", () => {

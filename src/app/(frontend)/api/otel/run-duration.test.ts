@@ -16,7 +16,7 @@ vi.mock("@/lib/redis-cache", () => ({
   consumeBatchLimit: async () => ({ allowed: true, remaining: 100, retryAfterSeconds: 0 }),
   consumeRateLimit: async () => ({ allowed: true, remaining: 100, retryAfterSeconds: 0 }),
   claimOnce: async () => true, extendClaim: async () => undefined, releaseClaim: async () => undefined,
-  getStrings: async (keys: string[]) => keys.map(() => null), setStrings: async () => undefined,
+  getStrings: async (keys: string[]) => keys.map(() => null), setStrings: async () => undefined, exchangeStrings: async () => new Map(),
 }));
 
 process.env.UNCOIL_API_KEY_HASH_SECRET = "test-secret";

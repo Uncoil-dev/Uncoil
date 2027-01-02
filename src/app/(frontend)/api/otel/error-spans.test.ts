@@ -29,6 +29,7 @@ const stubs: Record<string, string> = {
     export const getStrings = async (keys) => keys.map(() => null);
     export const claimOnce = async () => { throw new Error("Redis is not set up in this test"); };
     export const extendClaim = async () => undefined;
+    export const exchangeStrings = async () => new Map();
     export const releaseClaim = async () => undefined;`,
   "@/lib/plan-limits-server": `
     export const planLimitResponse = async () => null;

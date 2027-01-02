@@ -53,8 +53,8 @@ def arguments_from(text: str) -> Tuple[List[Any], Dict[str, Any]]:
     return [value], {}
 
 
-def _newest_request(spans: List[Dict[str, Any]]) -> Optional[str]:
-    """The newest thing the user said in the first model call. An older message of the chat would repeat an earlier request. A guess: the agent may take something else."""
+def _newest_request(spans: List[Dict[str, Any]]) -> str:
+    """The newest thing the user said in the first model call, "" when there is none. An older message of the chat would repeat an earlier request. A guess: the agent may take something else."""
     for span in spans:
         try:
             value = json.loads(span.get("input") or "")
@@ -64,8 +64,8 @@ def _newest_request(spans: List[Dict[str, Any]]) -> Optional[str]:
         asked = [m for m in messages if isinstance(m, dict) and m.get("role") == "user"] if isinstance(messages, list) else []
         if asked:
             text = asked[-1].get("content")
-            return text if isinstance(text, str) and not _HIDDEN.search(text) else None
-    return None
+            return text if isinstance(text, str) else ""
+    return ""
 
 
 def _readable(text: str) -> bool:
@@ -89,6 +89,31 @@ def _failed_input(spans: List[Dict[str, Any]], step_id: Optional[str]) -> Option
     return (step or {}).get("input") or ""
 
 
+def _failed_message(spans: List[Dict[str, Any]], step_id: Optional[str]) -> str:
+    return next((span.get("errorMessage") or "" for span in spans if step_id and span.get("spanId") == step_id), "")
+
+
+def _text(value: Any) -> str:
+    return value if isinstance(value, str) else "" if value is None else json.dumps(value, ensure_ascii=False, default=str)
+
+
+def _holds_error(step: Dict[str, Any], error: str) -> bool:
+    """Whether a step's answer holds the error of the failed run. A short error, such as "not found", can stand in a good answer too."""
+    text, old = _text(step.get("output")), error.strip()
+    return len(old) >= 12 and not _HIDDEN.search(old) and any(form in text for form in (old, json.dumps(old, ensure_ascii=False)[1:-1], json.dumps(old)[1:-1]))
+
+
+def _agent_step(steps: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """The agent itself is the last step without a parent."""
+    return next((step for step in reversed(steps) if not step.get("parentSpanId") and not (step.get("metadata") or {}).get("implicitRoot")), None)
+
+
+def _answered(who: str, answer: Any) -> str:
+    # One line, without control characters: a model may have written it, and it goes to the terminal.
+    text = re.sub(r"[\x00-\x1f\x7f-\x9f]+", " ", _text(answer)).strip()
+    return f"{who} answered nothing that was recorded." if text in ("", "null") else f"{who} answered: {_short(text, 500)}"
+
+
 def _went_through_after(later: Dict[str, Any], step: Dict[str, Any]) -> bool:
     return not _failed(later) and _name(later) == _name(step) and _start(later) >= _start(step) + (step.get("latencyMs") or 0) / 1000
 
@@ -98,11 +123,13 @@ def _unrecovered(steps: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     return [step for step in steps if _failed(step) and not any(_went_through_after(later, step) and later.get("input") == step.get("input") for later in steps)]
 
 
-def judge_rerun(before: Optional[str], steps: List[Dict[str, Any]], thrown: Optional[BaseException] = None, wanted: Optional[str] = None) -> Dict[str, str]:
+def judge_rerun(before: Optional[str], steps: List[Dict[str, Any]], thrown: Optional[BaseException] = None, wanted: Optional[str] = None,
+                error: str = "") -> Dict[str, str]:
     """Compares the steps of the new run with the step that failed before. Without such a step, any error that no retry made up for counts.
-    With `wanted`, the input of the call that failed, only a call with that input is proof: the same tool can act on something else."""
-    # The agent itself is the last step without a parent. With `failed_when` it can fail without raising.
-    root = next((step for step in reversed(steps) if not step.get("parentSpanId") and not (step.get("metadata") or {}).get("implicitRoot")), None)
+    With `wanted`, the input of the call that failed, only a call with that input is proof: the same tool can act on something else.
+    With `error`, the message of the call that failed, a call that gives that message back as its answer is no proof either."""
+    # With `failed_when` the agent can fail without raising.
+    root = _agent_step(steps)
     returned = root if thrown is None and root and _failed(root) else None
     crash = f"{type(thrown).__name__}: {thrown}" if thrown is not None else _error(returned) if returned else ""
     if not steps:
@@ -120,11 +147,12 @@ def judge_rerun(before: Optional[str], steps: List[Dict[str, Any]], thrown: Opti
     if again:
         return {"status": "still_failing", "message": f"Still failing: {before} failed again.\n{_error(again)}"}
     reached = any(_name(step) == before for step in steps)
-    texts = [step["input"] if isinstance(step.get("input"), str) else json.dumps(step.get("input"), default=str) for step in steps
-             if _name(step) == before and not _failed(step) and step.get("input") is not None]
-    given = [text for text in texts if _readable(text)]
+    through = [(step, _text(step.get("input"))) for step in steps if _name(step) == before and not _failed(step)]
+    given = [text for _, text in through if _readable(text)]
     known = wanted is None or _readable(wanted)
-    proven = reached and known and (wanted is None or any(_same_input(text, wanted) for text in given))
+    same = [step for step, text in through if wanted is None or (known and _readable(text) and _same_input(text, wanted))]
+    hidden = bool(same) and all(_holds_error(step, error) for step in same)
+    proven = reached and not hidden and (wanted is None or bool(same))
     if crash:
         other = returned or next((step for step in still if step.get("parentSpanId")), still[0] if still else None)
         where = f"{_name(other)} failed. {_error(other)}" if other else crash
@@ -132,13 +160,26 @@ def judge_rerun(before: Optional[str], steps: List[Dict[str, Any]], thrown: Opti
         return {"status": "other_failure", "message": f"{lead}: {where}"}
     if not reached:
         return {"status": "not_reached", "message": f"Not proven: the run ended without an error, but it never got to {before}."}
+    answer = _answered(before, (same or [step for step, _ in through] or [{}])[-1].get("output"))
+    if hidden:
+        return {"status": "hidden_error", "message": f"Not proven: {before} no longer fails, but its answer still holds the error of the failed run. The error was caught, not solved. That can be right when the cause is outside your code.\n{answer}"}
     if not proven and not (known and given):
-        return {"status": "no_evidence", "message": f"Not proven: {before} went through, but its input was not recorded in full in {'this run' if known else 'the failed run'}, so it may have acted on something else."}
+        return {"status": "no_evidence", "message": f"Not proven: {before} went through, but its input was not recorded in full in {'this run' if known else 'the failed run'}, so it may have acted on something else.\n{answer}"}
     if not proven:
-        return {"status": "other_input", "message": f"Not proven: {before} went through, but with another input than the call that failed. Check that your fix meant to change it.\nFailed call: {_short(wanted or '', 300)}\nThis run: {_short(given[-1], 300)}"}
+        return {"status": "other_input", "message": f"Not proven: {before} went through, but with another input than the call that failed. Check that your fix meant to change it.\nFailed call: {_short(wanted or '', 300)}\nThis run: {_short(given[-1], 300)}\n{answer}"}
     rest = list(dict.fromkeys(_name(step) for step in still if step.get("parentSpanId")))
     note = f"\nThe agent went on after an error in {', '.join(rest)}." if rest else ""
-    return {"status": "passed", "message": f"Passed: {before} went through this time{'' if wanted is None else ' with the same input'}.{note}"}
+    return {"status": "passed", "message": f"Passed: {before} went through this time{'' if wanted is None else ' with the same input'}.{note}\n{answer}"}
+
+
+def _with_answer(verdict: Dict[str, str], steps: List[Dict[str, Any]], in_set: bool = False) -> Dict[str, str]:
+    """Adds what the agent gave back, and what a pass leaves open: a fix that puts a made-up value in place of an error gets through too.
+    The answer is the recorded one, so text that your settings hide or mask is not printed either."""
+    if verdict["status"] not in ("passed", "hidden_error", "other_input", "no_evidence"):
+        return verdict
+    still_open = ("\nThis shows that no error is left, not that the answer is right. Give this row an expected answer to check that too." if in_set
+                  else "\nThis shows that the error is gone, not that the result is right. Check the answers above before you call it fixed.") if verdict["status"] == "passed" else ""
+    return {**verdict, "message": f"{verdict['message']}\n{_answered('Your agent', (_agent_step(steps) or {}).get('output'))}{still_open}"}
 
 
 def _load_agent_env() -> None:
@@ -283,8 +324,9 @@ def _call_agent(agent: Callable[..., Any], name: str, args: List[Any], kwargs: D
 
 
 def run_rerun(run_id: str, target: str, confirm: Optional[Callable[[str], bool]], input_text: Optional[str] = None, api_key: Optional[str] = None,
-              region: Optional[str] = None, host: Optional[str] = None, timeout: float = 15.0) -> Optional[Dict[str, str]]:
+              region: Optional[str] = None, host: Optional[str] = None, timeout: float = 15.0, newest_message: bool = False) -> Optional[Dict[str, str]]:
     """Runs the agent once and returns the verdict, or None when `confirm` said no. Without `confirm` it runs unasked.
+    `newest_message` uses the newest message of the first model call, without asking, when the run kept no request.
     Raises RuntimeError with a plain message."""
     server = _connect(api_key, region, host, timeout)
     path, missing = f"runs/{quote(run_id, safe='')}", f"Run {run_id} was not found in this project."
@@ -298,19 +340,24 @@ def run_rerun(run_id: str, target: str, confirm: Optional[Callable[[str], bool]]
     where, name = _find_agent(target)
     spans = (server.load(f"{path}/spans?limit=500", missing) or {}).get("spans") or []
     wanted = _failed_input(spans, failure.get("stepId"))
+    shown_target = f'"{target}"' if " " in target else target
+    command = f"uncoil rerun {run_id} {shown_target}" + (f" --region {region}" if region else "") + (f" --host {host}" if host else "") + (' --key "your key"' if api_key else "")
     if input_text is None:
         input_text = next((s["input"] for s in spans if not s.get("parentSpanId") and (s.get("input") or "").strip()), None)
         if not input_text:
             guess = _newest_request(spans)
-            if confirm is None or not guess:
-                shown_guess = json.dumps(guess, ensure_ascii=False) if guess else "'the request'"
-                raise RuntimeError(f"This run has no recorded request, so say what to call your agent with: --input {shown_guess}"
-                                   + ("\nThat is the newest message in its first model call. Change it if your function takes something else." if guess else "")
-                                   + "\nWith capture_all_text=True on the client, later runs keep their request.")
-            print("This run has no recorded request. The newest message in its first model call was:", file=sys.stderr)
+            own = f"{command} --input \"the request\"\nWith capture_all_text=True on the client, later runs keep their request."
+            if not guess or _HIDDEN.search(guess):
+                why = ", and part of the newest message in its first model call was hidden or cut" if guess else ""
+                raise RuntimeError(f"This run has no recorded request{why}. Say what to call your agent with:\n" + (f"{json.dumps(guess, ensure_ascii=False)}\n" if guess else "") + own)
+            if confirm is None and not newest_message:
+                raise RuntimeError(f"This run has no recorded request. The newest message in its first model call was:\n{json.dumps(guess, ensure_ascii=False)}\nIf that is what your function takes, run this:\n"
+                                   f"{command} --newest-message --yes\nIf not, pass the request yourself:\n{own}")
+            print(f"This run has no recorded request, so this uses the newest message in its first model call{'' if newest_message else ' (--newest-message does that without asking)'}:", file=sys.stderr)
             input_text = json.dumps([guess])
         if _HIDDEN.search(input_text):
-            raise RuntimeError("Part of this run's request was hidden or cut before it was saved, so it cannot be repeated as it was. Pass it with --input.")
+            raise RuntimeError("Part of this run's request was hidden or cut before it was saved, so it cannot be repeated as it was. Pass it yourself:\n"
+                               f"{command} --input \"the request\"")
     args, kwargs = arguments_from(input_text)
     print(_show_call(name, args, kwargs), file=sys.stderr, flush=True)
     if wanted is not None and not _readable(wanted):
@@ -318,7 +365,7 @@ def run_rerun(run_id: str, target: str, confirm: Optional[Callable[[str], bool]]
     if confirm and not confirm("This runs your agent for real, with its real tools. Go on? [y/N] "):
         return None
     steps, thrown, _ = _call_agent(_prepare(server, where, name), body["run"].get("name") or name, args, kwargs, run_id)
-    return judge_rerun(failure["stepName"], steps, thrown, wanted)
+    return _with_answer(judge_rerun(failure["stepName"], steps, thrown, wanted, _failed_message(spans, failure.get("stepId"))), steps)
 
 
 def _same_answer(answer: Any, expected: str) -> bool:
@@ -366,7 +413,7 @@ def run_rerun_set(set_name: str, target: str, confirm: Optional[Callable[[str], 
             verdict = {"status": "not_run", "message": "Not run: part of this request or its expected answer is hidden or cut."}
         else:
             verdict = _run_row(server, agent, name, row, call, earlier, loop)
-        results.append({**verdict, "input": row["input"], "runId": row.get("runId")})
+        results.append({**verdict, "input": row["input"], "runId": row.get("runId"), "answerChecked": row.get("expectedOutput") is not None and verdict["status"] in ("passed", "other_answer")})
         shown = _show_call(name, *call, limit=100) if call else _short(row["input"], 100)
         print(f"{index}/{len(rows)} {shown}\n    " + verdict["message"].replace("\n", "\n    "), file=sys.stderr, flush=True)
     loop.run_until_complete(loop.shutdown_asyncgens())
@@ -391,13 +438,17 @@ def _run_row(server: _Host, agent: Callable[..., Any], name: str, row: Dict[str,
     root = next((step.get("runId") for step in reversed(roots) if step.get("spanType") == "run_end"), roots[-1].get("runId") if roots else None)
     own = [step for step in steps if step.get("runId") == root or step.get("runId") not in earlier]
     earlier.add(root)
-    verdict = judge_rerun(failure["stepName"] if failure else None, own, thrown, _failed_input((stored or {}).get("spans") or [], failure.get("stepId")) if failure else None)
+    spans = (stored or {}).get("spans") or []
+    verdict = judge_rerun(failure["stepName"] if failure else None, own, thrown, _failed_input(spans, failure.get("stepId")) if failure else None,
+                          _failed_message(spans, failure.get("stepId")) if failure else "")
     if verdict["status"] == "passed" and run_id and not old:
         gone = "the run it came from is no longer stored, so the step that failed there could not be looked for."
         if expected is None:
-            return {"status": "no_evidence", "message": f"Not proven: no error, but {gone} Give this row an expected answer to check instead."}
+            return _with_answer({"status": "no_evidence", "message": f"Not proven: no error, but {gone} Give this row an expected answer to check instead."}, own)
         verdict["message"] = f"Passed: the answer is the expected one, but {gone}"
-    if verdict["status"] != "passed" or expected is None or _same_answer(answer, expected):
+    if verdict["status"] != "passed" or expected is None:
+        return _with_answer(verdict, own, in_set=True)
+    if _same_answer(answer, expected):
         return verdict
     if answer is None:
         return {"status": "other_answer", "message": "Not proven: no error, but the agent returned no answer to compare with the expected one."}
@@ -414,10 +465,11 @@ def _ask(question: str) -> bool:
 
 
 def main(argv: Optional[List[str]] = None) -> int:
-    parser = argparse.ArgumentParser(prog="uncoil rerun", description="Runs your agent again with the request of a failed run, and says whether the step that failed gets through now. With --set, runs it once for every row of a saved test set. Your agent's real tools are called, so it asks first. Exit code 1 unless everything passed.")
+    parser = argparse.ArgumentParser(prog="uncoil rerun", description="Runs your agent again with the request of a failed run, and says whether the step that failed gets through now. With --set, runs it once for every row of a saved test set. Your agent's real tools are called, so it asks first. A pass shows that the error is gone, not that the result is right. Exit code 1 unless everything passed.")
     parser.add_argument("run_id", nargs="?", help="The failed run's id. Leave it out with --set")
     parser.add_argument("agent", nargs="?", help="Your agent's function: agent.py:function_name or package.module:function_name")
     parser.add_argument("--input", help="Use this request instead of the recorded one: JSON or plain text; a JSON list is the function's arguments")
+    parser.add_argument("--newest-message", action="store_true", help="When the run kept no request, use the newest message of its first model call without asking")
     parser.add_argument("--set", metavar="NAME", help="Run every row of this saved test set instead of one failed run: uncoil rerun --set NAME agent.py:function_name")
     parser.add_argument("--yes", action="store_true", help="Run without asking first")
     parser.add_argument("--key", help="API key (default: UNCOIL_API_KEY)")
@@ -426,7 +478,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     # Plain parsing gives up on the agent when an option stands before it (Python 3.12 and older).
     args = parser.parse_intermixed_args(argv)
     # With --set the agent is the only name left, so it lands in the first place.
-    if (not args.run_id or args.agent or args.input is not None) if args.set is not None else not args.agent:
+    if (not args.run_id or args.agent or args.input is not None or args.newest_message) if args.set is not None else not args.agent:
         parser.error("use `uncoil rerun <run_id> agent.py:function_name` or `uncoil rerun --set NAME agent.py:function_name`")
     ask = None if args.yes else _ask
     try:
@@ -436,9 +488,10 @@ def main(argv: Optional[List[str]] = None) -> int:
                 print("Not run. Add --yes to run it without this question.", file=sys.stderr)
                 return 1
             passed = sum(result["status"] == "passed" for result in results)
-            print(f"{passed} of {len(results)} passed.")
+            only_errors = sum(result["status"] == "passed" and not result["answerChecked"] for result in results)
+            print(f"{passed} of {len(results)} passed." + (f" {only_errors} of those had no expected answer, so only errors were checked." if only_errors else ""))
             return 0 if passed == len(results) else 1
-        verdict = run_rerun(args.run_id, args.agent, ask, args.input, args.key, args.region, args.host)
+        verdict = run_rerun(args.run_id, args.agent, ask, args.input, args.key, args.region, args.host, newest_message=args.newest_message)
     except RuntimeError as error:
         print(str(error), file=sys.stderr)
         return 1

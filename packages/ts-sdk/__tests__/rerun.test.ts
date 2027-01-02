@@ -67,7 +67,7 @@ it("reads a recorded call back as its arguments", () => {
 });
 
 describe("runRerun", () => {
-  let server: Server, host: string, sent: Record<string, any>[], rootInput: string, stepInput: string, stepType: string, rows: Record<string, unknown>[], busy: number;
+  let server: Server, host: string, sent: Record<string, any>[], rootInput: string, stepInput: string, stepType: string, stepError: string, newest: string, rows: Record<string, unknown>[], busy: number;
   beforeEach(async () => {
     sent = [];
     rows = [];
@@ -75,12 +75,14 @@ describe("runRerun", () => {
     rootInput = '["refund ord_1"]';
     stepInput = '["ord_1"]';
     stepType = "tool";
+    stepError = 'No capture "auth_6Q" found';
+    newest = "refund ord_1";
     server = createServer((request, response) => {
       let body = "";
       request.on("data", (part) => { body += part; });
       request.on("end", () => {
         if (request.method === "POST") sent.push(...[JSON.parse(body)].flat());
-        const spans = [{ parentSpanId: null, input: rootInput }, { parentSpanId: "root", input: '[{"role":"user","content":"refund ord_0"},{"role":"assistant","content":"Done"},{"role":"user","content":"refund ord_1"}]' }, { spanId: "s1", parentSpanId: "root", type: stepType, input: stepInput }];
+        const spans = [{ parentSpanId: null, input: rootInput }, { parentSpanId: "root", input: JSON.stringify([{ role: "user", content: "refund ord_0" }, { role: "assistant", content: "Done" }, { role: "user", content: newest }]) }, { spanId: "s1", parentSpanId: "root", type: stepType, input: stepInput, errorMessage: stepError }];
         response.setHeader("content-type", "application/json");
         const url = new URL(request.url!, "http://localhost");
         if (url.pathname === "/api/v1/runs/run_old" && busy-- > 0) { response.writeHead(429, { "retry-after": "0.01" }); return response.end("{}"); }
@@ -154,10 +156,34 @@ describe("runRerun", () => {
     await expect(runRerun({ ...agentFile(agent) })).rejects.toThrow("hidden or cut");
     // Nobody is there to look at the guess, so it is only offered.
     rootInput = "";
-    await expect(runRerun({ ...agentFile(agent) })).rejects.toThrow('--input "refund ord_1"');
+    await expect(runRerun({ ...agentFile(agent) })).rejects.toThrow("\"refund ord_1\"\nIf that is what your function takes, run this:\nnpx \"@uncoil.dev/sdk\" rerun run_old ./agent.mjs:refund --newest-message --yes\n");
     expect(agent).not.toHaveBeenCalled();
     await runRerun({ ...agentFile(agent), confirm: async () => true });
     expect(agent).toHaveBeenCalledWith("refund ord_1");
+    await runRerun({ ...agentFile(agent), newestMessage: true });
+    expect(agent).toHaveBeenCalledTimes(2);
+    newest = "refund for [REDACTED_EMAIL]";
+    await expect(runRerun({ ...agentFile(agent), newestMessage: true })).rejects.toThrow('hidden or cut. Say what to call your agent with:\n"refund for [REDACTED_EMAIL]"\nnpx "@uncoil.dev/sdk" rerun run_old ./agent.mjs:refund --input "the request"');
+  });
+
+  it("does not pass when the step gives the old error back as its answer, and shows what was answered", async () => {
+    const answers = (output: unknown) => agentFile(async () => { await span("issue_refund", async () => output, { type: "tool", input: ["ord_1"] }); return "All done"; });
+    const hidden = await runRerun(answers({ ok: false, error: stepError }));
+    expect(hidden).toMatchObject({ status: "hidden_error", message: expect.stringContaining("issue_refund answered: {\"ok\":false") });
+    const passed = await runRerun(answers({ refunded: 0 }));
+    expect(passed?.status).toBe("passed");
+    expect(passed?.message).toContain('issue_refund answered: {"refunded":0}\nYour agent answered: All done\nThis shows that the error is gone, not that the result is right.');
+    expect((await runRerun(answers(null)))?.message).toContain("issue_refund answered nothing");
+    // The answer is the recorded one, masked like any step, and on one line.
+    const masked = await runRerun(agentFile(async () => { await span("issue_refund", async () => "ok", { type: "tool", input: ["ord_1"] }); return { to: "ann@example.com", text: "a\u001b[2J" }; }));
+    expect(masked?.message).toContain("Your agent answered: ");
+    expect(masked?.message).not.toMatch(/ann@example|\u001b/);
+    const circular: Record<string, unknown> = { id: 1n };
+    circular.self = circular;
+    expect((await runRerun(agentFile(async () => { await span("issue_refund", async () => "ok", { type: "tool", input: ["ord_1"] }); return circular; })))?.status).toBe("passed");
+    // Too short to tell it from a good answer.
+    stepError = "not found";
+    expect((await runRerun(answers({ "not found": [] })))?.status).toBe("passed");
   });
 
   const row = (input: string, expectedOutput: string | null = null, runId: string | null = null) => ({ input, expectedOutput, runId });
@@ -178,6 +204,7 @@ describe("runRerun", () => {
     const result = await runRerunSet({ set: "Refund checks", target, cwd, out });
     expect(result?.rows.map((item) => item.status)).toEqual(["passed", "not_reached", "failed", "passed", "other_answer", "failed", "not_run"]);
     expect(result?.passed).toBe(2);
+    expect(result?.rows.map((item) => item.answerChecked)).toEqual([false, false, false, true, true, false, false]);
     expect(result?.rows[4].message).toContain("Expected: Done\nGot: which order?");
     expect(asked).toEqual(["ord_1", "skips", "hides an error", "asks", "asks", "crashes"]);
     const roots = sent.filter((item) => !item.parentSpanId && item.spanType === "run_end");

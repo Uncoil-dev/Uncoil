@@ -47,7 +47,7 @@ function hasCheckDigit(digits: string) {
 /** True when `digits` at `start` are the decimals of a number such as 0.5647800668523641, as durations and scores are written. */
 function isFraction(value: string, start: number, digits: string) {
   const whole = /(?<![\w.])(\d{1,6})\.$/.exec(value.slice(Math.max(0, start - 8), start))?.[1];
-  return whole !== undefined && /^\d{12,}$/.test(digits) && !/^[\d.]/.test(value.slice(start + digits.length)) && (/^0+$/.test(whole) || !hasCheckDigit(digits));
+  return whole !== undefined && /^\d{12,}$/.test(digits) && !/^\.?\d/.test(value.slice(start + digits.length, start + digits.length + 2)) && (/^0+$/.test(whole) || !hasCheckDigit(digits));
 }
 
 function applyRule(value: string, rule: RedactionRule) {

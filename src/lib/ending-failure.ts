@@ -66,6 +66,9 @@ export function usedUpTime<T extends StepLike>(spans: T[], root: T): T | undefin
   const cut = spans.filter((span) => span !== root && origins.has(span.spanId) && CANCELLED.test(span.errorType ?? "") && endOf(span) >= endOf(root) - LIMIT_SLACK_MS);
   return cut.length === 1 && Number(cut[0].latencyMs) > Number(root.latencyMs) / 2 ? cut[0] : undefined;
 }
+
+const MODEL_CALL = /^(?:llm|llm_call|generation|chat)$/i;
+
 /**
  * The step behind a run's error that has other words than any step's, such as "gave up after 3 tries". Agents wrap a
  * tool's error in their own, so it is the step that failed last, with nothing started after it. Among steps that ran
@@ -75,7 +78,9 @@ function wrappedFailure<T extends StepLike>(spans: T[], root: T, recovered: Set<
   if (!root.errorMessage?.trim() || crashed(root) || cutOff(root)) return undefined;
   const origins = failedStepIds(spans, failedOrTimedOut);
   const failed = spans.filter((span) => origins.has(span.spanId) && span !== root && !recovered.has(span.spanId) && !CANCELLED.test(span.errorType ?? ""));
-  const worked = spans.filter((span) => !failedOrTimedOut(span));
+  // An agent that returns its failure first has the model put it into words, so that call is no sign that it went on.
+  const reported = root.errorType === "AgentFailed";
+  const worked = spans.filter((span) => !failedOrTimedOut(span) && !(reported && MODEL_CALL.test(span.spanType)));
   // Times are whole milliseconds, so a step that starts within one of a failure's end came after it.
   const wentOn = (span: T) => worked.some((other) => startOf(other) >= endOf(span) - 1 && byTime(other, span) > 0);
   const last = failed.filter((span) => !wentOn(span)).sort((a, b) => startOf(a) - startOf(b)).at(-1);

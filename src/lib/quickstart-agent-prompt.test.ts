@@ -85,7 +85,7 @@ describe("buildAgentPrompt", () => {
     for (const lang of ["python", "typescript", "both"] as const) {
       const prompt = buildAgentPrompt({ lang, region: "eu", projectId: "p1" });
       const step = prompt.slice(prompt.indexOf("\n7. "), prompt.indexOf("\n8. "));
-      expect(step).toMatch(/when an error leaves that function.*failedWhen: .*failed_when=lambda .*Then check each tool: .*inside the tool's own try/);
+      expect(step).toMatch(/when an error leaves that function.*failedWhen: .*failed_when=lambda .*Then check each tool: .*inside the span and catch it right outside/);
       expect(step).toContain("If it has none, leave them out and never make them up.");
     }
   });

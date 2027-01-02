@@ -588,17 +588,21 @@ function isErrorResult(output: string): boolean {
   const title = output.startsWith("<") ? /<title>\s*[45]\d\d ([\w -]{1,60})<\/title>/.exec(output)?.[1] : undefined;
   if (title?.trim().split(/ +/).every((word) => /^[A-Z]/.test(word))) return true;
   if (/^(?:\w*Error|Exception|Traceback \(most recent call last\)): ?\S?/.test(output)) return true;
-  if (/^Error (?:executing|calling|running|invoking|reading|writing|opening|loading|fetching|searching|connecting|processing|parsing)\b[^\n:]{0,100}: /.test(output)) return true;
+  if (/^Error (?:executing|calling|running|invoking|reading|writing|opening)\b[^\n:]{0,100}: /.test(output)) return true;
   const value = output.startsWith("{") ? parsePayload(output) : null;
   if (!value || typeof value !== "object") return false;
   const { error, status, success, failure_reason: reason } = value as Record<string, unknown>;
-  return success === false || (typeof reason === "string" && reason.trim() !== "") || (typeof error === "string" && !/^(?:none|no errors?|ok|null|false)?$/i.test(error.trim())) || (!!error && typeof error === "object" && Object.keys(error).length > 0) || (typeof status === "string" && status.toLowerCase() === "error");
+  const saysError = (text: unknown) => typeof text === "string" && !/^(?:none|no errors?|ok|null|false|n\/a)?$/i.test(text.trim());
+  return success === false || saysError(reason) || saysError(error) || (!!error && typeof error === "object" && Object.keys(error).length > 0) || (typeof status === "string" && status.toLowerCase() === "error");
 }
 
 /** True for text that was meant as JSON. A list tag such as "[1] Paris", a Python dict and one JSON object per line are not. */
 function isBrokenJson(output: string): boolean {
-  if (!/^(?:[[{]\s*)+"/.test(output) || /\[redacted/i.test(output)) return false;
-  return isMalformedJson(output) && output.split("\n").some((line) => line.trim() && !/^(?:\{.*\}|\[.*\])$/.test(line.trim()));
+  // A mask in place of the digits of a number, such as 0.[redacted], was put there by the SDK.
+  if (!/^(?:(?:[[{]\s*)+"|\[\s*(?:\[\s*)*-?\d[\d.]*\s*,|\[\s*(?:true|false|null)\s*,)/.test(output) || /\d\.\[redacted/i.test(output)) return false;
+  if (!isMalformedJson(output)) return false;
+  const lines = output.split("\n").filter((line) => line.trim());
+  return lines.length < 2 || lines.some(isMalformedJson);
 }
 
 /** Steps that never have a result: a hand-over to another agent, and a tool that runs in the visitor's browser. */

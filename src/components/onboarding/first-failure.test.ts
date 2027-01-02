@@ -77,6 +77,14 @@ describe("firstFailure", () => {
     expect(firstFailure([{ ...wrapped, metadata: '{"causeStepId":"gone"}' }, refund, cleanUp])?.stepId).toBe("root");
   });
 
+  it("names the failed tool when the agent reports a failure after one more model call, unless it went on with other tools", () => {
+    const gaveUp = { ...root, errorType: "AgentFailed", errorMessage: "no usable source" };
+    const reply = { spanId: "m1", parentSpanId: "root", spanType: "llm_call", createdAt: at(3) };
+    expect(firstFailure([gaveUp, search, refund, reply])?.stepId).toBe("s2");
+    expect(firstFailure([gaveUp, search, refund, { ...reply, createdAt: at(4) }, cleanUp])?.stepId).toBe("root");
+    expect(firstFailure([wrapped, search, refund, reply])?.stepId).toBe("root");
+  });
+
   it("names the agent when its own code crashed on a value, not the lookup that failed before it", () => {
     const crash = { ...root, errorType: "ValueError", errorMessage: "invalid literal for int() with base 10: 'n/a'" };
     expect(firstFailure([crash, refund])?.stepId).toBe("root");

@@ -205,12 +205,15 @@ def run_login(
                     pass
                 with os.fdopen(fd, "w", encoding=encoding, newline="") as handle:
                     handle.write(text)
-                ignored = ensure_gitignored(os.path.dirname(target), env_file)
             except OSError as error:
                 # Windows also refuses this for a hidden file.
                 return {"ok": False, "message": f"Could not write {error.filename or target} ({error.strerror}). Check that the file is not read-only, hidden or open in another program, then run the command again."}
+            try:
+                note = f" Added {os.path.basename(env_file)} to .gitignore." if ensure_gitignored(os.path.dirname(target), env_file) else ""
+            except OSError:
+                note = f" Could not write .gitignore: add {os.path.basename(env_file)} to it yourself before you commit, or the key goes into git."
             name = str(data.get("projectName") or "")
-            message = f'Connected to project "{name}" ({chosen.upper()}). Key saved to {env_file}.' + (f" Added {os.path.basename(env_file)} to .gitignore." if ignored else "")
+            message = f'Connected to project "{name}" ({chosen.upper()}). Key saved to {env_file}.' + note
             say("connected", message, projectId=str(data.get("projectId")), projectName=name, envFile=env_file)
             if not as_json:
                 out("Next: call uncoil.init() once at startup and run your agent, then run `uncoil doctor` to confirm its run arrived.")

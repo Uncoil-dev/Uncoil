@@ -176,18 +176,20 @@ export async function runLogin(options: LoginOptions = {}): Promise<LoginResult>
         return { ok: false, message: "Could not read the key Uncoil sent. Run the command again." };
       }
       const target = path.resolve(cwd, envFile);
-      let ignored: boolean;
+      let note = "";
       try {
         const before = fs.existsSync(target) ? decodeEnvFile(fs.readFileSync(target)) : { text: "", encoding: "utf8" as const };
         fs.mkdirSync(path.dirname(target), { recursive: true });
         fs.writeFileSync(target, upsertEnv(before.text, { [KEY_NAME]: apiKey, [PROJECT_ID_NAME]: String(polled.data.projectId), [REGION_NAME]: region === "us" ? "us" : undefined }), { mode: 0o600, encoding: before.encoding });
-        ignored = ensureGitignored(path.dirname(target), envFile);
       } catch (error) {
         // Windows also refuses this for a hidden file.
         return { ok: false, message: `Could not write ${(error as NodeJS.ErrnoException).path ?? target} (${(error as NodeJS.ErrnoException).code ?? error}). Check that the file is not read-only, hidden or open in another program, then run the command again.` };
       }
+      try { if (ensureGitignored(path.dirname(target), envFile)) note = ` Added ${path.basename(envFile)} to .gitignore.`; } catch {
+        note = ` Could not write .gitignore: add ${path.basename(envFile)} to it yourself before you commit, or the key goes into git.`;
+      }
       const projectName = String(polled.data.projectName ?? "");
-      const message = `Connected to project "${projectName}" (${region.toUpperCase()}). Key saved to ${envFile}.${ignored ? ` Added ${path.basename(envFile)} to .gitignore.` : ""}`;
+      const message = `Connected to project "${projectName}" (${region.toUpperCase()}). Key saved to ${envFile}.${note}`;
       say("connected", message, { projectId: String(polled.data.projectId), projectName, envFile });
       // ~/.uncoil/.env is the key file shared by the coding-agent plugins, which need no init() call.
       const forCodingAgent = path.basename(target) === ".env" && path.basename(path.dirname(target)) === ".uncoil";

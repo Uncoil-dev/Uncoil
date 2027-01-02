@@ -201,7 +201,7 @@ function otlpProblems(host: string) {
 export async function unreachable(host: string, reason: string, timeoutMs: number): Promise<{ message: string; hint: string }> {
   const { hostname, host: name } = new URL(host);
   // Companies that inspect traffic sign it with their own certificate. It is in the system's store, which Node does not read by itself.
-  if (/CERT|UNABLE_TO_(GET|VERIFY)/.test(reason)) return { message: `Could not reach ${host}: Node does not know the certificate it got (${reason}).`, hint: "Your network probably uses a certificate of its own. Set NODE_USE_SYSTEM_CA=1 where your agent runs and here (Node 22.19 or later), or set NODE_EXTRA_CA_CERTS to the certificate file." };
+  if (/SELF_SIGNED|UNABLE_TO_(GET|VERIFY)/.test(reason)) return { message: `Could not reach ${host}: Node does not know the certificate it got (${reason}).`, hint: "Your network probably uses a certificate of its own. Set NODE_USE_SYSTEM_CA=1 where your agent runs and here (Node 22.19 or later), or set NODE_EXTRA_CA_CERTS to the certificate file." };
   const proxy = proxyFor(host);
   const answer = proxy && await proxyAnswer(proxy, host, timeoutMs);
   if (proxy && answer) {

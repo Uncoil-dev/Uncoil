@@ -200,6 +200,12 @@ describe("login flow", () => {
     expect((await run(tmp())).result.message).toMatch(/UNABLE_TO_GET_ISSUER_CERT_LOCALLY.*NODE_USE_SYSTEM_CA=1/);
     expect((await run(tmp(), { host: "uncoil" })).result).toMatchObject({ ok: false, message: expect.stringContaining("not a valid web address") });
   });
+  it("keeps the key and warns when .gitignore cannot be written", async () => {
+    const dir = tmp(); fs.mkdirSync(path.join(dir, ".git")); fs.mkdirSync(path.join(dir, ".gitignore"));
+    server("approved");
+    const { result } = await run(dir);
+    expect(result).toMatchObject({ ok: true, message: expect.stringContaining("Could not write .gitignore: add .env.local to it yourself") });
+  });
   it("says which file it could not write instead of stopping with a stack trace", async () => {
     const dir = tmp(); fs.mkdirSync(path.join(dir, ".env.local")); // a folder refuses the write on every system
     server("approved");

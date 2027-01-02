@@ -234,6 +234,14 @@ def test_the_address_shows_at_once_when_output_goes_to_a_file(tmp_path):
             server.close()
 
 
+def test_a_gitignore_that_cannot_be_written_keeps_the_key_and_warns(run, tmp_path):
+    (tmp_path / ".git").mkdir()
+    (tmp_path / ".gitignore").mkdir()
+    result, *_ = run([approved])
+    assert result["ok"] is True
+    assert "Could not write .gitignore: add .env.local to it yourself" in result["message"]
+
+
 def test_an_env_file_that_cannot_be_written_is_named(run, tmp_path):
     (tmp_path / ".env.local").mkdir()  # a folder refuses the write on every system
     result, *_ = run([approved])

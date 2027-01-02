@@ -456,6 +456,27 @@ describe("in-flight limit", () => {
     expect(await client.flush()).toBe(true);
     expect(calls).toHaveBeenCalledTimes(MAX_IN_FLIGHT_SPANS + 1);
   });
+  it("asks an address one request at a time until it answers, over all clients, and then sends at once", async () => {
+    let open = 0, most = 0, answer!: () => void;
+    const answered = new Promise<void>((resolve) => { answer = resolve; });
+    const got: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (_url: string, init: { body: string }) => {
+      most = Math.max(most, ++open);
+      await answered;
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      open--;
+      got.push(JSON.parse(init.body).runId);
+      return new Response("{}");
+    }));
+    const clients = [1, 2, 3].map(() => new UncoilClient({ apiKey: KEY, host: "http://127.0.0.1:1" }));
+    for (let i = 0; i < 30; i++) for (const client of clients) void client.ingest({ spanType: "tool_call", runId: `r${i}` });
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(most).toBe(1);
+    answer();
+    expect(await Promise.all(clients.map((client) => client.flush()))).toEqual([true, true, true]);
+    expect(got).toHaveLength(90);
+    expect(most).toBeGreaterThan(20);
+  });
   it("keeps room for the end of a run, and says how many spans a burst lost", async () => {
     const { calls, open } = closedHost();
     const seen: UncoilError[] = [];

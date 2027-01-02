@@ -4,6 +4,7 @@ import {
   currentTraceContext,
   defaultClient,
   currentRunId,
+  integrationPayload,
   type SpanData,
 } from "../index";
 import { createId } from "../id";
@@ -215,10 +216,12 @@ export function observation(
       data.errorType = cancelled
         ? "AbortError"
         : errorName(error);
-      // Cleaned and cut to size when it is sent, like the input and the output.
-      data.errorMessage = cancelled
-        ? "Stream cancelled before completion"
-        : (errorField(error, "message") ?? String(error));
+      data.errorMessage = integrationPayload(
+        cancelled
+          ? "Stream cancelled before completion"
+          : (errorField(error, "message") ?? String(error)),
+        { cut: false },
+      );
     }
     const causeId = causeStepId(thrown, data.spanId!, startMoment);
     data.metadata = { ...withErrorCode(data.metadata, error), cancelled, ...(causeId ? { causeStepId: causeId } : {}) };

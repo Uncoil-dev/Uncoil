@@ -303,8 +303,12 @@ function outerRun(runId?: string): AgentScope | undefined {
 export function currentTraceContext() { return activeStep(); }
 /** The Spend Guard of the run in progress, if it has one: use it to `checkpoint(state)` or pass `signal` to your own calls. */
 export function currentGuard() { return stepContext.getStore()?.guard; }
-/** `cut: false` is for text that still goes through `ingest`, which cuts it to size after the caller's own redaction. */
-export function integrationPayload(value: unknown, options?: { cut?: boolean }) { return options?.cut === false ? cleanText(value) : payload(value); }
+/** `cut: false` is for text that still goes through `ingest`, which cuts it to size after the caller's own redaction. That cleans it too, so a long text is not cleaned twice. */
+export function integrationPayload(value: unknown, options?: { cut?: boolean }) {
+  if (options?.cut !== false) return payload(value);
+  const text = textOf(value);
+  return text.length > FIRST_CUT_CHARS ? text : hideSecrets(text);
+}
 
 export function currentSpanId() {
   return activeStep()?.spanId;
@@ -444,8 +448,6 @@ function hideSecrets(text: string): string {
   hideAll(MORE_SECRET_PATTERNS);
   return text;
 }
-
-const cleanText = (value: unknown) => hideSecrets(textOf(value));
 
 /**
  * Cleans a text and cuts it to size. Cleaning takes a time that grows with the text, and it runs on the app's own thread, so a long text
@@ -659,10 +661,9 @@ const SMALL_LIMIT_PER_MINUTE = 1_000;
 const MAX_RATE_LIMIT_RETRIES = 10;
 /** The rate limit is counted per minute, so no pause for it needs to be longer. */
 const MAX_RATE_LIMIT_PAUSE_MS = 60_000;
-/** While Uncoil is unreachable: the first pause between tries (it doubles up to the longest), and how many requests try at once. */
+/** While Uncoil is unreachable: the first pause between tries. It doubles up to the longest. */
 const FIRST_OUTAGE_PAUSE_MS = 2_000;
 const MAX_OUTAGE_PAUSE_MS = 30_000;
-const MAX_OPEN_REQUESTS_IN_OUTAGE = 8;
 /** How long a span is kept for another try, and how much text may wait, so a long outage or a burst of steps cannot fill the app's memory. */
 const MAX_OUTAGE_WAIT_MS = 10 * 60_000;
 const MAX_WAITING_CHARS = 32 * 1024 * 1024;
@@ -784,6 +785,18 @@ let finishedAt: number | undefined;
 let openInProcess = 0;
 let lastTimeoutAt = 0;
 let lastAcceptedAt = 0;
+/**
+ * For each address of Uncoil, over all clients: whether it answers, as far as known. Until it does, one request at a time finds out.
+ * Node.js looks up names on a few threads that the whole app shares, and a name that gets no answer holds one of them for many
+ * seconds, so several requests at once would stop the app's own connections.
+ */
+type Address = { answers: boolean; open: number; waiting: Set<() => void> };
+const addresses = new Map<string, Address>();
+function addressOf(url: string): Address {
+  let address = addresses.get(url);
+  if (!address) addresses.set(url, address = { answers: false, open: 0, waiting: new Set() });
+  return address;
+}
 
 // Node.js emits beforeExit when the event loop empties, so a short script finishes its sends before it ends.
 // process.exit() and uncaught errors skip beforeExit and only emit exit, where nothing asynchronous runs any more.
@@ -1289,6 +1302,7 @@ export class UncoilClient {
     this.lastFailed = span;
     // When others got through meanwhile, or none but this one failed yet, it may be about this span, so only that one is held back.
     if (now < this.pausedUntil || this.acceptedSpans > span.acceptedAtStart || (mayBeTheSpan && !another && this.outageTries === 0)) return;
+    addressOf(this.ingestUrl).answers = false;
     const pause = Math.min(FIRST_OUTAGE_PAUSE_MS * 2 ** this.outageTries++, MAX_OUTAGE_PAUSE_MS);
     // The random part keeps many apps from coming back at the same moment.
     this.pausedUntil = now + Math.max(pause * (1 + Math.random() / 4), retryAfter);
@@ -1308,6 +1322,7 @@ export class UncoilClient {
   }
 
   /** Starts as many waiting spans as may be open at once, oldest first. During a pause it only sets a timer for the end of it. */
+  private readonly wake = () => this.sendWaiting();
   private sendWaiting() {
     const now = Date.now();
     if (now < this.planUsedUpUntil) {
@@ -1327,18 +1342,25 @@ export class UncoilClient {
     }
     // Waits for the last answers of the try before, so a finished script is not kept running by one slow request after another.
     if (this.outageTries > 0 && this.openRequests > 0) return;
-    const maxOpen = this.outageTries > 0 ? Math.min(this.maxOpen, MAX_OPEN_REQUESTS_IN_OUTAGE) : this.maxOpen;
+    const address = addressOf(this.ingestUrl);
+    if (!address.answers && address.open > 0) {
+      if (this.waiting.length > 0) address.waiting.add(this.wake);
+      return;
+    }
+    const maxOpen = address.answers ? this.maxOpen : 1;
     for (let i = 0; i < this.waiting.length && this.openRequests < maxOpen;) {
       const open = this.openRequestsByRun.get(this.waiting[i].runId) ?? 0;
       if (open >= MAX_OPEN_REQUESTS_PER_RUN || this.waiting[i].notBefore > now) { i++; continue; }
       const [span] = this.waiting.splice(i, 1);
       this.openRequests++;
       openInProcess++;
+      address.open++;
       span.acceptedAtStart = this.acceptedSpans;
       this.openRequestsByRun.set(span.runId, open + 1);
       void this.post(span).catch(() => "done" as const).then((result) => {
         this.openRequests--;
         openInProcess--;
+        address.open--;
         const left = (this.openRequestsByRun.get(span.runId) ?? 1) - 1;
         if (left > 0) this.openRequestsByRun.set(span.runId, left);
         else this.openRequestsByRun.delete(span.runId);
@@ -1348,6 +1370,9 @@ export class UncoilClient {
         else if (again) this.waiting.push(span);
         else span.done(span.accepted === true);
         this.sendWaiting();
+        const others = [...address.waiting];
+        address.waiting.clear();
+        for (const wake of others) wake();
       });
     }
     if (this.openRequests === 0 && this.waiting.length > 0) {
@@ -1376,7 +1401,7 @@ export class UncoilClient {
         return doFetch();
       });
       // Most of these are over in a moment, so try once more after Retry-After (at most 5s) before holding everything back.
-      if (isOutageStatus(response.status) && this.outageTries === 0) {
+      if (isOutageStatus(response.status) && this.outageTries === 0 && (this.failingSince === undefined || addressOf(this.ingestUrl).answers)) {
         await sleep(retryAfterMs(response.headers.get("Retry-After")));
         response = await doFetch();
       }
@@ -1388,6 +1413,7 @@ export class UncoilClient {
         this.hangs = false;
         this.pauseForOutage(span, retryAfterMs(response.headers.get("Retry-After")), true);
       } else {
+        addressOf(this.ingestUrl).answers = true;
         if (this.outageTries > 0) this.outageTries = this.pausedUntil = 0;
         this.failingSince = this.lastFailed = undefined;
       }
@@ -1768,7 +1794,7 @@ export class UncoilClient {
             // An `error` step ends the run as failed, so it is only right when no model is left to try.
             spanType: isLastTry && !rootEndsRun ? "error" : "llm_call",
             errorType: thrownName(error),
-            errorMessage: errorText(error),
+            errorMessage: integrationPayload(errorText(error), { cut: false }),
             input,
             output: errorText(error),
             modelId: currentModel,
@@ -1963,7 +1989,7 @@ export async function span<T>(name: string, fn: (step: Step) => T | Promise<T>, 
       ...step.fields,
       ...(failed ? {
         errorType: thrownName(error),
-        errorMessage: message,
+        errorMessage: integrationPayload(message, { cut: false }),
         ...(error instanceof Error && error.stack && !hidesError ? { stackTrace: cleanStart(error.stack, hideSecrets, MAX_STACK_TRACE_CHARS) } : {}),
       } : {}),
     };

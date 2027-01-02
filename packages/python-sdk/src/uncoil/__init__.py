@@ -38,7 +38,7 @@ import _thread
 from _thread import start_new_thread
 from ._unfinished import reset_after_fork as _forget_open_steps, step_closed, step_opened
 from ._streams import OpenStep, StreamStep, elapsed_ms, end_open_streams, is_stream_function, note_flush, restore, wrap_generator
-from ._diagnostic_tokens import redact_numeric_parts
+from ._diagnostic_tokens import _after_secret_name, redact_numeric_parts
 from concurrent.futures import Future, ThreadPoolExecutor, TimeoutError as FuturesTimeout
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple, Union, TypeVar, cast
@@ -244,7 +244,9 @@ def _mask_json(text: str, mask: Callable[[str], str]) -> Optional[str]:
     def one(match: "re.Match[str]") -> str:
         raw = match.group(0)
         value = json.loads(raw) if raw[0] == '"' else raw
-        masked = mask(value) if re.search(r"[@\d]", value) else value
+        # An id or date alone is left readable, but not behind a name such as "cookie", so that name has to come along.
+        named = "token:" if _after_secret_name(text[max(0, match.start() - 128):match.start() + 1]) and value[:1] not in ("{", "[", '"') else ""
+        masked = mask(named + value)[len(named):] if re.search(r"[@\d]", value) else value
         if masked == value:
             return raw
         # Letters stay written as they were: an escape is six characters, and a text over the limit is cut.

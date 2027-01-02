@@ -636,6 +636,16 @@ describe("redaction", () => {
     const text = String.raw`{ "id": 12345678901234567890, "n": 1.50e3, "s": "a\/\u00e9 1", "e": "a@example.test" }`;
     expect(buildRedactor()!(text)).toBe(text.replace("a@example.test", "[redacted]"));
   });
+  it.each(["cookie", "authorization", "credential"])("masks an id behind the name %s in JSON as it does in text", (name) => {
+    const id = "12345678-1234-4234-8234-123456789012";
+    const redact = buildRedactor()!;
+    for (const text of [`${name}: ${id}`, JSON.stringify({ [name]: id }), JSON.stringify({ arguments: JSON.stringify({ [name]: id }) })]) expect(redact(text)).not.toContain(id);
+    expect(redact(JSON.stringify({ id }))).toContain(id);
+  });
+  it("masks a JSON string with millions of escapes", () => {
+    const text = JSON.stringify({ a: '"'.repeat(4_000_000), b: "a@example.test\\" });
+    expect(buildRedactor()!(text)).toBe(text.replace("a@example.test", "[redacted]"));
+  });
   it("is applied to what is actually sent", async () => {
     mockFetch();
     const client = new UncoilClient({ apiKey: KEY, redact: { pii: true } });

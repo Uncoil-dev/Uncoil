@@ -653,3 +653,13 @@ def test_an_email_with_a_name_in_other_letters_is_masked_and_hides_no_phone():
     redact = uncoil.build_redactor(replacement="HIDDEN")
     assert redact("\u8bf7\uff0c\u7528\u6237@example.test ok") == "\u8bf7\uff0cHIDDEN ok"
     assert "5551234567" not in redact("\u6253+15551234567\u6216\u7528\u6237@example.test")
+
+
+@pytest.mark.parametrize("name", ["cookie", "authorization", "credential"])
+def test_an_id_behind_a_secret_name_in_json_is_masked_as_in_text(name):
+    identifier = "12345678-1234-4234-8234-123456789012"
+    redact = uncoil.build_redactor()
+    assert identifier not in redact(f"{name}: {identifier}")
+    for text in (json.dumps({name: identifier}), json.dumps({"arguments": json.dumps({name: identifier})})):
+        assert identifier not in redact(text)
+    assert identifier in redact(json.dumps({"id": identifier}))

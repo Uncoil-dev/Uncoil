@@ -16,7 +16,7 @@ import { isFinalStatus, sendUnsentSpans, unsentSpans, type UnsentSpan } from "./
 import { noteStart, notesAreOff, rememberRun } from "./recent-runs";
 import * as signals from "./signals";
 import { setKeepContext, stepOpened } from "./unfinished";
-import { redactNumericParts } from "./diagnostic-tokens";
+import { redactNumericParts, SECRET_CONTEXT } from "./diagnostic-tokens";
 import { GuardStopError, SpendGuard, describeStop, resolveGuard, setCurrentAgent, type GuardPolicy, type GuardReceipt, type GuardStepResult } from "./guard";
 
 export { StepLimitError };
@@ -470,8 +470,17 @@ function areDecimals(digits: string, text: string, at: number): boolean {
 
 /** Every email has an "@", and every phone or card number has nine digits close together. Most lines have neither. */
 const MAYBE_PERSONAL = /@|(?:\d\D{0,3}){8}\d/;
-/** A string in JSON text, or a number outside one that is long enough for a card. */
-const JSON_VALUE = /"[^"\\]*(?:\\.[^"\\]*)*"|-?\d[\d.eE+-]{12,}/g;
+/** The start of a string in JSON text, or a number outside one that is long enough for a card. */
+const JSON_VALUE = /"|-?\d[\d.eE+-]{12,}/g;
+
+/** Where the JSON string that opens at `start` ends. One expression for the whole string runs out of stack on millions of escapes. */
+function jsonStringEnd(text: string, start: number): number {
+  for (let end = text.indexOf('"', start + 1); ; end = text.indexOf('"', end + 1)) {
+    let slashes = 0;
+    while (text[end - 1 - slashes] === "\\") slashes++;
+    if (slashes % 2 === 0) return end + 1;
+  }
+}
 
 /**
  * Masks the strings and numbers of a JSON text one by one, as the values they stand for, so a mask never takes a piece of an
@@ -482,13 +491,23 @@ function maskJson(text: string, mask: (value: string) => string): string | undef
   try { JSON.parse(text); } catch { return undefined; }
   // Letters stay written as they were, so a pattern of the caller that is written for escapes still finds them.
   const isEscaped = !/[^\x00-\x7f]/.test(text);
-  return text.replace(JSON_VALUE, (raw) => {
-    const value: string = raw[0] === '"' ? JSON.parse(raw) : raw;
-    const masked = /[@\d]/.test(value) ? mask(value) : value;
-    if (masked === value) return raw;
+  const next = new RegExp(JSON_VALUE);
+  let output = "", done = 0;
+  for (let found = next.exec(text); found; found = next.exec(text)) {
+    const at = found.index, end = found[0] === '"' ? jsonStringEnd(text, at) : at + found[0].length;
+    next.lastIndex = end;
+    const raw = text.slice(at, end);
+    const value: string = found[0] === '"' ? JSON.parse(raw) : raw;
+    if (!/[@\d]/.test(value)) continue;
+    // An id or date alone is left readable, but not behind a name such as "cookie", so that name has to come along.
+    const named = !/^["{[]/.test(value) && SECRET_CONTEXT.test(text.slice(Math.max(0, at - 128), at + 1)) ? "token:" : "";
+    const masked = mask(named + value).slice(named.length);
+    if (masked === value) continue;
     const written = JSON.stringify(masked);
-    return isEscaped ? written.replace(/[^\x00-\x7f]/g, (letter) => `\\u${letter.charCodeAt(0).toString(16).padStart(4, "0")}`) : written;
-  });
+    output += text.slice(done, at) + (isEscaped ? written.replace(/[^\x00-\x7f]/g, (letter) => `\\u${letter.charCodeAt(0).toString(16).padStart(4, "0")}`) : written);
+    done = end;
+  }
+  return output + text.slice(done);
 }
 
 /** Build the clean-up for `redact`. Emails, phone numbers and card numbers are masked unless `pii: false`. */

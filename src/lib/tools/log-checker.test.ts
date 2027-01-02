@@ -368,7 +368,7 @@ test("gives advice that fits errors people paste often", () => {
 
 test("reads very long lines and many crashes quickly", () => {
   const started = performance.now();
-  for (const text of ["timeout".repeat(100_000), "ERROR the same long failure again\n".repeat(60_000), `INFO "${"a".repeat(500_000)}`, "error: {[\n".repeat(30_000), 'Traceback (most recent call last):\n  File "a.py", line 1, in x\nValueError: y\n\n'.repeat(10_000)]) analyzeLog(text);
+  for (const text of ["timeout".repeat(100_000), "ERROR the same long failure again\n".repeat(60_000), `INFO "${"a".repeat(500_000)}`, "error: {[\n".repeat(30_000), 'Traceback (most recent call last):\n  File "a.py", line 1, in x\nValueError: y\n\n'.repeat(10_000), 'Traceback (most recent call last):\n  File "a.py", line 1, in x\nValueError: y\n\nDuring handling of the above exception, another exception occurred:\n\n'.repeat(8_000)]) analyzeLog(text);
   assert.ok(performance.now() - started < 3_000);
 });
 
@@ -500,4 +500,31 @@ test("does not read calm status lines, notes and text about errors as failures",
   const offline = analyzeLog("2026-03-01T10:00:00Z WARN link attempt 4 failed: Error: The host is offline.\n2026-03-01T10:00:01Z INFO link peer state: failed");
   assert.match(offline.firstFailure?.error ?? "", /host is offline/);
   assert.equal(analyzeLog(JSON.stringify({ status: "error", error: "Unknown agent id", role: "cursor" })).firstFailure?.error, "Unknown agent id");
+});
+
+test("reads exceptions printed in other ways", () => {
+  for (const line of ['IssuerMismatchError (kind "metadata"): issuer differs', "ToolCallError | retries: 1", 'AggregateError "" ECONNREFUSED ::1:1025', "worker 12 stopped: SIGKILL", "/app/plan.rb:12:in 'Plan#go': no step left (Plan::EmptyError)"]) assert.equal(analyzeLog(`started\n${line}\nbye`).totals.errors, 1, line);
+  const ruby = analyzeLog("/app/plan.rb:12:in 'Plan#go': no step left (Plan::EmptyError)\n\tfrom /app/main.rb:3:in '<main>'");
+  assert.equal(ruby.steps.length, 1);
+  const task = failures("Task exception was never retrieved\nfuture: <Task finished coro=<go() done>\n         exception=LinkError('link is closed')>\n  File \"/app/a.py\", line 3, in go\n    send()");
+  assert.equal(task.length, 1);
+  assert.match(task[0], /link is closed/);
+  const notebook = analyzeLog("LinkStatusError                     Traceback (most recent call last)\n...\n\nRequestError: unknown field a");
+  assert.equal(notebook.firstFailure?.error, "RequestError: unknown field a");
+  const wrapped = analyzeLog('app.RequestError: temperature is not allowed\n\nThe above exception was the direct cause of the following exception:\n\nTraceback (most recent call last):\n  File "/app/a.py", line 3, in go\n    raise PlanError from exc\napp.PlanError');
+  assert.equal(wrapped.totals.errors, 1);
+  assert.match(wrapped.firstFailure?.error ?? "", /first error: app\.RequestError: temperature is not allowed/);
+});
+
+test("finds an error deep inside JSON, and in a single result", () => {
+  assert.match(analyzeLog(JSON.stringify({ update: "info", _meta: { agent: { error: { code: -32000, kind: "authentication_failed" } } } })).firstFailure?.error ?? "", /authentication_failed/);
+  assert.equal(analyzeLog(JSON.stringify({ session: "s", is_error: true, result: "API key is disabled" })).firstFailure?.error, "API key is disabled");
+  assert.equal(analyzeLog(JSON.stringify({ id: 1, status: "failed", error: "" })).totals.errors, 1);
+  assert.equal(analyzeLog(JSON.stringify({ update: "info", _meta: { agent: { error: null } } })).totals.errors, 0);
+});
+
+test("does not count zero failures, chat text in a request or a heading as failures", () => {
+  for (const line of ["Passed: 3, Failed: 0", "total=14 error=0 warn=2", "12 passed, 0 failed", "No exception. Output:", "finished without errors", '{ "role": "system", "content": "Error: connection error" },', "Full traceback:"]) assert.equal(analyzeLog(`${line}\nrun finished`).totals.errors, 0, line);
+  assert.equal(analyzeLog("Passed: 3, Failed: 1\nrun finished").totals.errors, 1);
+  assert.equal(classifyError("500 Internal Server Error: model startup failed: out of memory")?.id, "memory");
 });

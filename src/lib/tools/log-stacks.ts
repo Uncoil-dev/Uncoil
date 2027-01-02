@@ -122,8 +122,19 @@ export function foldStacks(raw: string[], failed: (line: string) => boolean): st
   return out;
 }
 
+/** A crash that came from an exception of which only the last line was copied. */
+function withCause(out: string[], lines: string[], at: number, crash: string): string {
+  let i = at - 1;
+  while (i > 0 && !lines[i].trim()) i--;
+  const before = out[out.length - 1];
+  if (i < 1 || !PY_CHAIN.test(lines[i]) || !before || isStack(before) || !namesException(before)) return crash;
+  out.pop();
+  return [HEAD, before, "", lines[i], "", crash].join("\n");
+}
+
 /** Adds a crash. A logged exception prints its own line first, then the traceback right below it. */
-function addCrash(out: string[], lines: string[], at: number, crash: string) {
+function addCrash(out: string[], lines: string[], at: number, found: string) {
+  const crash = withCause(out, lines, at, found);
   const above = lines[at - 1]?.trim() ? lines[at - 1] : /:\s*$/.test(lines[at - 2] ?? "") ? lines[at - 2] : "";
   const before = above ? out[out.length - 1] : undefined;
   if (before && !isStack(before) && /\b(?:ERROR|CRITICAL|FATAL|exception|failed|error)\b/i.test(before)) out[out.length - 1] = `${before}\n${crash}`;
@@ -154,6 +165,9 @@ function panicEnd(lines: string[], from: number): number {
   return lines.slice(from, i).some((l) => /^goroutine \d+ /.test(l)) ? i : from;
 }
 
+/** Ruby prints the place, the message and the class of an error on one line, and the callers below it. */
+export const RUBY_ERROR = /^\S+\.rb:\d+:in [`'].+?'?: .+ \([A-Z][\w:]*\)/;
+
 /** An exception right under a log line that only said something went wrong. */
 const saysWhy = (entry: string, line: string) => !entry.includes("\n") && LOG_LINE.test(entry) && !namesException(entry) && !/(?:Error|Exception)\b\S*: \S/.test(entry) && namesException(line);
 
@@ -161,9 +175,10 @@ const saysWhy = (entry: string, line: string) => !entry.includes("\n") && LOG_LI
 function continues(entry: string, line: string): boolean {
   const parts = entry.split("\n");
   if (parts.length > 60) return false;
+  const above = parts[parts.length - 1];
   if (HELP.test(line) || (parts.length === 1 && /:\s*$/.test(entry))) return true;
   if (parts.length > 1 && /^[\]})]+[,;]?\s*$/.test(line)) return true;
-  return /^\s+\S/.test(line) && (LOG_LINE.test(parts[0]) || namesException(parts[0]) || /[{[(]\s*$/.test(parts[0]));
+  return /^\s+\S/.test(line) && (LOG_LINE.test(parts[0]) || namesException(parts[0]) || HELP.test(above) || RUBY_ERROR.test(parts[0]) || /[{[(]\s*$/.test(parts[0]));
 }
 
 /** Reads what terminal tools draw in a box: one entry with its title first. The error itself is printed under a boxed traceback. */
@@ -183,15 +198,25 @@ function openBoxes(lines: string[]): string[] {
   return out;
 }
 
-/** The line after a traceback, with the message under it and any further traceback it led to. */
+/** The line after a traceback, with the message under it and every further traceback it led to. */
 function pythonEnd(lines: string[], head: number): number {
+  let end = tracebackEnd(lines, head);
+  while (end.chained !== undefined) end = tracebackEnd(lines, end.chained);
+  return end.at;
+}
+
+/** Where one traceback ends, and where the one it led to starts. */
+function tracebackEnd(lines: string[], head: number): { at: number; chained?: number } {
   let i = head + 1;
+  const notebook = NOTEBOOK_HEAD.test(lines[head]);
   if (/Exception Group Traceback/.test(lines[head])) {
     while (i < lines.length && (/^\s*[|+]/.test(lines[i]) || CUT.test(lines[i]))) i++;
   } else {
     const indent = /^\s*Traceback/.test(lines[head]) ? lines[head].search(/\S/) : 0;
     const deeper = (l: string) => l.trim() !== "" && l.search(/\S/) > indent;
     while (i < lines.length && (deeper(lines[i]) || CUT.test(lines[i]) || PY_FRAME.test(lines[i]))) i++;
+    // A notebook leaves a line empty above the exception.
+    if (notebook && !lines[i]?.trim() && namesException(lines[i + 1] ?? "")) i++;
     if (i < lines.length && lines[i].trim() && !LOG_LINE.test(lines[i])) i++;
     // The rest of a long message is indented, or sits above a line that is.
     while (i < lines.length && lines[i].trim() && !LOG_LINE.test(lines[i]) && !PY_HEAD.test(lines[i]) && (deeper(lines[i]) || deeper(lines[i + 1] ?? "") || /^During task with name/.test(lines[i]) || HELP.test(lines[i]))) i++;
@@ -201,9 +226,9 @@ function pythonEnd(lines: string[], head: number): number {
   if (next < lines.length && PY_CHAIN.test(lines[next])) {
     next++;
     while (next < lines.length && !lines[next].trim()) next++;
-    if (next < lines.length && (PY_HEAD.test(lines[next]) || PY_FRAME.test(lines[next]))) return pythonEnd(lines, next);
+    if (next < lines.length && (PY_HEAD.test(lines[next]) || PY_FRAME.test(lines[next]))) return { at: i, chained: next };
   }
-  return i;
+  return { at: i };
 }
 
 /** What went wrong, read from a crash: the last exception, and the one that led to it when that says more. */
@@ -236,7 +261,7 @@ export function stackError(entry: string): string | undefined {
     } else if (PY_CHAIN.test(line)) {
       inside = false;
       message = -1;
-    } else if (inside && line.trim() && (!/^\s/.test(line) || /^\s+(?:\w+\.)*\w*(?:Error|Exception): \S/.test(line)) && !PY_FRAME.test(line) && (!notebook || line.startsWith(`${notebook}:`))) {
+    } else if (inside && line.trim() && (!/^\s/.test(line) || /^\s+(?:\w+\.)*\w*(?:Error|Exception): \S/.test(line)) && !PY_FRAME.test(line) && (!notebook || line.startsWith(`${notebook}:`) || namesException(line))) {
       // An exception without a message says nothing, but the line that raised it does.
       const bare = /^[\w.]+:?$/.test(line.trim()) && code;
       message = found.push(bare ? `${line.trim()} at: ${code}` : line.trim()) - 1;

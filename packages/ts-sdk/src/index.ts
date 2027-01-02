@@ -260,7 +260,8 @@ function hasNoAnswer(output: unknown): boolean {
 
 /**
  * The current run and step for this async call chain. AsyncLocalStorage keeps concurrent runs apart, so steps
- * from two agents running at once never land in each other's trace.
+ * from two agents running at once do not land in each other's trace. A queue that both use can start a job from the wrong
+ * chain, so its jobs need `AsyncResource.bind`.
  */
 type StepContext = { runId: string; spanId?: string; traceName?: string; client?: UncoilClient; agent?: AgentScope; stepLimit?: StepLimit; guard?: SpendGuard; brokenStream?: BrokenStream; chainId?: string };
 const stepContext = new AsyncLocalStorage<StepContext>();

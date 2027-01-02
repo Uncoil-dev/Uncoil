@@ -127,10 +127,22 @@ export const answer = traceAgent(async (question: string) => {
 ```
 
 `type` is one of `agent`, `llm`, `tool`, `retrieval` or `span`. Errors are recorded with their type and
-message. Concurrent runs stay in separate traces (Node's AsyncLocalStorage). Inputs and outputs have obvious
+message. Concurrent runs stay in separate traces (Node's AsyncLocalStorage), except for steps that runs put on
+[a queue they share](#agents-that-share-a-job-queue). Inputs and outputs have obvious
 secrets (bearer tokens, API keys, JWTs, `password=` values) removed and are capped at 10,000 characters.
 A longer text keeps its start and its end, with a note in between that says how much was left out. A long prompt keeps its first
 message and its newest ones. Avoid sending anything else you would not want stored.
+
+### Agents that share a job queue
+
+A queue that several agents use at once (Bottleneck, fastq, a p-queue with a low `concurrency`) can start the job of one
+agent from the run of another, and its steps then land in the wrong run. Bind each job to the run that adds it:
+
+```ts
+import { AsyncResource } from "node:async_hooks";
+
+await limiter.schedule(AsyncResource.bind(() => span("search", () => search(query), { type: "tool" })));
+```
 
 ### Agents that stream
 
@@ -528,7 +540,7 @@ const nextConfig = {
 export default nextConfig;
 ```
 
-With another bundler, mark the same packages as external. Or wrap your client with `wrapOpenAI` or `wrapAnthropic`, which works in every bundle. Call the function that `init()` returns to switch it off. Use it or the per-framework options below for the same calls, not both. The LangChain handler and the OpenAI Agents processor (`@openai/agents` 0.4 and later) are exceptions: with `init()` on as well, each model call is still recorded once. LangChain / LangGraph need `callbacks: [new UncoilLangGraphHandler()]`, and the Vercel AI SDK needs the middleware shown here.
+With another bundler, mark the same packages as external. Or wrap your client with `wrapOpenAI` or `wrapAnthropic`, which works in every bundle. An ES module bundle made by esbuild (`--format=esm`) stops at the start with `Dynamic require of "node:async_hooks" is not supported`, unless it defines `require`: add `--banner:js="import{createRequire}from'module';const require=createRequire(import.meta.url);"`, or use `--format=cjs`. Call the function that `init()` returns to switch it off. Use it or the per-framework options below for the same calls, not both. The LangChain handler and the OpenAI Agents processor (`@openai/agents` 0.4 and later) are exceptions: with `init()` on as well, each model call is still recorded once. LangChain / LangGraph need `callbacks: [new UncoilLangGraphHandler()]`, and the Vercel AI SDK needs the middleware shown here.
 
 ```ts
 import { wrapLanguageModel } from "ai";

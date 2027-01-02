@@ -4,7 +4,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { extractImages, hideImageData, IMAGE_NOTE, withoutImage, withoutImageData } from "./images";
 import { causeStepId, nextMoment } from "./cause";
 import { addText, cutText, withRule } from "./cut";
-import { mapToolArguments, maskFeedbackContent, resolveCaptureAllText, resolveCaptureContent, resolveCaptureImages, resolveEnabled, stripFeedbackContent, withErrorCode, stripSpanContent } from "./privacy";
+import { contentOffForApp, mapToolArguments, maskFeedbackContent, resolveCaptureAllText, resolveCaptureContent, resolveCaptureImages, resolveEnabled, stripFeedbackContent, withErrorCode, stripSpanContent } from "./privacy";
 import { regionOfHost } from "./region";
 import { resolveRelease } from "./release";
 import { MASKED_KEY_FIX, ODD_KEY_FIX, isMaskedKey, keyUnderAnotherName, loadUncoilEnv, whereEnvWasLookedFor } from "./env-file";
@@ -684,10 +684,9 @@ export class UncoilClient {
   private onError?: (error: UncoilError) => void;
   private warned = new Set<string>();
   private failureLinks: boolean;
-  private captureContent: boolean;
+  private contentAllowed: boolean;
+  private allTextAllowed: boolean;
   private captureImages: boolean;
-  /** @internal */
-  readonly captureAllText: boolean;
   private debug: boolean;
   private pending = new Set<Promise<unknown>>();
   private pendingAll = new Set<Promise<unknown>>();
@@ -709,9 +708,9 @@ export class UncoilClient {
     this.onError = config.onError;
     this.flushOnExit = config.flushOnExit !== false;
     if (this.flushOnExit) installExitFlush();
-    this.captureContent = resolveCaptureContent(config.captureContent);
+    this.contentAllowed = resolveCaptureContent(config.captureContent);
     this.captureImages = resolveCaptureImages(config.captureImages);
-    this.captureAllText = this.captureContent && resolveCaptureAllText(config.captureAllText);
+    this.allTextAllowed = resolveCaptureAllText(config.captureAllText);
     this.debug = config.debug ?? /^(1|true|yes|on)$/i.test((readEnv('UNCOIL_DEBUG') ?? '').trim());
     if (config.sampleRate !== undefined && !(typeof config.sampleRate === "number" && Number.isFinite(config.sampleRate) && config.sampleRate >= 0 && config.sampleRate <= 1)) {
       throw new UncoilError("bad_sample_rate", `sampleRate must be a number from 0 to 1, but got ${String(config.sampleRate)}.`, "Use 1 to record every run, 0.1 to record about one in ten.");
@@ -804,6 +803,20 @@ export class UncoilClient {
 
   private reportRedactFailed(error: unknown, what: "span" | "feedback") {
     this.report(new UncoilError("redact_failed", `The redact function threw ${error instanceof Error ? error.name : 'an error'}, so this ${what} was sent without its content.`, "Fix the function passed as redact: { fn }; it must accept a string and return a string."));
+  }
+
+  /** Read at every step and not once, so that `init({ captureContent: false })` also reaches the clients that exist already. */
+  private get captureContent(): boolean {
+    return this.contentAllowed && !contentOffForApp();
+  }
+
+  private set captureContent(allowed: boolean) {
+    this.contentAllowed = allowed;
+  }
+
+  /** @internal */
+  get captureAllText(): boolean {
+    return this.captureContent && this.allTextAllowed;
   }
 
   /**

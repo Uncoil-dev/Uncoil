@@ -10,13 +10,15 @@ import { createId } from "../id";
 import { causeStepId, nextMoment } from "../cause";
 import type { GuardStep } from "../guard";
 import { stepOpened } from "../unfinished";
-import { holdBack, mapToolArguments, withErrorCode, type SpanPart } from "../privacy";
+import { holdBack, mapToolArguments, saysOff, stripSpanContent, withErrorCode, type SpanPart } from "../privacy";
 
 export type IntegrationOptions = {
   client?: UncoilClient;
   name?: string;
   captureInput?: boolean;
   captureOutput?: boolean;
+  /** With false, no message text is sent for these calls. In `init()` it covers everything the SDK sends, also from `traceAgent`. */
+  captureContent?: boolean;
   calculateCost?: (usage: {
     provider: string;
     model: string;
@@ -107,7 +109,8 @@ export function observation(
   const held = new Set<SpanPart>();
   const safeSend = (value: SpanData) => {
     try {
-      void client.ingest(held.size && !client.captureAllText ? holdBack(value, held) : value).catch(() => {});
+      const sent = held.size && !client.captureAllText ? holdBack(value, held) : value;
+      void client.ingest(saysOff(options.captureContent) ? stripSpanContent(sent) : sent).catch(() => {});
     } catch {
       /* Telemetry cannot change application behavior. */
     }

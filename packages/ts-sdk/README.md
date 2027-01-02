@@ -596,7 +596,7 @@ import { UncoilClient } from "@uncoil.dev/sdk";
 const client = new UncoilClient({ captureContent: false }); // overrides the environment variable
 ```
 
-The variable is read when the client is created. A failed step keeps a short reason in `metadata.errorCode`, whether capture is on or off: the HTTP status (such as `429`) or a Node-style code (such as `ECONNRESET`). Nothing else from the error is copied. Spans sent this way carry `contentRecorded: false` in their metadata. The run page labels their input and output "Content not recorded".
+The variable is read when the client is created. `init({ captureContent: false })` does the same for everything the SDK sends in this process, also for clients that say otherwise and for `traceAgent`. It stays off until `init({ captureContent: true })`. A failed step keeps a short reason in `metadata.errorCode`, whether capture is on or off: the HTTP status (such as `429`) or a Node-style code (such as `ECONNRESET`). Nothing else from the error is copied. Spans sent this way carry `contentRecorded: false` in their metadata. The run page labels their input and output "Content not recorded".
 
 ### Short scripts and serverless functions
 

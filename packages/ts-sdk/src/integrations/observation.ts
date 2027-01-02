@@ -1,12 +1,12 @@
 import {
   UncoilClient,
-  createId,
   currentTraceContext,
   defaultClient,
   currentRunId,
   integrationPayload,
   type SpanData,
 } from "../index";
+import { createId } from "../id";
 import { causeStepId, nextMoment } from "../cause";
 import type { GuardStep } from "../guard";
 import { stepOpened } from "../unfinished";

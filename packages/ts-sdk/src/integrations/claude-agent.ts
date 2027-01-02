@@ -1,4 +1,5 @@
-import { createId, currentTraceContext } from "../index";
+import { currentTraceContext } from "../index";
+import { createId } from "../id";
 import { GuardStopError } from "../guard";
 import { observation, type Observation, type IntegrationOptions } from "./observation";
 

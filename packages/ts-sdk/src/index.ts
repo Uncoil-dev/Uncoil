@@ -1,3 +1,4 @@
+import { createId } from "./id";
 import { wasAborted } from './aborted';
 import { AsyncLocalStorage } from "node:async_hooks";
 import { extractImages, hideImageData, IMAGE_NOTE, withoutImage, withoutImageData } from "./images";
@@ -492,15 +493,6 @@ export function sampleBucket(runId: string): number {
     hash = Math.imul(hash, 16777619);
   }
   return (hash >>> 0) / 4294967296;
-}
-
-/** A new id. Node 18 has no global Web Crypto, and an id must never stop the agent there. */
-export function createId() {
-  if (globalThis.crypto?.randomUUID) {
-    return globalThis.crypto.randomUUID();
-  }
-
-  return `span_${Date.now().toString(36)}_${Math.random().toString(36).slice(2)}`;
 }
 
 /** Longest an ingest, feedback or score request may take, so a hung network cannot hold sockets open. */

@@ -64,7 +64,9 @@ export function CliLoginConfirm() {
   const list = projects ?? [];
   const requestedName = request && request.state === "pending" ? request.newProjectName : null;
   // Only a project on this account that has no data yet, so a live project is never preselected.
-  const waiting = list.find((project) => String(project._id) === setupProjectId && !project.apiKeyLastUsedAt);
+  const waiting = list.find((project) => String(project._id) === setupProjectId && !project.apiKeyLastUsedAt && project.canAdmin !== false);
+  // The server refuses a key for these, so they cannot be picked.
+  const needAdmin = list.filter((project) => project.canAdmin === false);
   const selected = startingTerminalChoice(choice, requestedName, NEW_PROJECT, waiting ? String(waiting._id) : null);
   const selectedProject = list.find((project) => String(project._id) === selected);
   const defaultName = request && request.state === "pending" ? request.newProjectName ?? "My first project" : "My first project";
@@ -137,10 +139,15 @@ export function CliLoginConfirm() {
           <legend className="font-mono text-[10px] uppercase tracking-[0.14em] text-black/65">Choose a project</legend>
           <div className="mt-3 grid gap-2">
             {list.map((project) => (
-              <Choice key={String(project._id)} checked={selected === String(project._id)} onSelect={() => setChoice(String(project._id))} label={project.name} hint={project === waiting ? "Your setup page is waiting" : project.apiKeyLastUsedAt ? "Already sending data" : "No data yet"} />
+              <Choice key={String(project._id)} checked={selected === String(project._id)} onSelect={() => setChoice(String(project._id))} label={project.name} disabled={project.canAdmin === false} hint={project.canAdmin === false ? "Needs an admin" : project === waiting ? "Your setup page is waiting" : project.apiKeyLastUsedAt ? "Already sending data" : "No data yet"} />
             ))}
             <Choice checked={selected === NEW_PROJECT} onSelect={() => setChoice(NEW_PROJECT)} label="Create a new project" />
           </div>
+          {needAdmin.length ? (
+            <p className="mt-3 break-words border border-black/25 bg-[#f7f6f1] p-3 text-sm leading-6 text-black/80">
+              Only an owner or admin of your workspace can make a key for {needAdmin.length === 1 ? needAdmin[0].name : "the projects marked \u201cNeeds an admin\u201d"}. Ask one of them for a key and set it as <Mono>UNCOIL_API_KEY</Mono>. Runs sent to a new project will not show up in {needAdmin.length === 1 ? "that one" : "those"}.
+            </p>
+          ) : null}
           {selected === NEW_PROJECT ? (
             <input value={newName} onChange={(event) => setNewName(event.target.value)} maxLength={80} placeholder={defaultName} aria-label="New project name" className="mt-3 h-12 w-full border border-black/30 bg-white px-3 text-base text-black outline-none transition-colors focus:border-black" />
           ) : null}
@@ -192,11 +199,11 @@ function ActionLink({ href, children, quiet }: { href: string; children: React.R
   const tone = quiet ? "border-2 border-[#090909] text-black hover:bg-[#090909] hover:text-[#eceae3]" : "border-2 border-[#090909] bg-[#f4d44d] text-[#090909] shadow-[5px_5px_0_0_#090909] hover:-translate-y-0.5 hover:shadow-[7px_7px_0_0_#090909]";
   return <Link href={href} className={`active-press mt-3 flex h-12 items-center justify-between px-4 font-mono text-[11px] uppercase tracking-[0.14em] transition-[transform,box-shadow,background-color,color] duration-200 ${tone}`}>{children}<ArrowRight className="size-4" aria-hidden="true" /></Link>;
 }
-function Choice({ checked, onSelect, label, hint }: { checked: boolean; onSelect: () => void; label: string; hint?: string }) {
+function Choice({ checked, onSelect, label, hint, disabled = false }: { checked: boolean; onSelect: () => void; label: string; hint?: string; disabled?: boolean }) {
   return (
-    <label className={`flex min-h-14 cursor-pointer items-center justify-between gap-3 border px-3 py-2 text-sm transition-colors has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-[#090909] ${checked ? "border-black bg-[#fff4b5] shadow-[inset_6px_0_0_#f4d44d]" : "border-black/30 bg-white hover:border-black"}`}>
+    <label className={`flex min-h-14 items-center justify-between gap-3 border px-3 py-2 text-sm transition-colors has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-[#090909] ${checked ? "cursor-pointer border-black bg-[#fff4b5] shadow-[inset_6px_0_0_#f4d44d]" : disabled ? "cursor-not-allowed border-black/15 bg-transparent text-black/60" : "cursor-pointer border-black/30 bg-white hover:border-black"}`}>
       <span className="flex min-w-0 items-center gap-3 pl-1">
-        <input type="radio" name="project" checked={checked} onChange={onSelect} className="peer sr-only" />
+        <input type="radio" name="project" checked={checked} disabled={disabled} onChange={onSelect} className="peer sr-only" />
         <span aria-hidden="true" className="flex size-4 shrink-0 items-center justify-center border border-black bg-white"><span className={`size-2 bg-[#090909] ${checked ? "" : "hidden"}`} /></span>
         <span className="min-w-0 break-words font-medium">{label}</span>
       </span>

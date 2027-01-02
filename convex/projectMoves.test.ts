@@ -52,6 +52,9 @@ test.each(["owner", "admin"])("the project's owner moves it into a workspace whe
 
   // The workspace's roles apply to it now, and nobody outside gets in.
   expect((await teammate.query(api.projects.getProjectsByUserOrOrg, {})).map((project) => project._id)).toEqual([s.projectId]);
+  // The project list says who may make a key, so terminal sign-in can tell a member before they pick it.
+  expect((await teammate.query(api.projects.getProjectsByUserOrOrg, {}))[0].canAdmin).toBe(false);
+  expect((await s.inAcme(s.boss, "owner").query(api.projects.getProjectsByUserOrOrg, {}))[0].canAdmin).toBe(true);
   const viewer = s.inAcme(s.vi, "viewer");
   expect(await viewer.query(api.projects.getProject, { projectId: s.projectId })).not.toBeNull();
   await expect(viewer.mutation(api.projects.updateProject, { projectId: s.projectId, name: "X" })).rejects.toThrow(/Admin access required/);

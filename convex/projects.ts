@@ -833,7 +833,7 @@ export const getProjectsByUserOrOrg = query({
         .order("desc")
         .take(50);
 
-    return projects.map(publicProject);
+    return projects.map((project) => ({ ...publicProject(project), canAdmin: canAdminProject(project, identity) }));
   },
 });
 

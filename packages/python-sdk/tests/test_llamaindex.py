@@ -361,6 +361,6 @@ def test_a_guard_leaves_a_stream_inside_a_tool_result_to_the_caller(recorder):
     tools = uncoil.trace_tools({"ask": lambda: (ask(Pieces(), False), 1)}, client=recorder)
 
     @uncoil.trace_agent(client=recorder, guard=uncoil.GuardPolicy(max_steps=20))
-    def agent(): return tools["ask"]()
+    def agent(): return [tools["ask"]() for _ in range(6)]  # each answer is new, so the same call six times is no loop
 
-    assert list(agent()[0].response_gen) == ["one", "two"]
+    for answer, _ in agent(): assert list(answer.response_gen) == ["one", "two"]

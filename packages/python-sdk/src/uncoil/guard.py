@@ -8,6 +8,7 @@ import re
 import sys
 import threading
 import time
+import uuid
 import weakref
 from collections import OrderedDict
 from dataclasses import dataclass, field
@@ -130,6 +131,9 @@ def _hash(text: str) -> str:
     return f"{h:08x}"
 
 
+_LETTERS = str.maketrans("0123456789abcdef", "ghijklmnopqrstuv")
+
+
 def _plain(value: Any) -> Any:
     """Whole floats print as integers (as JSON.stringify does) and non-JSON values fall back to str."""
     if isinstance(value, float) and math.isfinite(value) and value == int(value):
@@ -138,8 +142,9 @@ def _plain(value: Any) -> Any:
         return {str(k): _plain(v) for k, v in value.items()}
     if isinstance(value, (list, tuple)):
         return [_plain(v) for v in value]
-    # str() would read a streaming reply and leave the caller nothing. Each one is a new answer, so its id tells it apart.
-    return value if streamed_reply(value) is None else f"stream {id(value)}"
+    # str() would read a streaming reply and leave the caller nothing. Each one is a new answer, so no two may look alike.
+    # Letters only: fingerprint() takes digits and hex for ids, which do not count as a difference.
+    return value if streamed_reply(value) is None else "stream " + uuid.uuid4().hex.translate(_LETTERS)
 
 
 def _stable(value: Any) -> str:

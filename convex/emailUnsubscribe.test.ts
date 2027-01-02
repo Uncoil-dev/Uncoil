@@ -2,7 +2,8 @@ import { convexTest } from "convex-test";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import schema from "./schema";
 import { createUnsubscribeToken, unsubscribeUrl, verifyUnsubscribeToken } from "./emailUnsubscribe";
-import { buildWeeklySummary, renderSummaryEmail } from "./spendMetrics";
+import { buildWeeklySummary } from "./spendMetrics";
+import { renderSummaryEmail } from "./weeklySummary";
 import { sendEmail } from "./notify";
 const modules = import.meta.glob("./**/*.ts");
 

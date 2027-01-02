@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
-import { budgetLevel, spendBetween, buildWeeklySummary, describeBudget, periodBounds, projectSpend, renderSummaryEmail, summaryLines } from "./spendMetrics";
+import { budgetLevel, spendBetween, buildWeeklySummary, describeBudget, periodBounds, projectSpend, summaryLines } from "./spendMetrics";
+import { renderSummaryEmail } from "./weeklySummary";
 
 test("period bounds: week starts Monday, month on the 1st (UTC)", () => {
   const wed = Date.UTC(2026, 9, 14, 12);
@@ -52,6 +53,9 @@ test("weekly summary lists the five costliest runs of the week with links", () =
   expect(email.text).toContain("https://x.test/dashboard/p1/runs/run%206");
   expect(email.html).toContain('href="https://x.test/dashboard/p1/runs/run%206"');
   for (const body of [email.text, email.html]) expect(body).toContain("You get this every Thursday.");
+  const named = renderSummaryEmail("Demo", s, [{ name: "Team: chat", spent: 4, unknownSteps: 0, limitUsd: 10, period: "week" }], "https://x.test/dashboard/p1", 3).html;
+  expect(named).toMatch(/>Budget &quot;Team: chat&quot;<\/td>.*>\$4\.00 of \$10/);
+  expect(named).toMatch(/>Runs<\/td>/);
 });
 
 test("weekly summary says how many runs the Spend Guard stopped, and stays silent at zero", () => {

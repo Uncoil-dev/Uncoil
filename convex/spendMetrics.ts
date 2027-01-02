@@ -191,7 +191,7 @@ export function mergeTallies(a: WeekTally, b: WeekTally): WeekTally {
 
 export const runUrl = (dashboardUrl: string, runId: string) => `${dashboardUrl}/runs/${encodeURIComponent(runId)}`;
 
-const runLabel = (run: WeeklySummary["topRuns"][number]) => `${spendText(run.costUsd, run.unknownCostSteps)} ${run.model ?? "unknown model"}, ${run.status}, run ${run.runId}`;
+export const runLabel = (run: WeeklySummary["topRuns"][number]) => `${spendText(run.costUsd, run.unknownCostSteps)} ${run.model ?? "unknown model"}, ${run.status}, run ${run.runId}`;
 
 /** The last 7 days ending at `now`, set against the 7 days before. */
 export function summaryFrom(tally: WeekTally, now: number): WeeklySummary {
@@ -218,10 +218,6 @@ function change(now: number, before: number) {
 
 export type BudgetLine = { name: string; spent: number; unknownSteps: number; limitUsd: number; period: BudgetPeriod; /** Set when runs are missing from `spent`. */ partial?: boolean };
 
-function escapeHtml(value: string) {
-  return value.replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char] as string);
-}
-
 const day = (ms: number) => new Date(ms).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" });
 
 /** Plain lines first, so the same wording feeds the email text, the HTML and the Slack message. */
@@ -246,18 +242,6 @@ export function summaryLines(projectName: string, summary: WeeklySummary, budget
 
 /** Send days as the settings store them: 0 is Monday. */
 export const WEEKDAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
-
-export function renderSummaryEmail(projectName: string, summary: WeeklySummary, budgets: BudgetLine[], dashboardUrl: string, sendDay: number, unsubscribeLink?: string) {
-  const { title, lines } = summaryLines(projectName, summary, budgets);
-  const topText = summary.topRuns.length ? `\n\nCostliest runs:\n${summary.topRuns.map((run) => `${runLabel(run)}\n${runUrl(dashboardUrl, run.runId)}`).join("\n")}` : "";
-  const topHtml = summary.topRuns.length ? `<h3 style="margin:16px 0 4px;font-size:14px">Costliest runs</h3><ol style="padding-left:18px;line-height:1.7">${summary.topRuns.map((run) => `<li><a href="${escapeHtml(runUrl(dashboardUrl, run.runId))}">${escapeHtml(runLabel(run))}</a></li>`).join("")}</ol>` : "";
-  const quiet = summary.current.runs === 0 ? "\nNo runs came in this week. If that's unexpected, check that your app is still sending traces." : "";
-  return {
-    subject: `Your Uncoil week: ${title}`,
-    text: `${title}\n\n${lines.join("\n")}${topText}${quiet}\n\nSee the details: ${dashboardUrl}\n\nYou get this every ${WEEKDAYS[sendDay]}. Turn it off any time from Alerts in your dashboard.${unsubscribeLink ? `\nUnsubscribe: ${unsubscribeLink}` : ""}`,
-    html: `<div style="font-family:Arial,sans-serif;max-width:520px"><h2 style="margin:0 0 12px">${escapeHtml(title)}</h2><ul style="padding-left:18px;line-height:1.7">${lines.map((line) => `<li>${escapeHtml(line)}</li>`).join("")}</ul>${topHtml}${quiet ? `<p>${escapeHtml(quiet.trim())}</p>` : ""}<p><a href="${escapeHtml(dashboardUrl)}">See the details</a></p><p style="color:#666;font-size:12px">You get this every ${WEEKDAYS[sendDay]}. Turn it off any time from Alerts in your dashboard.${unsubscribeLink ? ` <a href="${escapeHtml(unsubscribeLink)}">Unsubscribe</a>` : ""}</p></div>`,
-  };
-}
 
 /** Slack lines for the costliest runs, each linking to its trace. */
 export function costliestRunSlackLines(summary: WeeklySummary, dashboardUrl: string) {

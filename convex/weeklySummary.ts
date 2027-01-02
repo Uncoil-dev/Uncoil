@@ -9,17 +9,47 @@ import { EMAIL_PATTERN, cleanSlackUrl } from "./alertRules";
 import { MAX_RUNS_SCANNED, budgetSpend, runsSince } from "./budgets";
 import { catchUp, loadSpend } from "./alertStats";
 import { postJson, sendEmail } from "./notify";
-import { buildWeeklySummary, costliestRunSlackLines, earliestPeriodStart, mergeTallies, periodBounds, renderSummaryEmail, summaryFrom, summaryLines, tallyWeek } from "./spendMetrics";
-import type { BudgetLine, WeekTally } from "./spendMetrics";
+import { buildWeeklySummary, costliestRunSlackLines, earliestPeriodStart, mergeTallies, periodBounds, runLabel, runUrl, summaryFrom, summaryLines, tallyWeek, WEEKDAYS } from "./spendMetrics";
+import type { BudgetLine, WeeklySummary, WeekTally } from "./spendMetrics";
 import { siteBase } from "./alertMessages";
 import { createUnsubscribeToken, unsubscribeUrl } from "./emailUnsubscribe";
 import { isInternalProject } from "../src/lib/internal-test";
 import { maskEmail } from "../src/lib/mask-address";
+import { renderNotice } from "../src/lib/email-templates";
 
 const DAY = 24 * 60 * 60_000;
 export const DEFAULT_SEND_DAY = 0;
 export const DEFAULT_SEND_HOUR = 8;
 const SITE = siteBase(process.env.SITE_URL);
+
+/** "Runs: 12 (up 4%)" as a label and its value, for the email's two-part rows. A budget name can hold a colon of its own. */
+function splitLine(line: string): [label: string, body: string] {
+  const [, label, body] = /^(Spend Guard|Budget ".*"|[^:]+):? (.*)$/.exec(line) ?? [];
+  return label ? [label, body] : [line, ""];
+}
+
+export function renderSummaryEmail(projectName: string, summary: WeeklySummary, budgets: BudgetLine[], dashboardUrl: string, sendDay: number, unsubscribeLink?: string) {
+  const { title, lines } = summaryLines(projectName, summary, budgets);
+  const topText = summary.topRuns.length ? `\n\nCostliest runs:\n${summary.topRuns.map((run) => `${runLabel(run)}\n${runUrl(dashboardUrl, run.runId)}`).join("\n")}` : "";
+  const quiet = summary.current.runs === 0 ? "\nNo runs came in this week. If that's unexpected, check that your app is still sending traces." : "";
+  return {
+    subject: `Your Uncoil week: ${title}`,
+    text: `${title}\n\n${lines.join("\n")}${topText}${quiet}\n\nSee the details: ${dashboardUrl}\n\nYou get this every ${WEEKDAYS[sendDay]}. Turn it off any time from Alerts in your dashboard.${unsubscribeLink ? `\nUnsubscribe: ${unsubscribeLink}` : ""}`,
+    html: renderNotice({
+      heading: "Your Uncoil week.",
+      intro: title,
+      blocks: [
+        { rows: lines.map(splitLine) },
+        ...(summary.topRuns.length ? [{ title: "Costliest runs" }, { steps: summary.topRuns.map((run) => ({ text: runLabel(run), url: runUrl(dashboardUrl, run.runId) })) }] : []),
+        ...(quiet ? [{ text: quiet.trim() }] : []),
+        { button: { label: "See the details", url: dashboardUrl } },
+      ],
+      why: `You get this every ${WEEKDAYS[sendDay]}. Turn it off any time from Alerts in your dashboard.`,
+      whyLink: unsubscribeLink ? { label: "Unsubscribe", url: unsubscribeLink } : undefined,
+      origin: SITE,
+    }),
+  };
+}
 
 async function requireProject(ctx: QueryCtx, projectId: Id<"projects">) {
   const identity = await ctx.auth.getUserIdentity();

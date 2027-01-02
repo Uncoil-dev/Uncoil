@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import test from "node:test";
-import { renderAlertEmail, renderConfirmEmail, renderDayLimitEmail, renderFailureEmail, renderFirstTraceEmail, renderInviteEmail, renderKeyAddedEmail, renderKeyPausedEmail, renderLatePaymentEmail, renderResetPasswordEmail, renderSetupEmail, renderWelcomeEmail } from "./email-templates.ts";
+import { renderAlertEmail, renderConfirmEmail, renderDayLimitEmail, renderFailureEmail, renderFirstTraceEmail, renderInviteEmail, renderKeyAddedEmail, renderKeyPausedEmail, renderLatePaymentEmail, renderNotice, renderResetPasswordEmail, renderSetupEmail, renderWelcomeEmail } from "./email-templates.ts";
 
 const origin = "https://www.uncoil.dev";
 
@@ -94,13 +94,25 @@ test("invite email names the inviter with their email, so a handle-like name sti
 test("emails have no light background, which Outlook turns mid grey in dark mode, and bring light text for apps that ask", () => {
   const failure = renderFailureEmail({ projectName: "Bot", projectId: "p1", runId: "r1", message: "OpenAI 429: rate limit reached", cameBack: false, unsubscribe: "https://x", origin });
   const welcome = renderWelcomeEmail({ origin });
-  for (const { html } of [failure, welcome, renderConfirmEmail({ url: origin, origin })]) {
+  const notice = renderNotice({ heading: "h", intro: "i", blocks: [{ meter: { label: "Spans", percent: 80 } }, { title: "t" }, { rows: [["a", "b"]] }, { steps: [{ text: "run `x`" }, { text: "y", url: origin }] }, { button: { label: "Open", url: origin } }], why: "w", origin });
+  for (const { html } of [failure, welcome, renderConfirmEmail({ url: origin, origin }), { html: notice }]) {
     const colours = [...html.matchAll(/(?:bgcolor="|background(?:-color)?:\s*)(#[0-9a-f]{6})/gi)].map(([, colour]) => colour);
     assert.ok(colours.length > 0 && colours.every((colour) => parseInt(colour.slice(1, 3), 16) < 0x20), `only dark backgrounds: ${colours}`);
     const [head, body] = html.split("</head>");
     for (const [, colour] of body.matchAll(/[;"]color:#([0-9a-f]{6})/g)) if (parseInt(colour.slice(0, 2), 16) < 0x80) assert.ok(head.includes(`.t${colour}{color:`) && body.includes(`class="t${colour}"`), `#${colour} has a light twin`);
     assert.ok(!/class="[^"]*"[^>]*class=/.test(html));
   }
+});
+
+test("notice emails escape every part, fill the bar by the share used and show backticks as code", () => {
+  const evil = '<i>x</i>';
+  const notice = (percent: number, atLeast = false) => renderNotice({ heading: evil, intro: evil, blocks: [{ meter: { label: evil, percent, atLeast } }, { text: evil }, { title: evil }, { rows: [[evil, evil]] }, { steps: [{ text: `${evil} \`npx <x>\`` }, { text: evil, url: 'https://x/"' }] }, { button: { label: evil, url: origin } }, { link: { before: evil, label: evil, url: origin } }], why: evil, whyLink: { label: evil, url: origin }, origin });
+  const html = notice(81, true);
+  assert.ok(!html.includes("<i>") && !html.includes("npx <x>") && html.includes("https://x/&quot;"));
+  assert.match(html, /<code [^>]*>npx &lt;x&gt;<\/code>/);
+  assert.ok(html.includes("at least 81%"));
+  const filled = (percent: number) => notice(percent).match(/border-top:12px solid #f4d44d/g)?.length;
+  assert.deepEqual([2, 81, 99, 100, 240].map(filled), [1, 16, 19, 20, 20]);
 });
 
 test("failure email links the failed run, escapes the error and offers one-click unsubscribe", () => {

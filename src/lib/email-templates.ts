@@ -28,7 +28,7 @@ function firstName(name?: string) {
 }
 
 function button(label: string, url: string) {
-  return `<table role="presentation" cellpadding="0" cellspacing="0"><tr><td bgcolor="${INK}" style="background:${INK};border:2px solid ${YELLOW};border-right-width:6px;border-bottom-width:6px;padding:13px 20px;"><a href="${escapeHtml(url)}" style="color:${YELLOW};text-decoration:none;font-family:${SANS};font-size:16px;font-weight:700;">${escapeHtml(label)}&nbsp; &rarr;</a></td></tr></table>`;
+  return `<table role="presentation" cellpadding="0" cellspacing="0"><tr><td bgcolor="${INK}" style="background:${INK};border:2px solid ${YELLOW};border-right-width:6px;border-bottom-width:6px;padding:13px 20px;"><a href="${escapeHtml(url)}" style="color:${YELLOW};text-decoration:none;font-family:${SANS};font-size:16px;font-weight:700;">${escapeHtml(label)}&nbsp;&nbsp;&rarr;</a></td></tr></table>`;
 }
 
 function codePanel(label: string, lines: string[], wrap = false) {
@@ -288,4 +288,43 @@ export function renderKeyPausedEmail(args: { projectName: string; projectId: str
   const html = shell({ assets: args.assets ?? args.origin, heading: "Your API keys are paused.", intro: `We paused the API keys of <strong>${escapeHtml(project)}</strong>. ${escapeHtml(key[0].toUpperCase() + key.slice(1))} ${kept} ${why}`, content, footer: `You get this once each time keys are paused. Questions? <a href="mailto:hello@uncoil.dev" style="color:${CREAM};">hello@uncoil.dev</a>.` });
   const text = `We paused the API keys of "${project}". ${key[0].toUpperCase() + key.slice(1)} ${kept} ${why}\n\n${next}\n\nAPI keys page: ${keys}\n\nKristoffer\nFounder, Uncoil`;
   return { subject: `Uncoil: the API keys of ${project} are paused`, html, text };
+}
+
+/** One part of a notice email. All text is plain and escaped here. `meter` is a bar for a share of a limit that is used. */
+export type NoticeBlock =
+  | { text: string }
+  | { title: string }
+  | { meter: { label: string; percent: number; atLeast?: boolean } }
+  | { rows: [label: string, body: string][] }
+  /** Numbered lines. A line can be a link, and words between backticks are shown as code. */
+  | { steps: { text: string; url?: string }[] }
+  | { button: { label: string; url: string } }
+  | { link: { label: string; url: string; before?: string } };
+
+/** The bar is made of cell borders: Outlook dulls a yellow fill in dark mode, and leaves borders on a dark panel alone. */
+function meter(label: string, percent: number, atLeast = false) {
+  const filled = percent >= 100 ? 20 : Math.max(1, Math.floor(percent / 5));
+  const cells = Array.from({ length: 20 }, (_, i) => `<td width="5%" style="border-top:12px solid ${i < filled ? YELLOW : "#3a3933"};font-size:0;line-height:0;"></td>`).join("");
+  return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" bgcolor="${INK}" style="background:${INK};margin:0 0 26px;"><tr><td style="padding:16px 8px 8px 20px;font-family:${SANS};font-size:14px;line-height:22px;color:${CREAM};">${escapeHtml(label)}</td><td align="right" style="padding:16px 20px 8px 8px;font-family:${MONO};font-size:16px;line-height:22px;font-weight:700;color:${YELLOW};white-space:nowrap;">${atLeast ? "at least " : ""}${percent}%</td></tr><tr><td colspan="2" style="padding:0 17px 17px;"><table role="presentation" width="100%" cellpadding="0" cellspacing="3"><tr>${cells}</tr></table></td></tr></table>`;
+}
+
+function noticeBlock(block: NoticeBlock): string {
+  const paragraph = (html: string) => `<p style="margin:0 0 20px;font-family:${SANS};font-size:16px;line-height:27px;color:#33332f;">${html}</p>`;
+  const link = (label: string, url: string) => `<a href="${escapeHtml(url)}" style="color:${INK};font-weight:700;">${escapeHtml(label)}</a>`;
+  if ("text" in block) return paragraph(escapeHtml(block.text));
+  if ("title" in block) return `<p style="margin:26px 0 12px;font-family:${SANS};font-size:16px;line-height:24px;font-weight:700;color:${INK};">${escapeHtml(block.title)}</p>`;
+  if ("meter" in block) return meter(block.meter.label, block.meter.percent, block.meter.atLeast);
+  if ("rows" in block) return notePanel(block.rows);
+  if ("button" in block) return `${button(block.button.label, block.button.url)}<div style="height:26px;line-height:26px;font-size:0;">&nbsp;</div>`;
+  if ("link" in block) return paragraph(`${block.link.before ? `${escapeHtml(block.link.before)} ` : ""}${link(block.link.label, block.link.url)}${block.link.before ? "." : ""}`);
+  const line = ({ text, url }: { text: string; url?: string }) => (url ? link(text, url) : escapeHtml(text).replace(/`([^`]+)`/g, `<code style="font-family:${MONO};font-size:14px;color:${INK};">$1</code>`));
+  const cell = `padding:12px 0;border-top:1px solid ${RULE};font-family:${SANS};font-size:15px;line-height:24px;`;
+  return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:0 0 20px;">${block.steps.map((item, i) => `<tr><td width="32" valign="top" style="${cell}color:#77776f;">${i + 1}</td><td style="${cell}color:#33332f;">${line(item)}</td></tr>`).join("")}</table>`;
+}
+
+/** The look for short notices about usage, budgets and setup. The caller writes the words; `why` says why it was sent and can end in a link. */
+export function renderNotice(args: { heading: string; intro: string; blocks: NoticeBlock[]; why: string; whyLink?: { label: string; url: string }; origin: string }): string {
+  const link = (label: string, url: string) => `<a href="${escapeHtml(url)}" style="color:${CREAM};">${escapeHtml(label)}</a>`;
+  const footer = `${escapeHtml(args.why)} ${args.whyLink ? `${link(args.whyLink.label, args.whyLink.url)}. ` : ""}Questions? ${link("hello@uncoil.dev", "mailto:hello@uncoil.dev")}.`;
+  return shell({ assets: args.origin, heading: escapeHtml(args.heading), intro: escapeHtml(args.intro), content: args.blocks.map(noticeBlock).join(""), footer });
 }

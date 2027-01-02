@@ -337,14 +337,32 @@ const MORE_SECRET_PATTERNS: RegExp[] = [
   new RegExp(START + String.raw`(?:gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{22,}|AKIA[0-9A-Z]{16}|xox[abposr]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{35}|npm_[A-Za-z0-9]{36})` + END, "g"),
 ];
 // The optional backslashes let it match JSON that was serialised into a string first, such as model tool call arguments.
-const SECRET_FIELD = /((?:api[_-]?key|password|secret|token)\\*["']?\s*[:=]\s*(?:\\*["'])?)((?:\\+(?!["'\\])|[^\s"',}\\]){6,})/gi;
+const SECRET_FIELD = /((?:api[_-]?key|password|secret|token)\\*["']?\s*[:=]\s*(?:\\*["'])?)(?:\\+(?!["'\\])|[^\s"',}\\]){6,1000}/gi;
 // A backslash belongs to the value unless it is the escape of a closing quote, so passwords with backslashes are masked whole.
+// The rest of a value is matched in pieces, because one match of several million characters overflows the stack of the regex engine.
+const SECRET_FIELD_REST = /(?:\\+(?!["'\\])|[^\s"',}\\]){1,1000}/y;
+
+function hideSecretFields(text: string): string {
+  let out = "";
+  let last = 0;
+  SECRET_FIELD.lastIndex = 0;
+  for (let match = SECRET_FIELD.exec(text); match; match = SECRET_FIELD.exec(text)) {
+    const start = match.index + match[1].length;
+    out += text.slice(last, match.index);
+    SECRET_FIELD_REST.lastIndex = last = SECRET_FIELD.lastIndex;
+    while (SECRET_FIELD_REST.test(text)) last = SECRET_FIELD_REST.lastIndex;
+    SECRET_FIELD.lastIndex = last;
+    out += hideField(match[1], text.slice(start, last));
+  }
+  return last ? out + text.slice(last) : text;
+}
 
 /** The mask for a secret field. JSON writes a number or a list of them without quotes, so the mask brings the quotes of the field name along. */
-function hideField(match: string, name: string, value: string): string {
+function hideField(name: string, value: string): string {
+  if (value.length > 1_000) return `${name}[redacted]`;
   const quote = /(\\{0,32}["'])\s*[:=]\s*$/.exec(name)?.[1];
   // Line breaks and tabs between the parts are written out in JSON that was serialised into a string first.
-  if (quote && /^(?:[[\]{]|\\+[nrt])+$/.test(value)) return match;
+  if (quote && /^(?:[[\]{]|\\+[nrt])+$/.test(value)) return name + value;
   const bare = quote && /^((?:\[|\\+[nrt])*)(?:-?\d[\d.eE+-]*|true|false|null)((?:\]|\\+[nrt])*)$/.exec(value);
   return bare ? `${name}${bare[1]}${quote}[redacted]${quote}${bare[2]}` : `${name}[redacted]`;
 }
@@ -416,9 +434,13 @@ function textOf(value: unknown): string {
 function hideSecrets(text: string): string {
   // Without a group the second argument is the position of the match, a number.
   const hide = (_match: string, kept: unknown) => (typeof kept === "string" ? kept : "") + "[redacted]";
-  for (const pattern of SECRET_PATTERNS) text = text.replace(pattern, hide);
-  text = text.replace(SECRET_FIELD, hideField);
-  for (const pattern of MORE_SECRET_PATTERNS) text = text.replace(pattern, hide);
+  // The patterns for "eyJ" tokens read ahead to the end of a word, which overflows the stack on a word of several million characters.
+  const hideAll = (patterns: RegExp[]) => {
+    for (const pattern of patterns) if (!pattern.source.includes("eyJ") || text.includes("eyJ")) text = text.replace(pattern, hide);
+  };
+  hideAll(SECRET_PATTERNS);
+  text = hideSecretFields(text);
+  hideAll(MORE_SECRET_PATTERNS);
   return text;
 }
 
@@ -1885,8 +1907,15 @@ export async function span<T>(name: string, fn: (step: Step) => T | Promise<T>, 
       if (context.stepLimit && context.stepLimit !== outer?.stepLimit) context.stepLimit.ended = true;
       ownGuard?.close();
     }
-    // Whatever goes wrong while the step is described, the app gets its own result or error.
-    try { send(thrown, alreadySent); } catch { /* this step is not recorded */ }
+    // Whatever goes wrong while the step is described, the app gets its own result or error, and the step still ends.
+    try { send(thrown, alreadySent); } catch {
+      const failed = thrown !== undefined;
+      void client.ingest({
+        spanId: step.id, runId, parentSpanId: options.root ? undefined : parentSpanId, toolName: name,
+        spanType: options.root ? (failed ? 'error' : 'run_end') : step.type, latencyMs: Date.now() - started, costUsd: 0,
+        createdAt: new Date(started).toISOString(), ...(failed ? { errorType: 'Error' } : {}),
+      });
+    }
   };
   const send = (thrown: unknown, alreadySent: boolean) => {
     const failed = thrown !== undefined;

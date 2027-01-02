@@ -957,6 +957,11 @@ describe("unserialisable metadata", () => {
     expect(sent[0].metadata.loop).toEqual({ name: "loop", self: "[Circular]" });
   });
 
+  it("still sends the span when a metadata value cannot be read", async () => {
+    mockFetch();
+    await new UncoilClient({ apiKey: KEY }).ingest({ spanType: "llm_call", runId: "r", metadata: { row: { get total() { throw new Error("closed"); } }, plan: "pro" } });
+    expect(sent[0].metadata).toEqual({ row: "[could not be read]", plan: "pro" });
+  });
   it("cuts a metadata value over the payload cap so the span stays under the server limit", async () => {
     mockFetch();
     const client = new UncoilClient({ apiKey: KEY });

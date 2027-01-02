@@ -10,7 +10,7 @@ test("welcome email escapes names and stays in the palette", () => {
   assert.ok(!email.html.includes("<script>"));
   assert.match(email.html, /#f4d44d/);
   assert.ok(!/border-radius/.test(email.html));
-  for (const file of ["paper.png", "ink.png", "logo-on-light.png"]) {
+  for (const file of ["ground.png", "ink.png"]) {
     assert.ok(email.html.includes(`${origin}/images/email/${file}`), `loads ${file}`);
     // Mail apps in dark mode darken the colour behind the picture and turn the text light. A solid light picture would hide that text.
     const colourType = readFileSync(new URL(`../../public/images/email/${file}`, import.meta.url))[25];
@@ -91,12 +91,16 @@ test("invite email names the inviter with their email, so a handle-like name sti
   assert.match(noName.subject, /^jerry@example\.com invited you/);
 });
 
-test("emails pin their colours for Outlook dark mode, which repaints them otherwise", () => {
-  const email = renderInviteEmail({ inviterName: "Eve", workspace: "Acme", role: "viewer", url: `${origin}/accept-invitation?id=x`, origin });
-  assert.match(email.html, /\[data-ogsb\] \.ub-f4d44d,\.ub-f4d44d\[data-ogsb\]\{background-color:#f4d44d !important;?\}/);
-  assert.match(email.html, /\[data-ogsc\] \.uc-090909,\.uc-090909\[data-ogsc\]\{color:#090909 !important;?\}/);
-  assert.match(email.html, /<td bgcolor="#f4d44d" class="ub-f4d44d" style="background:#f4d44d;/);
-  assert.ok(!/class="[^"]*"[^>]*class=/.test(email.html));
+test("emails have no light background, which Outlook turns mid grey in dark mode, and bring light text for apps that ask", () => {
+  const failure = renderFailureEmail({ projectName: "Bot", projectId: "p1", runId: "r1", message: "OpenAI 429: rate limit reached", cameBack: false, unsubscribe: "https://x", origin });
+  const welcome = renderWelcomeEmail({ origin });
+  for (const { html } of [failure, welcome, renderConfirmEmail({ url: origin, origin })]) {
+    const colours = [...html.matchAll(/(?:bgcolor="|background(?:-color)?:\s*)(#[0-9a-f]{6})/gi)].map(([, colour]) => colour);
+    assert.ok(colours.length > 0 && colours.every((colour) => parseInt(colour.slice(1, 3), 16) < 0x20), `only dark backgrounds: ${colours}`);
+    const [head, body] = html.split("</head>");
+    for (const [, colour] of body.matchAll(/[;"]color:#([0-9a-f]{6})/g)) if (parseInt(colour.slice(0, 2), 16) < 0x80) assert.ok(head.includes(`.t${colour}{color:`) && body.includes(`class="t${colour}"`), `#${colour} has a light twin`);
+    assert.ok(!/class="[^"]*"[^>]*class=/.test(html));
+  }
 });
 
 test("failure email links the failed run, escapes the error and offers one-click unsubscribe", () => {

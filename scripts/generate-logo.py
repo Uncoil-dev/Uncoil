@@ -93,3 +93,5 @@ if '--site' in sys.argv:
     # SEO / schema.org logo (square) and the email header lockup (tight crop, dark).
     svg_png(files[f'{NAME}-app-icon.svg'],1024,'#090909').convert('RGB').save('public/logo.png')
     svg_png(lockup(C,4),808,'#090909').convert('RGB').save('public/images/email/logo.png')
+    # The logo on its own dark tile, readable on any ground a mail app paints in dark mode.
+    svg_png(lockup(C,46),656,'#090909').convert('RGB').save('public/images/email/logo-tile.png')

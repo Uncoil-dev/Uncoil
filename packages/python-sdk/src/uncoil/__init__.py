@@ -54,6 +54,7 @@ import requests as _requests_fallback
 from .images import extract_images, hide_image_data, without_images, without_image_data
 from ._rerun import note as note_for_rerun, running as rerun_running
 from .cut import cut_text, with_rule
+from ._safe import raised_by_signal, say, text_of
 from .privacy import content_off_for_app, resolve_capture_all_text, resolve_capture_content, resolve_capture_images, resolve_enabled, mask_feedback_content, strip_feedback_content, strip_span_content, turns_content_off, with_error_code
 from .cause import cause_step_id, next_moment
 from .stack import MAX_STACK_TRACE_CHARS, stack_trace
@@ -532,8 +533,11 @@ class RuntimePolicy:
 def _is_retryable_error(error: Exception, retryable_errors: List[str]) -> bool:
     if isinstance(error, LatencyBudgetExceeded):
         return False
-    msg = str(error).lower()
-    status = getattr(error, "status_code", None) or getattr(error, "status", None) or 0
+    msg = text_of(error).lower()
+    try:
+        status = getattr(error, "status_code", None) or getattr(error, "status", None) or 0
+    except Exception:  # an error class with a broken attribute must not replace the error itself
+        status = 0
 
     for code in retryable_errors:
         if code == "timeout" and ("timeout" in msg or "timed out" in msg):
@@ -1019,7 +1023,7 @@ class UncoilClient:
         return [t[:MAX_TAG_LENGTH] if isinstance(t, str) else t for t in list(tags)[:MAX_TAGS]]
 
     def _report(self, error: "UncoilError", force: bool = False):
-        """Tell the app about a problem once per kind: through on_error if given, otherwise as a printed warning."""
+        """Tell the app about a problem once per kind: through on_error if given, otherwise as a warning on stderr."""
         with self._warned_lock:  # several senders can run into the same problem at once
             if not force and error.code in self._warned:
                 return
@@ -1027,10 +1031,10 @@ class UncoilClient:
         if self.on_error:
             try:
                 self.on_error(error)
-            except Exception:
-                pass  # a faulty handler must never break the app
+            except Exception as problem:  # a faulty handler must never break the app
+                if raised_by_signal(problem): raise
         else:
-            print(f"Uncoil Warning: {error}")
+            say(f"Uncoil Warning: {error}")
 
     def _report_plan_limit(self, response: Any) -> bool:
         """A 429 with a plan or daily limit code means the project ran out of spans, which a lower sample_rate does not fix."""
@@ -1092,7 +1096,7 @@ class UncoilClient:
             return
         project = (self.project_id or os.environ.get("UNCOIL_PROJECT_ID") or "").strip()
         where = f" -> {self.host}/dashboard/{quote(project, safe='')}/tracing/{quote(run_id, safe='')}" if project else f" (run {run_id})"
-        print(f'Uncoil: run failed at step "{step_name}"{where}', file=sys.stderr)
+        say(f'Uncoil: run failed at step "{step_name}"{where}')
 
     def _announce_finished_run(self, run_id: str):
         """Print the link to a finished run in an interactive terminal. Off in production, without a project id, and when UNCOIL_RUN_LINKS is 0, false, no or off."""
@@ -1101,7 +1105,7 @@ class UncoilClient:
             return
         if (os.environ.get("UNCOIL_RUN_LINKS") or "").strip().lower() in ("0", "false", "no", "off"):
             return
-        print(f"Uncoil: run done -> {self.host}/dashboard/{quote(project, safe='')}/tracing/{quote(run_id, safe='')}", file=sys.stderr)
+        say(f"Uncoil: run done -> {self.host}/dashboard/{quote(project, safe='')}/tracing/{quote(run_id, safe='')}")
 
     def _sampled_out(self, span: Dict[str, Any]) -> bool:
         if self.sample_rate >= 1:
@@ -1121,11 +1125,7 @@ class UncoilClient:
         return bool(self.api_key) and (self.api_key, self.host) == (other.api_key, other.host) and (not self.project_id or not other.project_id or self.project_id == other.project_id)
 
     def _log(self, message: str):
-        if self.debug:
-            try:
-                print(f"Uncoil debug: {message}", file=sys.stderr)
-            except Exception:
-                pass
+        if self.debug: say(f"Uncoil debug: {message}")
 
     def _send_span(self, span: Dict[str, Any]):
         """Hand the span to the background sender so tracing never waits on the network."""
@@ -1335,20 +1335,15 @@ class UncoilClient:
                 self._all_sent.notify_all()
 
     def _report_unsent(self) -> None:
-        """Say how many spans were still waiting when the program ended. Goes to stderr, so it never mixes with what a script prints."""
+        """Say how many spans were still waiting when the program ended."""
         unsent = self._unsent
         if not unsent:
             return
         kept = self._spool is not None and self._spool.keeps_spans
         fate = "They are saved on this machine and are sent the next time a program here uses the same API key." if kept else f"They are lost.{self._spool_hint()}"
         error = UncoilError("unsent_at_exit", f"The program ended before {unsent} {'span was' if unsent == 1 else 'spans were'} sent.", f"{fate} Call uncoil.flush(timeout=None) at the end of the script to wait for all of them.")
-        try:
-            if self.on_error:
-                self.on_error(error)
-            else:
-                print(f"Uncoil Warning: {error}", file=sys.stderr)
-        except Exception:
-            pass  # a faulty handler or a closed stderr must not disturb the exit
+        self._warned.discard(error.code)
+        self._report(error)
 
     def sent_marker(self) -> Callable[[], bool]:
         """Return a check that tells whether every span waiting right now has been sent, or given up on."""
@@ -1569,6 +1564,7 @@ class UncoilClient:
                 allowed["stackTrace"] = allowed["stackTrace"][:MAX_STACK_TRACE_CHARS]
             return allowed
         except Exception as error:
+            if raised_by_signal(error): raise
             # A failing redaction hook must not break the caller's agent or let unredacted text through.
             self._report_redact_failed(error, "span")
             return strip_span_content(span)
@@ -1599,6 +1595,13 @@ class UncoilClient:
         like a wrapped provider call. Otherwise all such steps would pile up in one run that never ends."""
         if not self.api_key:
             return
+        try:
+            self._ingest(kwargs)
+        except Exception as error:
+            if raised_by_signal(error): raise
+            self._report(UncoilError("span_failed", f"A span could not be recorded ({type(error).__name__}).", "Your app is not affected. Check the values given to this step: reading one of them failed."))
+
+    def _ingest(self, kwargs: Dict[str, Any]) -> None:
         if not kwargs.get("runId") and current_run_id() == "unknown":
             return self._ingest_alone(kwargs)
         span = {
@@ -1704,7 +1707,7 @@ class UncoilClient:
         if not self.api_key:
             return
         if not self.project_id:
-            print("Uncoil Warning: project_id is required for feedback and score helpers. Pass project_id= to UncoilClient; the id is in the dashboard URL and in project settings.")
+            say("Uncoil Warning: project_id is required for feedback and score helpers. Pass project_id= to UncoilClient; the id is in the dashboard URL and in project settings.")
             return
         value = payload.get("value")
         if isinstance(value, float) and not math.isfinite(value):
@@ -2008,10 +2011,10 @@ class UncoilClient:
                         # An `error` step ends the run as failed, so it is only right when no model is left to try.
                         spanType="error" if is_last_try and not root_ends_run else "llm_call",
                         errorType=error.__class__.__name__,
-                        errorMessage=_clean_text(str(error)),
+                        errorMessage=_clean_text(text_of(error)),
                         stackTrace=stack_trace(error, self.capture_all_text),
                         input=input_data if input_data is not None else "",
-                        output=str(error),
+                        output=text_of(error),
                         modelId=current_model,
                         costUsd=0,
                         latencyMs=latency_ms,
@@ -2121,11 +2124,18 @@ _FAILED_STEP = "_uncoil_failed_step"
 
 def _mark_failed_step(error: BaseException, name: str) -> None:
     """The innermost step that raised tags the error, so the run's root can say where it failed."""
-    if not hasattr(error, _FAILED_STEP):
-        try:
-            setattr(error, _FAILED_STEP, name)
-        except Exception:
-            pass
+    try:
+        if not hasattr(error, _FAILED_STEP): setattr(error, _FAILED_STEP, name)
+    except Exception as problem:
+        if raised_by_signal(problem): raise
+
+
+def _failed_step(error: BaseException, name: str) -> str:
+    try:
+        return getattr(error, _FAILED_STEP, None) or name
+    except Exception as problem:
+        if raised_by_signal(problem): raise
+        return name
 
 
 def _start_guard(policy: GuardPolicy, run_id: str, agent: str, span_id: str, client: UncoilClient, scope: _AgentScope, outer: Optional[SpendGuard]) -> SpendGuard:
@@ -2155,7 +2165,7 @@ def _start_guard(policy: GuardPolicy, run_id: str, agent: str, span_id: str, cli
             **({} if receipt.get("dryRun") else {"errorType": "GuardStopError", "errorMessage": receipt["message"]}),
         )
         if receipt.get("dryRun"):
-            print(f'Uncoil Spend Guard dry run: would have stopped "{agent}" ({receipt["reason"]}). {describe_stop(receipt)}', file=sys.stderr)
+            say(f'Uncoil Spend Guard dry run: would have stopped "{agent}" ({receipt["reason"]}). {describe_stop(receipt)}')
         if original_on_stop: original_on_stop(receipt)
 
     return SpendGuard(dataclasses.replace(policy, on_stop=on_stop), run_id, agent, scope.fields.get("endUserId"), scope.fields.get("sessionId"), outer, scope)
@@ -2224,7 +2234,10 @@ def span(name: str, type: str = "span", input: Any = None, metadata: Optional[Di
     if own_guard and guard and not isinstance(guard, str) and guard.max_duration_ms is not None:
         deadline = threading.Timer(guard.max_duration_ms / 1000, own_guard.enforce_deadline)
         deadline.daemon = True
-        deadline.start()
+        try:
+            deadline.start()
+        except RuntimeError:  # no more threads: the limit is also checked before every step
+            deadline = None
     step_client = _client(client)
     current.all_text = getattr(step_client, "capture_all_text", False)
     if _current_span.get() is None: current.sender = step_client
@@ -2249,6 +2262,7 @@ def span(name: str, type: str = "span", input: Any = None, metadata: Optional[Di
     error: Optional[BaseException] = None
 
     def finish(error: Optional[BaseException]) -> None:
+        """End the step. Whatever fails while it is described or sent stays here: the app gets its own result or error."""
         step_closed(current.id)
         restore(_current_span, span_token, current.id)
         restore(_opened_in, opened_token, opened_in)
@@ -2257,12 +2271,30 @@ def span(name: str, type: str = "span", input: Any = None, metadata: Optional[Di
             agent.open = False
             if limit is not None and limit is not outer_limit: limit.ended = True
             if own_guard: own_guard.close()
+        try:
+            record(error)
+        except Exception as problem:
+            if raised_by_signal(problem): raise
+            if isinstance(step_client, UncoilClient): step_client._log(f"step {name!r} was not recorded: {type(problem).__name__}")
+        finally:
+            if deadline is not None:
+                deadline.cancel()
+            if guard_token is not None:
+                restore(_current_guard, guard_token, inner_guard)
+            if limit_token is not None:
+                restore(_current_limit, limit_token, limit)
+            restore(_current_agent, agent_token, agent)
+            restore(_current_run, run_token, step_run)
+            restore(_current_client, client_token, step_client)
+            restore(_current_trace, trace_token, trace_name)
+
+    def record(error: Optional[BaseException]) -> None:
         # Outside any run nothing else ends this step's run. An agent or plain step is the run itself. A model or tool step
         # keeps its type and what it used, so it gets a root of its own.
         closes_run = root or alone and current.span_type in ("agent", "span") and not current.fields
         root_id = str(uuid.uuid4()) if alone and not closes_run else None
         hidden = current.hides_error and not current.all_text and not isinstance(error, (GuardStopError, StepLimitError))
-        message = "" if error is None else hidden and error.__class__.__name__ or str(error) or error.__class__.__name__
+        message = "" if error is None else hidden and error.__class__.__name__ or text_of(error) or error.__class__.__name__
         payload: Dict[str, Any] = {
             "spanId": current.id, "spanType": current.span_type, "toolName": current.name,
             "input": current.input,
@@ -2286,26 +2318,14 @@ def span(name: str, type: str = "span", input: Any = None, metadata: Optional[Di
             cause_id = cause_step_id(error, current.id, started_at)
             if cause_id: payload["metadata"]["causeStepId"] = cause_id
             if root:
-                _client(client)._announce_failed_run(current_run_id(), getattr(error, _FAILED_STEP, None) or name)
+                _client(client)._announce_failed_run(current_run_id(), _failed_step(error, name))
             else:
                 _mark_failed_step(error, name)
         # A client of one's own may only have ingest().
         elif root and hasattr(step_client, "_announce_finished_run"):
             step_client._announce_finished_run(current_run_id())
-        try:
-            _client(client).ingest(**payload)
-            if root_id and hasattr(step_client, "_end_alone"): step_client._end_alone({**payload, "traceName": trace_name}, root_id)
-        finally:
-            if deadline is not None:
-                deadline.cancel()
-            if guard_token is not None:
-                restore(_current_guard, guard_token, inner_guard)
-            if limit_token is not None:
-                restore(_current_limit, limit_token, limit)
-            restore(_current_agent, agent_token, agent)
-            restore(_current_run, run_token, step_run)
-            restore(_current_client, client_token, step_client)
-            restore(_current_trace, trace_token, trace_name)
+        _client(client).ingest(**payload)
+        if root_id and hasattr(step_client, "_end_alone"): step_client._end_alone({**payload, "traceName": trace_name}, root_id)
 
     reported = False  # the guard hears of this step once, also when a stop turns its good end into an error
     try:

@@ -1,11 +1,9 @@
 """Spend Guard: limits enforced in code around every step of an agent run. Checks run before a step
 starts and raise a GuardStopError, so the model never gets a say. Once a run is stopped it stays stopped."""
-import contextlib
 import hashlib
 import json
 import math
 import re
-import sys
 import threading
 import time
 import uuid
@@ -15,6 +13,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any, Callable, Dict, List, Optional, Tuple, Union
 from ._collecting import Var
+from ._safe import raised_by_signal, say, text_of
 from .images import streamed_reply
 
 TRAIL_SIZE = 10
@@ -152,8 +151,13 @@ def _stable(value: Any) -> str:
         return value
     try:
         return json.dumps(_plain(value), sort_keys=True, separators=(",", ":"), ensure_ascii=False, default=str)
-    except Exception:
+    except Exception as error:
+        if raised_by_signal(error): raise
+    try:
         return str(value)
+    except Exception as error:  # a value whose own text fails must not end the run
+        if raised_by_signal(error): raise
+        return type(value).__name__
 
 
 _ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
@@ -180,7 +184,8 @@ def _exact(value: Any) -> Optional[str]:
     try:
         text = value if isinstance(value, str) else json.dumps(_plain(value), sort_keys=True, default=str)
         return hashlib.sha256(text.encode("utf-8", "surrogatepass")).hexdigest()
-    except Exception:
+    except Exception as error:
+        if raised_by_signal(error): raise
         return None
 
 
@@ -189,7 +194,7 @@ def _is_tool(kind: str) -> bool:
 
 
 def _error_text(error: Any) -> str:
-    return f"{type(error).__name__}: {error}" if isinstance(error, BaseException) else str(error)
+    return f"{type(error).__name__}: {text_of(error)}" if isinstance(error, BaseException) else str(error)
 
 
 def _now_ms() -> float:
@@ -379,7 +384,7 @@ class SpendGuard:
         with self._lock:
             if not self._receipt or self._outran: return
             self._outran = True
-        if how_to_stop: print(f"Uncoil Spend Guard: a limit was reached, but the agent framework was not stopped by it. {how_to_stop}", file=sys.stderr)
+        if how_to_stop: say(f"Uncoil Spend Guard: a limit was reached, but the agent framework was not stopped by it. {how_to_stop}")
 
     def note_obeyed(self) -> None:
         """A framework ended an agent because of the stop, so the run ends as stopped even if another agent in it finished."""
@@ -612,7 +617,7 @@ class SpendGuard:
         capped = self.policy.max_cost_usd is not None or self._remote_cap is not None
         if capped and not _warned_no_cost and step.type == "llm" and raw_cost is None and error is None:
             _warned_no_cost = True
-            print("Uncoil Warning: this run has a dollar cap, but its model calls report no cost, so the cap cannot stop them. Pass calculate_cost to the provider wrapper, or call step.set(cost_usd=...).", file=sys.stderr)
+            say("Uncoil Warning: this run has a dollar cap, but its model calls report no cost, so the cap cannot stop them. Pass calculate_cost to the provider wrapper, or call step.set(cost_usd=...).")
         # Calls whose input or result was not recorded may all be different, so they never count as repeats across model turns.
         unknown_input = step.input is None or step.input == ""
         unknown = unknown_input or (error is None and result.get("output") is None)
@@ -662,8 +667,7 @@ class SpendGuard:
             return self._check_cycle(step, w, nxt, repeats)
         if self._warned_repeats or not _cycle(w, nxt, repeats): return
         self._warned_repeats = True
-        with contextlib.suppress(Exception):  # stderr can be closed, and a warning must not end the run
-            print(f'Uncoil Warning: "{nxt["name"]}" keeps running with the same input and result ({repeats} times so far) in run {self.run_id}. The run goes on. To stop runs like this, set loop={{"max_tool_repeats": {repeats}}} on the guard.', file=sys.stderr)
+        say(f'Uncoil Warning: "{nxt["name"]}" keeps running with the same input and result ({repeats} times so far) in run {self.run_id}. The run goes on. To stop runs like this, set loop={{"max_tool_repeats": {repeats}}} on the guard.')
 
     def _check_loop(self, step: GuardStep) -> None:
         """Trips when the next step would continue a cycle (period 1 to 4) that already ran `max_repeats` times

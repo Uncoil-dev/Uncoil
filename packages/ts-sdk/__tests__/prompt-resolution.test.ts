@@ -3,7 +3,10 @@ import { UncoilClient } from "../src/index";
 
 const KEY = "uncoil_sk_live_eu_abcdefghijklmnop";
 const HOST = "https://prompts.example.test";
-const PROMPT = { name: "support agent", version: 3, template: "Hello {{name}}" };
+const PROMPT = {
+  prompt: { id: "p1", name: "support agent", type: "text" as const },
+  version: { id: "v3", version: 3, content: "Hello {{name}}", variables: ["name"], labels: ["production"], createdAt: 1 },
+};
 
 function mockFetch(status: number, body: unknown) {
   const calls: string[] = [];
@@ -81,5 +84,17 @@ describe("getPrompt", () => {
     })));
     const fallback = { ...PROMPT, version: 0 };
     expect(await client().getPrompt("support", "production", { fallback })).toEqual(fallback);
+  });
+
+  it.each([["an empty object", {}], ["nothing", null], ["another service's answer", { status: "ok" }]])("takes %s for a failure and never keeps it", async (_name, wrong) => {
+    const fallback = { ...PROMPT, version: { ...PROMPT.version, content: "fallback" } };
+    const uncoil = client();
+    mockFetch(200, wrong);
+    await expect(uncoil.getPrompt("support")).rejects.toMatchObject({ code: "prompt_failed", message: expect.stringContaining('"support"') });
+    expect(await uncoil.getPrompt("support", "production", { fallback })).toEqual(fallback);
+    mockFetch(200, PROMPT);
+    expect(await uncoil.getPrompt("support", "production", { cacheTtlMs: 0 })).toEqual(PROMPT);
+    mockFetch(200, wrong);
+    expect(await uncoil.getPrompt("support", "production", { fallback })).toEqual(PROMPT);
   });
 });

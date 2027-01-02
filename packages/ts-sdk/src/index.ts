@@ -1459,6 +1459,8 @@ export class UncoilClient {
       const response = await unrecorded(() => fetch(`${this.host}/api/prompts/${encodeURIComponent(name)}?environment=${encodeURIComponent(environment)}`, { signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS), headers: { Authorization: `Bearer ${this.apiKey}` } }));
       const data = await response.json().catch(() => ({}));
       if (!response.ok) throw promptError(name, environment, response.status, data?.error);
+      // A proxy or a sign-in page can answer 200 as well.
+      if (typeof data?.version?.content !== "string") throw new UncoilError("prompt_failed", `The answer for prompt "${name}" holds no prompt.`, "Check the host setting, or try again in a moment.", response.status);
       const value = data as PromptResolution;
       this.promptCache.set(key, { value, expiresAt: Date.now() + (options.cacheTtlMs ?? 60_000) });
       return value;

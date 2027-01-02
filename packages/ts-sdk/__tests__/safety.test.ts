@@ -5,7 +5,7 @@ import { createRequire } from "node:module";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
 import { UncoilClient, UncoilError, span, buildRedactor, sampleBucket, MAX_IN_FLIGHT_SPANS, uncoilMiddleware, integrationPayload, traceTools, traceAgent, flush as flushAll, toolCall, wrapOpenAI } from "../src/index";
 
 const KEY = "uncoil_sk_live_eu_abcdefghijklmnop";
@@ -457,6 +457,49 @@ describe("in-flight limit", () => {
     expect(await client.flush()).toBe(true);
     expect(calls).toHaveBeenCalledTimes(MAX_IN_FLIGHT_SPANS + 1);
   });
+  it("counts a request without an answer for every client of that address", async () => {
+    vi.useFakeTimers();
+    onTestFinished(() => { vi.useRealTimers(); });
+    await vi.advanceTimersByTimeAsync(3_600_000); // later than the answers of the tests before
+    // A name that is looked up and not found yet.
+    vi.spyOn(process, "getActiveResourcesInfo").mockReturnValue(["GetAddrInfoReqWrap"]);
+    onTestFinished(() => { vi.restoreAllMocks(); });
+    vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) => { const stop = new AbortController(); setTimeout(() => stop.abort(new DOMException("no answer", "TimeoutError")), ms); return stop.signal; });
+    let requests = 0;
+    vi.stubGlobal("fetch", vi.fn((_url: string, { signal }: RequestInit) => { requests++; return new Promise((_, reject) => signal!.addEventListener("abort", () => reject(signal!.reason))); }));
+    const clients = [1, 2, 3, 4, 5].map(() => new UncoilClient({ apiKey: KEY, host: "http://127.0.0.1:2", onError: () => {}, flushOnExit: false }));
+    for (const client of clients) void client.ingest({ spanType: "tool_call", runId: "r" });
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(requests).toBe(1);
+    const ended = Promise.all(clients.map((client) => client.flush(10_000)));
+    let done = false;
+    void ended.then(() => { done = true; });
+    await vi.advanceTimersByTimeAsync(5_500);
+    expect(done).toBe(true);
+    mockFetch();
+    await vi.advanceTimersByTimeAsync(60_000);
+  });
+
+  it("does not hold requests back behind a slow first answer that needs no name", async () => {
+    let open = 0, most = 0;
+    vi.stubGlobal("fetch", vi.fn(async () => { most = Math.max(most, ++open); await new Promise((resolve) => setTimeout(resolve, 600)); open--; return new Response("{}"); }));
+    const clients = [1, 2].map(() => new UncoilClient({ apiKey: KEY, host: "http://127.0.0.1:3" }));
+    for (const client of clients) for (let i = 0; i < 3; i++) void client.ingest({ spanType: "tool_call", runId: `r${i}` });
+    expect(await Promise.all(clients.map((client) => client.flush(1_150)))).toEqual([true, true]);
+    expect(most).toBe(6);
+  });
+
+  it("takes many large steps at once while Uncoil answers", async () => {
+    const { calls, open } = closedHost();
+    const client = new UncoilClient({ apiKey: KEY, host: "http://127.0.0.1:4", captureImages: true, onError: () => {} });
+    const url = `data:image/png;base64,iVBORw0KGgo${"A".repeat(140_000)}`;
+    const content = [1, 2].map(() => ({ type: "image_url", image_url: { url } }));
+    for (let i = 0; i < 150; i++) void client.ingest({ spanType: "llm_call", runId: `r${i}`, input: [{ role: "user", content }] });
+    open();
+    await client.flush();
+    expect(calls).toHaveBeenCalledTimes(150);
+  });
+
   it("asks an address one request at a time until it answers, over all clients, and then sends at once", async () => {
     let open = 0, most = 0, answer!: () => void;
     const answered = new Promise<void>((resolve) => { answer = resolve; });
@@ -958,6 +1001,28 @@ describe("an app that traces its own fetch", () => {
     server.close();
     expect(steps.map((step) => step.toolName).sort()).toEqual(["agent", "http"]);
     expect(calls).toBe(3);
+  });
+  it("records the jobs of the app that a queue it shares with fetch starts after a request of ours", async () => {
+    const steps: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (_url: string, init: { body: string }) => { steps.push(JSON.parse(init.body).toolName); return new Response("{}"); }));
+    const send = globalThis.fetch;
+    // One worker that runs all jobs, started by whoever adds the first one.
+    const jobs: Array<() => Promise<unknown>> = [];
+    let worker: Promise<void> | undefined;
+    const add = <T>(job: () => Promise<T>) => new Promise<T>((resolve, reject) => {
+      jobs.push(() => job().then(resolve, reject));
+      worker ??= (async () => { for (;;) { await jobs.shift()?.(); await new Promise((next) => setTimeout(next, 2)); if (steps.includes("end")) return; } })();
+    });
+    vi.stubGlobal("fetch", (url: string, init: RequestInit) => add(() => send(url, init)));
+    const client = new UncoilClient({ apiKey: KEY });
+    await span("first", () => 1, { client });
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    for (const name of ["a", "b"]) await add(() => span(name, async () => 1, { client }));
+    await client.flush();
+    await span("end", () => 1, { client });
+    await client.flush();
+    await worker;
+    expect(steps).toEqual(["first", "a", "b", "end"]);
   });
   it("runs the redact function outside the trace, so a step in it does not call it again", async () => {
     mockFetch();

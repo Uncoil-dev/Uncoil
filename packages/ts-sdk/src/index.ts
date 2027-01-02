@@ -670,6 +670,8 @@ const MAX_OUTAGE_PAUSE_MS = 30_000;
 /** How long a span is kept for another try, and how much text may wait, so a long outage or a burst of steps cannot fill the app's memory. */
 const MAX_OUTAGE_WAIT_MS = 10 * 60_000;
 const MAX_WAITING_CHARS = 32 * 1024 * 1024;
+/** While Uncoil answers, this many spans may wait however large they are, such as parallel steps with images. */
+const MAX_SPANS_OF_ANY_SIZE = 1_000;
 /** A span that keeps failing while Uncoil takes others is given up on after this many times, so it cannot hold the rest back. */
 const MAX_FAILURES_WHILE_UP = 5;
 /** How long a finished script waits for an outage to end. */
@@ -791,15 +793,20 @@ let lastAcceptedAt = 0;
 /**
  * For each address of Uncoil, over all clients: whether it answers, as far as known. Until it does, one request at a time finds out.
  * Node.js looks up names on a few threads that the whole app shares, and a name that gets no answer holds one of them for many
- * seconds, so several requests at once would stop the app's own connections.
+ * seconds, so several requests at once would stop the app's own connections. An answer that is slow for another reason does not
+ * hold the others back. `hangs`: the last request that failed got no answer in time, so another one could take as long.
  */
-type Address = { answers: boolean; open: number; waiting: Set<() => void> };
+type Address = { answers: boolean; hangs: boolean; open: number; askedAt: number; waiting: Set<() => void> };
+/** How long only one request is open, so a name that is found in time is not looked up by many at once. */
+const FIRST_ANSWER_WAIT_MS = 250;
 const addresses = new Map<string, Address>();
 function addressOf(url: string): Address {
   let address = addresses.get(url);
-  if (!address) addresses.set(url, address = { answers: false, open: 0, waiting: new Set() });
+  if (!address) addresses.set(url, address = { answers: false, hangs: false, open: 0, askedAt: 0, waiting: new Set() });
   return address;
 }
+/** Whether a name is being looked up somewhere in the app. */
+const isLookingUp = () => typeof process !== "undefined" && process.getActiveResourcesInfo?.().includes("GetAddrInfoReqWrap") === true;
 
 // Node.js emits beforeExit when the event loop empties, so a short script finishes its sends before it ends.
 // process.exit() and uncaught errors skip beforeExit and only emit exit, where nothing asynchronous runs any more.
@@ -1087,8 +1094,9 @@ export class UncoilClient {
   /** When Uncoil was first unreachable since it last answered, and for which span last. */
   private failingSince: number | undefined;
   private lastFailed: WaitingSpan | undefined;
-  /** The last request that failed got no answer in time, so another one could take as long. */
-  private hangs = false;
+  /** Shared by all clients of this address, so that they do not find out one after the other that it gives no answer. */
+  private get hangs() { return addressOf(this.ingestUrl).hangs; }
+  private set hangs(hangs: boolean) { addressOf(this.ingestUrl).hangs = hangs; }
   private acceptedSpans = 0;
   private pendingChars = 0;
   private droppedSpans = 0;
@@ -1229,7 +1237,7 @@ export class UncoilClient {
     try { body = JSON.stringify(span, safeReplacer(true)); } catch { return; } // telemetry must never throw into the app
     this.spool?.write(span.spanId, body);
     const endsRun = !span.parentSpanId && (span.spanType === "run_end" || span.spanType === "error");
-    if (this.pending.size >= MAX_IN_FLIGHT_SPANS + (endsRun ? MAX_EXTRA_RUN_ENDS : 0) || this.pendingChars + body.length > MAX_WAITING_CHARS + (endsRun ? MAX_EXTRA_RUN_END_CHARS : 0)) {
+    if (this.pending.size >= MAX_IN_FLIGHT_SPANS + (endsRun ? MAX_EXTRA_RUN_ENDS : 0) || ((this.failingSince !== undefined || this.pending.size >= MAX_SPANS_OF_ANY_SIZE) && this.pendingChars + body.length > MAX_WAITING_CHARS + (endsRun ? MAX_EXTRA_RUN_END_CHARS : 0))) {
       this.droppedSpans++;
       this.log(`dropped span "${span.toolName ?? span.spanType}": ${this.pending.size} sends already in flight`);
       this.report(new UncoilError("queue_full", `${this.pending.size} spans are still waiting to be sent to Uncoil.`, `Uncoil is slow or unreachable, or your app recorded very many steps in a short time. Your app keeps running; until sends finish, ${this.unsentFate("new spans")}`));
@@ -1348,18 +1356,21 @@ export class UncoilClient {
     // Waits for the last answers of the try before, so a finished script is not kept running by one slow request after another.
     if (this.outageTries > 0 && this.openRequests > 0) return;
     const address = addressOf(this.ingestUrl);
-    if (!address.answers && address.open > 0) {
-      if (this.waiting.length > 0) address.waiting.add(this.wake);
+    const isSlow = address.open > 0 && now >= address.askedAt + FIRST_ANSWER_WAIT_MS && !isLookingUp();
+    if (!address.answers && address.open > 0 && !isSlow) {
+      if (this.waiting.length === 0) return;
+      address.waiting.add(this.wake);
+      this.wakeAt((now < address.askedAt + FIRST_ANSWER_WAIT_MS ? address.askedAt : now) + FIRST_ANSWER_WAIT_MS);
       return;
     }
-    const maxOpen = address.answers ? this.maxOpen : 1;
+    const maxOpen = address.answers || isSlow ? this.maxOpen : 1;
     for (let i = 0; i < this.waiting.length && this.openRequests < maxOpen;) {
       const open = this.openRequestsByRun.get(this.waiting[i].runId) ?? 0;
       if (open >= MAX_OPEN_REQUESTS_PER_RUN || this.waiting[i].notBefore > now) { i++; continue; }
       const [span] = this.waiting.splice(i, 1);
       this.openRequests++;
       openInProcess++;
-      address.open++;
+      if (address.open++ === 0) address.askedAt = now;
       span.acceptedAtStart = this.acceptedSpans;
       this.openRequestsByRun.set(span.runId, open + 1);
       void this.post(span).catch(() => "done" as const).then((result) => {

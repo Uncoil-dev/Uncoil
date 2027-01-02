@@ -1,11 +1,14 @@
-import nodeModule, { createRequire } from "node:module";
-import { existsSync, readFileSync } from "node:fs";
+import { builtin } from "../builtin";
 import { traced, tracedForProcessor, isInsideWrapped, providerFromBaseURL, withGuardSignal } from "./providers";
 import { calledByAgentModel, openAgentTraces } from "./agents-context";
 import { calledByChainModel } from "./langchain-context";
 import { clientFor, type IntegrationOptions } from "./observation";
 import { noteStart } from "../recent-runs";
 import { saysOff, setContentOffForApp } from "../privacy";
+
+const nodeModule = builtin("node:module", () => require("node:module") as typeof import("node:module"));
+const { createRequire } = nodeModule;
+const { existsSync, readFileSync } = builtin("node:fs", () => require("node:fs") as typeof import("node:fs"));
 
 type Target = { provider: string; endpoint: string; module: string; exportName: string };
 
@@ -17,8 +20,8 @@ const TARGETS: Target[] = [
 ];
 
 const restore: Array<() => void> = [];
-// A real dynamic import (tsc would turn `import()` into `require` in this CommonJS build).
-const esmImport = new Function("name", "return import(name)") as (name: string) => Promise<any>;
+// A real dynamic import (tsc would turn `import()` into `require` in this CommonJS build). Async, because Node.js can be told to refuse code from text.
+const esmImport = async (name: string): Promise<any> => new Function("name", "return import(name)")(name);
 
 /**
  * Load the package's ES-module build synchronously, so it is patched before `init()` returns. Node 20.19+ and 22.12+

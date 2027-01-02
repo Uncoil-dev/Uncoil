@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { UncoilClient } from "../src/index";
+import { UncoilClient, observe, traceAgent } from "../src/index";
 import { traceTools } from "../src/integrations/tools";
 
 const all: any[] = [];
@@ -82,5 +82,55 @@ describe("traceTools", () => {
     const tools = traceTools({ f: (s: string) => s }, { client: telemetry, captureInput: false, captureOutput: false });
     expect(tools.f("secret")).toBe("secret");
     expect(spans()[0]).toMatchObject({ input: "[not captured]", output: "[not captured]" });
+  });
+
+  it("keeps the name, the parameter count and the own properties of a function", () => {
+    const searchDocs = Object.assign(async (query: string, limit: number) => [query, limit], { description: "Searches", schema: { type: "object" } });
+    const shape = (fn: any) => [fn.name, fn.length, fn.description, fn.schema];
+    expect(shape(traceTools({ search: searchDocs }, { client: telemetry }).search)).toEqual(shape(searchDocs));
+    expect(shape(observe(searchDocs))).toEqual(shape(searchDocs));
+    expect(shape(traceAgent(searchDocs, { enabled: false }))).toEqual(shape(searchDocs));
+  });
+
+  it("works with frozen tools, an execute getter and private fields, and shows the state of the tool", async () => {
+    class Store {
+      #table = "orders";
+      calls = 0;
+      get execute() { return async (id: number) => { this.calls++; return `${this.#table} ${id}`; }; }
+      get label() { return `table ${this.#table}`; }
+      describe(extra: string) { return this.#table + extra; }
+    }
+    const store = new Store();
+    const tools = traceTools({ frozen: Object.freeze({ description: "d", execute: async (x: number) => x }), store }, { client: telemetry });
+    expect([await tools.frozen.execute(1), tools.frozen.description]).toEqual([1, "d"]);
+    expect([await tools.store.execute(7), tools.store.label, tools.store.describe("!"), tools.store.calls]).toEqual(["orders 7", "table orders", "orders!", 1]);
+    expect(tools.store).toBeInstanceOf(Store);
+    expect(spans().map((step) => step.toolName)).toEqual(["frozen", "store"]);
+  });
+
+  it("returns a query builder itself, and records it when it is awaited", async () => {
+    let runs = 0;
+    const query = { table: "a", where(table: string) { this.table = table; return this; }, then(done: (rows: string) => unknown) { runs++; return Promise.resolve(done(`rows of ${this.table}`)); } };
+    const result = traceTools({ query: () => query }, { client: telemetry }).query();
+    expect([result, runs, spans().length]).toEqual([query, 0, 0]);
+    expect(await result.where("b")).toBe("rows of b");
+    expect([runs, spans()]).toEqual([1, [expect.objectContaining({ toolName: "query", output: "rows of b" })]]);
+  });
+
+  it("returns a promise with something added to it as it is, and records its result", async () => {
+    const job = Object.assign(Promise.resolve("done"), { kill: () => "killed" });
+    const result = traceTools({ run: () => job }, { client: telemetry }).run();
+    expect([result.kill(), await result]).toEqual(["killed", "done"]);
+    expect(spans()[0]).toMatchObject({ toolName: "run", output: "done" });
+  });
+
+  it("keeps the unhandled rejection of a promise that nobody awaits", async () => {
+    const reasons: unknown[] = [];
+    const onRejection = (reason: unknown) => reasons.push(reason);
+    process.on("unhandledRejection", onRejection);
+    void traceTools({ job: async () => { throw "lost"; } }, { client: telemetry }).job();
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    process.off("unhandledRejection", onRejection);
+    expect(reasons).toEqual(["lost"]);
   });
 });

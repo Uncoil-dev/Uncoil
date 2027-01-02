@@ -67,7 +67,7 @@ def test_missing_project_id_warns_and_sends_nothing(posts, capsys):
     client.feedback("trace_1", True)
     client.score("trace_1", "accuracy", 1)
     assert posts == []
-    assert "project_id is required" in capsys.readouterr().out
+    assert "project_id is required" in capsys.readouterr().err
 
 
 def test_failed_request_warns_without_raising(monkeypatch, capsys):
@@ -76,7 +76,7 @@ def test_failed_request_warns_without_raising(monkeypatch, capsys):
 
     monkeypatch.setattr("uncoil._requests_fallback.post", boom)
     make_client().score("trace_1", "accuracy", 1)
-    assert "Failed to record evaluation signal: OSError" in capsys.readouterr().out
+    assert "Failed to record evaluation signal: OSError" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize("bad", [float("nan"), float("inf"), float("-inf")])
@@ -257,6 +257,7 @@ def test_queue_full_and_shutdown_drain_without_orphaning_signals(monkeypatch):
                 signals.append(kw["json"])
             return SimpleNamespace(status_code=201)
     monkeypatch.setattr(UncoilClient, "MAX_QUEUED_SPANS", 1)
+    monkeypatch.setattr(UncoilClient, "MAX_EXTRA_RUN_ENDS", 0)
     sdk = UncoilClient(api_key=KEY, project_id="p", spool=False, on_error=errors.append)
     sdk._http = Transport()
     sdk.ingest(runId="one", spanId="one", spanType="run_end")

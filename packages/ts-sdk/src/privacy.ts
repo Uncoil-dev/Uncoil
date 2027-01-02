@@ -123,13 +123,20 @@ const CODE_PATTERN = /^[A-Z][A-Z0-9_]{1,40}$/;
  * Only those two shapes pass, so message text can never ride along, and it is sent whether capture is on or off.
  */
 export function safeErrorCode(error: unknown): string | undefined {
+  try { return errorCode(error); } catch { return undefined; } // a getter of the app that throws
+}
+
+function errorCode(error: unknown): string | undefined {
   if (error === null || typeof error !== "object") return undefined;
   const source = error as Record<string, unknown>;
   const response = source.response && typeof source.response === "object" ? (source.response as Record<string, unknown>) : {};
   for (const value of [source.status, source.statusCode, response.status]) {
     if (typeof value === "number" && Number.isInteger(value) && value >= 100 && value <= 599) return String(value);
   }
-  return typeof source.code === "string" && CODE_PATTERN.test(source.code) ? source.code : undefined;
+  if (typeof source.code === "string" && CODE_PATTERN.test(source.code)) return source.code;
+  // Node's fetch says only "fetch failed"; the reason, such as ECONNREFUSED, is the code of its cause.
+  const cause = source.cause && typeof source.cause === "object" ? (source.cause as Record<string, unknown>).code : undefined;
+  return typeof cause === "string" && CODE_PATTERN.test(cause) ? cause : undefined;
 }
 
 /** Add the failure's safe error code to span metadata, when it has one. */

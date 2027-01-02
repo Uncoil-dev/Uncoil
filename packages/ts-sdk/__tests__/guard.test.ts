@@ -93,6 +93,20 @@ describe("loop stop", () => {
     expect(fingerprint("page 1")).not.toBe(fingerprint("page 2"));
   });
 
+  it("never takes steps without a recorded input for repeats", () => {
+    const guard = new SpendGuard();
+    for (let row = 0; row < 10; row++) expect(() => run(guard, { ...tool(undefined), name: "save-row" }, { output: "saved" })).not.toThrow();
+  });
+
+  it("reads the start and the end of a long input", () => {
+    const rules = "Follow the house style. ".repeat(500);
+    const guard = new SpendGuard();
+    for (const email of ["a", "b", "c", "d", "e"]) expect(() => run(guard, { ...llm, input: `${rules}${email}` }, { output: "spam" })).not.toThrow();
+    for (const email of ["x", "x", "x"]) run(guard, { ...llm, input: `${rules}${email}` }, { output: "spam" });
+    expect(stopOf(() => guard.beforeStep({ ...llm, input: `${rules}x` }))).toMatchObject({ reason: "repeated_action" });
+    expect(fingerprint(`a${rules}`)).not.toBe(fingerprint(`b${rules}`));
+  });
+
   it("trips on an oscillating A, B, A, B cycle", () => {
     const guard = new SpendGuard();
     for (let i = 0; i < 3; i++) {

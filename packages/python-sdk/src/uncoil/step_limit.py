@@ -54,3 +54,11 @@ def count_step(agent: Any = None) -> Optional[StepLimit]:
             raise StepLimitError(limit.max, limit.nested)
         limit = limit.outer
     return current
+
+
+def reset_after_fork() -> None:
+    """In a forked child: another thread of the parent may have held the lock of a limit at that moment."""
+    limit = _limit.get()
+    while limit is not None:
+        limit.lock = threading.RLock()
+        limit = limit.outer

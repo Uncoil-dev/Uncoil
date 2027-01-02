@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, afterEach, onTestFinished } from "vitest";
-import { UncoilClient, span, observe, traceAgent, llmCall, currentRunId, currentSpanId, type SpanData } from "../src/index";
+import { withErrorCode } from "../src/privacy";
+import { UncoilClient, span, observe, traceAgent, traceTools, llmCall, currentRunId, currentSpanId, type SpanData } from "../src/index";
 
 class Recorder extends UncoilClient {
   sent: Array<Record<string, any>> = [];
@@ -196,6 +197,42 @@ describe("steps", () => {
   });
 });
 
+describe("a clock that is set back", () => {
+  it("gives every step the time it really took", async () => {
+    const sent: Array<Record<string, any>> = [];
+    vi.stubGlobal("fetch", async (_url: string, init: { body: string }) => { sent.push(JSON.parse(init.body)); return new Response("{}"); });
+    const realNow = Date.now;
+    onTestFinished(() => { Date.now = realNow; vi.unstubAllGlobals(); });
+    const client = new UncoilClient({ apiKey: "uncoil_sk_live_eu_test" });
+    const setBack = async () => { await new Promise((resolve) => setTimeout(resolve, 30)); Date.now = () => realNow() - 3_600_000; return "ok"; };
+    const { search } = traceTools({ search: setBack }, { client });
+    await span("book", search, { client });
+    Date.now = realNow;
+    await client.orchestrate({ policy: { fallbackChain: [], fallbackOn: [], retryPolicy: { maxAttempts: 1, backoffMs: 0 } } as any, model: "m1", input: "q", call: async () => { await setBack(); return { output: "a" } as any; } });
+    Date.now = realNow;
+    void client.ingest({ runId: "r", spanType: "tool", toolName: "own", latencyMs: -5 } as SpanData);
+    await client.flush();
+    expect(sent.length).toBeGreaterThanOrEqual(4);
+    for (const step of sent) {
+      if (step.toolName === "own") expect(step.latencyMs).toBe(0);
+      else expect(step.latencyMs, step.toolName ?? step.modelId).toSatisfy((ms: number) => ms >= 25 && ms < 5_000);
+    }
+  });
+
+  it("does not hold up what waits to be sent", async () => {
+    let first = true;
+    vi.stubGlobal("fetch", async () => { const status = first ? 429 : 202; first = false; return new Response("{}", { status, headers: { "Retry-After": "0.1" } }); });
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const realNow = Date.now;
+    onTestFinished(() => { Date.now = realNow; vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+    const client = new UncoilClient({ apiKey: "uncoil_sk_live_eu_test" });
+    void client.ingest({ runId: "r", spanType: "tool", toolName: "a" } as SpanData);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    Date.now = () => realNow() - 3_600_000;
+    await expect(client.flush(3_000)).resolves.toBe(true);
+  });
+});
+
 describe("failed run link", () => {
   afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
   const agent = (config: Record<string, unknown>, fail: boolean) => traceAgent(async () => {
@@ -240,5 +277,48 @@ describe("failed run link", () => {
     expect(await lines({ failureLinks: false }, false)).toEqual([]);
     vi.stubEnv("UNCOIL_RUN_LINKS", "0");
     expect(await lines({}, false)).toEqual([]);
+  });
+});
+
+describe("the reason of a failure", () => {
+  it("keeps the code in the cause of a failed fetch", () => {
+    const error = new TypeError("fetch failed", { cause: Object.assign(new Error("connect ECONNREFUSED"), { code: "ECONNREFUSED" }) });
+    expect(withErrorCode({}, error)).toEqual({ errorCode: "ECONNREFUSED" });
+  });
+
+  it("is read from a thrown plain object with a message", async () => {
+    const client = new Recorder();
+    const thrown = { message: "quota used up", code: 42 };
+    await expect(span("search", () => { throw thrown; }, { client })).rejects.toBe(thrown);
+    expect(client.sent[0]).toMatchObject({ errorMessage: "quota used up", output: "quota used up" });
+  });
+});
+
+describe("the app's own error", () => {
+  const revoked = () => { const { proxy, revoke } = Proxy.revocable(new Error("gone"), {}); revoke(); return proxy; };
+  const broken = (field: string) => Object.defineProperty(new Error("the real reason"), field, { get() { throw new Error("getter"); } });
+  const errors: Record<string, () => unknown> = {
+    "a message that cannot be read": () => broken("message"),
+    "a status that cannot be read": () => broken("status"),
+    "no text form": () => Object.create(null),
+    "a revoked proxy": revoked,
+    "a very long secret in its message": () => new Error(`{"token":"${"x".repeat(6_000_000)}"}`),
+  };
+  const wrap: Record<string, (fn: () => Promise<never>) => () => Promise<unknown>> = {
+    traceAgent: (fn) => traceAgent(fn, { apiKey: "uncoil_sk_live_eu_test", name: "step", guard: "safe" }),
+    observe: (fn) => observe(fn, { name: "step", client: new UncoilClient({ apiKey: "uncoil_sk_live_eu_test" }) }),
+    traceTools: (fn) => traceTools({ step: fn }, { client: new UncoilClient({ apiKey: "uncoil_sk_live_eu_test" }) }).step,
+  };
+  afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+  const cases = Object.keys(wrap).flatMap((how) => Object.keys(errors).map((what) => [how, what]));
+  it.each(cases)("comes out of %s as it is with %s, and the failed step is recorded", async (how, what) => {
+    const sent: Array<Record<string, any>> = [];
+    vi.stubGlobal("fetch", async (_url: string, init: { body: string }) => { sent.push(JSON.parse(init.body)); return new Response("{}"); });
+    vi.spyOn(console, "warn").mockImplementation(() => { throw new Error("console.warn is not allowed in this test suite"); });
+    const thrown = errors[what]();
+    let caught: unknown;
+    await wrap[how](async () => { throw thrown; })().catch((error) => { caught = error; });
+    expect(caught === thrown).toBe(true); // `toBe` would print the value, which cannot be read
+    await vi.waitFor(() => expect(sent.filter((step) => step.toolName === "step" && step.errorType)).not.toEqual([]));
   });
 });

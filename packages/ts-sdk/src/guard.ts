@@ -3,6 +3,12 @@
  * starts and throw a GuardStopError, so the model never gets a say. Once a run is stopped it stays stopped.
  */
 
+import { ignoreRejection } from "./callback";
+import { clock, msSince } from "./clock";
+import { readableError } from "./cause";
+import { createBudget, shorten } from "./json";
+import { warn } from "./warn";
+
 export type GuardPrimitive = "cost_cap" | "loop_stop" | "kill_switch";
 
 export interface GuardStep {
@@ -192,18 +198,31 @@ function hash(text: string): string {
   return (h >>> 0).toString(16).padStart(8, "0");
 }
 
+/** JSON replacer that puts the fields of every object in one order. It throws on a value with too much in it to compare. */
+function sortedFields() {
+  const count = createBudget();
+  return (_key: string, value: unknown) => {
+    count(value);
+    return value && typeof value === "object" && !Array.isArray(value)
+      ? Object.fromEntries(Object.keys(value).sort().map((key) => [key, (value as Record<string, unknown>)[key]])) : value;
+  };
+}
+
 function stable(value: unknown): string {
   if (value === undefined) return "";
   if (typeof value === "string") return value;
   try {
-    return JSON.stringify(value, (_k, v) => v && typeof v === "object" && !Array.isArray(v)
-      ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, v[k]])) : v) ?? "";
-  } catch { return String(value); }
+    return JSON.stringify(value, sortedFields()) ?? "";
+  } catch { /* very large, or with objects that point at each other */ }
+  try { return JSON.stringify(shorten(value)) ?? ""; } catch { /* text below */ }
+  try { return String(value); } catch { return ""; }
 }
 
 /** Fingerprint text so near-identical repeats match: ids, timestamps and long numbers do not count as progress. */
 export function fingerprint(value: unknown): string {
-  const text = stable(value).slice(0, 4_000).toLowerCase()
+  const all = stable(value);
+  // A long input often starts with the same instructions every time, so its end counts as well.
+  const text = (all.length > 8_000 ? `${all.slice(0, 4_000)}\n${all.slice(-4_000)}` : all).toLowerCase()
     .replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g, "<id>")
     .replace(/\d{4}-\d{2}-\d{2}t[\d:.]+z?/g, "<time>")
     .replace(/\b[0-9a-f]{16,}\b/g, "<hex>")
@@ -215,15 +234,16 @@ export function fingerprint(value: unknown): string {
 /** Hash of the complete value, so calls for different records never match. Undefined when the value cannot be read in full. */
 function exact(value: unknown): string | undefined {
   try {
-    const text = typeof value === "string" ? value : JSON.stringify(value, (_k, v) => v instanceof Map || v instanceof Set ? [...v]
-      : v && typeof v === "object" && !Array.isArray(v) ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, v[k]])) : v);
+    const sorted = sortedFields();
+    const text = typeof value === "string" ? value : JSON.stringify(value, (key, v) => sorted(key, v instanceof Map || v instanceof Set ? [...v] : v));
     return text === undefined ? undefined : `${text.length}:${hash(text)}`;
   } catch { return undefined; }
 }
 
 const isTool = (type: string) => type === "tool" || type === "retrieval";
 
-function errorText(error: unknown) {
+function errorText(thrown: unknown) {
+  const error = readableError(thrown);
   return error instanceof Error ? `${error.name}: ${error.message}` : String(error);
 }
 
@@ -299,7 +319,7 @@ export class SpendGuard {
   readonly sessionId?: string;
   private readonly policy: GuardPolicy;
   private readonly controller = new AbortController();
-  private readonly startedAt = Date.now();
+  private readonly startedAt = clock();
   private costUsd = 0;
   private reservedUsd = 0;
   private maxStepCost = 0;
@@ -361,7 +381,7 @@ export class SpendGuard {
   async start() {
     const remote = this.policy.remote;
     if (!remote || this.receipt || this.remoteTimer) return;
-    this.remoteOkAt = Date.now();
+    this.remoteOkAt = clock();
     await this.refresh(true);
     if (this.receipt || this.closed) return;
     this.remoteTimer = setInterval(() => { void this.refresh(); }, remote.refreshMs ?? 2_000);
@@ -377,12 +397,12 @@ export class SpendGuard {
         remote.check(),
         new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error(`no answer within ${maxStale} ms`)), maxStale); }),
       ]);
-      this.remoteOkAt = Date.now();
+      this.remoteOkAt = clock();
       if (this.closed) return;
       this.remoteCapUsd = typeof answer?.maxCostUsd === "number" && answer.maxCostUsd > 0 ? answer.maxCostUsd : undefined;
       if (answer?.halted) this.kill(answer.reason || "Stopped by kill switch.", answer.scope);
     } catch (error) {
-      if (!this.closed && (first || Date.now() - this.remoteOkAt >= maxStale)) this.staleRemote(error);
+      if (!this.closed && (first || clock() - this.remoteOkAt >= maxStale)) this.staleRemote(error);
     } finally {
       if (timer) clearTimeout(timer);
     }
@@ -396,7 +416,7 @@ export class SpendGuard {
 
   /** Stop a run that has gone past `maxDurationMs`, even in the middle of a step. */
   enforceDeadline() {
-    const elapsed = Date.now() - this.startedAt;
+    const elapsed = msSince(this.startedAt);
     const max = this.policy.maxDurationMs;
     if (max !== undefined && elapsed >= max && !this.receipt && !this.closed) {
       this.trip({ primitive: "cost_cap", reason: "max_duration_ms", message: "The run has used up its time limit.", threshold: max, observed: elapsed });
@@ -415,7 +435,7 @@ export class SpendGuard {
     this.outer?.noteOutran(type, this.receipt ? null : howToStop);
     if (!this.receipt) return;
     // Only a model call shows the signal is missing: a tool may simply ignore it. Null means the run was already ending.
-    if (howToStop && type === "llm" && this.outran !== "llm") console.warn(`Uncoil Spend Guard: a limit was reached, but the agent framework kept going. ${howToStop}`);
+    if (howToStop && type === "llm" && this.outran !== "llm") warn(`Uncoil Spend Guard: a limit was reached, but the agent framework kept going. ${howToStop}`);
     if (this.outran !== "llm") this.outran = type === "llm" ? "llm" : "tool";
   }
 
@@ -486,14 +506,14 @@ export class SpendGuard {
     let primitive: GuardPrimitive = "kill_switch";
     try {
       const remote = this.policy.remote;
-      if (remote && this.remoteTimer && Date.now() - this.remoteOkAt >= (remote.maxStaleMs ?? 10_000)) this.staleRemote();
+      if (remote && this.remoteTimer && clock() - this.remoteOkAt >= (remote.maxStaleMs ?? 10_000)) this.staleRemote();
       if (this.receipt) throw new GuardStopError(this.receipt);
       primitive = "cost_cap";
       const p = this.policy;
-      const elapsed = Date.now() - this.startedAt;
+      const elapsed = msSince(this.startedAt);
       if (p.maxDurationMs !== undefined && elapsed >= p.maxDurationMs) this.limit(step, "max_duration_ms", p.maxDurationMs, elapsed, "The run has used up its time limit.");
       if (p.maxSteps !== undefined && this.steps + 1 > p.maxSteps) this.limit(step, "max_steps", p.maxSteps, this.steps + 1, "The run would start more steps than allowed.");
-      const reserve = p.estimateCostUsd ? p.estimateCostUsd(step) : step.type === "llm" ? this.maxStepCost : 0;
+      const reserve = p.estimateCostUsd ? ignoreRejection(p.estimateCostUsd(step)) : step.type === "llm" ? this.maxStepCost : 0;
       if (!(Number.isFinite(reserve) && reserve >= 0)) throw new Error(`estimateCostUsd returned ${reserve}`);
       const maxCost = this.remoteCapUsd === undefined ? p.maxCostUsd : Math.min(p.maxCostUsd ?? Infinity, this.remoteCapUsd);
       if (maxCost !== undefined) {
@@ -563,7 +583,7 @@ export class SpendGuard {
     const cost = Number.isFinite(result.costUsd) && result.costUsd! > 0 ? result.costUsd! : 0;
     if (!warnedNoCost && step.type === "llm" && result.costUsd === undefined && result.error === undefined && (this.policy.maxCostUsd ?? this.remoteCapUsd) !== undefined) {
       warnedNoCost = true;
-      console.warn("Uncoil Warning: this run has a dollar cap, but its model calls report no cost, so the cap cannot stop them. Pass calculateCost to the provider wrapper, or call step.set({ costUsd }).");
+      warn("Uncoil Warning: this run has a dollar cap, but its model calls report no cost, so the cap cannot stop them. Pass calculateCost to the provider wrapper, or call step.set({ costUsd }).");
     }
     this.reservedUsd = Math.max(0, this.reservedUsd - reserved);
     this.spend(cost, (Number(result.inputTokens) || 0) + (Number(result.outputTokens) || 0), cost, this.agentOf(step));
@@ -585,7 +605,7 @@ export class SpendGuard {
     const size = this.policy.loop?.window ?? 20;
     const w = this.windowOf(step);
     const tools = isTool(step.type) ? [...w.tools, { ...entry, ...toolSeen() }].slice(-(MAX_PERIOD * this.toolRepeats() + 1)) : w.tools;
-    this.windows.set(this.agentOf(step), { steps: [...w.steps, entry].slice(-size), tools });
+    this.windows.set(this.agentOf(step), { steps: [...w.steps, unknownInput ? { ...entry, signature: unique } : entry].slice(-size), tools });
 
     function toolSeen() {
       const outcome = error === undefined ? exact(result.output) : `error:${exact(error)}`;
@@ -605,7 +625,7 @@ export class SpendGuard {
     if (this.policy.loop && this.policy.loop.maxToolRepeats) return this.checkCycle(step, w, next, repeats);
     if (this.warnedRepeats || !cycle(w, next, repeats)) return;
     this.warnedRepeats = true;
-    console.warn(`Uncoil Warning: "${next.name}" keeps running with the same input and result (${repeats} times so far) in run ${this.runId}. The run goes on. To stop runs like this, set loop: { maxToolRepeats: ${repeats} } on the guard.`);
+    warn(`Uncoil Warning: "${next.name}" keeps running with the same input and result (${repeats} times so far) in run ${this.runId}. The run goes on. To stop runs like this, set loop: { maxToolRepeats: ${repeats} } on the guard.`);
   }
 
   private agentOf(step: GuardStep): object { return this.stepAgents.get(step) ?? step.agent ?? currentAgent() ?? this.owner; }
@@ -657,7 +677,7 @@ export class SpendGuard {
       failedClosed: false, ...rest,
       runId: this.runId, agent: this.agent,
       ...(attemptedStep ? { attemptedStep: { name: attemptedStep.name, type: attemptedStep.type } } : {}),
-      spent: { costUsd: this.costUsd, tokens: this.tokens, steps: this.steps, durationMs: Date.now() - this.startedAt },
+      spent: { costUsd: this.costUsd, tokens: this.tokens, steps: this.steps, durationMs: msSince(this.startedAt) },
       trail: this.trail,
       ...(this.lastCheckpoint !== undefined ? { checkpoint: this.lastCheckpoint } : {}),
       ...(this.policy.dryRun ? { dryRun: true } : {}),
@@ -665,7 +685,7 @@ export class SpendGuard {
     };
     if (this.policy.dryRun) {
       this.wouldStop = receipt;
-      try { this.policy.onStop?.(receipt); } catch { /* a failing listener cannot affect the run */ }
+      try { ignoreRejection(this.policy.onStop?.(receipt)); } catch { /* a failing listener cannot affect the run */ }
       return new GuardStopError(receipt);
     }
     this.receipt = receipt;
@@ -673,7 +693,7 @@ export class SpendGuard {
     this.remoteTimer = undefined;
     const error = new GuardStopError(this.receipt);
     this.controller.abort(error);
-    try { this.policy.onStop?.(this.receipt); } catch { /* a failing listener cannot reopen the run */ }
+    try { ignoreRejection(this.policy.onStop?.(this.receipt)); } catch { /* a failing listener cannot reopen the run */ }
     return error;
   }
 }

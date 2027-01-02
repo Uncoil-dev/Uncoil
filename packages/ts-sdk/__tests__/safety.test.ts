@@ -5,8 +5,8 @@ import { createRequire } from "node:module";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { UncoilClient, UncoilError, span, buildRedactor, sampleBucket, MAX_IN_FLIGHT_SPANS, uncoilMiddleware, integrationPayload, traceTools, traceAgent, flush as flushAll } from "../src/index";
+import { afterEach, beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
+import { UncoilClient, UncoilError, span, buildRedactor, sampleBucket, MAX_IN_FLIGHT_SPANS, uncoilMiddleware, integrationPayload, traceTools, traceAgent, flush as flushAll, toolCall, wrapOpenAI } from "../src/index";
 
 const KEY = "uncoil_sk_live_eu_abcdefghijklmnop";
 let sent: any[] = [];
@@ -259,14 +259,15 @@ describe("while Uncoil is unreachable", () => {
   });
 
   /** An Uncoil that is down until `up` is set, and always fails for the span named `broken`. */
-  function outage(kind: "refused" | number) {
+  function outage(kind: "refused" | "proxy page" | number) {
     vi.useFakeTimers();
     const state = { up: false, requests: 0, stored: new Set<string>(), errors: [] as UncoilError[] };
     vi.stubGlobal("fetch", vi.fn(async (_url: string, init: RequestInit) => {
       state.requests++;
       const { toolName } = JSON.parse(String(init.body));
       if (!state.up && kind === "refused") throw new TypeError("fetch failed");
-      if (!state.up || toolName === "broken") return new Response("{}", { status: kind === "refused" ? 503 : kind });
+      if (!state.up && kind === "proxy page") return new Response("<h1>404 page not found</h1>", { status: 404, headers: { "Content-Type": "text/html" } });
+      if (!state.up || toolName === "broken") return new Response("{}", { status: typeof kind === "number" ? kind : 503 });
       state.stored.add(toolName);
       return new Response("{}", { status: 202 });
     }));
@@ -275,7 +276,7 @@ describe("while Uncoil is unreachable", () => {
     return { state, client, step };
   }
 
-  it.each(["refused", 503, 502, 522] as const)("keeps every step through a three minute outage (%s) with few requests", async (kind) => {
+  it.each(["refused", "proxy page", 503, 502, 522] as const)("keeps every step through a three minute outage (%s) with few requests", async (kind) => {
     const { state, client, step } = outage(kind);
     for (let i = 0; i < 200; i++) { await step(`s${i}`); await vi.advanceTimersByTimeAsync(900); }
     expect(state.stored.size).toBe(0);
@@ -455,6 +456,137 @@ describe("in-flight limit", () => {
     await client.ingest({ spanType: "llm_call", runId: "r" });
     expect(await client.flush()).toBe(true);
     expect(calls).toHaveBeenCalledTimes(MAX_IN_FLIGHT_SPANS + 1);
+  });
+  it("counts a request without an answer for every client of that address", async () => {
+    vi.useFakeTimers();
+    onTestFinished(() => { vi.useRealTimers(); });
+    await vi.advanceTimersByTimeAsync(3_600_000); // later than the answers of the tests before
+    // A name that is looked up and not found yet.
+    vi.spyOn(process, "getActiveResourcesInfo").mockReturnValue(["GetAddrInfoReqWrap"]);
+    onTestFinished(() => { vi.restoreAllMocks(); });
+    vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) => { const stop = new AbortController(); setTimeout(() => stop.abort(new DOMException("no answer", "TimeoutError")), ms); return stop.signal; });
+    let requests = 0;
+    vi.stubGlobal("fetch", vi.fn((_url: string, { signal }: RequestInit) => { requests++; return new Promise((_, reject) => signal!.addEventListener("abort", () => reject(signal!.reason))); }));
+    const clients = [1, 2, 3, 4, 5].map(() => new UncoilClient({ apiKey: KEY, host: "http://127.0.0.1:2", onError: () => {}, flushOnExit: false }));
+    for (const client of clients) void client.ingest({ spanType: "tool_call", runId: "r" });
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(requests).toBe(1);
+    const ended = Promise.all(clients.map((client) => client.flush(10_000)));
+    let done = false;
+    void ended.then(() => { done = true; });
+    await vi.advanceTimersByTimeAsync(5_500);
+    expect(done).toBe(true);
+    mockFetch();
+    await vi.advanceTimersByTimeAsync(60_000);
+  });
+
+  it("does not hold requests back behind a slow first answer that needs no name", async () => {
+    let open = 0, most = 0;
+    vi.stubGlobal("fetch", vi.fn(async () => { most = Math.max(most, ++open); await new Promise((resolve) => setTimeout(resolve, 600)); open--; return new Response("{}"); }));
+    const clients = Array.from({ length: 12 }, () => new UncoilClient({ apiKey: KEY, host: "http://127.0.0.1:3" }));
+    for (const client of clients) for (let i = 0; i < 3; i++) void client.ingest({ spanType: "tool_call", runId: `r${i}` });
+    expect(await Promise.all(clients.map((client) => client.flush(1_150)))).not.toContain(false);
+    expect(most).toBe(36);
+  });
+
+  it("keeps to one request after a slow lookup that failed, and lets every client try after a quick failure", async () => {
+    vi.spyOn(process, "getActiveResourcesInfo").mockReturnValue(["GetAddrInfoReqWrap"]);
+    onTestFinished(() => { vi.restoreAllMocks(); });
+    for (const [failsAfter, expected] of [[300, 1], [0, 2]]) {
+      let requests = 0;
+      vi.stubGlobal("fetch", vi.fn(async () => { requests++; await new Promise((resolve) => setTimeout(resolve, failsAfter)); throw new TypeError("fetch failed"); }));
+      const clients = [1, 2].map(() => new UncoilClient({ apiKey: KEY, host: `http://127.0.0.1:5/${failsAfter}`, onError: () => {}, flushOnExit: false }));
+      for (const client of clients) for (let i = 0; i < 10; i++) void client.ingest({ spanType: "tool_call", runId: `r${i}` });
+      await new Promise((resolve) => setTimeout(resolve, 800));
+      expect(requests).toBe(expected);
+      mockFetch();
+      await Promise.all(clients.map((client) => client.flush(15_000)));
+    }
+  }, 30_000);
+
+  it("makes one request when a name that failed quickly gets no answer any more", async () => {
+    vi.spyOn(process, "getActiveResourcesInfo").mockReturnValue(["GetAddrInfoReqWrap"]);
+    onTestFinished(() => { vi.restoreAllMocks(); });
+    let hanging = 0;
+    let hangs = false;
+    const host = "http://127.0.0.1:7";
+    vi.stubGlobal("fetch", vi.fn(async () => {
+      if (hangs) { hanging++; await new Promise((resolve) => setTimeout(resolve, 3_000)); }
+      throw new TypeError("fetch failed");
+    }));
+    const clients = Array.from({ length: 8 }, () => new UncoilClient({ apiKey: KEY, host, onError: () => {}, flushOnExit: false }));
+    for (const client of clients) void client.ingest({ spanType: "tool_call", runId: "r" });
+    await new Promise((resolve) => setTimeout(resolve, 500)); // each failed in a moment, and its second try comes later
+    hangs = true;
+    for (let i = 0; i < 8; i++) { // as an app that makes a client for each call
+      clients.push(new UncoilClient({ apiKey: KEY, host, onError: () => {}, flushOnExit: false }));
+      void clients.at(-1)!.ingest({ spanType: "tool_call", runId: "r" });
+    }
+    await new Promise((resolve) => setTimeout(resolve, 2_000));
+    expect(hanging).toBe(1);
+    mockFetch();
+    await Promise.all(clients.map((client) => client.flush(15_000)));
+  }, 30_000);
+
+  it("ends ten clients of a refused port in about the time of one", async () => {
+    const took: number[] = [];
+    vi.stubGlobal("fetch", vi.fn(async () => { throw new TypeError("fetch failed"); }));
+    for (const count of [1, 10]) {
+      const clients = Array.from({ length: count }, () => new UncoilClient({ apiKey: KEY, host: `http://127.0.0.1:6/${count}`, onError: () => {}, flushOnExit: false }));
+      for (const client of clients) void client.ingest({ spanType: "tool_call", runId: "r" });
+      const start = performance.now();
+      await Promise.all(clients.map((client) => client.flush()));
+      took.push(performance.now() - start);
+    }
+    expect(took[1] - took[0]).toBeLessThan(700);
+    mockFetch();
+    await flushAll(15_000);
+  }, 30_000);
+
+  it("takes many large steps at once while Uncoil answers", async () => {
+    const { calls, open } = closedHost();
+    const client = new UncoilClient({ apiKey: KEY, host: "http://127.0.0.1:4", captureImages: true, onError: () => {} });
+    const url = `data:image/png;base64,iVBORw0KGgo${"A".repeat(140_000)}`;
+    const content = [1, 2].map(() => ({ type: "image_url", image_url: { url } }));
+    for (let i = 0; i < 150; i++) void client.ingest({ spanType: "llm_call", runId: `r${i}`, input: [{ role: "user", content }] });
+    open();
+    await client.flush();
+    expect(calls).toHaveBeenCalledTimes(150);
+  });
+
+  it("asks an address one request at a time until it answers, over all clients, and then sends at once", async () => {
+    let open = 0, most = 0, answer!: () => void;
+    const answered = new Promise<void>((resolve) => { answer = resolve; });
+    const got: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (_url: string, init: { body: string }) => {
+      most = Math.max(most, ++open);
+      await answered;
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      open--;
+      got.push(JSON.parse(init.body).runId);
+      return new Response("{}");
+    }));
+    const clients = [1, 2, 3].map(() => new UncoilClient({ apiKey: KEY, host: "http://127.0.0.1:1" }));
+    for (let i = 0; i < 30; i++) for (const client of clients) void client.ingest({ spanType: "tool_call", runId: `r${i}` });
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(most).toBe(1);
+    answer();
+    expect(await Promise.all(clients.map((client) => client.flush()))).toEqual([true, true, true]);
+    expect(got).toHaveLength(90);
+    expect(most).toBeGreaterThan(20);
+  });
+  it("keeps room for the end of a run, and says how many spans a burst lost", async () => {
+    const { calls, open } = closedHost();
+    const seen: UncoilError[] = [];
+    const client = new UncoilClient({ apiKey: KEY, onError: (e) => seen.push(e) });
+    await span("agent", async () => { for (let i = 0; i < MAX_IN_FLIGHT_SPANS + 7; i++) void client.ingest({ spanType: "tool_call" }); }, { client, root: true });
+    open();
+    expect(await client.flush()).toBe(true);
+    const bodies = (calls.mock.calls as unknown as Array<[string, { body: string }]>).map(([, init]) => JSON.parse(init.body));
+    expect(bodies).toHaveLength(MAX_IN_FLIGHT_SPANS + 1);
+    expect(bodies.filter((body) => body.spanType === "run_end")).toHaveLength(1);
+    expect(seen.map((e) => e.code)).toEqual(["queue_full", "queue_full"]);
+    expect(seen[1].message).toContain("7 spans were not sent");
   });
   it("opens a few requests per run and does not let a busy run hold up another one", async () => {
     const { calls, open } = closedHost();
@@ -872,6 +1004,102 @@ describe("templates", () => {
   }, 60_000);
 });
 
+describe("an async callback that fails", () => {
+  const fails = (async () => { throw new Error("callback failed"); }) as () => any;
+  const model = { chat: { completions: { create: async () => ({ model: "m", choices: [{ message: { content: "answer" } }], usage: { prompt_tokens: 1, completion_tokens: 1 } }) } } };
+  const policy = { enforcementMode: "observe" as const, fallbackChain: [], retryPolicy: { maxAttempts: 0, backoffMs: 1, backoffMultiplier: 1, retryableErrors: [] } };
+  const costly = (client: UncoilClient) => client.ingest({ spanType: "llm_call", runId: "r", costUsd: NaN });
+  const uses: Record<string, () => Promise<unknown>> = {
+    onError: () => costly(new UncoilClient({ apiKey: KEY, onError: fails })),
+    "calculateCost of a wrapped client": () => wrapOpenAI(model, { client: new UncoilClient({ apiKey: KEY }), calculateCost: fails }).chat.completions.create(),
+    "calculateCost of orchestrate": () => new UncoilClient({ apiKey: KEY, onError: () => {} }).orchestrate({ model: "m", call: async () => "answer", calculateCost: fails, policy }),
+    "onStop of a guard": () => traceAgent(async () => { await span("a", async () => 1); await span("b", async () => 1); }, { apiKey: KEY, guard: { maxSteps: 1, dryRun: true, onStop: fails } })(),
+  };
+  it.each(Object.keys(uses))("does not reach the process from %s", async (name) => {
+    mockFetch();
+    const rejections: unknown[] = [];
+    const onRejection = (reason: unknown) => rejections.push(reason);
+    process.on("unhandledRejection", onRejection);
+    try {
+      await uses[name]();
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    } finally { process.off("unhandledRejection", onRejection); }
+    expect(rejections).toEqual([]);
+  });
+});
+
+describe("an app that traces its own fetch", () => {
+  const real = globalThis.fetch;
+  const wrappers: Record<string, (send: () => Promise<Response>) => Promise<Response>> = {
+    "span()": (send) => span("http", send),
+    "toolCall()": async (send) => { const response = await send(); await toolCall({ toolName: "http" }); return response; },
+    "traceTools()": (send) => traceTools({ http: send }).http(),
+  };
+  it.each(Object.keys(wrappers))("gets one step for its own request with %s, and none for the requests that send steps", async (kind) => {
+    const steps: any[] = [];
+    const server = createServer((req, res) => {
+      let body = "";
+      req.on("data", (chunk) => (body += chunk)).on("end", () => { if (req.url === "/api/ingest") steps.push(JSON.parse(body)); res.end("{}"); });
+    });
+    await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+    const host = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    let calls = 0;
+    vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+      // The limit only ends the loop this test is about.
+      return ++calls > 20 ? Promise.reject(new Error("loop")) : wrappers[kind](() => real(url, init));
+    });
+    await traceAgent(async () => (await fetch(`${host}/own`)).text(), { apiKey: KEY, host, name: "agent" })();
+    await vi.waitFor(() => expect(steps.length).toBeGreaterThan(1));
+    await new Promise((resolve) => setTimeout(resolve, 50)); // time for a step that should not come
+    server.closeAllConnections();
+    server.close();
+    expect(steps.map((step) => step.toolName).sort()).toEqual(["agent", "http"]);
+    expect(calls).toBe(3);
+  });
+  it("records the jobs of the app that a queue it shares with fetch starts after a request of ours", async () => {
+    const steps: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (_url: string, init: { body: string }) => { steps.push(JSON.parse(init.body).toolName); return new Response("{}"); }));
+    const send = globalThis.fetch;
+    // One worker that runs all jobs, started by whoever adds the first one.
+    const jobs: Array<() => Promise<unknown>> = [];
+    let worker: Promise<void> | undefined;
+    const add = <T>(job: () => Promise<T>) => new Promise<T>((resolve, reject) => {
+      jobs.push(() => job().then(resolve, reject));
+      worker ??= (async () => { for (;;) { await jobs.shift()?.(); await new Promise((next) => setTimeout(next, 2)); if (steps.includes("end")) return; } })();
+    });
+    vi.stubGlobal("fetch", (url: string, init: RequestInit) => add(() => send(url, init)));
+    const client = new UncoilClient({ apiKey: KEY });
+    await span("first", () => 1, { client });
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    for (const name of ["a", "b"]) await add(() => span(name, async () => 1, { client }));
+    await client.flush();
+    await span("end", () => 1, { client });
+    await client.flush();
+    await worker;
+    expect(steps).toEqual(["first", "a", "b", "end"]);
+  });
+  it("does not call the redact function for a step that it starts and does not wait for", async () => {
+    mockFetch();
+    let cleaned = 0;
+    const audit = async () => { await new Promise((resolve) => setTimeout(resolve, 1)); await span("audit", () => 1, { client, input: "x" }); };
+    const client = new UncoilClient({ apiKey: KEY, redact: { fn: (text) => { if (++cleaned < 50) void audit(); return text; } } });
+    await client.ingest({ spanType: "llm_call", runId: "r", input: "a" });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    await client.flush();
+    expect(sent).toHaveLength(1);
+    expect(cleaned).toBe(1);
+  });
+  it("runs the redact function outside the trace, so a step in it does not call it again", async () => {
+    mockFetch();
+    let cleaned = 0;
+    const client = new UncoilClient({ apiKey: KEY, redact: { fn: (text) => { if (++cleaned < 20) void span("clean", async () => text, { client }); return text; } } });
+    await client.ingest({ spanType: "llm_call", runId: "r", input: "a", output: "b" });
+    await client.flush();
+    expect(sent).toHaveLength(1);
+    expect(cleaned).toBe(2);
+  });
+});
+
 describe("package README", () => {
   it("passes only real span types to client.ingest", () => {
     const readme = readFileSync(join(__dirname, "..", "README.md"), "utf8");
@@ -894,6 +1122,11 @@ describe("unserialisable metadata", () => {
     expect(sent[0].metadata.loop).toEqual({ name: "loop", self: "[Circular]" });
   });
 
+  it("still sends the span when a metadata value cannot be read", async () => {
+    mockFetch();
+    await new UncoilClient({ apiKey: KEY }).ingest({ spanType: "llm_call", runId: "r", metadata: { row: { get total() { throw new Error("closed"); } }, plan: "pro" } });
+    expect(sent[0].metadata).toEqual({ row: "[could not be read]", plan: "pro" });
+  });
   it("cuts a metadata value over the payload cap so the span stays under the server limit", async () => {
     mockFetch();
     const client = new UncoilClient({ apiKey: KEY });
@@ -995,6 +1228,20 @@ describe("a process that ends early", () => {
     expect(result).toMatchObject({ code: exitCode, onDisk: 0 });
   }, 15_000);
 
+  it.each([
+    ["under a policy that forbids code from text", ["--disallow-code-generation-from-strings"], ""],
+    // esbuild replaces `require` in an ES module by a function that throws.
+    ["in a bundle without require", [], `const Module = require("module"); const load = Module._load; Module._load = function (name) { if (Module.isBuiltin(name)) throw new Error("Dynamic require of " + name + " is not supported"); return load.apply(this, arguments); };`],
+  ])("starts %s", (_name, flags, before) => {
+    const script = `${before} const { init, span } = require(${JSON.stringify(join(dist, "index.js"))}); init(); span("s", () => "the answer").then((answer) => process.stdout.write(answer));`;
+    expect(execFileSync(process.execPath, [...flags, "-e", script], { env: { PATH: process.env.PATH, UNCOIL_DISABLED: "1" }, encoding: "utf8", stdio: "pipe" })).toBe("the answer");
+  });
+
+  it("keeps the disk copy when a proxy answers 404 in place of Uncoil", async () => {
+    expect(await runScript("process.exit(3)", { status: 404 })).toMatchObject({ code: 3, onDisk: 2 });
+    expect(await runScript("setTimeout(() => {}, 50)", { status: 404 })).toMatchObject({ onDisk: 2 });
+  }, 30_000);
+
   it.each([["process.exit()", "process.exit(3)"], ["an uncaught error", "throw error"]])("delivers the whole failed run after %s without a disk copy, which is the default", async (_name, ending) => {
     const result = await runScript(ending, { env: { UNCOIL_SPOOL: undefined } });
     expect(result.received.map((step) => step.spanType).sort()).toEqual(["error", "span"]);
@@ -1048,6 +1295,22 @@ describe("a process that ends early", () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  }, 15_000);
+
+  it("keeps a service running whose stderr nobody reads any more", async () => {
+    const script = `
+      const { traceAgent } = require(${JSON.stringify(join(dist, "index.js"))});
+      const job = traceAgent(async () => { throw new Error("job failed"); }, { host: "http://127.0.0.1:9", apiKey: "${KEY}" });
+      setTimeout(async () => {
+        for (let i = 0; i < 4; i++) { await job().catch(() => {}); await new Promise((resolve) => setTimeout(resolve, 20)); }
+        process.stdout.write("all jobs done", () => process.exit(0));
+      }, 100);`;
+    const child = spawn(process.execPath, ["-e", script], { env: { PATH: process.env.PATH } });
+    let out = "";
+    child.stdout.on("data", (chunk) => { out += chunk; });
+    child.stderr.destroy();
+    expect(await new Promise((resolve) => child.on("exit", resolve))).toBe(0);
+    expect(out).toBe("all jobs done");
   }, 15_000);
 
   it("sends nothing at exit when flushOnExit is false", async () => {

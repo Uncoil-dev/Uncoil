@@ -1,6 +1,6 @@
-import { describe, expect, it } from "vitest";
-import { addText } from "../src/cut";
-import { integrationPayload, MAX_PAYLOAD_CHARS } from "../src/index";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
+import { addText, cutFirst, cutText, isCutFirst } from "../src/cut";
+import { integrationPayload, MAX_PAYLOAD_CHARS, UncoilClient } from "../src/index";
 
 describe("integrationPayload", () => {
   it("turns null and undefined into an empty string", () => {
@@ -213,4 +213,99 @@ describe("integrationPayload", () => {
     m.set("self", m);
     expect(integrationPayload(m)).toBe('[["self","[Circular]"]]');
   });
+
+  it("ends quickly for objects that point at each other, and marks what is left out", () => {
+    const people = Array.from({ length: 12 }, (_, id) => ({ id, knows: [] as unknown[] }));
+    for (const person of people) person.knows = people.filter((other) => other !== person);
+    let parts: unknown = { leaf: 1 };
+    for (let level = 0; level < 24; level++) parts = { left: parts, right: parts };
+    for (const value of [people, parts]) {
+      const start = performance.now();
+      const text = integrationPayload(value);
+      expect(performance.now() - start).toBeLessThan(2_000);
+      expect(text).toContain("[truncated");
+      expect(text.length).toBeLessThanOrEqual(MAX_PAYLOAD_CHARS);
+    }
+  });
+
+  it("keeps the first and the last items of a list too large to write in full", () => {
+    const rows = Array.from({ length: 300_000 }, (_, id) => ({ id, name: `row ${id}` }));
+    const result = JSON.parse(integrationPayload({ page: 1, rows }));
+    expect(result.page).toBe(1);
+    expect(result.rows.slice(0, 2)).toEqual(rows.slice(0, 2));
+    expect(result.rows.slice(-2)).toEqual(rows.slice(-2));
+    expect(result.rows.filter((row: unknown) => typeof row === "string").join()).toMatch(/items left out/);
+  });
+
+  it("sends the same of a long text as when the whole of it is cleaned", () => {
+    const say = (words: string, count: number) => `${words} and then some more. `.repeat(count);
+    const chat = Array.from({ length: 400 }, (_, i) => ({ role: i === 150 ? "user" : i % 2 ? "tool" : "assistant", content: say(`message ${i}`, i % 7 ? 5 : 900) }));
+    const rows = Array.from({ length: 4_000 }, (_, id) => ({ id, state: `shipped ${id}`, note: say("fine", id % 9) }));
+    for (const value of [chat, rows, { model: "m", messages: chat, rows }, say("plain", 20_000), JSON.stringify({ args: JSON.stringify(rows) })]) {
+      expect(integrationPayload(value)).toBe(cutText(typeof value === "string" ? value : JSON.stringify(value), MAX_PAYLOAD_CHARS));
+    }
+  });
+
+  it("needs only the first cut of a chat with long messages", () => {
+    for (const lines of [2_500, 3_000, 10_000]) {
+      const chat = Array.from({ length: 30 }, () => [{ role: "user", content: "a line about order 7\n".repeat(lines) }, { role: "assistant", content: "ok" }]).flat();
+      const first = cutFirst(JSON.stringify(chat))!;
+      expect(first.length).toBeLessThan(200_000);
+      expect(isCutFirst(cutText(first, MAX_PAYLOAD_CHARS))).toBe(false);
+      // The first cut counts a line break inside a text as one character, and the JSON of it has two.
+      const withoutCount = (text: string) => text.replace(/truncated \d+ chars/g, "");
+      expect(withoutCount(integrationPayload(chat))).toBe(withoutCount(cutText(JSON.stringify(chat), MAX_PAYLOAD_CHARS)));
+    }
+  });
+
+  it("leaves no part of a very long token behind, whatever stands before it", () => {
+    const end = "TheEndOfTheToken";
+    for (const name of ["Authorization: Bearer ", '{"token": "', "password: "]) {
+      for (const before of ["", "sent with ", "the request that failed was sent with "]) {
+        for (const length of [30_000, 90_000]) {
+          const text = `${"some words. ".repeat(3_000)}${before}${name}${"aB3x".repeat(length / 4)}${end}`;
+          for (const value of [text, [{ role: "user", content: text }]]) expect(integrationPayload(value), name + before).not.toContain(end);
+        }
+      }
+    }
+  });
+
+  it("leaves no part of a secret from any place in a long text", async () => {
+    let sent = "";
+    vi.stubGlobal("fetch", async (_url: string, init: { body: string }) => { sent = JSON.parse(init.body).input; return new Response("{}"); });
+    onTestFinished(() => { vi.unstubAllGlobals(); });
+    const client = new UncoilClient({ apiKey: "uncoil_sk_live_eu_test" });
+    let seed = 7;
+    const random = (max: number) => { seed = (seed * 1664525 + 1013904223) >>> 0; return Math.floor((seed / 2 ** 32) * max); };
+    const token = (length: number) => Array.from({ length }, () => "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789"[random(57)]).join("");
+    const words = (length: number) => { let text = ""; while (text.length < length) text += `${["the", "order", "was", "sent", "back", "in", "May,", "7"][random(8)]}${random(12) ? " " : "\n"}`; return text; };
+    const parts: string[] = [];
+    /** Notes the start and the end of a secret, which is what a cut through it would leave. */
+    const note = (secret: string) => { parts.push(secret.slice(0, 16), secret.slice(-16)); return secret; };
+    const long = () => token(random(8) ? 40 + random(200) : 5_000 + random(20_000));
+    const secrets = [
+      () => `sk-proj-${note(long())}`,
+      () => `password=${note(long())}`,
+      () => `Authorization: Bearer ${note(long())}`,
+      () => `"token": "${note(long())}"`,
+      () => `eyJ${note(token(20))}.${note(long())}.${note(token(40))}`,
+      () => `${note(token(20).toLowerCase())}@example.com`,
+      () => note("4111 1111 1111 1111"),
+      () => `${"-----BEGIN RSA "}PRIVATE KEY-----\n${Array.from({ length: 10 + random(90) }, () => note(token(64))).join("\n")}\n-----END RSA PRIVATE KEY-----`,
+    ];
+    const text = (length: number) => { let all = ""; while (all.length < length) all += `${words(random(random(3) ? 200 : 5_000))} ${secrets[random(secrets.length)]()} `; return all; };
+    const shapes = [
+      (length: number) => text(length),
+      (length: number) => Array.from({ length: 2 + random(30) }, (_, i) => ({ role: i % 2 ? "user" : "assistant", content: text(random(length / 8)) })),
+      (length: number) => ({ args: JSON.stringify({ body: text(length) }), list: Array.from({ length: 40 }, () => text(300)) }),
+      (length: number) => Object.fromEntries(Array.from({ length: 2 + random(60) }, (_, i) => [`field ${i}`, text(random(length / 10))])),
+    ];
+    for (let round = 0; round < 60; round++) {
+      parts.length = 0;
+      await client.ingest({ runId: "r", spanType: "tool_call", input: shapes[round % shapes.length](40_000 + random(120_000)) });
+      await client.flush();
+      expect(sent.length).toBeLessThanOrEqual(MAX_PAYLOAD_CHARS);
+      expect(parts.filter((part) => sent.includes(part))).toEqual([]);
+    }
+  }, 30_000);
 });

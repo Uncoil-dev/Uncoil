@@ -10,34 +10,57 @@ runs the end of its step inside whatever the thread was doing at that moment, wh
 - The thread may be holding a lock. Waiting for it there would never end, so the client only sets the span aside
   (see `UncoilClient._send_span`).
 """
+import atexit
 import gc
-from _thread import get_ident
+import threading
 from contextvars import ContextVar, Token, copy_context
+from functools import partial
+from operator import methodcaller
 from typing import Any, Callable, Dict, Generic, Optional, Sequence, Tuple, TypeVar
 
 _T = TypeVar("_T")
 
-_thread: Optional[int] = None  # the thread that is collecting garbage right now
-_apart = False  # whether that thread is inside `end_in`, in a context that the interrupted code does not use
-_changes: Dict[Any, Any] = {}  # what code run by the collector set, instead of changing the interrupted context
+# Python tells `gc.callbacks` that a collection starts or stops, and drops every error that comes out of them. A signal that arrived
+# during the collection is handled at the first Python code after it. If that was a callback here, an error raised by the app's
+# handler, such as its time limit, would be lost. So these callbacks are C code only: `getattr(state, "start", info)` runs the
+# property below, which calls a method written in C.
+
+
+class _State(threading.local):
+    running = False  # whether this thread is collecting garbage right now
+    start = property(methodcaller("__setattr__", "running", True))
+    stop = property(methodcaller("__setattr__", "running", False))
+
+
+class _Changes(dict):
+    """What code run by the collector set, instead of changing the interrupted context. It is empty again for the next collection."""
+    start = stop = property(methodcaller("clear"))
+
+
+_state = _State()
+_changes = _Changes()
+# In `_changes` while the collector's thread is inside `Place.run`, in a context that the interrupted code does not use.
+_APART: Any = object()
 _MISSING: Any = object()
-
-
-def _notice(phase: str, info: Any) -> None:
-    global _thread, _apart
-    _thread = get_ident() if phase == "start" else None
-    _apart = False
-    if _changes:
-        _changes.clear()
-
-
 # Python implementations without this hook do not collect garbage in the middle of an operation.
-getattr(gc, "callbacks", []).append(_notice)
+_hooks = [partial(getattr, _state), partial(getattr, _changes)]
+getattr(gc, "callbacks", []).extend(_hooks)
+
+
+def _unhook() -> None:
+    for hook in _hooks:
+        if hook in gc.callbacks: gc.callbacks.remove(hook)
+
+
+# gevent and eventlet put their own class in the place of `threading.local`. It no longer works once Python shuts down, and every
+# collection from there on would print an error.
+if threading.local.__module__ != "_thread":
+    atexit.register(_unhook)
 
 
 def in_collection() -> bool:
     """Whether this code is run by the garbage collector."""
-    return _thread is not None and _thread == get_ident()
+    return _state.running
 
 
 _mark: "ContextVar[None]" = ContextVar("uncoil_mark", default=None)
@@ -55,17 +78,17 @@ class Place:
 
     def run(self, work: Callable[[], None]) -> None:
         """Run `work` with the values of the step."""
-        global _apart
         if self._copy is None:
             work()
         elif not in_collection():
             work() if self._is_current() else self._copy.run(work)
         else:
-            before, _apart = _apart, True
+            before = _changes.get(_APART, False)
+            _changes[_APART] = True
             try:
                 self._copy.run(work)
             finally:
-                _apart = before
+                _changes[_APART] = before
 
     def leave(self, end: Callable[[], None]) -> None:
         """Run the end of the step, which takes back what the step set."""
@@ -87,7 +110,7 @@ class Place:
 
 
 def _untouchable() -> bool:
-    return in_collection() and not _apart
+    return in_collection() and not _changes.get(_APART, False)
 
 
 class _Entry:

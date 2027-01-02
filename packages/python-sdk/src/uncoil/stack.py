@@ -3,6 +3,8 @@ import os
 from collections import deque
 from typing import List, Optional, Set
 
+from ._safe import raised_by_signal
+
 # Same cap as the TypeScript SDK.
 MAX_STACK_TRACE_CHARS = 4_000
 _MAX_FRAMES = 30
@@ -50,5 +52,6 @@ def stack_trace(error: Optional[BaseException], wanted: bool) -> Optional[str]:
             intro = "Caused by " if error.__cause__ is not None else "Raised while handling "
             error = error.__cause__ or (None if error.__suppress_context__ else error.__context__)
         return "\n\n".join(parts) or None
-    except Exception:  # an error class that cannot be read must not replace the error being recorded
+    except Exception as problem:  # an error class that cannot be read must not replace the error being recorded
+        if raised_by_signal(problem): raise
         return None

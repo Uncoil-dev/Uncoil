@@ -1,10 +1,12 @@
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { builtin } from "./builtin";
 import { proxyAnswer, proxyFor } from "./proxy-check";
 import { recentRuns } from "./recent-runs";
 import { UNCOIL_REGION_HOSTS, type UncoilRegion } from "./index";
 import { MASKED_KEY_FIX, ODD_KEY_FIX, isMaskedKey, keyUnderAnotherName, whereEnvWasLookedFor } from "./env-file";
 import { regionOfHost } from "./region";
+
+const { readFileSync } = builtin("node:fs", () => require("node:fs") as typeof import("node:fs"));
+const { join } = builtin("node:path", () => require("node:path") as typeof import("node:path"));
 
 export type DoctorStatus = "ok" | "warn" | "fail" | "skip";
 

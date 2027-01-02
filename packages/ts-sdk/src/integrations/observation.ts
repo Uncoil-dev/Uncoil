@@ -8,10 +8,13 @@ import {
   type SpanData,
 } from "../index";
 import { createId } from "../id";
-import { causeStepId, nextMoment } from "../cause";
+import { ignoreRejection } from "../callback";
+import { clock, msSince } from "../clock";
+import { causeStepId, nextMoment, readableError } from "../cause";
 import type { GuardStep } from "../guard";
 import { stepOpened } from "../unfinished";
 import { holdBack, mapToolArguments, saysOff, stripSpanContent, withErrorCode, type SpanPart } from "../privacy";
+import { isUnrecorded } from "../unrecorded";
 
 export type IntegrationOptions = {
   client?: UncoilClient;
@@ -76,7 +79,8 @@ export function observation(
   // Calls observed before they run (no scope) are checked by the run's guard first; a stop throws before the call.
   // Model and tool steps reported by a framework's callbacks (scoped) are checked and counted the same way; the
   // enclosing agent, trace and chain spans are not steps.
-  const countsAsStep = !scope || (!scope.root && !scope.ownGuard && (scope.type === "llm_call" || scope.type === "tool_call"));
+  const unsent = scope?.unsent || isUnrecorded();
+  const countsAsStep = !isUnrecorded() && (!scope || (!scope.root && !scope.ownGuard && (scope.type === "llm_call" || scope.type === "tool_call")));
   let guard = countsAsStep ? context?.guard : undefined;
   const scopedTool = scope?.type === "tool_call";
   const guardStep: GuardStep = {
@@ -93,6 +97,7 @@ export function observation(
     if (!scope?.reportOnly) throw stop;
   }
   const start = scope?.startedAt ?? Date.now();
+  const begun = clock() - (scope?.startedAt === undefined ? 0 : Date.now() - start);
   const startMoment = nextMoment();
   let ended = false;
   const data: SpanData = {
@@ -116,7 +121,7 @@ export function observation(
       /* Telemetry cannot change application behavior. */
     }
   };
-  const closed = scope?.unsent ? undefined : stepOpened(id, start, () => data, client);
+  const closed = unsent ? undefined : stepOpened(id, start, () => data, client);
   /** The cost and tokens that the guard has for this step. */
   let counted: { cost: number; tokens: number } | undefined;
   /** How the call ended, for a tracing processor that sends it. */
@@ -177,13 +182,13 @@ export function observation(
       data.metadata = { ...data.metadata, usage: raw };
       if (options.calculateCost)
         try {
-          const cost = options.calculateCost({
+          const cost = ignoreRejection(options.calculateCost({
             provider,
             model: actualModel,
             inputTokens: data.inputTokens,
             outputTokens: data.outputTokens,
             usage: raw,
-          });
+          }));
           if (Number.isFinite(cost) && cost >= 0) {
             data.costUsd = cost;
             data.metadata.costKnown = true;
@@ -193,54 +198,59 @@ export function observation(
         }
     },
     token() {
-      data.ttftMs ??= Date.now() - start;
+      data.ttftMs ??= msSince(begun);
     },
     /** `facts` are not recorded as such: the late input and whether the error hides its cause are for the run's guard, and `endedAt` is when the step ended if that was before now. */
     finish(output?: unknown, error?: unknown, cancelled = false, facts: { input?: unknown; vagueError?: boolean; endedAt?: number } = {}) {
       if (ended) return;
       ended = true;
       closed?.();
-      data.latencyMs = (facts.endedAt ?? Date.now()) - start;
-      data.output =
-        options.captureOutput === false ? "[not captured]" : (output ?? "");
-      if (error !== undefined || cancelled) {
-        data.errorType = cancelled
-          ? "AbortError"
-          : errorName(error);
-        data.errorMessage = integrationPayload(
-          cancelled
-            ? "Stream cancelled before completion"
-            : (errorField(error, "message") ?? String(error)),
-          { cut: false },
-        );
-      }
-      const causeId = causeStepId(error, data.spanId!, startMoment);
-      data.metadata = { ...withErrorCode(data.metadata, error), cancelled, ...(causeId ? { causeStepId: causeId } : {}) };
-      if (options.captureOutput === false && Array.isArray(data.metadata.toolCalls)) data.metadata.toolCalls = mapToolArguments(data.metadata.toolCalls, () => undefined);
-      if (facts.input !== undefined) guardStep.input = facts.input;
-      if (scope?.reportOnly && error === undefined && !cancelled) guard?.noteOutran(guardStep.type);
-      count({ output, error: error ?? (cancelled ? new Error("cancelled") : undefined), vagueError: facts.vagueError });
-      Object.assign(outcome, { error, cancelled });
-      if (scope?.unsent) return;
-      if (scope?.root) data.spanType = data.errorType ? "error" : "run_end";
-      safeSend(data);
-      if (implicit)
-        safeSend({
-          runId,
-          spanId: rootId,
-          spanType: data.errorType ? "error" : "run_end",
-          toolName: options.name ?? provider,
-          traceName: data.traceName,
-          input: data.input,
-          output: data.output,
-          latencyMs: data.latencyMs,
-          createdAt: data.createdAt,
-          metadata: { provider, implicitRoot: true },
-          ...(data.errorType
-            ? { errorType: data.errorType, errorMessage: data.errorMessage }
-            : {}),
-        });
+      // Whatever goes wrong while the call is described, the app gets its own result or error.
+      try { describe(output, error, cancelled, facts); } catch { /* this step is not recorded */ }
     },
   };
+  function describe(output: unknown, thrown: unknown, cancelled: boolean, facts: { input?: unknown; vagueError?: boolean; endedAt?: number }) {
+    const error = readableError(thrown);
+    data.latencyMs = facts.endedAt === undefined ? msSince(begun) : Math.max(0, facts.endedAt - start);
+    data.output =
+      options.captureOutput === false ? "[not captured]" : (output ?? "");
+    if (error !== undefined || cancelled) {
+      data.errorType = cancelled
+        ? "AbortError"
+        : errorName(error);
+      data.errorMessage = integrationPayload(
+        cancelled
+          ? "Stream cancelled before completion"
+          : (errorField(error, "message") ?? String(error)),
+        { cut: false },
+      );
+    }
+    const causeId = causeStepId(thrown, data.spanId!, startMoment);
+    data.metadata = { ...withErrorCode(data.metadata, error), cancelled, ...(causeId ? { causeStepId: causeId } : {}) };
+    if (options.captureOutput === false && Array.isArray(data.metadata.toolCalls)) data.metadata.toolCalls = mapToolArguments(data.metadata.toolCalls, () => undefined);
+    if (facts.input !== undefined) guardStep.input = facts.input;
+    if (scope?.reportOnly && error === undefined && !cancelled) guard?.noteOutran(guardStep.type);
+    count({ output, error: error ?? (cancelled ? new Error("cancelled") : undefined), vagueError: facts.vagueError });
+    Object.assign(outcome, { error, cancelled });
+    if (unsent) return;
+    if (scope?.root) data.spanType = data.errorType ? "error" : "run_end";
+    safeSend(data);
+    if (implicit)
+      safeSend({
+        runId,
+        spanId: rootId,
+        spanType: data.errorType ? "error" : "run_end",
+        toolName: options.name ?? provider,
+        traceName: data.traceName,
+        input: data.input,
+        output: data.output,
+        latencyMs: data.latencyMs,
+        createdAt: data.createdAt,
+        metadata: { provider, implicitRoot: true },
+        ...(data.errorType
+          ? { errorType: data.errorType, errorMessage: data.errorMessage }
+          : {}),
+      });
+  }
 }
 export type Observation = ReturnType<typeof observation>;

@@ -1,6 +1,9 @@
 import asyncio
 import os
+import random
 import contextvars
+import dataclasses
+import functools
 import json
 import re
 import sys
@@ -10,7 +13,7 @@ from concurrent.futures import ThreadPoolExecutor
 import pytest
 import uncoil
 from uncoil import UncoilClient
-from uncoil.cut import add_text
+from uncoil.cut import add_text, clean_and_cut, cut_text
 
 
 class Recorder(UncoilClient):
@@ -1125,3 +1128,204 @@ def test_no_half_of_a_short_hidden_value_is_left_at_the_end_of_that_start():
         client.ingest(spanType="tool", runId="r", input=[{"role": "user", "content": text}], output=text, errorMessage=text)
     assert len(client.sent) == 85
     assert not any(re.search("CUST|mnop", span["input"] + span["output"] + span["errorMessage"]) for span in client.sent)
+
+
+@dataclasses.dataclass
+class Person:
+    name: str
+    friends: list
+    pin: str = dataclasses.field(default="4711-hidden", repr=False)
+
+
+@pytest.mark.parametrize("make", [lambda name: {"name": name, "friends": []}, lambda name: Person(name, [])])
+def test_a_step_ends_quickly_for_objects_that_point_at_each_other(client, make):
+    people = [make(f"person {i}") for i in range(12)]
+    for person in people:
+        friends = person["friends"] if isinstance(person, dict) else person.friends
+        friends.extend(other for other in people if other is not person)
+    started = time.perf_counter()
+    client.ingest(spanType="tool", runId="r", input=people, output={"people": people}, metadata={"people": people})
+    assert time.perf_counter() - started < 5
+    span = client.sent[0]
+    for text in (span["input"], span["output"], json.dumps(span["metadata"])):
+        assert "person 0" in text and "truncated" in text and "hidden" not in text
+
+
+def test_a_list_too_large_to_write_in_full_keeps_its_first_and_its_last_items():
+    rows = json.loads(uncoil._payload([{"id": i} for i in range(300_000)]))
+    assert rows[:2] == [{"id": 0}, {"id": 1}] and rows[-1] == {"id": 299_999}
+
+
+def test_an_object_that_holds_itself_is_written_as_before():
+    loop = {"name": "loop"}
+    loop["self"] = loop
+    assert uncoil._payload(loop) == str(loop)
+
+
+class Column(list):
+    """Compares like a column of numpy or pandas: item by item, without one yes or no."""
+
+    def __eq__(self, other): return Column([item == other for item in self])
+    def __bool__(self): raise ValueError("The truth value is ambiguous")
+    __hash__ = None
+
+
+def test_a_value_named_type_that_cannot_be_compared_does_not_cost_the_step_its_content(client):
+    client.ingest(spanType="tool", runId="r", input={"type": Column(["image"]), "city": "Oslo"}, output={"type": Column(["image"]), "city": "Oslo"})
+    assert "Oslo" in client.sent[0]["input"] and "Oslo" in client.sent[0]["output"]
+
+
+def test_the_same_of_a_long_text_is_sent_as_when_the_whole_of_it_is_cleaned():
+    def say(words, count): return f"{words} and then some more. " * count
+    chat = [{"role": "user" if i == 150 else "tool" if i % 2 else "assistant", "content": say(f"message {i}", 5 if i % 7 else 900)} for i in range(400)]
+    rows = [{"id": i, "state": f"shipped {i}", "note": say("fine", i % 9)} for i in range(4_000)]
+    for value in (chat, rows, {"model": "m", "messages": chat, "rows": rows}, say("plain", 20_000), json.dumps({"args": json.dumps(rows)})):
+        whole = value if isinstance(value, str) else json.dumps(value)
+        assert uncoil._payload(value) == cut_text(whole, uncoil.MAX_PAYLOAD_CHARS)
+
+
+def test_only_a_part_of_a_chat_with_long_messages_goes_through_the_rules():
+    lengths = []
+
+    def clean(text):
+        lengths.append(len(text))
+        return text
+    def without_counts(text): return re.sub(r"truncated \d+ chars", "", text)
+    for lines in (1_200, 2_500, 10_000):
+        lengths.clear()
+        chat = [item for _ in range(30) for item in ({"role": "user", "content": "a line about order 7\n" * lines}, {"role": "assistant", "content": "ok"})]
+        sent = clean_and_cut(json.dumps(chat), uncoil.MAX_PAYLOAD_CHARS, clean)
+        assert sum(lengths) < 200_000
+        assert without_counts(sent) == without_counts(cut_text(json.dumps(chat), uncoil.MAX_PAYLOAD_CHARS))
+
+
+def test_short_items_after_a_long_first_one_stay():
+    for lines in (1_200, 2_500, 10_000):
+        result = ["a line about order 7\n" * lines, "ok", "second"] + [f"row {i} " * 2_000 for i in range(60)]
+        assert json.loads(uncoil._payload(result))[1:3] == ["ok", "second"]
+
+
+def test_no_part_of_a_secret_from_any_place_in_a_long_text_is_sent(client):
+    dice, parts = random.Random(1), []
+
+    def token(length): return "".join(dice.choice("ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789") for _ in range(length))
+    def words(length):
+        text = ""
+        while len(text) < length: text += dice.choice(["the", "order", "was", "sent", "back", "in", "May,", "7"]) + dice.choice([" "] * 11 + ["\n"])
+        return text
+    def note(secret):
+        """Keep the start and the end of a secret, which is what a cut through it would leave."""
+        parts.extend((secret[:16], secret[-16:]))
+        return secret
+    def long(): return token(40 + dice.randrange(200) if dice.randrange(8) else 5_000 + dice.randrange(20_000))
+    secrets = [
+        lambda: f"sk-proj-{note(long())}",
+        lambda: f"password={note(long())}",
+        lambda: f"Authorization: Bearer {note(long())}",
+        lambda: f'"token": "{note(long())}"',
+        lambda: f"eyJ{note(token(20))}.{note(long())}.{note(token(40))}",
+        lambda: f"{note(token(20).lower())}@example.com",
+        lambda: note("4111 1111 1111 1111"),
+        lambda: "-----BEGIN RSA " + "PRIVATE KEY-----\n" + "\n".join(note(token(64)) for _ in range(10 + dice.randrange(90))) + "\n-----END RSA PRIVATE KEY-----",
+    ]
+    def text(length):
+        written = ""
+        while len(written) < length: written += f"{words(dice.randrange(200 if dice.randrange(3) else 5_000))} {dice.choice(secrets)()} "
+        return written
+    shapes = [
+        text,
+        lambda length: [{"role": "user" if i % 2 else "assistant", "content": text(dice.randrange(length // 8))} for i in range(2 + dice.randrange(30))],
+        lambda length: {"args": json.dumps({"body": text(length)}), "list": [text(300) for _ in range(40)]},
+        lambda length: {f"field {i}": text(dice.randrange(length // 10)) for i in range(2 + dice.randrange(60))},
+    ]
+    for turn in range(60):
+        parts.clear()
+        client.sent.clear()
+        value = shapes[turn % len(shapes)](40_000 + dice.randrange(120_000))
+        client.ingest(spanType="tool", runId="r", input=value, errorMessage=uncoil._clean_text(value))
+        for sent in (client.sent[0]["input"], client.sent[0]["errorMessage"]):
+            assert len(sent) <= uncoil.MAX_PAYLOAD_CHARS and "\ue000" not in sent
+            assert [part for part in parts if part in sent] == []
+
+
+@pytest.mark.parametrize("what", ["record fails", "recursion"])
+def test_the_app_gets_its_own_error_when_its_step_cannot_be_recorded(client, monkeypatch, what):
+    def deeper():
+        with uncoil.span("step", client=client): deeper()
+
+    if what == "recursion":
+        # At the limit Python has no room left to take the innermost steps back, so they stay open in this context.
+        with pytest.raises(RecursionError): contextvars.copy_context().run(deeper)
+        return
+    monkeypatch.setattr(client, "ingest", lambda **step: 1 / 0)
+    with pytest.raises(KeyError):
+        with uncoil.span("step", client=client): raise KeyError("own")
+
+
+@pytest.mark.parametrize("redact", [None, {"fn": str.lower}])
+def test_recording_and_the_guard_stay_on_after_an_error_of_a_signal_handler_in_our_masking(monkeypatch, redact):
+    class TooLate(Exception): pass
+    recorder, restore, late = Recorder(redact=redact), uncoil.restore, [True]
+
+    def interrupted(var, *rest):
+        # Where a time limit of the app can stop us: just before the mark for the redact function is taken back.
+        if var is uncoil._own_work and late: raise late.pop() and TooLate()
+        restore(var, *rest)
+
+    monkeypatch.setattr(uncoil, "restore", interrupted)
+
+    def job():
+        try: recorder.ingest(spanType="tool", runId="r", input="x")
+        except TooLate: pass
+        recorder.sent.clear()
+        with pytest.raises(uncoil.GuardStopError):
+            with uncoil.span("job", client=recorder, root=True, guard=uncoil.GuardPolicy(max_steps=2)):
+                for _ in range(5):
+                    with uncoil.span("step", client=recorder): pass
+    contextvars.copy_context().run(job)
+    assert len([span for span in recorder.sent if span.get("toolName") == "step"]) >= 2
+
+
+def test_steps_of_the_app_in_on_error_are_recorded_and_guarded():
+    stopped = []
+
+    def on_error(error):
+        try:
+            with uncoil.span("tell the team", client=recorder, root=True, guard=uncoil.GuardPolicy(max_steps=1)):
+                for _ in range(3):
+                    with uncoil.span("step", client=recorder): pass
+        except uncoil.GuardStopError: stopped.append(error.code)
+
+    recorder = Recorder(on_error=on_error)
+
+    def sender():
+        uncoil._own_work.set(True)
+        recorder._report(uncoil.UncoilError("outage", "", ""))
+    contextvars.copy_context().run(sender)
+    assert stopped == ["outage"] and "step" in by_name(recorder.sent)
+
+
+@pytest.mark.parametrize("how", ["pool", "later in a pool", "later on this thread", "gevent"])
+def test_traced_code_that_redact_starts_elsewhere_is_not_recorded(how):
+    """Recording it would call redact again, which would start it again, without end."""
+    spawn = pytest.importorskip("gevent").spawn if how == "gevent" else None
+    calls, later = [], []
+    pool = ThreadPoolExecutor(4)
+
+    def helper(text):
+        with uncoil.span("look up names", client=recorder, input=text): return text
+
+    def redact(text):
+        calls.append(text)
+        if len(calls) > 20: return text
+        if spawn: return spawn(contextvars.copy_context().run, helper, text).get()
+        work = functools.partial(contextvars.copy_context().run, helper, text)
+        if how == "pool": return pool.submit(work).result(5)
+        later.append(work)
+        return text
+
+    recorder = Recorder(redact={"fn": redact})
+    recorder.ingest(spanType="tool", runId="r", input="x")
+    for work in later: pool.submit(work).result(5) if how == "later in a pool" else work()
+    pool.shutdown()
+    assert len(recorder.sent) == 1 and len(calls) <= 4

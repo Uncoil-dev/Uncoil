@@ -1,3 +1,5 @@
+import contextvars
+import os
 import socket
 import threading
 import time
@@ -856,3 +858,32 @@ class TestHowTheRunEnds:
 
         assert run("gpt-4o") == []
         assert run(*BOTH) == ["error"]
+
+    def test_many_calls_at_once_each_get_their_whole_latency_budget(self):
+        client = UncoilClient(api_key="", on_error=lambda error: None)
+        policy = RuntimePolicy(enforcement_mode="enforce", latency_budget_ms=800, max_attempts=0)
+        place = contextvars.ContextVar("place", default="")
+        answers = []
+
+        def agent(number):
+            place.set(number)
+            answers.append(client.orchestrate(policy, lambda model, token: time.sleep(0.4) or (place.get(), threading.current_thread().daemon), "m"))
+
+        agents = [threading.Thread(target=agent, args=(number,)) for number in range(16)]
+        for thread in agents: thread.start()
+        for thread in agents: thread.join()
+        assert sorted(answers) == [(number, True) for number in range(16)]
+
+    @pytest.mark.skipif(not hasattr(os, "fork"), reason="needs fork")
+    @pytest.mark.filterwarnings("ignore::DeprecationWarning")
+    def test_a_latency_budget_works_in_a_forked_child(self):
+        client = UncoilClient(api_key="", on_error=lambda error: None)
+        ask = lambda: client.orchestrate(RuntimePolicy(enforcement_mode="enforce", latency_budget_ms=500, max_attempts=0), lambda model, token: "ok", "m")
+        assert ask() == "ok"
+        child = os.fork()
+        if child == 0:
+            try:
+                os._exit(0 if ask() == "ok" else 1)
+            except BaseException:
+                os._exit(2)
+        assert os.waitpid(child, 0)[1] == 0

@@ -5,6 +5,7 @@
  * the innermost open step has been quiet for `NOTE_AFTER_MS`, a small note about it is sent: its name, its kind and when it
  * started, never its input. The note's id is the step's id plus `NOTE_SUFFIX`, so Uncoil drops it once the step itself arrives.
  */
+import { clock, msSince } from "./clock";
 import type { SpanData } from "./index";
 
 export const NOTE_AFTER_MS = 30_000;
@@ -28,10 +29,11 @@ export function stepOpened(spanId: string, started: number, read: () => Named, c
   const around = parent ? open.get(parent) : undefined;
   const inContext = keepContext();
   const step: OpenStep = { inside: 0 };
+  const begun = clock();
   step.note = () => {
     step.note = undefined;
     if (open.get(spanId) === step) open.delete(spanId);
-    try { inContext(() => void client.ingest(noteFor(spanId, started, read())).catch(() => {})); } catch { /* Tracing never breaks the app. */ }
+    try { inContext(() => void client.ingest(noteFor(spanId, started, msSince(begun), read())).catch(() => {})); } catch { /* Tracing never breaks the app. */ }
   };
   open.set(spanId, step);
   if (around) {
@@ -50,6 +52,14 @@ export function stepOpened(spanId: string, started: number, read: () => Named, c
   };
 }
 
+/** Sends the notes that are still due, because the process ends now and these steps never will. Steps with one inside are not named. */
+export function noteOpenSteps() {
+  for (const step of [...open.values()]) {
+    clearTimeout(step.timer);
+    if (step.inside === 0) step.note?.();
+  }
+}
+
 function wait(step: OpenStep) {
   if (!step.note) return;
   try {
@@ -58,8 +68,7 @@ function wait(step: OpenStep) {
   } catch { /* Some runtimes refuse timers outside a request. */ }
 }
 
-function noteFor(spanId: string, started: number, step: Named): SpanData {
-  const openFor = Date.now() - started;
+function noteFor(spanId: string, started: number, openFor: number, step: Named): SpanData {
   const { runId, traceName, sessionId, endUserId, environment, release, tags } = step;
   return {
     runId, traceName, sessionId, endUserId, environment, release, tags,

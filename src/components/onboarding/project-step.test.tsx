@@ -59,6 +59,7 @@ describe("ProjectStep", () => {
   it("does not say the confirmation email was sent when the send was refused or never left", async () => {
     expect(await resendConfirmation(async () => ({ error: { status: 429 } }), "a@example.com")).toEqual({ sent: false, note: "Too many tries. Wait a minute, then try again." });
     expect((await resendConfirmation(async () => { throw new TypeError("Failed to fetch"); }, "a@example.com")).sent).toBe(false);
+    expect((await resendConfirmation(async () => ({ error: { code: "EMAIL_ALREADY_VERIFIED" } }), "a@example.com")).note).toContain("already confirmed");
     expect(await resendConfirmation(async () => ({}), "a@example.com")).toEqual({ sent: true, note: verificationSentMessage("a@example.com") });
   });
 

@@ -60,6 +60,7 @@ export function ProjectStep() {
     const email = session.user.email;
     const { sent, note } = await resendConfirmation(() => authClient.sendVerificationEmail({ email, callbackURL: "/onboarding/project" }), email);
     if (!sent) return setError(note);
+    setError("");
     setSentNote(note);
     setVerificationSent(true);
   }

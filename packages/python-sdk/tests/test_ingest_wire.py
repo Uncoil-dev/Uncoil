@@ -1,7 +1,10 @@
 import json
 import logging
 import re
+import signal
 import socket
+import subprocess
+import sys
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -300,8 +303,6 @@ for i in range({steps}):
 
 
 def run_exit_script(**options):
-    import subprocess
-    import sys
     import time
     started = time.monotonic()
     done = subprocess.run([sys.executable, "-c", EXIT_SCRIPT.format(**{"spool": False, "status": 202, "steps": 100, "delay": 0.03, **options})], capture_output=True, text=True, timeout=40)
@@ -527,9 +528,6 @@ def test_a_few_steps_are_still_sent_in_order(tmp_path):
 def test_a_worker_process_sends_its_steps_before_it_ends(tmp_path, method):
     import http.server
     import multiprocessing
-    import subprocess
-    import sys
-    import threading
     if method not in multiprocessing.get_all_start_methods(): pytest.skip("not on this system")
     got = []
 
@@ -642,3 +640,57 @@ def test_an_answer_that_keeps_dripping_is_given_up_on(monkeypatch, ask):
     with listener, pytest.raises(TimeoutError):
         ask(client)
     assert time.monotonic() - started < 1.5
+
+
+def test_an_error_raised_by_a_signal_handler_leaves_no_lock_held(ingest_server):
+    host, received, rejected, _ = ingest_server
+    script = f"""
+import sys, threading, uncoil
+client = uncoil.UncoilClient(api_key={KEY!r}, host={host!r})
+with uncoil.span("first", client=client): pass
+assert client.flush(5)
+
+def interrupt(frame, event, arg):
+    # What a handler that raises does at the worst moment: a plain lock is taken and nothing protects it yet.
+    if event == "return" and frame.f_code is threading.Condition.__enter__.__code__ and type(frame.f_locals["self"]._lock) is type(threading.Lock()):
+        sys.setprofile(None)
+        raise TimeoutError
+
+sys.setprofile(interrupt)
+try:
+    with uncoil.span("second", client=client): pass
+except TimeoutError:
+    pass
+finally:
+    sys.setprofile(None)
+with uncoil.span("third", client=client): pass
+assert client.flush(3)
+"""
+    subprocess.run([sys.executable, "-c", script], check=True, timeout=10)
+    assert [step["toolName"] for step in received][-1] == "third"
+
+
+@pytest.mark.skipif(not hasattr(signal, "SIGALRM"), reason="needs signals")
+def test_a_signal_handler_can_record_and_flush_while_a_step_is_being_queued(ingest_server):
+    host, received, rejected, _ = ingest_server
+    script = f"""
+import signal, threading, uncoil
+client = uncoil.UncoilClient(api_key={KEY!r}, host={host!r})
+
+class Interrupts(threading.Thread):  # looked at while the lock around the senders is held
+    def is_alive(self):
+        signal.raise_signal(signal.SIGALRM)
+        return False
+
+def handler(number, frame):
+    with uncoil.span("in the handler", client=client): pass
+    client.flush(0.2)
+
+signal.signal(signal.SIGALRM, handler)
+client._senders = {{Interrupts()}}
+with uncoil.span("step", client=client): pass
+client._senders = {{sender for sender in client._senders if type(sender) is threading.Thread}}
+assert client.flush(5)
+"""
+    subprocess.run([sys.executable, "-c", script], check=True, timeout=15)
+    assert sorted(step["toolName"] for step in received) == ["in the handler", "step"]

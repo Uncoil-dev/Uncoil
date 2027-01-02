@@ -854,7 +854,7 @@ def test_a_step_ended_by_the_garbage_collector_never_waits_for_a_lock_its_thread
     assert run_script("""
 def work():
     abandon()
-    with client._sender_lock, client._queue.mutex:
+    with client._sender_lock:
         gc.collect()
 
 gc.disable()

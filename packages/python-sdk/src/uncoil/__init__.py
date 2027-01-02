@@ -35,7 +35,7 @@ from .spool import Spool
 from . import _signals
 from ._collecting import Place, Var, in_collection
 import _thread
-from _thread import start_new_thread
+from _thread import get_ident, start_new_thread
 from ._unfinished import reset_after_fork as _forget_open_steps, step_closed, step_opened
 from ._streams import OpenStep, StreamStep, elapsed_ms, end_open_streams, is_stream_function, note_flush, restore, wrap_generator
 from ._diagnostic_tokens import _after_secret_name, redact_numeric_parts
@@ -361,7 +361,8 @@ def _clean_text(value: Any) -> str:
     else:
         try:
             value = json.dumps(without_images(value), default=str)
-        except Exception:
+        except Exception as error:
+            if raised_by_signal(error): raise
             value = hide_image_data(str(value))
     if not value.isascii():
         value = value.encode("utf-8", "replace").decode("utf-8")  # half of a character pair cannot be sent
@@ -380,17 +381,20 @@ def _cap_metadata(metadata: Dict[str, Any]) -> Dict[str, Any]:
         text: Optional[str] = None
         try:
             value = without_images(value)
-        except Exception:
+        except Exception as error:
+            if raised_by_signal(error): raise
             try:
                 value = hide_image_data(str(value))
-            except Exception:  # an object whose own repr fails must not break the caller's agent
+            except Exception as problem:  # an object whose own repr fails must not break the caller's agent
+                if raised_by_signal(problem): raise
                 value = f"[{type(value).__name__} could not be read]"
         if isinstance(value, str):
             text = value
         elif isinstance(value, (dict, list, tuple)):
             try:
                 text = json.dumps(value, default=str, separators=(",", ":"), ensure_ascii=False)
-            except Exception:
+            except Exception as error:
+                if raised_by_signal(error): raise
                 text = None
         if text is not None and len(text) > MAX_PAYLOAD_CHARS:
             value = cut_text(text, MAX_PAYLOAD_CHARS)
@@ -740,8 +744,9 @@ def _reset_clients_after_fork() -> None:
     global _LIVE_CLIENTS_LOCK
     _LIVE_CLIENTS_LOCK = threading.RLock()
     for live in _live_clients():
-        live._queue = queue.Queue(maxsize=live.MAX_QUEUED_SPANS)
-        live._signal_lock = threading.Lock()
+        live._queue = queue.SimpleQueue()
+        live._inside = []
+        live._signal_lock = threading.RLock()
         live._own_spend_lock = threading.RLock()
         live._signals = set()
         live._senders = set()
@@ -754,13 +759,15 @@ def _reset_clients_after_fork() -> None:
         live._unsent_chars = 0
         live._held = collections.deque()
         live._failing_since = live._last_failed = None
-        live._gate = threading.Condition()
+        live._gate_lock = threading.RLock()
+        live._gate = threading.Condition(live._gate_lock)
         live._line = collections.deque()
         live._set_aside.clear()
         live._moving.clear()
         live._aside_thread = False
         live._unsent = 0
-        live._all_sent = threading.Condition()
+        live._sent_lock = threading.RLock()
+        live._all_sent = threading.Condition(live._sent_lock)
         if live._http is not None:
             # Open connections are shared with the parent, so an answer could reach the wrong process. The old client is
             # kept, not closed: closing it could end the parent's connections.
@@ -979,7 +986,12 @@ class UncoilClient:
         self._own_spend: Dict[str, float] = {}
         self._own_spend_lock = threading.RLock()  # the garbage collector can end a step while this thread holds it
         self._prompt_cache: Dict[str, Any] = {}
-        self._queue: "queue.Queue[_Waiting]" = queue.Queue(maxsize=self.MAX_QUEUED_SPANS)
+        # The app's own thread goes through the locks and the queue below, and a signal handler of the app can stop it there at any
+        # moment. Entering a `Condition` or a `queue.Queue` is Python code: an exception raised by such a handler can leave it locked
+        # for good. Entering a plain lock or a `SimpleQueue` is not. So a condition is only entered through its own lock.
+        self._queue: "queue.SimpleQueue[_Waiting]" = queue.SimpleQueue()
+        # The threads that are putting a span in the queue. A signal handler that records a step there cannot wait for its own thread.
+        self._inside: List[int] = []
         self._senders: "set[threading.Thread]" = set()
         self._paused_until = 0.0  # monotonic time before which the senders hold back after a 429, or while Uncoil is unreachable
         self._outage_tries = 0  # tries in a row that found Uncoil unreachable; 0 while it answers
@@ -992,7 +1004,8 @@ class UncoilClient:
         self._held_turn = False
         # Requests open at once. A 429 for a small per-minute limit brings it down to one, and it grows again while spans are
         # taken, so several busy programs with one key get few refusals. A Free key with many refusals is paused.
-        self._gate = threading.Condition()
+        self._gate_lock = threading.RLock()
+        self._gate = threading.Condition(self._gate_lock)
         self._line: "collections.deque[object]" = collections.deque()  # senders waiting for a request to finish, in the order they came
         self._max_open = self.MAX_SENDERS
         self._taken_since_growth = 0
@@ -1006,8 +1019,9 @@ class UncoilClient:
         self._finish_lock = threading.Lock()
         # Counted here because the queue that gevent puts in place of Python's has no such count to wait for.
         self._unsent = 0
-        self._all_sent = threading.Condition()
-        self._signal_lock = threading.Lock()
+        self._sent_lock = threading.RLock()
+        self._all_sent = threading.Condition(self._sent_lock)
+        self._signal_lock = threading.RLock()
         self._signals: "set[Future[None]]" = set()
         with _LIVE_CLIENTS_LOCK:
             _LIVE_CLIENTS.add(self)
@@ -1154,9 +1168,9 @@ class UncoilClient:
         """Hand the span to the background sender so tracing never waits on the network."""
         if sys.is_finalizing():
             return  # Python is shutting down and starts no more threads
-        if in_collection():
-            # The garbage collector may have interrupted this very thread while it held one of the locks below, so another
-            # thread takes over. This is the plain start, because `Thread.start()` waits for a lock too.
+        if in_collection() or get_ident() in self._inside:
+            # The garbage collector or a signal handler may have interrupted this very thread while it held one of the locks below, so
+            # another thread takes over. This is the plain start, because `Thread.start()` waits for a lock too.
             self._set_aside.append(span)
             # With gevent put in after this import, a thread started here could not start a sender that runs.
             if not self._aside_thread and _thread.start_new_thread is start_new_thread:
@@ -1170,17 +1184,22 @@ class UncoilClient:
         if self._set_aside: self._send_set_aside()
 
     def _send_set_aside(self) -> None:
+        me = get_ident()
+        if me in self._inside:
+            return  # a signal handler; the code it stopped goes on with this
         self._aside_thread = False
         while self._set_aside:
             problem = None
-            self._moving.append(None)
+            self._inside.append(me)
             try:
+                self._moving.append(None)
                 problem = self._put_in_queue(self._set_aside.popleft())
             except IndexError:
                 pass  # another thread took it
             finally:
                 self._moving.pop()
-                with self._all_sent:
+                self._inside.remove(me)
+                with self._sent_lock:
                     self._all_sent.notify_all()
             if problem: self._report(problem)
 
@@ -1203,47 +1222,60 @@ class UncoilClient:
 
     def _put_in_queue(self, span: Dict[str, Any]) -> "Optional[UncoilError]":
         """Returns what went wrong, for the caller to report: `on_error` is the app's own code, which may flush or wait."""
+        me = get_ident()
+        self._inside.append(me)
+        try:
+            return self._put(span)
+        finally:
+            self._inside.remove(me)
+
+    def _put(self, span: Dict[str, Any]) -> "Optional[UncoilError]":
         if self._spool and isinstance(span.get("spanId"), str):
             try:
                 self._spool.write(span["spanId"], json.dumps(span, default=str))
-            except Exception:
-                pass
+            except Exception as error:
+                if raised_by_signal(error): raise
         key = _signals.scope(self.host, self.project_id, self.api_key, span.get("runId"))
         ticket = _signals.register(key, span.get("spanId"), not span.get("parentSpanId") and span.get("spanType") in ("run_end", "error"))
-        startup_failed = False
+        startup_failed = counted = queued = False
         size = _text_size(span)
-        with self._sender_lock:
-            self._senders = {sender for sender in self._senders if sender.is_alive()}
-            busy = len(self._senders)
-            if busy == 0 or (busy < self.MAX_SENDERS and self._queue.qsize() >= busy * self.SPANS_PER_SENDER):
-                try:
-                    sender = threading.Thread(target=self._send_queued, name="uncoil-sender", daemon=True)
-                    sender.start()
-                except Exception:
-                    startup_failed = busy == 0
-                else:
-                    self._senders.add(sender)
-            if not startup_failed:
-                with self._all_sent:
-                    too_much = self._failing_since is not None and self._unsent_chars + size > self.MAX_OUTAGE_CHARS
-                    self._unsent += 1
-                    self._unsent_chars += size
-                try:
-                    if too_much or self._queue.qsize() + len(self._held) >= self._queue.maxsize:
-                        raise queue.Full
-                    self._queue.put_nowait(_Waiting(span, key, ticket, size))
-                    self._queued += 1
-                    return None
-                except queue.Full:
-                    self._span_done(size)
-        _signals.settle(key, ticket, False)
+        try:
+            with self._sender_lock:
+                self._senders = {sender for sender in self._senders if sender.is_alive()}
+                busy = len(self._senders)
+                if busy == 0 or (busy < self.MAX_SENDERS and self._queue.qsize() >= busy * self.SPANS_PER_SENDER):
+                    try:
+                        sender = threading.Thread(target=self._send_queued, name="uncoil-sender", daemon=True)
+                        sender.start()
+                    except Exception as error:
+                        if raised_by_signal(error): raise
+                        startup_failed = busy == 0
+                    else:
+                        self._senders.add(sender)
+                if not startup_failed:
+                    with self._sent_lock:
+                        too_much = self._failing_since is not None and self._unsent_chars + size > self.MAX_OUTAGE_CHARS
+                        if not too_much and self._queue.qsize() + len(self._held) < self.MAX_QUEUED_SPANS:
+                            self._unsent += 1
+                            self._unsent_chars += size
+                            counted = True
+                    if counted:
+                        item = _Waiting(span, key, ticket, size)
+                        queued = True  # set first: once the call below is made, the span is in the queue, also when a signal handler raises there
+                        self._queue.put(item)
+                        self._queued += 1
+                        return None
+        finally:
+            if not queued:  # also when a signal handler of the app raised in the middle of this
+                if counted: self._span_done(size)
+                _signals.settle(key, ticket, False)
         if startup_failed:
             return UncoilError("sender_failed", "Could not start the Uncoil sender.", "Check the process thread limits. This span was not sent.")
         self._log(f"dropped span {span.get('toolName') or span.get('spanType')!r}: {self._queue.qsize() + len(self._held)} spans already waiting")
         return UncoilError("queue_full", "Too many spans are waiting to be sent to Uncoil.", f"Check your network and the host setting, or lower the volume with sample_rate. For now, {self._unsent_fate('new spans')}")
 
     def _take_held(self) -> Optional[_Waiting]:
-        with self._all_sent:
+        with self._sent_lock:
             now = time.monotonic()
             for item in self._held:
                 if item.not_before <= now:
@@ -1280,7 +1312,7 @@ class UncoilClient:
             try:
                 answer = self._send_until_answered(item)
                 if answer is _UNREACHABLE:
-                    with self._all_sent:
+                    with self._sent_lock:
                         self._held.append(item)
                         self._all_sent.notify_all()  # a flush may not want to wait for the next try
                     continue
@@ -1292,7 +1324,7 @@ class UncoilClient:
             with self._finish_lock:
                 self._accepted += accepted
                 try:
-                    if self._spool and self._unsent == 1:
+                    if self._spool and self._unsent <= 1:
                         self._spool.compact()
                 finally:
                     self._span_done(item.size)
@@ -1325,7 +1357,7 @@ class UncoilClient:
 
     def _pause_for_outage(self, span: Dict[str, Any], accepted_at_start: int, may_be_the_span: bool, retry_after: float = 0.0) -> None:
         """Uncoil could not be reached: hold all sends back for a while, longer each time. Requests that failed together count once."""
-        with self._gate:
+        with self._gate_lock:
             now = time.monotonic()
             if self._failing_since is None:
                 self._failing_since = now
@@ -1341,10 +1373,10 @@ class UncoilClient:
 
     def _end_outage_pause(self, answered: bool = False) -> None:
         if not answered:
-            with self._all_sent:
+            with self._sent_lock:
                 for item in self._held:
                     item.not_before = 0.0
-        with self._gate:
+        with self._gate_lock:
             if self._outage_tries:
                 self._paused_until = 0.0
                 if answered:
@@ -1352,10 +1384,10 @@ class UncoilClient:
                 self._gate.notify_all()
 
     def _span_done(self, size: int) -> None:
-        with self._all_sent:
+        with self._sent_lock:
             self._unsent -= 1
             self._unsent_chars -= size
-            if not self._unsent:
+            if self._unsent <= 0:
                 self._all_sent.notify_all()
 
     def _report_unsent(self) -> None:
@@ -1404,9 +1436,12 @@ class UncoilClient:
         deadline = time.monotonic() + (math.inf if timeout is None else timeout)
         # In an outage a flush of up to the usual 10 seconds waits for the tries under way, not for the next one, so a web request that flushes stays quick.
         waits_for_next_try = timeout is None or timeout > 10
+        inside = get_ident() in self._inside
+        if inside:  # a signal handler stopped this thread while it held what sending needs, so there is not much to wait for
+            deadline = min(deadline, time.monotonic() + 2)
         self._send_set_aside()
-        with self._all_sent:
-            while self._unsent or self._moving:
+        with self._sent_lock:
+            while self._unsent > 0 or self._moving:
                 remaining = deadline - time.monotonic()
                 if remaining <= 0 or self._held_until(deadline, waits_for_next_try):
                     return False
@@ -1418,7 +1453,7 @@ class UncoilClient:
                 signal.result(timeout=min(max(0.0, deadline - time.monotonic()), threading.TIMEOUT_MAX))
             except FuturesTimeout:
                 return False
-        return True
+        return not (inside and self._set_aside)
 
     def _post_span(self, span: Dict[str, Any]) -> Any:
         """Send one span from a background sender; a 502, 503 or 504 is retried once after Retry-After (default 1s, at most 5s).
@@ -1426,7 +1461,7 @@ class UncoilClient:
         while True:
             wait = self._paused_until - time.monotonic()
             if wait > 0 and self._outage_tries:
-                with self._gate:
+                with self._gate_lock:
                     self._gate.wait(wait)  # ends early when Uncoil answers again or the program ends
                 continue
             if wait > 0:
@@ -1468,12 +1503,12 @@ class UncoilClient:
                     self._plan_used_up_until = time.monotonic() + _retry_after_seconds(response, 3600.0)
                     return False
                 # Repeated 429s pause the key, so every sender holds back until Retry-After has passed. The limit is per minute.
-                with self._gate:
+                with self._gate_lock:
                     self._paused_until = time.monotonic() + _retry_after_seconds(response, 60.0)
                     if _has_small_limit(response):
                         self._max_open, self._taken_since_growth = 1, 0
             elif self._max_open < self.MAX_SENDERS and 200 <= status < 300:
-                with self._gate:
+                with self._gate_lock:
                     self._taken_since_growth += 1
                     if self._taken_since_growth >= SPANS_TAKEN_PER_EXTRA_REQUEST:
                         self._max_open, self._taken_since_growth = self._max_open + 1, 0
@@ -1487,14 +1522,14 @@ class UncoilClient:
             self._report(UncoilError("network", f"Could not reach Uncoil ({e}).", f"Check your internet connection and the host setting. Your app keeps running. {fate}"))
             return _UNREACHABLE if unreachable else False
         finally:
-            with self._gate:
+            with self._gate_lock:
                 self._posting -= 1
                 self._gate.notify_all()
 
     def _start_request(self) -> bool:
         """Wait in line until one more request may be open, and count it. False when Uncoil asked for a pause meanwhile."""
         me = object()
-        with self._gate:
+        with self._gate_lock:
             self._line.append(me)
             try:
                 waited = False

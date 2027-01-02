@@ -3,6 +3,8 @@ import hashlib
 import os
 from typing import List, Optional, Set, Tuple, Union
 
+from ._safe import raised_by_signal
+
 # Files that mark the folder of one agent's project.
 PROJECT_FILES = ("package.json", "pyproject.toml", "requirements.txt", "setup.py", ".git")
 # How many of the newest run ids the setup check asks about.
@@ -75,7 +77,8 @@ def _append(line: str) -> None:
         if not _written:
             os.makedirs(os.path.dirname(_file), mode=0o700, exist_ok=True)
         _write(_file, f"{line}\n", os.O_APPEND)
-    except Exception:
+    except Exception as error:
+        if raised_by_signal(error): raise
         _broken = True  # a read-only disk
 
 
@@ -97,8 +100,8 @@ def remember_run(run_id: str) -> None:
     try:
         if _file and len(_written) % 500 == 0 and os.path.getsize(_file) > MAX_FILE_BYTES:
             _write(_file, "\n".join(reversed(_last_ids(_file))) + "\n", os.O_TRUNC)
-    except Exception:
-        pass  # the file is trimmed next time
+    except Exception as error:  # the file is trimmed next time
+        if raised_by_signal(error): raise
     if len(_written) >= 1000:
         _written.clear()
     _written.add(run_id)

@@ -13,6 +13,7 @@ from datetime import datetime, timezone
 from typing import Any, Callable, Dict, Optional
 
 from ._collecting import in_collection
+from ._safe import raised_by_signal
 
 NOTE_AFTER_SECONDS = 30.0
 CHECK_EVERY_SECONDS = 5.0
@@ -42,11 +43,12 @@ def step_opened(span_id: str, client: Any, parent: Optional[str], read: Callable
         return
     _open[span_id] = _Open(client, parent, read)
     if _watcher is None:
-        _watcher = threading.Thread(target=_watch, name="uncoil-unfinished", daemon=True)
         try:
+            _watcher = threading.Thread(target=_watch, name="uncoil-unfinished", daemon=True)
             _watcher.start()
-        except Exception:
-            _watcher = None  # no more threads; the next step tries again
+        except Exception as error:
+            _watcher = None  # no more threads, or a sub-interpreter without them; the next step tries again
+            if raised_by_signal(error): raise
 
 
 def step_closed(span_id: str) -> None:

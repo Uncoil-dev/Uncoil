@@ -2,6 +2,8 @@
 from itertools import count
 from typing import Optional
 
+from ._safe import raised_by_signal
+
 # On the error: the id of the step it left first, and when that step ended.
 _TIED_TO = "_uncoil_tied_to"
 # Code raises these by accident. One raised while another error was handled is a bug in the handler, not a new name for that error.
@@ -32,5 +34,6 @@ def cause_step_id(error: BaseException, step_id: str, started_at: int) -> Option
             if found: break
         setattr(error, _TIED_TO, (step_id, next_moment()))
         return found[0] if found else None
-    except Exception:  # an error class that cannot be read or written must not replace the error being recorded
+    except Exception as problem:  # an error class that cannot be read or written must not replace the error being recorded
+        if raised_by_signal(problem): raise
         return None

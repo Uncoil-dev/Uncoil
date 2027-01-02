@@ -44,6 +44,12 @@ function hasCheckDigit(digits: string) {
   return sum % 10 === 0;
 }
 
+/** True when `digits` at `start` are the decimals of a number such as 0.5647800668523641, as durations and scores are written. */
+function isFraction(value: string, start: number, digits: string) {
+  const whole = /(?<![\w.])(\d{1,6})\.$/.exec(value.slice(Math.max(0, start - 8), start))?.[1];
+  return whole !== undefined && /^\d{12,}$/.test(digits) && !/^[\d.]/.test(value.slice(start + digits.length)) && (/^0+$/.test(whole) || !hasCheckDigit(digits));
+}
+
 function applyRule(value: string, rule: RedactionRule) {
   if (rule === "email" && !value.includes("@")) return value;
   const { pattern, replacement } = PATTERNS[rule];
@@ -52,7 +58,10 @@ function applyRule(value: string, rule: RedactionRule) {
     value = hideAddressSecrets(value).replace(pattern, replacement);
     return value.replace(/(\b(?![\w-]{60})[\w-]{0,40}(?:passwords?|passwd|passphrases?|pwds?|private[_-]?key|credentials?|secrets?|token(?:s(?!["']?\s*[:=]\s*(?:["']?|\{\s*["']?\w{1,40}["']?\s*[:=]\s*)\d+(?!\w)))?|api[_-]?key|cookie)["']?\s*[:=]\s*["']?)(?!\[REDACTED_[A-Z_]+\](?:["'\s,;}&#]|$))[^\s"',;&}#]+/gi, "$1[REDACTED_SECRET]");
   }
-  if (rule === "credit_card") value = value.replace(PLUS_CARD, (match) => hasCheckDigit(match.replaceAll("+", "")) ? replacement : match);
+  if (rule === "credit_card") {
+    value = value.replace(PLUS_CARD, (match) => hasCheckDigit(match.replaceAll("+", "")) ? replacement : match);
+    return value.replace(pattern, (match, start: number) => isFraction(value, start, match) ? match : replacement);
+  }
   return value.replace(pattern, replacement);
 }
 
@@ -70,13 +79,32 @@ function isDateOrVersion(match: string) {
   return /^\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(match);
 }
 
+/** An address of the computer itself or of a private network. It says which service was down and points to no person. */
+function isPrivateAddress(text: string) {
+  const parts = text.split(".");
+  if (parts.length !== 4 || !parts.every((part) => /^(?:0|[1-9]\d{0,2})$/.test(part) && Number(part) < 256)) return false;
+  const [a, b] = parts.map(Number);
+  return text === "0.0.0.0" || a === 10 || a === 127 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 169 && b === 254);
+}
+
+const isDecimal = (text: string) => /^\d+\.\d+$/.test(text) && isFraction(text, text.indexOf(".") + 1, text.slice(text.indexOf(".") + 1));
+
+/** True for the "14" that is left of "2024-12-09 14:10", because the match ends at the colon, or starts after one. */
+function isClockPart(tokens: string[], at: number, value: string, start: number, end: number) {
+  if (!/^\d{2}$/.test(tokens[at])) return false;
+  return (at === 0 && /\d:$/.test(value.slice(Math.max(0, start - 2), start)))
+    || (at === tokens.length - 1 && at > 0 && isDateOrVersion(tokens[at - 1]) && /^:[0-5]\d/.test(value.slice(end, end + 3)));
+}
+
 function redactPhones(value: string, rules: RedactionRule[]) {
   const specific = (["ssn", "credit_card"] as const).filter((rule) => rules.includes(rule));
   return value.replace(PATTERNS.phone.pattern, (match, start: number) => {
-    const tokens = match.trim().split(/\s+/);
+    const tokens = match.trim().split(/\s+/).map((token) => token.replace(/^\(|\)$/g, ""));
     // "to%202026-12-31": the first two digits belong to the escape in front of the date.
     const isEncodedDate = value[start - 1] === "%" && isDateOrVersion(match.slice(2));
-    if (isEncodedDate || tokens.every(isDateOrVersion)) return match;
+    const isHarmless = (token: string, at: number) => isDateOrVersion(token) || isPrivateAddress(token) || isDecimal(token)
+      || (token === "-" && at > 0) || isClockPart(tokens, at, value, start, start + match.length);
+    if (isEncodedDate || tokens.every(isHarmless)) return match;
     const labelled = specific.reduce(applyRule, match);
     return /\d/.test(labelled) ? PATTERNS.phone.replacement : labelled;
   });

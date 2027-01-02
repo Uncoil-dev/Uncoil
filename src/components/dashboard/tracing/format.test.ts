@@ -525,10 +525,15 @@ test("firstProblemSpan: finds the earliest step with an error or an error-shaped
   assert.equal(firstProblemSpan([span("t", "2026-01-01 10:00:00", { output: "plain text" })]), null);
   assert.equal(firstProblemSpan([span("l", "2026-01-01 10:00:00", { spanType: "llm", output: "" })]), null);
   assert.equal(firstProblemSpan([span("w", "2026-01-01 10:00:00", { output: "", metadata: '{"contentRecorded":false}' })]), null);
+  // A hand-over between agents and a tool that the browser runs never have a result of their own.
+  for (const toolName of ["handoff: Triage -> Refunds", "client_tool: openMap"]) assert.equal(firstProblemSpan([span("h", "2026-01-01 10:00:00", { toolName, output: "" })]), null);
+  assert.deepEqual(firstProblemSpan([span("cut", "2026-01-01 10:00:00", { output: '[{"a":1}, {"b' })]), { spanId: "cut", reason: "invalid-json" });
   // A tool that hands its error back as a normal result, but not a result that is about errors.
-  for (const output of ['{"error":"order not found","id":7}', '{"status":"error","message":"card declined"}', "Error: permission denied", "<html><head><title>502 Bad Gateway</title></head></html>"])
+  for (const output of ['{"error":"order not found","id":7}', '{"status":"error","message":"card declined"}', "Error: permission denied", "<html><head><title>502 Bad Gateway</title></head></html>",
+    "Error executing tool get_stock: HTTP Error 500", "Error reading notes.txt: no such file", '{"success":false,"observation":"division by zero"}', '{"raw_content":null,"failure_reason":"HTTP_500"}'])
     assert.deepEqual(firstProblemSpan([span("x", "2026-01-01 10:00:00", { output })]), { spanId: "x", reason: "error-result" }, output);
-  for (const output of ['{"error":null,"balance":120}', '{"error":"none"}', '{"error":"No error"}', '{"error":false}', '[{"level":"error","message":"Error: refused"}]', '{"status":"ok","last_error":"timeout"}', '{"job":9,"status":"failed"}', "Errors found: 0", "<html><head><title>502 ways to cook</title></head></html>", `<<title>400 ${"A".repeat(40)}`])
+  for (const output of ['{"error":null,"balance":120}', '{"error":"none"}', '{"error":"No error"}', '{"error":false}', '[{"level":"error","message":"Error: refused"}]', '{"status":"ok","last_error":"timeout"}', '{"job":9,"status":"failed"}', "Errors found: 0", "Error handling in Python: a short guide", '{"success":true,"failure_reason":""}', '{"success":null}',
+    "[e1] quote NVDA price 144.62", "[1] Paris is the capital", "{'city': 'Oslo'}", "[{'city': 'Oslo'}]", '{"a":1}\n{"b":2}', '{"seconds": 0.[redacted]}', "<html><head><title>502 ways to cook</title></head></html>", `<<title>400 ${"A".repeat(40)}`])
     assert.equal(firstProblemSpan([span("y", "2026-01-01 10:00:00", { output })]), null, output);
 });
 

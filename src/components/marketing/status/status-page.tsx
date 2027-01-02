@@ -181,27 +181,29 @@ function Asked() {
   return path ? <span className="min-w-0 break-all normal-case tracking-[0.04em]">{path}</span> : null;
 }
 
-/** The page for an address with nothing behind it. */
-export function NotFoundPage() {
+/** The page for an address with nothing behind it. `project` is for a dashboard link whose project does not exist or cannot be opened. */
+export function NotFoundPage({ project = false }: { project?: boolean }) {
   return (
     <div className="overflow-x-clip bg-[#090909]">
       <Top
         tone="paper"
         failedAt={1}
-        title="This run stops here"
-        body="The page you asked for moved, never existed, or belongs to a project you can't open. Everything else is where you left it."
+        title={project ? "Project not found" : "This run stops here"}
+        body={project
+          ? "The link may be missing a few characters, or the project was deleted or belongs to an account you can't open. Copy the whole link again, or pick the project from your dashboard."
+          : "The page you asked for moved, never existed, or belongs to a project you can't open. Everything else is where you left it."}
         record={
           <>
             <span>GET</span>
             <Asked />
             <span aria-hidden="true">→</span>
-            <span className="font-semibold text-[#090909]">404 · no page at this address</span>
+            <span className="font-semibold text-[#090909]">404 · {project ? "no project" : "no page"} at this address</span>
           </>
         }
         actions={
           <>
-            <Link href="/" className={`w-full sm:w-auto ${primary("cream")}`}>
-              Back home <ArrowRight className="size-4 transition-transform group-hover:translate-x-1" aria-hidden="true" />
+            <Link href={project ? "/dashboard" : "/"} className={`w-full sm:w-auto ${primary("cream")}`}>
+              {project ? "Open your projects" : "Back home"} <ArrowRight className="size-4 transition-transform group-hover:translate-x-1" aria-hidden="true" />
             </Link>
             <Link href="/docs" className={`w-full sm:w-auto ${secondary("cream")}`}>Read the docs</Link>
           </>

@@ -9,8 +9,8 @@ const JS_FRAME = /^\s+at (?:.+[:(]|<anonymous>|new |async )/;
 /** Java prints what led to an exception below its frames, and .NET marks where a stack continues. */
 const STACK_NOTE = /^\s*(?:Caused by: |Suppressed: |\.\.\. \d+ (?:more|common frames)|--- End of (?:inner exception )?stack trace)/;
 const PY_FRAME = /^\s*File ".+", line \d+/;
-/** People cut the middle out of a crash before they paste it. */
 const HEAD = "Traceback (most recent call last):";
+/** People cut the middle out of a crash before they paste it. */
 const CUT = /^\s*[|+]?\s*(?:[<[(]?\s*(?:\.{3}|…)(?! \d+ (?:more|common))(?:\s.*|[>\])]*)|-{3,}|[<[(]snip[>\])])\s*$/;
 /** What stands under the frames of a traceback: the name of an exception, with or without a message. */
 const UNDER_FRAMES = /^[A-Za-z_][\w.]*(?::\s|$)/;

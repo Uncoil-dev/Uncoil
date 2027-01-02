@@ -528,3 +528,11 @@ test("does not count zero failures, chat text in a request or a heading as failu
   assert.equal(analyzeLog("Passed: 3, Failed: 1\nrun finished").totals.errors, 1);
   assert.equal(classifyError("500 Internal Server Error: model startup failed: out of memory")?.id, "memory");
 });
+
+test("keeps later tries apart, and gives side by side calls their own results", () => {
+  const line = "ERROR fetch_order failed: connection refused by orders.internal:8080";
+  assert.equal(analyzeLog(`2026-01-02 10:00:00 ${line}\n2026-01-02 10:00:05 ${line}\n2026-01-02 10:00:15 ${line}`).totals.errors, 3);
+  const calls = "2026-01-02 10:00:00 INFO tool_call: get_order id=1\n2026-01-02 10:00:01 INFO tool_call: get_order id=2\n";
+  const both = analyzeLog(`${calls}2026-01-02 10:00:03 INFO tool get_order returned ok\n2026-01-02 10:00:04 INFO tool get_order failed: HTTP 500`);
+  assert.deepEqual(both.steps.map((s) => [s.status, s.durationMs]), [["ok", 3000], ["error", 3000]]);
+});

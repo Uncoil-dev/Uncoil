@@ -77,6 +77,8 @@ export type Analysis = {
 const MAX_STEPS = 5000;
 /** An error says what it is at its start. Further on, a long tool result can mention anything. */
 const ERROR_START = 400;
+/** A program prints the same failure twice within this time. */
+const RETRY_GAP_MS = 1000;
 /** A failure that is printed over and over does not need every copy. */
 const ENOUGH = 10_000;
 const MAX_INPUT = 4_000_000;
@@ -525,6 +527,14 @@ function sameError(one: string, two: string): boolean {
   return (a.length >= 20 && two.includes(a)) || (b.length >= 20 && one.includes(b));
 }
 
+/** The call a result belongs to. Calls made side by side are answered in the order they were made. */
+function openCall(steps: Step[], calls: Set<Step>, name: string): Step | undefined {
+  const isOpen = (s: Step | undefined) => s?.name === name && calls.has(s);
+  let at = steps.findLastIndex(isOpen);
+  while (at > 0 && isOpen(steps[at - 1])) at--;
+  return steps[at];
+}
+
 function stepsFromText(text: string): Step[] {
   const steps: Step[] = [];
   const calls = new Set<Step>();
@@ -547,15 +557,16 @@ function stepsFromText(text: string): Step[] {
       Object.assign(action, { status: "error", error: crash ?? body, output: `${action.output}\n${body}` });
       continue;
     }
-    // Programs log an error and print it again right after.
+    // Programs log an error and print it again right after. Some time later it is a new try that failed the same way.
     const before = steps[steps.length - 1];
-    if (isError && before?.status === "error" && sameError(`${before.error}\n${before.output}`.slice(0, 2_000), crash ?? body)) {
+    const later = startMs !== undefined && before?.startMs !== undefined && startMs - before.startMs >= RETRY_GAP_MS;
+    if (isError && !later && before?.status === "error" && sameError(`${before.error}\n${before.output}`.slice(0, 2_000), crash ?? body)) {
       if (textOf(before.output).length < ENOUGH) before.output = `${before.output}\n${body}`;
       continue;
     }
     const { tool: toolMatch, model, name, kind } = namesInLine(body);
     // The line that says how a tool call ended belongs to the line that started it.
-    const open = toolMatch && !TOOL_CALL.test(body) && TOOL_DONE.test(body.split("\n", 1)[0]) ? steps.findLast((s) => s.kind === "tool" && s.name === name) : undefined;
+    const open = toolMatch && !TOOL_CALL.test(body) && TOOL_DONE.test(body.split("\n", 1)[0]) ? openCall(steps, calls, name) : undefined;
     if (open && calls.delete(open)) {
       open.output = `${open.output}\n${body}`;
       if (isError) Object.assign(open, { status: "error", error: crash ?? body });

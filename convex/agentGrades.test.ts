@@ -4,6 +4,7 @@ import { expect, test } from "vitest";
 import { api } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { LOOKS_WRONG } from "./autoScoring";
+import { EARLIER_LOOKS_WRONG } from "./earlierRubrics";
 import schema from "./schema";
 const modules = import.meta.glob("./**/*.ts");
 
@@ -31,9 +32,14 @@ test("lists only AI checks, with the rubric the agent should grade by", async ()
   expect(await t.query(api.agentGrades.listChecks, { apiKeyHash: "nope" })).toBeNull();
 });
 
-test("a failed looks-wrong grade says so, and a check saved with the template's earlier text is graded by today's", async () => {
+test("both texts the looks-wrong template was saved with before are known as earlier texts", () => {
+  for (const ending of ["or contains an error message or placeholder text.", "When you give 0, name the step that contradicts the answer, or the action that no step did."]) {
+    expect(EARLIER_LOOKS_WRONG.filter((text) => text.endsWith(ending))).toHaveLength(1);
+  }
+});
+
+test.each(EARLIER_LOOKS_WRONG)("a failed looks-wrong grade says so, and a check saved with an earlier text of the template is graded by today's", async (earlier) => {
   const { t, judgeId } = await setup();
-  const earlier = "This run finished without an error. Give 1 when the final answer really does what the input asked, and 0 when it looks wrong anyway: it is empty or cut off, refuses or says it could not do the task, claims work that the run shows no sign of doing, answers a different question, or contains an error message or placeholder text.";
   await t.run(async (ctx) => {
     const version = await ctx.db.query("evaluatorVersions").withIndex("by_evaluatorId", (q) => q.eq("evaluatorId", judgeId as Id<"evaluators">)).first();
     await ctx.db.patch(version!._id, { config: { ...version!.config, template: "looks_wrong", prompt: earlier } });

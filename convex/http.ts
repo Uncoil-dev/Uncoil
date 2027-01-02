@@ -3,7 +3,7 @@ import type { JudgeRun } from "../src/lib/judge-steps";
 import { httpRouter } from "convex/server";
 import { httpAction } from "./_generated/server";
 import { api, internal } from "./_generated/api";
-import { DEFAULT_JUDGE_MODEL, gradeFailureStatus, JudgeKeyMissingError, JudgeNoAnswerError, OwnConnectionUnusableError, judgeCost, judgeModel, judgeRubric, startOfUtcDay, stepMatches, templateMatches } from "./autoScoring";
+import { DEFAULT_JUDGE_MODEL, gradeFailureStatus, JudgeKeyMissingError, JudgeNoAnswerError, OwnConnectionUnusableError, judgeCost, judgeModel, judgeReply, judgeRubric, startOfUtcDay, stepMatches, templateMatches } from "./autoScoring";
 import { verifyUnsubscribeToken } from "./emailUnsubscribe";
 import { scopeAllows } from "./apiKeyAccess";
 import { webhookBlockReason } from "./webhookGuard";
@@ -110,12 +110,12 @@ type JudgeReply = { choices?: Array<{ message?: { content?: string } }>; usage?:
 const JUDGE_RETRIES = 1;
 
 /** Calls the judge, with one retry. Every request is counted by `meter`, also one that failed or timed out. */
-async function fetchJudge(url: string, init: RequestInit, model: string, meter: AiMeter, retries = JUDGE_RETRIES) {
+async function fetchJudge(url: string, init: RequestInit, model: string, meter: AiMeter, timeoutMs = 10_000, retries = JUDGE_RETRIES) {
   let lastError: unknown;
   for (let attempt = 0; attempt <= retries; attempt += 1) {
     try {
       const response = await meter.track(model, async () => {
-        const reply = await fetch(url, { ...init, signal: AbortSignal.timeout(10_000) });
+        const reply = await fetch(url, { ...init, signal: AbortSignal.timeout(timeoutMs) });
         const data = await reply.json() as JudgeReply;
         return { ok: reply.ok, status: reply.status, data, usage: { inputTokens: data.usage?.prompt_tokens, outputTokens: data.usage?.completion_tokens } };
       });
@@ -248,7 +248,7 @@ http.route({
         // A step that was sent again (or a retried job) keeps its first grade, so it is never judged or counted twice.
         if (await ctx.runQuery(internal.evaluators.gradeOf, { dedupeKey })) continue;
         const prompt = judgeRubric(config, item.evaluator.criteria);
-        messages = [{ role: "system", content: `${redactSensitive(prompt)}\nReturn only JSON with score, passed, and explanation. score must be between 0 and 1.` }, { role: "user", content: JSON.stringify({ input: redactSensitive(body.input ?? ""), ...(looksWrong ? body.run : {}), output: redactSensitive(body.output ?? ""), expectedOutput: body.expectedOutput ? redactSensitive(body.expectedOutput) : undefined, metadata: body.metadata ? redactSensitive(body.metadata) : {} }) }];
+        messages = [{ role: "system", content: `${redactSensitive(prompt)}\n${judgeReply(config.template)}` }, { role: "user", content: JSON.stringify({ input: redactSensitive(body.input ?? ""), ...(looksWrong ? body.run : {}), output: redactSensitive(body.output ?? ""), expectedOutput: body.expectedOutput ? redactSensitive(body.expectedOutput) : undefined, metadata: body.metadata ? redactSensitive(body.metadata) : {} }) }];
         // Every project gets a number of AI checks on our model key, inside the monthly AI budget; code checks and the project's own key are not counted.
         if (!ownJudge && !ownUnusable && judgeKey) {
           const calls = Array<AiCall>(1 + JUDGE_RETRIES).fill({ model, input: messages.map((message) => message.content), maxOutputTokens: JUDGE_MAX_OUTPUT_TOKENS });
@@ -275,7 +275,7 @@ http.route({
           if (!judgeKey) throw new JudgeKeyMissingError();
           // A typed address is looked up right before each use, since its name can point somewhere else by now.
           if (ownAddress?.ok && ownJudge && !PROVIDER_PRESETS.some((preset) => preset.baseUrl === ownAddress.url) && await webhookBlockReason(ownAddress.url)) throw new OwnConnectionUnusableError();
-          const reply = await fetchJudge(ownJudge?.url ?? "https://api.openai.com/v1/chat/completions", { method: "POST", redirect: "error", headers: { "content-type": "application/json", authorization: `Bearer ${judgeKey}` }, body: JSON.stringify({ ...ownChatBody(model, messages, { temperature: 0, json: true }), ...(ownJudge ? {} : answerLimit(model, JUDGE_MAX_OUTPUT_TOKENS)) }) }, model, meter).catch(noReply(ownJudge));
+          const reply = await fetchJudge(ownJudge?.url ?? "https://api.openai.com/v1/chat/completions", { method: "POST", redirect: "error", headers: { "content-type": "application/json", authorization: `Bearer ${judgeKey}` }, body: JSON.stringify({ ...ownChatBody(model, messages, { temperature: 0, json: true }), ...(ownJudge ? {} : answerLimit(model, JUDGE_MAX_OUTPUT_TOKENS)) }) }, model, meter, looksWrong ? 20_000 : undefined).catch(noReply(ownJudge));
           const chat = reply && { response: reply, data: reply.data };
           const problem = ownJudge ? null : hostedProblem(chat);
           if (problem || !reply || !chat) throw new JudgeNoAnswerError(problem ?? AI_DOWN_MESSAGE);

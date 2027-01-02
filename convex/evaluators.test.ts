@@ -338,6 +338,7 @@ test("the looks-wrong check grades only runs that finished without an error, wit
     const green = await (await send("end", "run_end", { run })).json() as { results: Array<{ status: string }> };
     expect(prompts).toHaveLength(1);
     expect(prompts[0]).toMatch(/An honest no/);
+    expect(prompts[0].indexOf('"working"')).toBeLessThan(prompts[0].indexOf('"score"'));
     expect(prompts[0]).toContain("refused");
     expect(green.results).toEqual([expect.objectContaining({ status: "failed", looksWrong: expect.stringContaining("no booking step ran") })]);
     // Sent again because the first answer never arrived: not judged twice, and the wrong answer is still named, also once the day's cap is reached.

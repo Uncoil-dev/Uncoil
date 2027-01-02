@@ -308,6 +308,8 @@ class UncoilTracingProcessor(TracingProcessor):
             self.open.pop(span.span_id, None)
         if not step: return
         data = span.span_data
+        # The SDK only knows where a handoff goes once it is over.
+        if data.type == "handoff": step.data["toolName"] = step.guard_step.name = "handoff: %s -> %s" % (data.from_agent, data.to_agent)
         # Tool spans get their arguments after they start, so read the input again when the step ends.
         if step.data.get("input") in (None, "", []) and getattr(data, "input", None):
             step.data["input"] = _plain(data.input)

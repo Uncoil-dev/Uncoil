@@ -238,6 +238,22 @@ describe("wrap clients", () => {
     expect(sent[0].tags).toContain("truncated");
   });
 
+  it("hands over null tool parts and events it cannot read, and records the rest", async () => {
+    const { sent, client } = telemetry();
+    const chunks = [
+      { choices: [{ delta: { tool_calls: [null, { index: 0, id: "c1", function: { name: "lookup", arguments: "{}" } }] } }] },
+      null,
+      { choices: [{ delta: { tool_calls: [{ index: 0, function: { name: Symbol("unreadable") } }] } }] },
+      { choices: [{ delta: { content: "ok" } }] },
+    ];
+    const wrapped = wrapOpenAI({ chat: { completions: { create: async () => (async function* () { yield* chunks; })() } } }, { client });
+    const seen: unknown[] = [];
+    for await (const chunk of (await wrapped.chat.completions.create({ model: "g", messages: [], stream: true })) as AsyncIterable<unknown>) seen.push(chunk);
+    expect(seen).toEqual(chunks);
+    expect(sent[0]).toMatchObject({ output: "ok", metadata: { toolCalls: [{ id: "c1", name: "lookup", arguments: "{}" }] } });
+    expect(sent[0].errorType).toBeUndefined();
+  });
+
   it("keeps the text streamed so far when the provider sends an error event", async () => {
     const { sent, client } = telemetry();
     async function* events() {

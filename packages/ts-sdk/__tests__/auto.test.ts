@@ -220,6 +220,46 @@ describe("init()", () => {
     await expect(ai.chat.completions.create({ model: "test-model", messages: [] })).rejects.toThrow();
     expect(llms()[0].errorMessage).toBeTruthy();
   });
+  it("lets a tool that starts after it replace the helpers of an Anthropic call", async () => {
+    await init({ client: telemetry }).ready;
+    const { Messages } = cjs("@anthropic-ai/sdk/resources/messages");
+    const recorded = Messages.prototype.create;
+    const seen: string[] = [];
+    // As Datadog does on every call.
+    Messages.prototype.create = function (...args: any[]) {
+      const call = recorded.apply(this, args);
+      for (const name of ["parse", "asResponse"]) {
+        const original = call[name];
+        Object.defineProperty(call, name, { configurable: true, writable: true, value(...rest: any[]) { seen.push(name); return original.apply(this, rest); } });
+      }
+      return call;
+    };
+    try {
+      const events = [
+        { type: "message_start", message: { ...message, content: [], stop_reason: null } },
+        { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } },
+        { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "ok" } },
+        { type: "content_block_stop", index: 0 },
+        { type: "message_delta", delta: { stop_reason: "end_turn", stop_sequence: null }, usage: { output_tokens: 3 } },
+        { type: "message_stop" },
+      ];
+      const claude = new Anthropic({ apiKey: "fake", fetch: async (_url: any, request: any) => JSON.parse(request.body).stream
+        ? new Response(events.map((event) => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`).join(""), { headers: { "content-type": "text/event-stream" } })
+        : json(message) });
+      const ask = { model: "test-model", max_tokens: 5, messages: [{ role: "user" as const, content: "hi" }] };
+      expect((await claude.messages.stream(ask).finalMessage()).content).toMatchObject([{ text: "ok" }]);
+      const { data, response } = await claude.messages.create(ask).withResponse();
+      expect([data.id, response.status]).toEqual(["msg-1", 200]);
+      expect(llms()).toMatchObject([{ output: "ok", outputTokens: 3 }, { output: [{ text: "ok" }], outputTokens: 3 }]);
+      expect(seen).toContain("parse");
+      seen.length = 0;
+      expect(await (await claude.messages.create(ask).asResponse()).json()).toMatchObject({ id: "msg-1" });
+      expect(seen).toEqual(["asResponse"]);
+    } finally {
+      Messages.prototype.create = recorded;
+    }
+  });
+
   it("stops tracing after uninit()", async () => {
     init({ client: telemetry });
     uninit();

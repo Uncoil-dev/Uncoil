@@ -7,6 +7,20 @@ let moments = 0;
 export const nextMoment = () => ++moments;
 
 /**
+ * The type of an error. openai's classes, among others, leave `.name` as "Error", so the class name says which one it was.
+ * A class name that a minifier shortened does not end in "Error" or "Exception".
+ */
+export function errorName(error: unknown): string {
+  const { name, constructor } = Object(error) as { name?: unknown; constructor?: { name?: string } };
+  if (typeof name === "string" && name && name !== "Error") return name;
+  const own = constructor?.name;
+  return own && /.(?:Error|Exception)$/.test(own) ? own : "Error";
+}
+
+/** The type of what an app's own function threw. A thrown plain object can have any text as its name, such as a person's. */
+export const thrownName = (error: unknown) => error instanceof Error ? errorName(error) : "Error";
+
+/**
  * The step that raised the error in `cause`, when an agent throws its own error over a step's. Ties `error` to `stepId`,
  * the step it leaves now. An error that a step inside already threw only passes through, so it stays tied to that step.
  * One tied to a step that ended before this one began (`startedAt`) is thrown again, as a shared error object is.

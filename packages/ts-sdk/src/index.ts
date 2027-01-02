@@ -1,7 +1,7 @@
 import { wasAborted } from './aborted';
 import { AsyncLocalStorage } from "node:async_hooks";
 import { extractImages, hideImageData, IMAGE_NOTE, withoutImage, withoutImageData } from "./images";
-import { causeStepId, nextMoment } from "./cause";
+import { causeStepId, nextMoment, thrownName } from "./cause";
 import { addText, cutText, withRule } from "./cut";
 import { mapToolArguments, maskFeedbackContent, resolveCaptureAllText, resolveCaptureContent, resolveCaptureImages, resolveEnabled, stripFeedbackContent, withErrorCode, stripSpanContent } from "./privacy";
 import { regionOfHost } from "./region";
@@ -1589,7 +1589,7 @@ export class UncoilClient {
             runId,
             // An `error` step ends the run as failed, so it is only right when no model is left to try.
             spanType: isLastTry && !rootEndsRun ? "error" : "llm_call",
-            errorType: error instanceof Error ? error.name : "Error",
+            errorType: thrownName(error),
             errorMessage: cleanText(errorText(error)),
             input,
             output: errorText(error),
@@ -1753,7 +1753,7 @@ export async function span<T>(name: string, fn: (step: Step) => T | Promise<T>, 
       ownGuard?.close();
     }
     const hidesError = failed && step.heldError && !alreadySent && !client.captureAllText && !(error instanceof GuardStopError || error instanceof StepLimitError);
-    const message = !failed ? '' : hidesError ? (error instanceof Error ? error.name : 'Error') : errorText(error);
+    const message = !failed ? '' : hidesError ? thrownName(error) : errorText(error);
     // Without a model, tokens or cost of its own such a step can end its run itself. That saves a second step.
     const endsOwnRun = ownRunRoot !== undefined && (step.type === 'span' || step.type === 'agent') && Object.keys(step.fields).length === 0;
     const endsRun = options.root || endsOwnRun;
@@ -1776,7 +1776,7 @@ export async function span<T>(name: string, fn: (step: Step) => T | Promise<T>, 
       metadata: withErrorCode({ ...step.metadata, ...(endsRun ? { stepType: step.type } : {}), ...(causeId ? { causeStepId: causeId } : {}) }, failed ? error : undefined),
       ...step.fields,
       ...(failed ? {
-        errorType: error instanceof Error ? error.name : 'Error',
+        errorType: thrownName(error),
         errorMessage: cleanText(message),
         ...(error instanceof Error && error.stack && !hidesError ? { stackTrace: cleanText(error.stack).slice(0, MAX_STACK_TRACE_CHARS) } : {}),
       } : {}),

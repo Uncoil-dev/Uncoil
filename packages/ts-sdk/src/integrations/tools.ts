@@ -106,7 +106,13 @@ function wrapTool(name: string, fn: AnyFunction, options: IntegrationOptions, fr
       (value: unknown) => { for (const call of calls.splice(0)) finishTool(call, value); return typeof onValue === "function" ? onValue(value) : value; },
       (error: unknown) => { for (const call of calls.splice(0)) call.finish(undefined, error); if (typeof onError === "function") return onError(error); throw error; },
     );
-    if (isPlainPromise(outcome)) return watchedThen();
+    if (Object.getPrototypeOf(outcome) === Promise.prototype) {
+      const recorded = watchedThen() as Promise<unknown>;
+      if (Object.keys(outcome as object).length === 0) return recorded;
+      // `await` does not call a `then` that is set on such a promise, and the caller may need what the tool added to it.
+      recorded.catch(() => {});
+      return outcome;
+    }
     // A query builder, a child process or a lazy query has more to it than its result, and some only run when they are awaited.
     try {
       Object.defineProperty(outcome, "then", { value: watchedThen, writable: true, enumerable: false, configurable: true });
@@ -118,5 +124,3 @@ function wrapTool(name: string, fn: AnyFunction, options: IntegrationOptions, fr
 
 /** The recorded calls that wait for a result object, which a tool may give out more than once. */
 const watched = new WeakMap<object, Array<ReturnType<typeof observation>>>();
-
-const isPlainPromise = (value: unknown) => Object.getPrototypeOf(value) === Promise.prototype && Reflect.ownKeys(value as object).length === 0;

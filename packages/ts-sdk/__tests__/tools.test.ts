@@ -117,6 +117,13 @@ describe("traceTools", () => {
     expect([runs, spans()]).toEqual([1, [expect.objectContaining({ toolName: "query", output: "rows of b" })]]);
   });
 
+  it("returns a promise with something added to it as it is, and records its result", async () => {
+    const job = Object.assign(Promise.resolve("done"), { kill: () => "killed" });
+    const result = traceTools({ run: () => job }, { client: telemetry }).run();
+    expect([result.kill(), await result]).toEqual(["killed", "done"]);
+    expect(spans()[0]).toMatchObject({ toolName: "run", output: "done" });
+  });
+
   it("keeps the unhandled rejection of a promise that nobody awaits", async () => {
     const reasons: unknown[] = [];
     const onRejection = (reason: unknown) => reasons.push(reason);

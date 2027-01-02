@@ -540,7 +540,8 @@ test("badly formed steps and values do not hold back the rest of their export", 
     method: "POST", headers: { authorization: `Bearer ${sender}`, "content-type": "application/json" }, body: JSON.stringify({ resourceSpans }),
   }) as never);
 
-  const answer = await send([null, { scopeSpans: [null, { spans: null }, { scope: null, spans }] }]);
+  const resource = { attributes: [{ key: "deep", value: nested(500) }, text("service.name", "odd-service")] };
+  const answer = await send([null, { resource, scopeSpans: [null, { spans: null }, { scope: null, spans }] }]);
   expect(answer.status).toBe(202);
   expect(await answer.json()).toMatchObject({ accepted: 10, failed: 3, partialSuccess: { rejectedSpans: 3, errorMessage: expect.stringContaining("3 spans were not saved") } });
   const rows = new Map(services.stored.map((row) => [row.spanId, row as unknown as Record<string, unknown>]));

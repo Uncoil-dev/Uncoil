@@ -366,8 +366,10 @@ test("readDayUsage has nothing to report on plans without a daily cap", async ()
 test("readMonthUsage reports the count that refuses new data, from the account whose plan covers the project", async () => {
   const at = new Date("2026-12-22T10:00:00Z");
   assert.equal(await planLimitResponse({ _id: "p1", planTier: "team", ownerId: "boss" }, 700, at), null);
-  assert.equal(await readMonthUsage({ _id: "p1", planTier: "team", ownerId: "mate", workspacePlanOwnerId: "boss" }, at), 700);
-  assert.equal(await readMonthUsage({ _id: "p2", planTier: "team", ownerId: "mate", workspacePlanOwnerId: null }, at), 0);
-  assert.equal(await readMonthUsage({ _id: "p1", planTier: "team", ownerId: "boss" }, new Date("2027-01-01T00:00:01Z")), 0);
-  assert.equal(await readMonthUsage({ _id: "p1", planTier: "enterprise", ownerId: "boss" }, at), null);
+  assert.equal(await planLimitResponse({ _id: "alone", planTier: "pro" }, 30, at), null);
+  assert.equal(await readMonthUsage({ _id: "p1", planTier: "team", ownerId: "mate", spanOwnerId: "boss" }, at), 700);
+  assert.equal(await readMonthUsage({ _id: "alone", planTier: "pro", ownerId: "boss", spanOwnerId: null }, at), 30);
+  assert.equal(await readMonthUsage({ _id: "p1", planTier: "team", spanOwnerId: "boss" }, new Date("2027-01-01T00:00:01Z")), 0);
+  assert.equal(await readMonthUsage({ _id: "p1", planTier: "enterprise", spanOwnerId: "boss" }, at), null);
+  assert.equal(await readMonthUsage({ _id: "p1", planTier: "team", ownerId: "boss" }, at), null);
 });

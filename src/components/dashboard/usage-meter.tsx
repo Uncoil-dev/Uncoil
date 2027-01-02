@@ -92,7 +92,7 @@ export function UsageMeterView({ usage, day, projectId, refused = false }: { ref
           : level === "over"
             ? `You are past the included spans. Data keeps arriving for another ${spanCount(left)}, then pauses. Counts reset on ${resetDate()}.`
             : `${spanCount(left)} left ${daySentence ? "this month" : "before new data pauses"}. Counts reset on ${resetDate()}.`}
-        {usage.outsideRuns && usage.outsideRuns >= usage.spans / 100 ? ` ${spanCount(usage.outsideRuns)} of these came in this month but belong to runs that began earlier or to deleted data, so the daily chart leaves them out.` : ""}
+        {usage.outsideRuns && usage.outsideRuns >= usage.spans / 100 ? ` ${spanCount(usage.outsideRuns)} of these came in this month but belong to test traces, runs that began earlier or deleted data, so the daily chart leaves them out.` : ""}
         {usage.truncated ? " Very large months are counted approximately." : ""}
       </p>
       {next && status !== "ok" && refused ? <RoleNote need="pay" className="mt-3" /> : next && status !== "ok" ? (

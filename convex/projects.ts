@@ -702,6 +702,20 @@ async function hasOnlineEvaluators(ctx: QueryCtx, projectId: Id<"projects">) {
   return false;
 }
 
+/**
+ * The plan that new data is checked against, and the account whose shared monthly spans it draws from. A Free owner who never
+ * opened checkout has no account row yet and still shares one count across their Free projects. A paid project without an
+ * account row (an older per-project plan) counts alone, so its spans never use up the owner's Free allowance.
+ */
+async function spanAccount(ctx: QueryCtx, project: Doc<"projects">, now: number) {
+  const owner = projectPayer(project, now);
+  const covered = Boolean(coveringPlan(project, now));
+  // On a workspace owner's plan the copy on the project decides, so the plan and the account it counts against always match.
+  const account = owner && !covered ? await billingAccountFor(ctx, owner) : null;
+  const planTier = account ? effectivePlanTier(account.planTier, account.pastDueSince, now) : projectPlanTier(project, now);
+  return { planTier, ownerId: account || planTier === "free" || covered ? owner : undefined };
+}
+
 export const getProjectByApiKey = query({
   args: { apiKeyHash: v.string() },
   handler: async (ctx, { apiKeyHash }) => {
@@ -711,11 +725,7 @@ export const getProjectByApiKey = query({
     if (!project || !keyAllows(project, "runtime", Date.now())) {
       return null;
     }
-    const now = Date.now();
-    const owner = projectPayer(project, now);
-    // On a workspace owner's plan the copy on the project decides, so the plan and the account it counts against always match.
-    const account = owner && !coveringPlan(project, now) ? await billingAccountFor(ctx, owner) : null;
-    const planTier = account ? effectivePlanTier(account.planTier, account.pastDueSince, now) : projectPlanTier(project, now);
+    const { planTier, ownerId } = await spanAccount(ctx, project, Date.now());
 
     return {
       hasOnlineEvaluators: await hasOnlineEvaluators(ctx, project._id),
@@ -729,10 +739,7 @@ export const getProjectByApiKey = query({
       redactionRules: project.redactionRules ?? [],
       retentionDays: project.retentionDays ?? 365,
       planTier,
-      // The account whose shared monthly spans this project draws from. A Free owner who never opened checkout has no account row
-      // yet and still shares one count across their Free projects. A paid project without an account row (an older per-project plan)
-      // counts alone, so its spans never use up the owner's Free allowance.
-      ownerId: account || planTier === "free" || coveringPlan(project, now) ? owner : undefined,
+      ownerId,
       apiKeyLastUsedAt: project.apiKeyLastUsedAt ?? null,
       modelPrices: project.modelPrices ?? [],
     };
@@ -880,7 +887,8 @@ export const getProjectById = query({
     const project = await ctx.db.get(projectId);
     if (!project || !canAccessProject(project, identity)) return null;
 
-    return publicProject(project);
+    // Null when this project has a count of its own, as new data is counted.
+    return { ...publicProject(project), spanOwnerId: (await spanAccount(ctx, project, Date.now())).ownerId ?? null };
   },
 });
 

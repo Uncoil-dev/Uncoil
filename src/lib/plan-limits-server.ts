@@ -123,10 +123,12 @@ export async function readDayUsage(project: Parameters<typeof usageCounterKey>[0
  * This month's spans on the counter that `planLimitResponse` enforces, or null for plans without a limit. Throws when Redis is unavailable.
  * It can be higher than the spans found in the saved runs: it also has those of runs that began last month and of deleted projects.
  */
-export async function readMonthUsage(project: Parameters<typeof usageCounterKey>[0] & { planTier?: string; workspacePlanOwnerId?: string | null }, now = new Date()): Promise<number | null> {
+export async function readMonthUsage(project: Parameters<typeof usageCounterKey>[0] & { planTier?: string; spanOwnerId?: string | null }, now = new Date()): Promise<number | null> {
   const limit = enforcedSpanLimit(project.planTier);
   if (limit === null) return null;
-  const counter = usageCounterKey({ ...project, ownerId: project.workspacePlanOwnerId ?? project.ownerId });
+  // Without `spanOwnerId` the server does not say whose count it is, so none is shown rather than someone else's.
+  if (project.spanOwnerId === undefined) return null;
+  const counter = usageCounterKey({ _id: project._id, ownerId: project.spanOwnerId });
   return (await peekRateLimit(`ingest-month:${counter}:${monthKey(now)}`, limit)).used;
 }
 

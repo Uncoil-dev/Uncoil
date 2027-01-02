@@ -2,10 +2,12 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it, vi } from "vitest";
 
-const page = vi.hoisted(() => ({ params: {} as { projectId?: string }, route: undefined as unknown }));
+const page = vi.hoisted(() => ({ params: {} as { projectId?: string }, route: undefined as unknown, provider: true }));
 vi.mock("next/navigation", async (original) => ({ ...(await original<object>()), useParams: () => page.params, usePathname: () => "/dashboard/cut/tracing" }));
-// As in Convex: only the queries asked for come back, and a failed one comes back as an Error.
-vi.mock("convex/react", () => ({ useQueries: (queries: object) => ("route" in queries ? { route: page.route } : {}) }));
+// As in Convex: there is no client without a provider, and reading a failed query throws.
+vi.mock("convex/react", () => ({
+  useConvex: () => (page.provider ? { watchQuery: () => ({ onUpdate: () => () => {}, localQueryResult: () => { if (page.route instanceof Error) throw page.route; return page.route; } }) } : undefined),
+}));
 
 const { default: SiteError } = await import("./error");
 const { default: DashboardError } = await import("./dashboard/error");
@@ -33,4 +35,10 @@ it("every other crash keeps the error page", () => {
     expect(html).toContain("Try again");
     expect(html).not.toContain("Project not found");
   }
+});
+
+it("a crash on a site without a Convex client keeps the error page", () => {
+  page.provider = false;
+  for (const html of render({ projectId: "p1" })) expect(html).toContain("Try again");
+  page.provider = true;
 });

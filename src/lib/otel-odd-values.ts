@@ -39,6 +39,19 @@ function cleanAttributes(attributes: unknown, depth = 0): Json[] {
 
 const withAttributes = (holder: Json) => ({ ...holder, attributes: cleanAttributes(holder.attributes) });
 
+/** What every step of a group shares. An attribute nested too deeply is left out alone, or it would take all those steps with it. */
+function cleanResource(resource: Json): Json {
+  const { attributes } = resource;
+  const each = isObject(attributes) ? Object.entries(attributes).map(([key, value]) => ({ key, value })) : objectsOf(attributes);
+  return { ...resource, attributes: each.flatMap((attribute) => {
+    try {
+      return cleanAttributes([attribute]);
+    } catch {
+      return [];
+    }
+  }) };
+}
+
 /** The step with every field in the type the protocol gives it, or null when it cannot be stored: no ids, or values nested without end. */
 function cleanSpan(span: unknown): Json | null {
   try {
@@ -69,7 +82,7 @@ export function withoutOddValues<T>(resourceSpans: unknown[]): { resourceSpans: 
   let dropped = 0;
   const cleaned = objectsOf(resourceSpans).map((resource) => ({
     ...resource,
-    resource: isObject(resource.resource) ? withAttributes(resource.resource) : undefined,
+    resource: isObject(resource.resource) ? cleanResource(resource.resource) : undefined,
     scopeSpans: objectsOf(resource.scopeSpans).map((scope) => ({
       ...scope,
       scope: isObject(scope.scope) ? { ...scope.scope, name: textOf(scope.scope.name) } : undefined,

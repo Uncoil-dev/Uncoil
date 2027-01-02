@@ -45,8 +45,13 @@ export function useMonthlyUsage(projectId: string | null | undefined, enabled = 
     convex
       .query(api.billing.getMonthlyUsage, { projectId: projectId as Id<"projects"> })
       // Shown together, or the page would first say there is room left.
-      .then(async (next) => next && !hasNoSpanCap(next.planTier) ? withCountedSpans(next, (await readIngestQuota(projectId))?.monthSpans) : next)
-      .then((next) => { if (!cancelled) setUsage(next); })
+      .then(async (next) => {
+        const quota = next && !hasNoSpanCap(next.planTier) ? await readIngestQuota(projectId) : undefined;
+        if (cancelled) return;
+        // When the count cannot be read, the last one stays: the saved runs alone could say there is room while data is refused.
+        const unread = quota === null || quota?.available === false;
+        setUsage((last) => next && withCountedSpans(next, unread ? last?.spans : quota?.monthSpans));
+      })
       .catch(() => {});
     return () => { cancelled = true; };
   }, [convex, active, projectId, tick]);

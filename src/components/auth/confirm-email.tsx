@@ -5,6 +5,7 @@ import { useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import { ArrowRight, MailCheck } from "lucide-react";
 import { authClient } from "@/lib/auth-client";
+import { EmailFullNote } from "@/components/auth/email-full-note";
 import { withKeptRun } from "@/lib/kept-run-storage";
 import { friendlyAuthError } from "@/lib/auth-errors";
 import { EMAIL_CHECK_LIMIT_MS, emailCheckDelay, readEmailConfirmation } from "@/lib/email-confirmation";
@@ -152,6 +153,7 @@ export function ConfirmEmail() {
         <li><span className="mr-2 font-mono text-[11px] text-black/50">1</span>Open the email from Uncoil.</li>
         <li><span className="mr-2 font-mono text-[11px] text-black/50">2</span>Press <b className="font-medium text-black">Confirm email</b>, on any device. This page then {toSetup ? "opens setup" : "carries on where you left off"} by itself.</li>
       </ol>
+      <EmailFullNote on="waiting" />
       <button type="button" onClick={() => void resend()} disabled={busy || wait > 0} className={`${primary} mt-5`}>
         <span>{wait > 0 ? `Send again in ${wait}s` : "Send the email again"}</span><ArrowRight className="size-4" />
       </button>

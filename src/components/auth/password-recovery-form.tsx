@@ -8,6 +8,7 @@ import { authClient, preloadBotCheck } from "@/lib/auth-client";
 import { friendlyAuthError } from "@/lib/auth-errors";
 import { MIN_PASSWORD_LENGTH } from "@/lib/password-rule";
 import { safeRelativePath, parseEntryIntent } from "@/lib/navigation-context";
+import { EmailFullNote } from "./email-full-note";
 import type { RecoveryStage } from "./recovery-steps";
 
 const PRIMARY = "active-press flex h-12 w-full items-center justify-between border-2 border-[#090909] bg-[#f4d44d] px-4 font-mono text-[11px] font-medium uppercase tracking-[0.14em] text-[#090909] shadow-[5px_5px_0_0_#090909] transition-[transform,box-shadow] duration-200 hover:-translate-y-0.5 hover:shadow-[7px_7px_0_0_#090909] disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:translate-y-0 disabled:hover:shadow-[5px_5px_0_0_#090909]";
@@ -102,7 +103,10 @@ export function PasswordRecoveryForm({ stage, sentTo, onSent }: Props) {
     <div>
       <form onSubmit={submit} className="space-y-4 laptop:space-y-3">
         {request ? (
-          <AuthInput id="recovery-email" label="Email address" type="email" value={email} onChange={setEmail} autoComplete="email" />
+          <>
+            <EmailFullNote on="reset" />
+            <AuthInput id="recovery-email" label="Email address" type="email" value={email} onChange={setEmail} autoComplete="email" />
+          </>
         ) : (
           <>
             <AuthInput id="recovery-new-password" label="New password" type={show ? "text" : "password"} value={password} onChange={setPassword} autoComplete="new-password" minLength={MIN_PASSWORD_LENGTH} toggle={{ shown: show, onToggle: () => setShow((v) => !v) }} />

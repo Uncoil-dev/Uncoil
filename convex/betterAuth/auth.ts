@@ -14,6 +14,7 @@ import schema from "./schema";
 import { ac, roles } from "./roles";
 import { orgClaims } from "./orgClaims";
 import { samlFinish } from "./samlFinish";
+import { treatUsedUpAllowanceAsOutage } from "./botCheckAllowance";
 import { signUpBotCheck } from "./signUpBotCheck";
 import { oneAccountPerMailbox } from "./oneAccountPerMailbox";
 import { checkNewPassword } from "./passwordRule";
@@ -332,6 +333,7 @@ export const createAuthOptions = (ctx: GenericCtx<DataModel>) => {
 
 export const options = createAuthOptions({} as GenericCtx<DataModel>);
 export const createAuth = (ctx: GenericCtx<DataModel>) => {
+  treatUsedUpAllowanceAsOutage(process.env.BETTER_AUTH_API_URL || "https://dash.better-auth.com");
   const auth = betterAuth(createAuthOptions(ctx));
   const { handler } = auth;
   return Object.assign(auth, { handler: async (request: Request) => handler(await withVisitor(request)) });

@@ -1,4 +1,5 @@
 import { afterEach, expect, test, vi } from "vitest";
+import { emailsLeft } from "./emailProviders";
 import { explainFailure, postJson, sendEmail, signWebhookBody } from "./notify";
 import { isBlockedIp, webhookBlockReason } from "./webhookGuard";
 import { siteBase, slackEscape, slackPayload, webhookPayload } from "./alertMessages";
@@ -248,6 +249,20 @@ test("routine email sends as usual when the count cannot be read", async () => {
   const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(reply(401, "{}")).mockResolvedValueOnce(reply(200, "{}"));
   expect(await sendEmail({ ...email, priority: "routine" })).toEqual({ ok: true, status: 200 });
   expect(sentTo(fetchMock)).toEqual(["https://api.resend.com/usage", "https://api.resend.com/emails"]);
+});
+
+const brevoAccount = (credits: number) => reply(200, JSON.stringify({ plan: [{ type: "sms", creditsType: "sendLimit", credits: 9 }, { type: "free", creditsType: "sendLimit", credits }] }));
+
+test.each([
+  ["room at both", usage(40), brevoAccount(300), 360],
+  ["Resend's day used up", usage(100), brevoAccount(12), 12],
+  ["both used up", usage(100), brevoAccount(0), 0],
+  ["no count from Resend, room at Brevo", reply(401), brevoAccount(300), null],
+  ["no count from Resend, Brevo used up", reply(401), brevoAccount(0), 0],
+  ["no count from Brevo", usage(100), reply(500), null],
+])("emails left: %s", async (_name, resend, brevo, left) => {
+  const answer = async (url: unknown) => (String(url).includes("resend") ? resend : brevo);
+  expect(await emailsLeft({ RESEND_API_KEY: "re_test", BREVO_API_KEY: "xkeysib_test" }, answer as typeof fetch)).toBe(left);
 });
 
 const errorEmail = { ...email, text: "Error: card of Ann declined", html: "<p>card of Ann declined</p>", withoutRunText: { subject: "s", text: "Open the run", html: "<p>Open the run</p>" } };

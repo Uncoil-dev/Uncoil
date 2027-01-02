@@ -14,7 +14,7 @@ from ._collecting import Var
 from ._streams import elapsed_ms
 from .cut import add_text
 from .guard import GuardStep, GuardStopError, _current as _current_guard
-from .privacy import ALL_PARTS, hold_back, strip_span_content, with_error_code
+from .privacy import ALL_PARTS, hold_back, resolve_capture_content, strip_span_content, with_error_code
 from .cause import cause_step_id, next_moment
 from .stack import stack_trace
 from ._unfinished import step_closed, step_opened
@@ -220,7 +220,7 @@ class Observation:
             return
         if self.root: self.data["spanType"] = "error" if error is not None or cancelled else "run_end"
         sent = self.data if self.all_text or not self.held else hold_back(self.data, self.held)
-        if self.options.get("capture_content") is False: sent = strip_span_content(sent)
+        if self.options.get("capture_content") is not None and not resolve_capture_content(self.options["capture_content"]): sent = strip_span_content(sent)
         try: self.client.ingest(**sent)
         except Exception: pass
         if self.implicit:

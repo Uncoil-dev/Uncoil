@@ -9,7 +9,7 @@ import {
 import { causeStepId, nextMoment } from "../cause";
 import type { GuardStep } from "../guard";
 import { stepOpened } from "../unfinished";
-import { holdBack, mapToolArguments, stripSpanContent, withErrorCode, type SpanPart } from "../privacy";
+import { holdBack, mapToolArguments, saysOff, stripSpanContent, withErrorCode, type SpanPart } from "../privacy";
 /** Web Crypto is available on Node 19+, edge runtimes and Workers, so no Node-only import is needed. */
 function randomUUID(): string {
   return globalThis.crypto.randomUUID();
@@ -113,7 +113,7 @@ export function observation(
   const safeSend = (value: SpanData) => {
     try {
       const sent = held.size && !client.captureAllText ? holdBack(value, held) : value;
-      void client.ingest(options.captureContent === false ? stripSpanContent(sent) : sent).catch(() => {});
+      void client.ingest(saysOff(options.captureContent) ? stripSpanContent(sent) : sent).catch(() => {});
     } catch {
       /* Telemetry cannot change application behavior. */
     }

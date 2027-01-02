@@ -580,9 +580,10 @@ def test_content_stays_off_after_uninit_and_a_later_init(requests_sent, app_swit
     assert sends_text()
 
 
-def test_capture_content_on_one_wrapped_client_covers_its_calls(requests_sent):
+@pytest.mark.parametrize("off", [False, "false"])
+def test_capture_content_on_one_wrapped_client_covers_its_calls(requests_sent, off):
     client = make()
     raw = OpenAI(api_key="test", http_client=httpx.Client(transport=transport(CHAT)))
-    uncoil.wrap_openai(raw, client=client, capture_content=False).chat.completions.create(model="test-model", messages=[dict(role="user", content=SECRET)])
+    uncoil.wrap_openai(raw, client=client, capture_content=off).chat.completions.create(model="test-model", messages=[dict(role="user", content=SECRET)])
     sent = json.dumps(spans(requests_sent, client))
     assert "test-model" in sent and SECRET not in sent and "hello" not in sent

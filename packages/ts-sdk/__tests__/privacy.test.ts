@@ -426,6 +426,15 @@ describe("init({ captureContent: false })", () => {
     expect(await send()).toBe(true);
   });
 
+  it.each(["false", "0", "no", " Off "])("reads the text %j as off, and null as not given", async (value) => {
+    const client = make();
+    init({ captureContent: value } as never);
+    init({ captureContent: null } as never);
+    await client.ingest({ runId: "r", spanType: "llm_call", input: SECRET });
+    expect(spansSent()).toHaveLength(1);
+    expect(JSON.stringify(sent)).not.toContain(SECRET);
+  });
+
   it("names options that init() does not use", () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     init({ captureContents: false, enabled: false } as never);
@@ -436,9 +445,13 @@ describe("init({ captureContent: false })", () => {
   });
 });
 
-it("captureContent: false on one wrapped client keeps the text of its calls out", async () => {
-  const client = make();
-  const model = wrapOpenAI(new OpenAI({ apiKey: "test", fetch: async () => json(completion) }), { client, captureContent: false });
+it.each([
+  ["a wrapped client", {}, { captureContent: false }],
+  ["a wrapped client, as text", {}, { captureContent: "false" }],
+  ["an UncoilClient, as text", { captureContent: "false" }, {}],
+])("captureContent: false on %s keeps the text of its calls out", async (_, config, options) => {
+  const client = make(config);
+  const model = wrapOpenAI(new OpenAI({ apiKey: "test", fetch: async () => json(completion) }), { client, ...options } as never);
   await model.chat.completions.create({ model: "test-model", messages: [{ role: "user", content: SECRET }] });
   await client.flush();
   expect(spansSent().length).toBeGreaterThan(0);

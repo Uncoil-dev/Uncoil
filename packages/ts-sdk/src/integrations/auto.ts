@@ -5,7 +5,7 @@ import { calledByAgentModel, openAgentTraces } from "./agents-context";
 import { calledByChainModel } from "./langchain-context";
 import { clientFor, type IntegrationOptions } from "./observation";
 import { noteStart } from "../recent-runs";
-import { setContentOffForApp } from "../privacy";
+import { saysOff, setContentOffForApp } from "../privacy";
 
 type Target = { provider: string; endpoint: string; module: string; exportName: string };
 
@@ -89,7 +89,7 @@ function patch(cls: any, target: Target, options: IntegrationOptions): boolean {
  * `uncoilMiddleware()`. With the LangChain handler, a LangChain model is recorded once even when `init()` is on too.
  */
 export function init(options: IntegrationOptions = {}): (() => void) & { ready: Promise<void> } {
-  if (options.captureContent !== undefined) setContentOffForApp(options.captureContent === false);
+  if (options.captureContent !== undefined && options.captureContent !== null) setContentOffForApp(saysOff(options.captureContent));
   const unused = Object.keys(options).filter((key) => !OPTIONS.has(key)).sort();
   if (unused.length) {
     const stillOn = (options as { enabled?: unknown }).enabled === false ? "Runs are still recorded: to stop that, set UNCOIL_DISABLED=true in the environment. " : "";

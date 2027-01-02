@@ -7,9 +7,15 @@ import { readEnv } from "./env";
 
 const FALSE_VALUES = new Set(["false", "0", "no", "off"]);
 
+/** Whether an option turns something off. Plain JavaScript can pass a text such as "false", which is read like the environment variable. */
+export function saysOff(option: unknown): boolean {
+  if (option === undefined || option === null) return false;
+  return typeof option === "string" ? FALSE_VALUES.has(option.trim().toLowerCase()) : !option;
+}
+
 /** An explicit option wins; otherwise UNCOIL_CAPTURE_CONTENT decides. Unset or unknown values capture. */
 export function resolveCaptureContent(option?: boolean): boolean {
-  if (option !== undefined) return option;
+  if (option !== undefined) return option !== null && !saysOff(option);
   return !FALSE_VALUES.has((readEnv("UNCOIL_CAPTURE_CONTENT") ?? "").trim().toLowerCase());
 }
 

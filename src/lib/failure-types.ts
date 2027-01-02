@@ -1,4 +1,5 @@
 import { findEmptySearchAnswer, findMadeUpReference, findMissingTool, findValueMismatch, replyText } from "./answer-grounding.ts";
+import { findUnknownTool, unknownToolBehind, type UnknownTool } from "./unknown-tool.ts";
 import { endingFailure, usedUpTime } from "./ending-failure.ts";
 import { failedStepIds } from "./failed-steps.ts";
 import { findDeliveryDateMismatch } from "./delivery-date.ts";
@@ -78,6 +79,8 @@ const GUARD_REASONS: Record<string, string> = {
   kill_switch: "The kill switch stopped the run",
 };
 
+const askedFor = (unknown: UnknownTool) => `The model asked for ${unknown.tool.slice(0, 80)}, a tool your agent doesn't have`;
+
 /** Milliseconds for an ISO time or a ClickHouse "YYYY-MM-DD HH:MM:SS" time, which is UTC; 0 when missing. */
 export function timeMs(value: string | undefined) {
   if (!value) return 0;
@@ -137,7 +140,7 @@ export function classifyRun(spans: ClassifySpan[], run: ClassifyRun = {}): Failu
       : "Spend Guard stopped the run because it was looping";
     return label("looped", recovered, loop?.spanIds[loop.spanIds.length - 1] ?? null, evidence);
   }
-  if (!firstFailed) return flaggedWithoutError(ordered);
+  if (!firstFailed) return flaggedWithoutError(ordered, run.status === "completed");
 
   const name = nameOf(firstFailed);
   const error = `${firstFailed.errorType ?? ""} ${firstFailed.errorMessage ?? ""}`;
@@ -149,6 +152,8 @@ export function classifyRun(spans: ClassifySpan[], run: ClassifyRun = {}): Failu
   if (firstFailed.timedOut || TIMEOUT.test(error)) {
     return label("timed_out", recovered, firstFailed.spanId, `${name} ran out of time`);
   }
+  const unknown = unknownToolBehind(ordered, firstFailed);
+  if (unknown) return label("bad_tool_input", recovered, unknown.spanId, askedFor(unknown));
   if (isModel(firstFailed)) {
     return label("model_call_failed", recovered, firstFailed.spanId, `The call to ${name} failed${firstFailed.errorType ? ` with ${firstFailed.errorType}` : ""}`);
   }
@@ -169,7 +174,7 @@ export function classifyRun(spans: ClassifySpan[], run: ClassifyRun = {}): Failu
 }
 
 /** Types for runs that raised no error but still went wrong, judged from the final model answer. */
-function flaggedWithoutError(recorded: ClassifySpan[]): FailureLabel | null {
+function flaggedWithoutError(recorded: ClassifySpan[], completed: boolean): FailureLabel | null {
   const spans = recorded.map((s) => (isModel(s) && s.output ? { ...s, output: replyText(s.output) } : s));
   // A step sent without its content is not an empty answer, so the last model step with text recorded is judged first.
   const models = [...spans].reverse().filter(isModel);
@@ -195,6 +200,9 @@ function flaggedWithoutError(recorded: ClassifySpan[]): FailureLabel | null {
     return { ...label("claimed_without_doing", false, answer.spanId, `The answer reports an action that the recorded steps do not confirm.${traced}`),
       certainty: "suspected" };
   }
+  // The agent was told that the tool is unknown and went on, so a run that finished got past it.
+  const unknown = findUnknownTool(recorded);
+  if (unknown) return label("bad_tool_input", completed, unknown.spanId, askedFor(unknown));
   const mismatch = findValueMismatch(spans);
   if (mismatch) {
     const what = mismatch.kind === "money" ? "price" : "time limit";

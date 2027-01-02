@@ -578,7 +578,7 @@ export function stepKind(type: string) {
   return TYPE_ALIASES[lower] ?? lower;
 }
 
-export type ProblemReason = "error" | "empty-output" | "invalid-json" | "error-result";
+export type ProblemReason = "error" | "empty-output" | "invalid-json" | "error-result" | "unknown-tool";
 
 type ProblemInput = { parentSpanId?: string; spanId: string; spanType: string; createdAt: string; errorType?: string; output?: string; metadata?: string };
 

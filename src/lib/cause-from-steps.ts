@@ -7,6 +7,7 @@ import { hideSecrets } from "./hide-secrets.ts";
 import { isMaskedText } from "./masked-text.ts";
 import { earlierEvidence } from "./run-cause.ts";
 import { isFailed, stepName } from "./trace-diff.ts";
+import { unknownToolBehind, type UnknownTool } from "./unknown-tool.ts";
 
 /** A sentence in parts, so a page can make its step names clickable and a prompt can write them as plain text. */
 export type SentencePart = string | { code: string } | { step: string; name: string };
@@ -91,6 +92,19 @@ function sameSubject(earlier: CauseStep, input: Field[]): boolean {
   return !ours.length || ours.some((field) => values.has(String(field.value)));
 }
 
+const MAX_TOOLS = 5;
+
+/** Says which tool the model asked for and, when the run shows it, which ones it could have used. */
+export function unknownToolSentence(unknown: UnknownTool, step: Exclude<SentencePart, string>): StepSentence {
+  const code = (name: string): SentencePart => ({ code: short(hideSecrets(name)) });
+  const offered = unknown.offered ?? [], more = offered.length - MAX_TOOLS;
+  const list = offered.slice(0, MAX_TOOLS).flatMap((name, i) => (i ? [", ", code(name)] : [code(name)]));
+  return {
+    title: [step, " asked for ", code(unknown.tool), ", a tool your agent doesn't have"],
+    detail: [...(list.length ? ["It could use ", ...list, more > 0 ? ` and ${more} more. ` : ". "] : []), "Add the tool, or tell the model which tools it has."],
+  };
+}
+
 /**
  * Why a call lacked a value, when the steps before it show it without asking a model: an earlier step returned the
  * value and it was not passed on, returned it empty, or found nothing. A wrong sentence is worse than none, so this
@@ -99,6 +113,9 @@ function sameSubject(earlier: CauseStep, input: Field[]): boolean {
 export function causeFromSteps(ordered: CauseStep[], failingId: string): StepSentence | null {
   const isModel = (step: CauseStep) => isModelSpanType(step.spanType) || stepKind(step.spanType) === "llm";
   const failing = ordered.find((step) => step.spanId === failingId);
+  const unknown = failing ? unknownToolBehind(ordered, failing) : null;
+  const asking = unknown && ordered.find((step) => step.spanId === unknown.spanId);
+  if (asking) return unknownToolSentence(unknown, { step: asking.spanId, name: stepName(asking) });
   if (!failing || stepKind(failing.spanType) === "agent" || isModel(failing) || !failing.input.trim() || isMaskedText(failing.input)) return null;
   // The service refused or was down, so no earlier step is to blame.
   if (failsByItself(failing) || isTimeoutEvidence(failing)) return null;

@@ -745,8 +745,12 @@ def _end_worker() -> None:
     _flush_at_exit(2)
 
 
-# A worker of the fork server is forked first and imports this module afterwards.
-if getattr(sys.modules.get("multiprocessing.process"), "parent_process", lambda: None)() is not None:
+# A worker of the fork server is forked first and imports this module afterwards. While it still reads the app's own modules,
+# multiprocessing does not run exit work yet, and would drop what is added.
+_processes: Any = sys.modules.get("multiprocessing.process")
+if _processes is not None and getattr(_processes.current_process(), "_inheriting", False):
+    sys.modules["multiprocessing.util"].register_after_fork(_flush_when_worker_ends, lambda flush_at_end: flush_at_end())
+elif getattr(_processes, "parent_process", lambda: None)() is not None:
     _flush_when_worker_ends()
 
 
@@ -948,8 +952,9 @@ class UncoilClient:
     MAX_OUTAGE_WAIT_SECONDS = 600.0
     # After this much outage a flush no longer waits for the next try, whatever its timeout.
     OUTAGE_FLUSH_WAIT_SECONDS = 60.0
-    # How much text may wait to be sent, so neither an outage nor a burst of large steps can fill the app's memory.
+    # How much text may wait to be sent in an outage, or once this many spans wait, so that neither fills the app's memory.
     MAX_WAITING_CHARS = 32 * 1024 * 1024
+    MIN_LIMITED_SPANS = 1000
     # A span that keeps failing while Uncoil takes others is given up on after this many times, so it cannot hold the rest back.
     MAX_FAILURES_WHILE_UP = 5
     REGION_HOSTS = {
@@ -1335,8 +1340,9 @@ class UncoilClient:
                         self._senders.add(sender)
                 if not startup_failed:
                     with self._sent_lock:
-                        too_much = self._unsent_chars + size > self.MAX_WAITING_CHARS + (self.MAX_EXTRA_RUN_END_CHARS if ends_run else 0)
                         waiting = self._queue.qsize() + len(self._held)
+                        # A few large steps, such as parallel ones with images, are gone in a moment when Uncoil answers.
+                        too_much = (waiting >= self.MIN_LIMITED_SPANS or self._failing_since is not None) and self._unsent_chars + size > self.MAX_WAITING_CHARS + (self.MAX_EXTRA_RUN_END_CHARS if ends_run else 0)
                         if too_much or waiting >= self.MAX_QUEUED_SPANS + (self.MAX_EXTRA_RUN_ENDS if ends_run else 0):
                             self._dropped += 1
                         else:

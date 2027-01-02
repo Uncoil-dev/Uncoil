@@ -1230,6 +1230,7 @@ def test_an_outage_keeps_a_limited_amount_of_text_in_memory(outage, monkeypatch)
 @pytest.mark.parametrize("limit", ["MAX_QUEUED_SPANS", "MAX_WAITING_CHARS"])
 def test_a_burst_keeps_the_end_of_the_run_and_says_how_many_steps_it_lost(outage, monkeypatch, limit):
     monkeypatch.setattr(UncoilClient, limit, 10 if limit == "MAX_QUEUED_SPANS" else 100_000)
+    monkeypatch.setattr(UncoilClient, "MIN_LIMITED_SPANS", 5)
     down = outage()
     down.up = None  # answers once it is set
     for i in range(50):
@@ -1334,3 +1335,25 @@ def test_a_time_limit_that_ends_in_the_sdks_own_code_still_reaches_the_app():
     finally:
         signal.signal(signal.SIGALRM, before)
     assert uncoil.current_run_id() == "unknown"
+
+
+def test_a_few_large_steps_at_once_are_all_sent_when_uncoil_answers(outage, monkeypatch):
+    monkeypatch.setattr(UncoilClient, "MAX_WAITING_CHARS", 100_000)
+    down = outage()
+    down.up = None
+    for i in range(50): down.step(f"s{i}", input="x" * 9_000)
+    down.up = True
+    assert down.client.flush(20) and len(down.stored) == 50 and not down.errors
+
+
+@pytest.mark.parametrize("patch", ["from gevent import monkey; monkey.patch_all()", "import eventlet; eventlet.monkey_patch()"])
+def test_the_end_of_a_program_with_green_threads_prints_nothing_of_ours(patch):
+    pytest.importorskip(patch.split()[1].rstrip(";"))
+    env = {**os.environ, "PYTHONPATH": os.pathsep.join(path for path in sys.path if path), "UNCOIL_DISABLED": "1"}
+    done = subprocess.run([sys.executable, "-W", "ignore", "-c", f"{patch}; import uncoil"], env=env, capture_output=True, text=True, timeout=60)
+    assert done.returncode == 0 and "uncoil" not in done.stderr
+
+
+def test_no_test_can_reach_the_live_site():
+    import socket
+    with pytest.raises(OSError, match="tried to reach"): socket.create_connection(("eu.cloud.uncoil.dev", 443), timeout=1)

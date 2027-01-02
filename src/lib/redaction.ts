@@ -73,10 +73,13 @@ function isDateOrVersion(match: string) {
   return /^\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(match);
 }
 
+/** A date around now. An older one can be a birth date, which a database writes with a time too. */
+const isRecentDate = (text: string) => /^20[2-4]\d-/.test(text) && isDateOrVersion(text);
+
 /** True for the "14" that is left of "2024-12-09 14:10", because the match ends at the colon or starts after one. */
 function isClockPart(tokens: string[], at: number, before: string, after: string) {
   if (!/^\d{2}$/.test(tokens[at])) return false;
-  return (at === 0 && /\d:$/.test(before)) || (at > 0 && at === tokens.length - 1 && isDateOrVersion(tokens[at - 1]) && /^:[0-5]\d(?!\d)/.test(after));
+  return (at === 0 && /\d:$/.test(before)) || (at > 0 && at === tokens.length - 1 && isRecentDate(tokens[at - 1]) && /^:[0-5]\d(?!\d)/.test(after));
 }
 
 function redactPhones(value: string, rules: RedactionRule[]) {
@@ -84,12 +87,12 @@ function redactPhones(value: string, rules: RedactionRule[]) {
   return value.replace(PATTERNS.phone.pattern, (match, start: number) => {
     const before = value.slice(Math.max(0, start - 60), start);
     const after = value.slice(start + match.length, start + match.length + 4);
-    const tokens = match.trim().split(/\s+/).map((token) => token.replace(/^\(|\)$/g, ""));
+    const tokens = match.trim().split(/\s+/);
     // "to%202026-12-31": the first two digits belong to the escape in front of the date.
     const isEncodedDate = value[start - 1] === "%" && isDateOrVersion(match.slice(2));
-    const isOrdinary = (token: string, at: number) => isDateOrVersion(token) || isPrivateAddress(token, before) || isLongDecimal(token, before)
+    const isOrdinary = (token: string, at: number) => isRecentDate(token) || isPrivateAddress(token.replace(/^\(|\)$/g, ""), before) || isLongDecimal(token, before)
       || (token === "-" && at > 0) || isClockPart(tokens, at, before, after);
-    if (isEncodedDate || tokens.every(isOrdinary)) return match;
+    if (isEncodedDate || tokens.every(isDateOrVersion) || tokens.every(isOrdinary)) return match;
     const labelled = specific.reduce(applyRule, match);
     return /\d/.test(labelled) ? PATTERNS.phone.replacement : labelled;
   });

@@ -604,7 +604,7 @@ def test_capture_content_on_one_wrapped_client_covers_its_calls(requests_sent, o
 
 @pytest.mark.parametrize("value, masked", [
     ("Ask\nbob@example.test or call\n+1 (555) 123-4567", "Ask\n[redacted] or call\n[redacted]"),
-    ("caf\u00e9@example.test, \u8054\u7cfbbob@example.test", "[redacted], \u8054\u7cfb[redacted]"),
+    ("jos\u00e9@example.test, \u8054\u7cfbbob@example.test", "[redacted], \u8054\u7cfb[redacted]"),
     ("C:\\bob@example.test", "C:\\[redacted]"),
     ("\u0438\u0432\u0430\u043d@example.test", "[redacted]"),
     (4111111111111111, "[redacted]"),

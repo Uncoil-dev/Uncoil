@@ -124,6 +124,7 @@ test("spans are ordered by start time before picking the first failure", () => {
 test("a step limit after six identical calls points at the repeated call", () => {
   const calls = Array.from({ length: 6 }, () => span({ spanType: "tool", toolName: "search_catalog", input: "{\"q\":\"brake pad\"}", output: "[]" }));
   const limit = span({ spanType: "error", errorMessage: "Max iterations reached" });
+  assert.equal(explainFailure([...calls, { ...limit, errorMessage: "Recursion limit of 25 reached without hitting a stop condition" }])?.stepId, calls[5].spanId);
   const r = explainFailure([...calls, limit]);
   assert.equal(r?.stepId, calls[5].spanId);
   assert.equal(r?.stepIndex, 6);

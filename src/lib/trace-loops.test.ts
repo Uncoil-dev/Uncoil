@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { canonicalPayload, findRepeatedToolCalls, type LoopSpan } from "./trace-loops";
+import { canonicalPayload, findRepeatedToolCalls, findStuckEnding, type LoopSpan } from "./trace-loops";
 
 describe("canonicalPayload", () => {
   it("ignores JSON key order and whitespace and trims plain text", () => {
@@ -46,5 +46,39 @@ describe("findRepeatedToolCalls", () => {
   it("orders the biggest loop first and honours a custom minimum", () => {
     const spans = [call("a", "x", "1"), call("b", "x", "1"), call("c", "y", "1"), call("d", "y", "1"), call("e", "y", "1")];
     expect(findRepeatedToolCalls(spans, 2).map((g) => g.toolName)).toEqual(["y", "x"]);
+  });
+});
+
+describe("findStuckEnding", () => {
+  const edit = (id: string) => call(id, "edit_file", '{"path":"a.py"}', "Error: old_text was not found");
+  const read = (id: string) => call(id, "read_file", '{"path":"a.py"}', "1  LIMIT = 10");
+  const model = (id: string, output = "") => ({ spanId: id, spanType: "llm", modelId: "m", output });
+  const end = (output: string) => ({ spanId: "end", spanType: "run_end", output });
+
+  it("names the call a run was repeating when it hit its step limit", () => {
+    const steps = ["1", "2", "3"].flatMap((n) => [edit(`e${n}`), read(`r${n}`)]);
+    for (const note of ["(Stopped after 25 steps. Say 'continue' to let me keep going.)", "Agent stopped due to max iterations.", "Maximum number of turns reached", "Recursion limit of 25 reached"]) {
+      expect(findStuckEnding([end(note), ...steps]), note).toMatchObject({ count: 3, limit: true });
+    }
+  });
+
+  it("names it when the model kept asking for it and never answered, or the run gave the error back", () => {
+    const asked = ["1", "2", "3"].flatMap((n) => [model(`m${n}`), edit(`e${n}`)]);
+    expect(findStuckEnding([end(""), ...asked])).toMatchObject({ toolName: "edit_file", count: 3, limit: false });
+    expect(findStuckEnding(asked), "still going").toBeNull();
+    expect(findStuckEnding([end("It is 10."), ...asked]), "answered").toBeNull();
+    expect(findStuckEnding([end("ERROR: exit code 1"), edit("1"), edit("2"), edit("3")])).toMatchObject({ toolName: "edit_file", limit: false });
+  });
+
+  it("leaves runs alone that repeat a call for a good reason", () => {
+    const poll = (id: string, output: string) => call(id, "job_status", '{"job":9}', output);
+    const waiting = ["1", "2", "3", "4"].flatMap((n) => [model(`m${n}`), poll(`p${n}`, "pending")]);
+    expect(findStuckEnding([end("Done"), ...waiting, model("m5"), poll("p5", "done")])).toBeNull();
+    expect(findStuckEnding([end(""), ...waiting])).toBeNull();
+    expect(findStuckEnding([end("Still running."), ...waiting, model("m5", "The job is still running.")])).toBeNull();
+    // Code that saves its state a few times after the model is done.
+    expect(findStuckEnding([end("Saved"), model("m1"), call("1", "save", "{}"), call("2", "save", "{}"), call("3", "save", "{}")])).toBeNull();
+    // The run got past the repeats and did other work before it ran out of steps.
+    expect(findStuckEnding([end("Stopped after 3 steps"), edit("1"), edit("2"), edit("3"), read("4"), call("5", "write", "{}")])).toBeNull();
   });
 });

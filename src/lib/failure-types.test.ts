@@ -43,6 +43,17 @@ describe("classifyRun", () => {
     expect(classifyRun(calls(5), { status: "completed" })?.type).toBe("looped");
   });
 
+  it("calls a run Looped after three identical calls when it stopped there without an answer", () => {
+    const spans = [{ spanId: "run", spanType: "run_end", output: "" }, ...["a", "b", "c"].flatMap((id) => [llm(`m${id}`, { output: "" }), tool(id, "read_file")])];
+    expect(classifyRun(spans, { status: "completed" })).toMatchObject({ type: "looped", recovered: false, stepId: "c", evidence: "The run ended without an answer while stuck on read_file: same input and same result 3 times" });
+    expect(classifyRun([...spans, llm("end", { output: "The file is empty." })], { status: "completed" })).toBeNull();
+  });
+
+  it("blames the model when its failures are why a call was made again", () => {
+    const spans = ["a", "b", "c"].flatMap((id) => [tool(id, "get_order"), llm(`m${id}`, { errorType: "APIError", errorMessage: "500 Internal Server Error" })]);
+    expect(classifyRun(spans, { status: "failed" })?.type).toBe("model_call_failed");
+  });
+
   it("does not read steps sent without their content as loops or empty answers", () => {
     const bare = { input: "", output: "" };
     const answered = llm("answer", { input: "hi", output: "Here are your orders." });
@@ -336,7 +347,7 @@ describe("classifyRun, links and IDs the model was never given", () => {
 
 describe("classifyRun, retrieval steps count as tool results for the answer checks", () => {
   it("compares the answer with a retrieval step's text", () => {
-    const spans = [span("r", { spanType: "retrieval", toolName: "retrieve_kb", output: "Returns are accepted within 14 days of delivery." }),
+    const spans = [span("r", { spanType: "retrieval", toolName: "retrieve_docs", output: "Returns are accepted within 14 days of delivery." }),
       llm("a", { output: "You can return it within 90 days of delivery." })];
     expect(classifyRun(spans, { status: "completed" })).toMatchObject({ type: "possible_wrong_answer", relatedStepIds: ["r"] });
   });
@@ -386,6 +397,30 @@ describe("classifyRun, cited sources nothing fetched", () => {
     expect(classifyRun([llm("a", { input: ask, output: "The rule changed (since March 2025) and applies from 2026." })])).toBeNull();
     expect(classifyRun([llm("a", { input: ask, output: "Revenue grew in 2024 and Smith joined in 2025." })])).toBeNull();
   });
+});
+
+describe("classifyRun, figures that do not fit the run", () => {
+  const lookup = (output: string) => tool("t", "search_help", { output, createdAt: "2027-01-02T10:00:00.400Z" });
+  // Fast tools answer within the millisecond in which the next model call starts.
+  const reply = (output: string, input = "") => llm("a", { input, output, createdAt: "2027-01-02T10:00:00.400Z" });
+  const old = '{"text":"Return within 60 days.","note":"Replaced by a newer page."}';
+
+  it("flags a sum with the wrong result, and a figure from an outdated page", () => {
+    expect(classifyRun([lookup('{"items":[{"name":"rug","paid":180},{"name":"lamp","paid":54}]}'), reply("Rug and lamp: $180 + $54 = $243."),
+      { spanId: "run", spanType: "run_end", toolName: "shop-agent", output: "Rug and lamp: $180 + $54 = $243.", createdAt: "2027-01-02T09:59:59.000Z" }])).toMatchObject({ type: "possible_wrong_answer", stepId: "a", certainty: "verified", evidence: "The final answer writes out a sum with the wrong result" });
+    expect(classifyRun([lookup(old), reply("You have 60 days to return it.")])).toMatchObject({ type: "possible_wrong_answer", certainty: "suspected", relatedStepIds: ["t"],
+      evidence: "Not confirmed: the final answer uses a figure from a result of search_help that is marked as outdated, without saying so" });
+  });
+
+  it("does not compare an amount with a limit when the results hold that amount", () => {
+    const pending = '{"status":"pending_approval","amount_eur":164.0,"message":"Refunds over EUR 100 wait for a team lead."}';
+    expect(classifyRun([lookup(pending), reply("Your refund waits for approval. The amount of EUR 164.00 follows once a team lead agrees.")])).toBeNull();
+  });
+});
+
+it("calls a bare refusal Gave up, and leaves one that tells the customer what to do", () => {
+  expect(classifyRun([llm("a", { output: "I'm sorry, but I can't help with that." })])?.type).toBe("gave_up");
+  expect(classifyRun([llm("a", { output: `I can't help with cancelling from this chat. ${"The owner can cancel under Settings, Billing, before the next invoice date. ".repeat(3)}` })])).toBeNull();
 });
 
 it("never ends the reason on half an emoji", () => {

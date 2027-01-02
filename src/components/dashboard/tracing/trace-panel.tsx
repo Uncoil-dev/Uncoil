@@ -34,6 +34,7 @@ import { isWriteTool } from "@/lib/evidence-classifier";
 import { isMaskedText } from "@/lib/masked-text";
 import { pruneEmpty, isEmptyToolResult } from "../collapsible-payload.helpers";
 import { copyText } from "@/lib/clipboard";
+import { findStuckEnding } from "@/lib/trace-loops";
 import { failedOrTimedOut as isFailed, laterSuccessAfterUncertain, recoveredFailures, runEndedWell } from "@/lib/step-fix";
 import { FixBox } from "./fix-box";
 import { FollowedFixStrip, type StripFailure } from "./fix-strip";
@@ -157,7 +158,10 @@ export function repeatedCallChip(spans: Span[]) {
   const best = items
     .filter((item) => item.kind === "identical_repeat" && !item.spanIds.some((id) => polling.has(id)))
     .sort((a, b) => b.spanIds.length - a.spanIds.length)[0];
-  return best ? { toolName: best.tool ?? "", count: best.spanIds.length, spanIds: best.spanIds } : undefined;
+  if (!best) return undefined;
+  const ordered = spans.map((span) => ({ ...span, createdAt: toIso(span.createdAt) })).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  const stuck = spans.some(isFailed) ? null : findStuckEnding(ordered);
+  return { toolName: best.tool ?? "", count: best.spanIds.length, spanIds: best.spanIds, stuck: Boolean(stuck && best.spanIds.includes(stuck.spanIds[0])) };
 }
 
 function earliestFailedId(list: Span[], failures: Set<string>) {
@@ -470,7 +474,10 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
   // A killed run opens on the innermost step that never finished, and one without errors that kept repeating a call on that call.
   const hungStep = useMemo(() => hungStepId(shownSpans.map((span) => ({ ...span, createdAt: toIso(span.createdAt) })), summary), [summary, shownSpans]);
   const loop = useMemo(() => repeatedCallChip(spans ?? []), [spans]);
-  const openingFailure = problem?.reason === "error" ? problem.spanId : earliestFailure ?? hungStep ?? (loop && loop.count >= REPEATS_WITHOUT_ERROR ? loop.spanIds[0] : undefined);
+  // An error on the agent itself, such as its turn limit, says less than the call it kept repeating until then.
+  const lastTools = useMemo(() => (spans ?? []).filter((span) => stepKind(span.spanType) === "tool").sort((a, b) => toIso(a.createdAt).localeCompare(toIso(b.createdAt))).slice(-2).map((span) => span.spanId), [spans]);
+  const repeatedToTheEnd = loop && loop.count >= 3 && lastTools.includes(loop.spanIds.at(-1)!) && problem?.reason === "error" && !bySpanId.get(problem.spanId)?.parentSpanId && !["tool", "llm"].includes(stepKind(bySpanId.get(problem.spanId)?.spanType ?? ""));
+  const openingFailure = repeatedToTheEnd ? loop.spanIds[0] : problem?.reason === "error" ? problem.spanId : earliestFailure ?? hungStep ?? (loop && (loop.stuck || loop.count >= REPEATS_WITHOUT_ERROR) ? loop.spanIds[0] : undefined);
   const selectedId = visibleStepId(requestedId, bySpanId, openingFailure);
   const selected = selectedId ? bySpanId.get(selectedId) : undefined;
   const previousLlmInput = useMemo(() => {
@@ -674,8 +681,8 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
         {deadEnds ? <span title="Tool calls that succeeded but returned nothing">{deadEnds} empty tool result{deadEnds === 1 ? "" : "s"}</span> : null}
         {counts.error && !runBroke ? <button type="button" onClick={jumpToError} className={`rounded px-1.5 py-0.5 ${finishedAnyway ? "bg-[#2A2616] text-[#F4D44D] hover:bg-[#3A341C]" : "bg-[#3A1C1F] text-[#FF8A8A] hover:bg-[#4A2226]"} max-sm:inline-flex max-sm:min-h-10 max-sm:items-center`}>{finishedAnyway ? STATUS_LABELS.failedSteps(counts.error) : `${counts.error} error${counts.error === 1 ? "" : "s"}`} · jump</button> : null}
         {loop ? (
-          <button type="button" onClick={() => jumpToStep(loop.spanIds[0])} title={`${loop.toolName} was called ${loop.count} times with the same input and result`} className="rounded bg-[#3A2D12] px-1.5 py-0.5 text-[#F5C451] hover:bg-[#4A3A18] max-sm:inline-flex max-sm:min-h-10 max-sm:items-center">
-            Looped x{loop.count} · {loop.toolName}
+          <button type="button" onClick={() => jumpToStep(loop.spanIds[0])} title={`${loop.toolName} was called ${loop.count} times with the same input and result${loop.stuck ? ", and the run ended without getting past it" : ""}`} className="rounded bg-[#3A2D12] px-1.5 py-0.5 text-[#F5C451] hover:bg-[#4A3A18] max-sm:inline-flex max-sm:min-h-10 max-sm:items-center">
+            {loop.stuck ? "Stuck" : "Looped"} x{loop.count} · {loop.toolName}
           </button>
         ) : null}
         {saidDone ? (

@@ -68,12 +68,15 @@ export const TOOL_TYPES = /^(tool|tool_call|function|retrieval|retriever)$/i;
 const failed = (span: GroundingSpan) => span.spanType === "error" || Boolean(span.errorType) || Boolean(span.timedOut);
 const usable = (span: GroundingSpan) => !failed(span) && !partialChunk(span) && Boolean(span.output?.trim()) && !isMaskedText(span.output!);
 
-/** The last dated model step that says something to the user, and the usable tool steps that started before it. */
+/**
+ * The last dated model step that says something to the user, and the usable tool steps that started before it. A tool that
+ * answers within the same millisecond counts too: the step that holds the final answer starts no tool.
+ */
 export function answerAndTools<S extends GroundingSpan>(spans: S[]) {
   const answer = spans.filter((s) => usable(s) && MODEL_TYPES.test(s.spanType ?? "") && !toolCallOnly(s.output!) && startTime(s) !== null)
     .sort((a, b) => startTime(a)! - startTime(b)!).at(-1);
   if (!answer) return null;
-  const tools = spans.filter((s) => usable(s) && TOOL_TYPES.test(s.spanType ?? "") && startTime(s) !== null && startTime(s)! < startTime(answer)!);
+  const tools = spans.filter((s) => usable(s) && TOOL_TYPES.test(s.spanType ?? "") && startTime(s) !== null && startTime(s)! <= startTime(answer)!);
   return { answer, tools };
 }
 
@@ -141,6 +144,8 @@ export function findValueMismatch<S extends GroundingSpan>(spans: S[]): ValueMis
   const matches = found.tools.flatMap((tool) => facts(tool.output!).map((fact) => ({ tool, fact })))
     .filter(({ fact }) => fact.kind === claim.kind && sameSubject(fact, claim));
   if (matches.length !== 1) return null;
+  // The amount is somewhere in the results after all: the other one is a limit or belongs to something else.
+  if (claim.kind === "money" && found.tools.some((tool) => (tool.output!.match(FIGURE) ?? []).some((figure) => Math.round(Number(figure.replace(/,/g, "")) * 100) === claim.value))) return null;
   const { tool, fact } = matches[0]!;
   if (SCOPE_WORDS.test(fact.sentence) || fact.group !== claim.group || Math.abs(fact.value - claim.value) < 1e-9) return null;
   return { kind: claim.kind, tool, answer: found.answer, toolSentence: fact.sentence, answerSentence: claim.sentence };
@@ -217,7 +222,7 @@ export function findMadeUpReference<S extends GroundingSpan>(spans: S[]): MadeUp
   const results = found.tools.map((tool) => flat(tool.output!).slice(0, 24)).filter((part) => part.length >= 8);
   // An input without the tool results may leave out the system prompt, where a link can live. An order or tracking
   // number can't come from there, so IDs still count when every earlier tool step recorded its output.
-  const before = spans.filter((s) => TOOL_TYPES.test(s.spanType ?? "") && (startTime(s) ?? Infinity) < startTime(found.answer)!);
+  const before = spans.filter((s) => TOOL_TYPES.test(s.spanType ?? "") && (startTime(s) ?? Infinity) <= startTime(found.answer)!);
   const wholeContext = !before.length || results.some((part) => context.includes(part));
   if (!wholeContext && before.length !== found.tools.length) return null;
   // What the run knew before answering: inputs up to the answer, and earlier tool and model outputs. Wrapper steps such as
@@ -225,7 +230,7 @@ export function findMadeUpReference<S extends GroundingSpan>(spans: S[]): MadeUp
   const at = startTime(found.answer)!;
   const seen = flat(spans.flatMap((s) => {
     const time = startTime(s);
-    const earlier = time !== null && time < at && (TOOL_TYPES.test(s.spanType ?? "") || MODEL_TYPES.test(s.spanType ?? ""));
+    const earlier = s !== found.answer && time !== null && time <= at && (TOOL_TYPES.test(s.spanType ?? "") || MODEL_TYPES.test(s.spanType ?? ""));
     // A tool step with no usable time may have run before the answer, so its output counts as seen.
     const undatedTool = time === null && TOOL_TYPES.test(s.spanType ?? "");
     return [time === null || time <= at ? s.input ?? "" : "", earlier || undatedTool ? s.output ?? "" : ""];
@@ -263,7 +268,7 @@ export function findEmptySearchAnswer<S extends GroundingSpan>(spans: S[]): Empt
   const found = answerAndTools(spans);
   if (!found || ADMITS.test(found.answer.output!)) return null;
   const at = startTime(found.answer)!;
-  const searches = spans.filter((s) => TOOL_TYPES.test(s.spanType ?? "") && !failed(s) && (startTime(s) ?? Infinity) < at);
+  const searches = spans.filter((s) => TOOL_TYPES.test(s.spanType ?? "") && !failed(s) && (startTime(s) ?? Infinity) <= at);
   if (!searches.length || !searches.every((s) => s.output != null && foundNothing(s.output))) return null;
   // A tool step with no usable time may have run before the answer, so its text counts as known.
   const undated = (s: S) => startTime(s) === null && TOOL_TYPES.test(s.spanType ?? "");

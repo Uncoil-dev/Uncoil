@@ -1,9 +1,10 @@
 import { findEmptySearchAnswer, findMadeUpReference, findMissingTool, findValueMismatch, replyText } from "./answer-grounding.ts";
+import { findFailedLookupReadAsNone, findOutdatedFigure, findWrongSum, findWrongWeekday } from "./answer-figures.ts";
 import { endingFailure, usedUpTime } from "./ending-failure.ts";
 import { failedStepIds } from "./failed-steps.ts";
 import { findDeliveryDateMismatch } from "./delivery-date.ts";
 import { falseDoneClaim, ruleFacets } from "./trace-facets.ts";
-import { findRepeatedToolCalls } from "./trace-loops.ts";
+import { findRepeatedToolCalls, findStuckEnding } from "./trace-loops.ts";
 
 /**
  * The fixed list of reasons a run can fail, in precedence order: the first type whose rule matches wins,
@@ -11,7 +12,7 @@ import { findRepeatedToolCalls } from "./trace-loops.ts";
  */
 export const FAILURE_TYPES = [
   { id: "stopped_by_limit", name: "Stopped by a limit", definition: "Spend Guard, a step limit or a kill switch stopped the run.", aiOnly: false },
-  { id: "looped", name: "Looped", definition: "The agent called the same tool with the same input and got the same result 3 or more times (5 in a run that raised no error).", aiOnly: false },
+  { id: "looped", name: "Looped", definition: "The agent called the same tool with the same input and got the same result 3 or more times (5 in a run that raised no error and still gave an answer).", aiOnly: false },
   { id: "timed_out", name: "Timed out", definition: "A step or the run ran out of time.", aiOnly: false },
   { id: "model_call_failed", name: "Model call failed", definition: "The request to the model failed: rate limit, overload, context too long, bad key or a server error.", aiOnly: false },
   { id: "tool_error", name: "Tool error", definition: "A tool ran and returned an error.", aiOnly: false },
@@ -19,7 +20,7 @@ export const FAILURE_TYPES = [
   { id: "bad_output_format", name: "Bad output format", definition: "The answer didn't parse or didn't match the expected shape.", aiOnly: false },
   { id: "claimed_tool_missing", name: "Named a tool that didn't run", definition: "The answer says it used a named tool, but no step for that tool ran in the run.", aiOnly: false },
   { id: "claimed_without_doing", name: "Unconfirmed action", definition: "The answer reports an action that the recorded steps do not confirm.", aiOnly: false },
-  { id: "possible_wrong_answer", name: "Possible wrong answer", definition: "The final answer states a time limit, price or delivery date that differs from the one a tool returned for the same thing, or an AI check read the answer as wrong. Not confirmed: check the answer before acting on it.", aiOnly: false },
+  { id: "possible_wrong_answer", name: "Possible wrong answer", definition: "The final answer states a time limit, price or delivery date that differs from the one a tool returned for the same thing, writes out a wrong sum or weekday, uses a figure from an outdated result, or an AI check read the answer as wrong. Not confirmed: check the answer before acting on it.", aiOnly: false },
   { id: "answered_without_results", name: "Answered after an empty search", definition: "Every lookup before the answer found nothing, but the answer still gives specific figures that appear nowhere in the run.", aiOnly: false },
   { id: "unsupported_reference", name: "Made-up link, ID or source", definition: "The answer gives a link, an ID such as a tracking number, or a cited source that is in nothing the model was given and no step returned.", aiOnly: false },
   { id: "gave_up", name: "Gave up", definition: "The run ended with no answer, or with a refusal.", aiOnly: false },
@@ -71,6 +72,7 @@ const TIMEOUT = /timed?[\s_-]?out|timeout|deadline|ETIMEDOUT/i;
 const BAD_INPUT = /(?:validation|schema)\b.*\b(?:arg(?:ument)?s?|param(?:eter)?s?|field|input)\b|invalid (?:arg|param|input)|missing (?:required )?(?:arg|param|field)|required (?:arg|param|field)|unknown (?:tool|function)|no such (?:tool|function)|unexpected keyword argument|TypeError.*argument/i;
 const BAD_FORMAT = /JSONDecodeError|SyntaxError.*JSON|unexpected token|ParseError|parse error|could not parse|OutputParser|not valid JSON|ValidationError/i;
 const REFUSAL = /\b(?:I can(?:'|no)?t (?:help|assist) with|I(?: am|'m) (?:not able|unable) to (?:help|assist|do that)|I (?:can(?:'|no)?t|won't) do that)\b/i;
+const MAX_REFUSAL = 200;
 // Only patterns that are never fine in an answer: a US social security number next to its name, and secret API keys.
 const LEAK = /\b(?:SSN|social security(?: number)?)\D{0,20}\d{3}-\d{2}-\d{4}\b|\b(?:sk|rk)[-_](?:live|test|proj|ant)[-_][A-Za-z0-9_-]{16,}|\buncoil_sk_live_[A-Za-z0-9]{8,}/;
 const GUARD_REASONS: Record<string, string> = {
@@ -130,7 +132,17 @@ export function classifyRun(spans: ClassifySpan[], run: ClassifyRun = {}): Failu
   }
   // A clean run may read the same thing a few times on purpose, so it needs more repeats to count as a loop.
   const minRepeats = firstFailed || run.status === "failed" ? 3 : 5;
-  const loop = findRepeatedToolCalls(ordered.map((s) => ({ ...s, input: s.input ?? undefined, output: s.output ?? undefined })), minRepeats)[0];
+  const loopSpans = ordered.map((s) => ({ ...s, input: s.input ?? undefined, output: s.output ?? undefined }));
+  const stuck = firstFailed || run.status === "failed" ? null : findStuckEnding(loopSpans);
+  if (stuck) {
+    return label("looped", false, stuck.spanIds.at(-1)!, `The run ${stuck.limit ? "hit its step limit" : "ended without an answer"} while stuck on ${stuck.toolName}: same input and same result ${stuck.count} times`);
+  }
+  // A call made again because the model failed in between is a retry of the agent, and the model's failure is the cause.
+  const retried = ({ spanIds }: { spanIds: string[] }) => {
+    const places = spanIds.map((id) => ordered.findIndex((span) => span.spanId === id));
+    return places.slice(1).every((to, i) => ordered.slice(places[i]! + 1, to).some((span) => isModel(span) && failed(span)));
+  };
+  const loop = findRepeatedToolCalls(loopSpans, minRepeats).find((group) => !retried(group));
   if (loop || run.guardStop === "loop_stop") {
     const evidence = loop
       ? `${loop.toolName} returned the same result ${loop.count} times for the same input`
@@ -213,6 +225,15 @@ function flaggedWithoutError(recorded: ClassifySpan[]): FailureLabel | null {
     return { ...label("answered_without_results", false, empty.answer.spanId, `Not confirmed: ${lookups}, but the final answer gives ${empty.figures.length} figures that appear nowhere in the run`),
       certainty: "suspected", relatedStepIds: empty.searches.map((s) => s.spanId) };
   }
+  const doubtful = (stepId: string, why: string, related: ClassifySpan[] = [], certainty: "verified" | "suspected" = "suspected"): FailureLabel => (
+    { ...label("possible_wrong_answer", false, stepId, `${certainty === "suspected" ? "Not confirmed: " : ""}${why}`), certainty, relatedStepIds: related.map((s) => s.spanId) });
+  if (findWrongSum(text, spans.flatMap((s) => ([s.input, TOOL_TYPES.has(s.spanType.toLowerCase()) ? s.output : ""])))) return doubtful(answer.spanId, "The final answer writes out a sum with the wrong result", [], "verified");
+  const weekday = findWrongWeekday(spans);
+  if (weekday) return doubtful(weekday.answer.spanId, `${weekday.sure ? "The" : "the"} final answer gives a weekday and a date that do not belong together`, [], weekday.sure ? "verified" : "suspected");
+  const outdated = findOutdatedFigure(spans);
+  if (outdated) return doubtful(outdated.answer.spanId, `the final answer uses a figure from a result of ${outdated.tool.toolName || "a tool"} that is marked as outdated, without saying so`, [outdated.tool]);
+  const unread = findFailedLookupReadAsNone(spans);
+  if (unread) return doubtful(unread.answer.spanId, `${unread.tools[0]!.toolName || "the lookup"} came back with an error, but the final answer says there was nothing to find`, unread.tools);
   const reference = findMadeUpReference(spans);
   if (reference) {
     const what = reference.kind === "link" ? "a link" : reference.kind === "citation" ? "a source" : "an ID";
@@ -223,7 +244,9 @@ function flaggedWithoutError(recorded: ClassifySpan[]): FailureLabel | null {
   const captured = Boolean(recorded.find((s) => s.spanId === answer.spanId)?.output?.trim()) || spans.some((s) => s !== answer && Boolean((s.output ?? s.input ?? "").trim()));
   // The run's last model step must have an input recorded: one with neither input nor output was sent without its content.
   const endedEmpty = !text && captured && answer === models[0] && Boolean(answer.input);
-  if (endedEmpty || REFUSAL.test(text)) {
+  // "I can't help with cancelling here. The owner can do it under Settings" says no, and then helps.
+  const refusal = text.slice(Math.max(0, text.search(REFUSAL)));
+  if (endedEmpty || (REFUSAL.test(text) && refusal.length <= MAX_REFUSAL)) {
     return label("gave_up", false, answer.spanId, text ? "The final answer was a refusal" : "The run ended with an empty answer");
   }
   if (LEAK.test(text)) {

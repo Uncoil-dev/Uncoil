@@ -45,19 +45,34 @@ type DoneClaim = {
   lookup?: true;
   /** Words in the name of the tool that does it. */
   tool: RegExp;
+  /** The customer asks for it. */
+  asked?: RegExp;
   /** What a refusal says when the thing was done before, such as "already refunded" or "order is cancelled", but not "cannot be cancelled". */
   before: RegExp;
   /** Words in any step's name or result that show it happened after all, for example earlier or through another tool. */
   happened: RegExp;
 };
+/** The customer's last message, from the first step that holds a list of messages. */
+function lastMessage(spans: AskSpan[]): string {
+  for (const span of spans) {
+    try {
+      const messages: unknown = JSON.parse(span.input ?? "");
+      const last = Array.isArray(messages) ? messages.findLast((message) => message?.role === "user")?.content : undefined;
+      if (typeof last === "string") return last;
+    } catch { /* not a list of messages */ }
+  }
+  return "";
+}
 /** Claims compared with a tool that refused, and with a run in which nothing was done at all. */
 const DONE_CLAIMS: DoneClaim[] = [
   {
+    asked: /\brefund (?:me|it|this|that|my|the|order|please|now)\b|\b(?:please|can you|could you) refund\b/i,
     field: /^refunded$/i, before: /(?<!\b(?:be|not|never|n't) )\b(?:refunded|reversed)\b/i,
     says: new RegExp(`${DONE_BY_US}(?:refunded ${OBJECT}|(?:processed|issued|made|approved|completed) (?:your|the|a) (?:[$\u20ac\u00a3]?[\\w.,]+ )?${REFUND})|\\b(?:your|the) (?:\\w+ )?refund(?: (?:of|for) [^.!?\\n]{1,40}?)? (?:has ${ADVERBS}gone through|(?:has ${ADVERBS}been|was) ${ADVERBS}(?:processed|issued|approved|completed))\\b|\\b(?:has|have) ${ADVERBS}been ${ADVERBS}refunded\\b|\\byour refund(?: of [^.!?\\n]{1,20}?)? is on its way\\b|\\b(?:fee|charge) has ${ADVERBS}been ${ADVERBS}reversed\\b`, "i"),
     tool: /^(?!.*(?:send|mail|notify)).*(?:refund|revers)/i, happened: /\brefunded\b|\brefunds?\W+(?:id|status|date|total|amount)|\brefunds?\W+(?:\w+\W+){0,3}(?:complete|paid|done|issued|processed|settled|succeeded)|\b(?:credit|revers\w+|adjust\w*|void\w*|balance|reimburs\w+|payout|wallet)\b/i,
   },
   {
+    asked: /(?:^|[.!,]\s*|\b(?:please|can you|could you) )cancel (?:it|this|that|my|the|our|order)\b/i,
     field: /^cancel(?:l)?ed$/i, before: /(?<!\b(?:be|not|never|n't) )\b(?:cancel(?:l)?ed|no active|no such)\b/i,
     says: new RegExp(`${DONE_BY_US}cancel(?:l)?ed ${OBJECT}|\\b(?:has|have) ${ADVERBS}been ${ADVERBS}cancel(?:l)?ed\\b`, "i"),
     tool: /cancel/i, happened: /\bcancel(?:l)?ed\b|\b(?:cxl|annul)|\b(?:terminat|close|closing|delet|remov|deactivat|void|inactive|not active|end subscription|cancel at period end\W+true|auto renew\W+false)\w*/i,
@@ -173,6 +188,7 @@ export function falseDoneClaim<S extends AskSpan>(input: S[]): { refusedBy?: S }
   const mayBeOlder = (claim: DoneClaim) => before.some((input) => claim.says.test(input) || YOU_DID.test(input)
     || (input.match(PAST_TURN) ?? []).some((turn) => claim.happened.test(words(turn)) || (/tool/.test(turn.slice(0, 20)) && claim.tool.test(turn))));
   if (before.some((input) => ASKED_TO_WRITE.test(input))) return null;
+  const ask = lastMessage(spans);
   const reported = !steps.length || steps.some((s) => !failed(s) && s.output?.trim());
   for (const claim of DONE_CLAIMS) {
     const tries = acts.filter((s) => claim.tool.test(s.toolName!));
@@ -180,7 +196,8 @@ export function falseDoneClaim<S extends AskSpan>(input: S[]): { refusedBy?: S }
     // Any other tool that worked may have done it another way, unless it is only a note, a message or a check.
     if (acts.some((s) => did(s, claim.field) && (tries.includes(s) || !refusedBy || !SIDE_TOOL.test(nameOf(s))))) continue;
     const claimed = sentences.filter((sentence) => claims(claim.says, sentence) && !NOT_NOW.test(sentence) && !BY_OTHERS.test(sentence)).map((sentence) => claim.says.exec(sentence)![0]);
-    const byMe = claimed.some((words) => /^I\b/i.test(words));
+    // "We've processed your refund" is about this run when the customer asked for exactly that in it.
+    const byMe = claimed.some((words) => /^I\b/i.test(words) || (/^we\b/i.test(words) && claim.asked?.test(ask)));
     // After a refusal, "has already been refunded" tells why it was refused.
     if (refusedBy && claimed.every((words) => /\balready\b/i.test(words))) continue;
     // "We've sent your parcel" and "your order has been cancelled" can be older news. They are claims only when the tool for it refused, or when no lookup told anything.

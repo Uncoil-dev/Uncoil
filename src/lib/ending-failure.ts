@@ -78,9 +78,10 @@ function wrappedFailure<T extends StepLike>(spans: T[], root: T, recovered: Set<
   if (!root.errorMessage?.trim() || crashed(root) || cutOff(root)) return undefined;
   const origins = failedStepIds(spans, failedOrTimedOut);
   const failed = spans.filter((span) => origins.has(span.spanId) && span !== root && !recovered.has(span.spanId) && !CANCELLED.test(span.errorType ?? ""));
-  // An agent that returns its failure first has the model put it into words, so that call is no sign that it went on.
-  const reported = root.errorType === "AgentFailed";
-  const worked = spans.filter((span) => !failedOrTimedOut(span) && !(reported && MODEL_CALL.test(span.spanType)));
+  const calls = spans.filter((span) => !failedOrTimedOut(span));
+  // An agent that returns its failure often has the model put it into words first, so that one call is no sign that it went on.
+  const words = root.errorType === "AgentFailed" ? calls.filter((span) => MODEL_CALL.test(span.spanType)).sort(byTime).at(-1) : undefined;
+  const worked = calls.filter((span) => span !== words);
   // Times are whole milliseconds, so a step that starts within one of a failure's end came after it.
   const wentOn = (span: T) => worked.some((other) => startOf(other) >= endOf(span) - 1 && byTime(other, span) > 0);
   const last = failed.filter((span) => !wentOn(span)).sort((a, b) => startOf(a) - startOf(b)).at(-1);

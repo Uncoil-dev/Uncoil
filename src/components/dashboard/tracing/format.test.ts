@@ -534,7 +534,7 @@ test("firstProblemSpan: finds the earliest step with an error or an error-shaped
     "Error executing tool get_stock: HTTP Error 500", "Error reading notes.txt: no such file", '{"success":false,"observation":"division by zero"}', '{"raw_content":null,"failure_reason":"HTTP_500"}'])
     assert.deepEqual(firstProblemSpan([span("x", "2026-01-01 10:00:00", { output })]), { spanId: "x", reason: "error-result" }, output);
   for (const output of ['{"error":null,"balance":120}', '{"error":"none"}', '{"error":"No error"}', '{"error":false}', '[{"level":"error","message":"Error: refused"}]', '{"status":"ok","last_error":"timeout"}', '{"job":9,"status":"failed"}', "Errors found: 0", "Error handling in Python: a short guide", '{"success":true,"failure_reason":"none"}', "Error loading states in React: best practices", '{"success":null}',
-    "[e1] quote NVDA price 144.62", "[1] Paris is the capital", "{'city': 'Oslo'}", "[{'city': 'Oslo'}]", '{"a":1}\n{"b":2}', '{"seconds": 0.[redacted]}', "<html><head><title>502 ways to cook</title></head></html>", `<<title>400 ${"A".repeat(40)}`])
+    "[e1] quote NVDA price 144.62", "[1] Paris is the capital", "[1, 2] and [3] are cited", "[10.1.0.4, 10.1.0.5]", "{'city': 'Oslo'}", "[{'city': 'Oslo'}]", '{"a":1}\n{"b":2}', '{"seconds": 0.[redacted]}', "<html><head><title>502 ways to cook</title></head></html>", `<<title>400 ${"A".repeat(40)}`])
     assert.equal(firstProblemSpan([span("y", "2026-01-01 10:00:00", { output })]), null, output);
 });
 

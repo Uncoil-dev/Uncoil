@@ -82,6 +82,7 @@ describe("firstFailure", () => {
     const reply = { spanId: "m1", parentSpanId: "root", spanType: "llm_call", createdAt: at(3) };
     expect(firstFailure([gaveUp, search, refund, reply])?.stepId).toBe("s2");
     expect(firstFailure([gaveUp, search, refund, { ...reply, createdAt: at(4) }, cleanUp])?.stepId).toBe("root");
+    expect(firstFailure([gaveUp, search, refund, reply, { ...reply, spanId: "m2", createdAt: at(4) }])?.stepId).toBe("root");
     expect(firstFailure([wrapped, search, refund, reply])?.stepId).toBe("root");
   });
 

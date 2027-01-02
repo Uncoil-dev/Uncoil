@@ -599,7 +599,9 @@ function isErrorResult(output: string): boolean {
 /** True for text that was meant as JSON. A list tag such as "[1] Paris", a Python dict and one JSON object per line are not. */
 function isBrokenJson(output: string): boolean {
   // A mask in place of the digits of a number, such as 0.[redacted], was put there by the SDK.
-  if (!/^(?:(?:[[{]\s*)+"|\[\s*(?:\[\s*)*-?\d[\d.]*\s*,|\[\s*(?:true|false|null)\s*,)/.test(output) || /\d\.\[redacted/i.test(output)) return false;
+  // A list of numbers only counts when it stops halfway: "[1, 2] are cited" is text.
+  const isCutNumbers = /^(?:\[\s*)+-?\d+(?:\.\d+)?\s*,[\d\s.,eE+[\]-]*$/.test(output) && !output.endsWith("]");
+  if ((!isCutNumbers && !/^(?:[[{]\s*)+"/.test(output)) || /\d\.\[redacted/i.test(output)) return false;
   if (!isMalformedJson(output)) return false;
   const lines = output.split("\n").filter((line) => line.trim());
   return lines.length < 2 || lines.some(isMalformedJson);

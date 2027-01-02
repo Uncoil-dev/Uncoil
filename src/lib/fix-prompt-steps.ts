@@ -12,11 +12,18 @@ import type { SpanRow } from "./tinybird";
 export type PromptStep = Pick<SpanRow, "spanId" | "spanType" | "input" | "output" | "modelId" | "toolName" | "parentSpanId" | "errorType" | "errorMessage"> & { createdAt: string; metadata?: unknown };
 
 const MAX_STEPS = 8;
+const MAX_STEPS_LONG = 20;
+// A section with at least this much room shows more steps and more of each.
+const LONG_ROOM = 6000;
 // Tried from the longest down until the section fits the room it has.
 const SIDE_LIMITS = [900, 600, 400, 260, 160, 90];
+const SIDE_LIMITS_LONG = [6000, 3000, 2000, 1400, ...SIDE_LIMITS];
 // How a long JSON value is shortened, gentlest first: items kept of each list, characters kept of each text.
-const JSON_LIMITS = [[3, 160], [3, 60], [2, 60], [1, 60], [1, 30]];
+const JSON_LIMITS = [[40, 400], [12, 400], [6, 200], [3, 160], [3, 60], [2, 60], [1, 60], [1, 30]];
 const MAX_FIELDS = 60;
+const MAX_LIST = 200;
+// Steps nearest to the failure that are looked at for a repeat of the step before them.
+const MAX_COMPARED = 80;
 const REPEAT_MIN_CHARS = 120;
 // Text read per shortened value, so a huge result can't hold up the page. Far more than a prompt can show.
 const READ_CHARS = 60_000;
@@ -26,8 +33,25 @@ const CUT_SHORT = /"(?:finish_?reason|stop_?reason)"\s*:\s*"(?:length|max_tokens
 
 const isModel = (step: PromptStep) => isModelSpanType(step.spanType) || stepKind(step.spanType) === "llm";
 
+/** Python prints an object it can't describe as its class and its place in memory, which tells a reader nothing. */
+export const withoutObjects = (text: string) => text.replace(/\b\w+=<[\w.]+ object at 0x[\da-f]+>(?:, )?/gi, "").replace(/<(?:[\w.]*\.)?(\w+) object at 0x[\da-f]+>/gi, "<$1>");
+
+// Masking "tom\u00e1s@example.com" can leave the backslash of the letter behind, and then the JSON no longer parses.
+const HALF_ESCAPE = /(?<!\\)\\+(?=\[redacted)/gi;
+
 /** A recorded payload with secrets hidden, parsed when it is JSON. */
-const readPayload = (payload: string) => parsePayload(hideSecrets(payload));
+const readPayload = (payload: string) => parsePayload(hideSecrets(payload).replace(HALF_ESCAPE, ""));
+
+type Recorded = { input: unknown; given: unknown; output: unknown };
+const recordings = new WeakMap<PromptStep, Partial<Recorded>>();
+
+/** What a step recorded, read once however many texts are built from it. `given` is the input without printed objects. */
+function recorded<K extends keyof Recorded>(step: PromptStep, part: K): unknown {
+  const known = recordings.get(step) ?? {};
+  recordings.set(step, known);
+  if (!(part in known)) known[part] = readPayload(part === "given" ? withoutObjects(step.input) : step[part as "input" | "output"]);
+  return known[part];
+}
 
 const asRecord = (value: unknown) => (value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : null);
 
@@ -98,7 +122,7 @@ const printedKey = (message: string) => messageKey(printedText(message), [...(/ 
 function passedAlong(step: PromptStep): string[] | null {
   if (stepKind(step.spanType) !== "agent" || step.errorType || step.errorMessage) return null;
   const keys: string[] = [];
-  for (const value of [readPayload(step.input), readPayload(step.output)]) {
+  for (const value of [recorded(step, "input"), recorded(step, "output")]) {
     const list = printedList(value);
     if (!list || Object.keys(asRecord(value) ?? {}).some((name) => name !== "messages" && name !== "remaining_steps")) return null;
     keys.push(...list.map(printedKey));
@@ -108,7 +132,7 @@ function passedAlong(step: PromptStep): string[] | null {
 
 /** The key of a LangChain model call's answer, to recognise it in the agent steps around that call. */
 function answerKey(step: PromptStep): string {
-  const value = readPayload(step.output);
+  const value = recorded(step, "output");
   const generations = asRecord(value)?.generations;
   const message = asRecord(Array.isArray(generations) && Array.isArray(generations[0]) ? asRecord(generations[0][0])?.message : null);
   if (!message) return "";
@@ -243,26 +267,70 @@ export function userTurns(ordered: PromptStep[]): number {
   return Math.max(...turns);
 }
 
+const sortedKeys = (_: string, value: unknown) => value && typeof value === "object" && !Array.isArray(value) ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => (a < b ? -1 : 1))) : value;
+const sameText = (value: unknown) => JSON.stringify(typeof value === "string" ? parsePayload(value) : value, sortedKeys);
+
+/** The calls a model asked for in its answer: each tool's name and arguments. */
+function askedCalls(answer: unknown, found: { name: string; given: string }[] = [], depth = 0): { name: string; given: string }[] {
+  if (!answer || typeof answer !== "object" || depth > 8) return found;
+  const { name, arguments: list, input, args } = answer as Record<string, unknown>;
+  const given = list ?? input ?? args;
+  if (typeof name === "string" && given !== undefined) found.push({ name, given: sameText(given) });
+  else for (const inner of Object.values(answer)) askedCalls(inner, found, depth + 1);
+  return found;
+}
+
+/** The named arguments a tool step was called with, or null when some were given by position. */
+function namedArguments(step: PromptStep): string | null {
+  if (step.input.length > READ_CHARS) return null;
+  const value = recorded(step, "given");
+  const record = asRecord(Array.isArray(value) && value.length === 1 ? value[0] : value);
+  if (!record || !Array.isArray(record.args) || !("kwargs" in record)) return record ? sameText(record) : null;
+  return record.args.every((item) => /^<\w+>$/.test(String(item))) ? sameText(record.kwargs) : null;
+}
+
+/**
+ * The model calls that only started the steps right after them, with exactly the arguments those steps show. Listing
+ * both would halve the room. The call nearest to the failure stays, because it shows the agent's instructions.
+ */
+function onlyStarted(all: PromptStep[]): Set<PromptStep> {
+  const found = new Set<PromptStep>();
+  const steps = all.slice(-MAX_COMPARED);
+  const nearest = steps.findLast(isModel);
+  steps.forEach((step, index) => {
+    if (!isModel(step) || step === nearest || step.errorType || step.errorMessage) return;
+    const next = steps.findIndex((other, at) => at > index && isModel(other));
+    const started = steps.slice(index + 1, next < 0 ? undefined : next).filter((other) => stepKind(other.spanType) === "tool");
+    if (!started.length) return;
+    const answer = recorded(step, "output");
+    // What the model said besides the calls can hold its reasoning.
+    if (!answer || typeof answer !== "object" || valuesIn(answer).some((value) => value.length > 80 && !/^\s*[[{]/.test(value))) return;
+    const asked = askedCalls(answer);
+    if (asked.length && asked.length === started.length && asked.every((call, at) => call.name === started[at].toolName && call.given === namedArguments(started[at]))) found.add(step);
+  });
+  return found;
+}
+
 /** Separate values of three characters or more in a payload, so a step that first produced one can be found. */
-function valuesIn(payload: string): string[] {
+function valuesIn(payload: unknown): string[] {
   const found = new Set<string>();
   const walk = (value: unknown) => {
     if (found.size >= 20) return;
     if (value && typeof value === "object") Object.values(value).forEach(walk);
     else if ((typeof value === "string" || typeof value === "number") && String(value).length >= 3 && !isMaskedText(String(value))) found.add(String(value));
   };
-  walk(readPayload(payload));
+  walk(payload);
   return [...found];
 }
 
 /** The steps most likely to explain a failure, best first: where its values first came from, empty or failed results, then the nearest ones. */
-function mostTelling(recorded: PromptStep[], failing: PromptStep, request: string): PromptStep[] {
+function mostTelling(ran: PromptStep[], failing: PromptStep, request: string): PromptStep[] {
   // The steps nearest to the failure keep their messages, so repeats are looked for from there.
-  const before = withoutRepeats([...recorded].reverse(), request).reverse();
-  const origins = valuesIn(failing.input).flatMap((value) => before.find((step) => step.output.includes(value)) ?? []);
+  const before = withoutRepeats([...ran].reverse(), request).reverse();
+  const origins = valuesIn(recorded(failing, "given")).flatMap((value) => before.find((step) => step.output.includes(value)) ?? []);
   const nearest = [...before].reverse();
   const problems = nearest.filter((step) => step.errorType || (!isModel(step) && isEmptyToolResult(step.output)));
-  return [...new Set([...[...new Set(origins)].slice(0, 3), ...problems.slice(0, 2), ...nearest])].slice(0, MAX_STEPS);
+  return [...new Set([...[...new Set(origins)].slice(0, 3), ...problems.slice(0, 2), ...nearest])].slice(0, MAX_STEPS_LONG);
 }
 
 /** One line of cleaned text, shortened in the middle because an ending (a cut-off answer, a last field) is often the clue. */
@@ -275,30 +343,41 @@ function squeeze(text: string, max: number): { text: string; cut: boolean } {
   return { text: `${chars.slice(0, head).join("")} … [${chars.length - max} characters cut] … ${chars.slice(-tail).join("")}`, cut: true };
 }
 
+const holdsOne = (value: unknown, wanted: Set<string>): boolean =>
+  value && typeof value === "object" ? Object.entries(value).some(([name, item]) => wanted.has(name) || holdsOne(item, wanted)) : typeof value === "string" && wanted.has(value);
+
+/** The items of a list to keep: first the ones a later step used, such as the offer that was ordered, then from the start. */
+function mostWanted(list: unknown[], items: number, picked: Set<string>): unknown[] {
+  if (list.length <= items || !picked.size) return list.slice(0, items);
+  const places = list.slice(0, MAX_LIST).map((item, at) => ({ at, used: holdsOne(item, picked) }));
+  const kept = [...places.filter((place) => place.used), ...places.filter((place) => !place.used)].slice(0, items);
+  return kept.sort((a, b) => a.at - b.at).map(({ at }) => list[at]);
+}
+
 /**
  * A JSON value with its long lists and texts shortened but every field name kept, because the name or value the code
  * should have used is often in the middle. Texts are cleaned before they are cut, so a secret is never cut in half.
  */
-function shortValue(value: unknown, items: number, chars: number, room = { left: READ_CHARS }): unknown {
+function shortValue(value: unknown, items: number, chars: number, picked: Set<string>, room = { left: READ_CHARS }): unknown {
   if (room.left <= 0 && value && (typeof value === "object" || (typeof value === "string" && value.length > chars))) return "[not read]";
   room.left -= 20;
   if (typeof value === "string") {
     // Tool servers and web calls often return JSON as text.
     const inner = value.length > chars + 40 && /^\s*[{[]/.test(value) ? readPayload(value) : null;
-    if (inner && typeof inner === "object") return shortValue(inner, items, chars, room);
+    if (inner && typeof inner === "object") return shortValue(inner, items, chars, picked, room);
     room.left -= Math.min(value.length, SCAN_CHARS);
     const text = sanitizePromptText(value, SCAN_CHARS);
     // The note about the cut takes room too, so a slightly longer text stays whole.
     return text.length > chars + 40 ? squeeze(text, chars).text : text;
   }
   if (Array.isArray(value)) {
-    const kept = value.slice(0, items).map((item) => shortValue(item, items, chars, room));
+    const kept = mostWanted(value, items, picked).map((item) => shortValue(item, items, chars, picked, room));
     return value.length > items ? [...kept, `… ${value.length - items} more`] : kept;
   }
   const record = asRecord(value);
   if (!record) return value;
   const fields = Object.entries(record);
-  const kept = fields.slice(0, MAX_FIELDS).map(([name, item]) => [name, shortValue(item, items, chars, room)]);
+  const kept = fields.slice(0, MAX_FIELDS).map(([name, item]) => [name, shortValue(item, items, chars, picked, room)]);
   return Object.fromEntries(fields.length > MAX_FIELDS ? [...kept, ["…", `${fields.length - MAX_FIELDS} more fields`]] : kept);
 }
 
@@ -309,11 +388,11 @@ const oneLine = (value: unknown) => sanitizePromptText((typeof value === "string
 type Side = { name: string; text: string; value?: unknown; raw?: string; short: string[] };
 
 /** A side within `max` characters: whole, else with its JSON shortened, else cut in the middle. */
-function fitSide(side: Side, max: number): { text: string; cut: boolean } {
+function fitSide(side: Side, max: number, picked: Set<string>): { text: string; cut: boolean } {
   if (side.text.length <= max || !side.value || typeof side.value !== "object") return squeeze(side.text, max);
   let text = side.text;
   for (const [i, [items, chars]] of JSON_LIMITS.entries()) {
-    text = side.short[i] ??= oneLine(shortValue(side.value, items, chars));
+    text = side.short[i] ??= oneLine(shortValue(side.value, items, chars, picked));
     if (text.length <= max) break;
   }
   return { text: squeeze(text, max).text, cut: true };
@@ -323,15 +402,15 @@ function fitSide(side: Side, max: number): { text: string; cut: boolean } {
 function sidesOf(step: PromptStep, request: string): { instructions: string; sides: Side[]; partial: boolean } {
   const sides: Side[] = [];
   const add = (name: string, value: unknown) => { const text = oneLine(value); if (text.trim()) sides.push({ name, text, value, raw: name === "input" ? step.input : step.output, short: [] }); };
-  const input = shortMessages(readPayload(step.input));
+  const input = shortMessages(recorded(step, "given"));
   const messages = isModel(step) ? conversation(input) : null;
   const printed = isModel(step) && Array.isArray(input) && Array.isArray(input[0]) ? input[0] : null;
   const asked = printed?.length === 1 && printed[0] === `'${request}'`;
   if (!messages && !asked && (!isModel(step) || step.input.trim() !== request.trim())) add("input", input);
   if (step.errorType || step.errorMessage) add("error", [step.errorType, hideSecrets(step.errorMessage ?? "")].filter(Boolean).join(": "));
   else {
-    const recorded = readPayload(step.output);
-    const output = shortMessages(isModel(step) ? generatedMessage(recorded) : recorded);
+    const answer = recorded(step, "output");
+    const output = shortMessages(isModel(step) ? generatedMessage(answer) : answer);
     const reply = isModel(step) ? chatMessages(output, { reply: true })?.map((message) => message.content).filter(Boolean).join("\n") : "";
     const stopped = isModel(step) && CUT_SHORT.test(`${step.output} ${typeof step.metadata === "string" ? step.metadata : JSON.stringify(step.metadata ?? "")}`);
     add(stopped ? "output, stopped at the model's output limit" : "output", reply || output || "(nothing recorded)");
@@ -351,18 +430,25 @@ export function stepsBefore(ordered: PromptStep[], failing: PromptStep, request:
   const around = ancestorsOf(parentOf, failing);
   const at = ordered.indexOf(failing);
   const ranBefore = (step: PromptStep, index: number) => ancestorsOf(parentOf, step).has(failing.spanId) || (index < at && (isModel(step) || !around.has(step.spanId)));
-  const before = ordered.filter((step, index) => step !== failing && ranBefore(step, index) && (step.input.trim() || step.output.trim() || step.errorType));
+  const ran = ordered.filter((step, index) => step !== failing && ranBefore(step, index) && (step.input.trim() || step.output.trim() || step.errorType));
+  const started = onlyStarted([...ran, failing]);
+  const before = ran.filter((step) => !started.has(step));
   if (!before.length) return () => "";
-  const ranked = mostTelling(before, failing, request).map((step) => ({ step, ...sidesOf(step, request) }));
+  const ranked = mostTelling(before, failing, request);
+  const cleaned = new Map<PromptStep, ReturnType<typeof sidesOf>>();
+  const sidesFor = (step: PromptStep) => cleaned.get(step) ?? cleaned.set(step, sidesOf(step, request)).get(step)!;
   // The time lets a reader judge recorded dates, such as a token that had already expired.
   const time = Date.parse(failing.createdAt);
-  const started = Number.isFinite(time) ? ` The failing step started at ${new Date(time).toISOString()}.` : "";
+  const startedAt = Number.isFinite(time) ? ` The failing step started at ${new Date(time).toISOString()}.` : "";
+  // Ids and other exact values that the steps were called with.
+  const picked = new Set([failing, ...before].filter((step) => !isModel(step) && step.input.length <= READ_CHARS).flatMap((step) => valuesIn(recorded(step, "given"))).filter((value) => value.length >= 4 && value.length <= 60 && /\d/.test(value)));
   const render = (count: number, limit: number) => {
-    const steps = ranked.slice(0, count).sort((a, b) => before.indexOf(b.step) - before.indexOf(a.step));
+    const steps = ranked.slice(0, count).sort((a, b) => before.indexOf(b) - before.indexOf(a));
     const left = before.length - steps.length;
     const seen = new Set<string>();
     const shown = new Map<string, string>();
-    const lines = steps.map(({ step, instructions, sides, partial }) => {
+    const lines = steps.map((step) => {
+      const { instructions, sides, partial } = sidesFor(step);
       const fresh: Side[] = instructions && !seen.has(instructions) ? [{ name: "instructions", text: instructions, short: [] }] : [];
       seen.add(instructions);
       const short = [...fresh, ...sides].map((side) => {
@@ -372,21 +458,23 @@ export function stepsBefore(ordered: PromptStep[], failing: PromptStep, request:
         const earlier = side.text.length > REPEAT_MIN_CHARS && shown.get(key);
         if (earlier) return { name: side.name, text: `(the same as the ${earlier} above)`, cut: false };
         shown.set(key, `${side.name} of ${sanitizePromptLabel(stepName(step), 80)}`);
-        return { name: side.name, ...fitSide(side, limit) };
+        return { name: side.name, ...fitSide(side, limit, picked) };
       });
       // The id is only worth its length when there is more to read than what is shown here.
       const id = partial || short.some((side) => side.cut) ? `, step id ${sanitizePromptLabel(step.spanId, 80)}` : "";
       return [`- ${sanitizePromptLabel(stepName(step), 80)} (${isModel(step) ? "model call" : sanitizePromptLabel(step.spanType, 30)}${id})`, ...short.map((side) => `  ${side.name}: ${side.text}`)].join("\n");
     });
-    return [`## Steps before the failure\nNearest to the failure first.${started}${left ? ` ${left} more earlier ${left === 1 ? "step is" : "steps are"} not shown.` : ""}`, ...lines].join("\n");
+    return [`## Steps before the failure\nNearest to the failure first.${startedAt}${left ? ` ${left} more earlier ${left === 1 ? "step is" : "steps are"} not shown.` : ""}${started.size ? " Model calls that only started the next step with the same values are left out." : ""}`, ...lines].join("\n");
   };
   // Shorter texts first, then fewer steps, the least telling ones going first.
   return (room) => {
-    for (const limit of SIDE_LIMITS) {
-      const text = render(ranked.length, limit);
+    const long = room >= LONG_ROOM;
+    const most = Math.min(ranked.length, long ? MAX_STEPS_LONG : MAX_STEPS);
+    for (const limit of long ? SIDE_LIMITS_LONG : SIDE_LIMITS) {
+      const text = render(most, limit);
       if (text.length <= room) return text;
     }
-    for (let count = ranked.length - 1; count > 0; count -= 1) {
+    for (let count = most - 1; count > 0; count -= 1) {
       const text = render(count, SIDE_LIMITS.at(-1)!);
       if (text.length <= room) return text;
     }

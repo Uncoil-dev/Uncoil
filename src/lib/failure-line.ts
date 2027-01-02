@@ -1,12 +1,13 @@
 import { causeFromSteps, type SentencePart } from "./cause-from-steps";
 import { isTimeoutEvidence } from "./delivery-uncertainty.ts";
 import { usedUpTime } from "./ending-failure.ts";
-import { failsByItself, shortStepFix, type ShortFix } from "./error-group-fix.ts";
+import { failsByItself, shortStepFix, STEP_LIMIT, type ShortFix } from "./error-group-fix.ts";
 import { exitCodeText } from "./explain-failure.ts";
 import type { PromptStep } from "./fix-prompt-steps";
 import { hideSecrets } from "./hide-secrets.ts";
 import { sanitizePromptLabel } from "./prompt-sanitize.ts";
 import { stepName } from "./trace-diff.ts";
+import { findRepeatedToolCalls } from "./trace-loops.ts";
 
 type FailedStep = PromptStep & { latencyMs?: number; timedOut?: boolean };
 export type FailureLine = { title: SentencePart[]; line: SentencePart[] };
@@ -80,6 +81,10 @@ export function failureLine(ordered: FailedStep[], failing: FailedStep, after: A
   if (known && (failsByItself(failing) || isTimeoutEvidence(failing))) return fromRule(known);
   const cause = causeFromSteps(ordered, failing.spanId);
   if (cause) return withCause({ title: cause.title, line: cause.detail });
+  const repeat = known && STEP_LIMIT.test(`${failing.errorType} ${failing.errorMessage}`) ? findRepeatedToolCalls(ordered.filter((other) => !other.errorType && !other.errorMessage))[0] : undefined;
+  if (known && repeat) {
+    return withCause({ title: [known.title], line: [{ step: repeat.spanIds[0], name: repeat.toolName }, ` ran ${repeat.count} times with the same input and gave the same result each time.`] });
+  }
   if (known) return fromRule(known);
   const exit = exitCodeText(failing.errorType, failing.errorMessage);
   if (exit) return { title, line: [`${exit[0].toUpperCase()}${exit.slice(1)}.`] };

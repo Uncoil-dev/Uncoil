@@ -1,4 +1,5 @@
 import { needsReconciliation } from "./delivery-uncertainty.ts";
+import { STEP_LIMIT } from "./error-group-fix.ts";
 import { failedStepIds } from "./failed-steps.ts";
 import { redactString } from "./redaction.ts";
 import { findRepeatedToolCalls } from "./trace-loops.ts";
@@ -25,6 +26,8 @@ export type ExplainSpan = {
 
 export type FailureExplanation = {
   stepId: string;
+  /** The step that reported the step limit, when `stepId` is the call that was repeated before it. */
+  limitStepId?: string;
   stepIndex: number;
   totalSteps: number;
   stepName: string;
@@ -106,6 +109,7 @@ export function explainFailure(spans: ExplainSpan[], run?: { totalCostUsd?: numb
   const differing = failedSteps.filter((step) => nameOf(step) !== nameOf(failedSteps[0]) || errorText(step) !== errorText(failedSteps[0]));
   const repeated = repeatedFailure(failedSteps);
   let generic = false;
+  let limitStepId: string | undefined;
   const repeatedLead = Boolean(repeated) && differing.length > 0 && new Set(failedSteps.map(nameOf)).size > 1;
   if (repeated && repeatedLead) {
     const others = failedSteps.length - repeated.count;
@@ -122,9 +126,12 @@ export function explainFailure(spans: ExplainSpan[], run?: { totalCostUsd?: numb
     sentence1 = `${modelOf(earlierModel)} returned text your code couldn't parse, so \`${name}\` crashed on its output.`;
   } else if (isTool && loopCount(ordered, failed) >= 5) {
     sentence1 = `The agent looped on \`${name}\` ${loopCount(ordered, failed)} times with the same input, and never got past step ${n}.`;
-  } else if (/max(imum)?[\s_-]?(steps|iterations)|step limit|iteration limit/i.test(error)) {
+  } else if (STEP_LIMIT.test(`${failed.errorType ?? ""} ${error}`)) {
     // The step limit span only reports the end. When the agent repeated one call before it, that call is the cause.
-    const repeat = findRepeatedToolCalls(ordered.slice(0, index).map((s) => ({ ...s, input: s.input ?? undefined, output: s.output ?? undefined })))[0];
+    // An agent starts before its own steps, so for an agent every step counts.
+    const holdsSteps = ordered.some((s) => s.parentSpanId === failed.spanId);
+    limitStepId = failed.spanId;
+    const repeat = findRepeatedToolCalls((holdsSteps ? ordered.filter((s) => !s.errorType && !s.errorMessage) : ordered.slice(0, index)).map((s) => ({ ...s, input: s.input ?? undefined, output: s.output ?? undefined })))[0];
     const last = repeat ? ordered.findIndex((s) => s.spanId === repeat.spanIds[repeat.spanIds.length - 1]) : -1;
     if (repeat && last >= 0) {
       failed = ordered[last];
@@ -155,6 +162,7 @@ export function explainFailure(spans: ExplainSpan[], run?: { totalCostUsd?: numb
 
   return {
     stepId: failed.spanId,
+    limitStepId,
     stepIndex: n,
     totalSteps: ordered.length,
     stepName: name,

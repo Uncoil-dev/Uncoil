@@ -492,6 +492,18 @@ describe("stripFailure", () => {
     expect(failure).toMatchObject({ others: 1, calm: false, request: "Refund order 7", changes: "issue_refund" });
   });
 
+  it("builds the longer text for the clipboard only when it is asked for", () => {
+    const made: string[] = [];
+    const steps = run();
+    steps.splice(1, 0, step("find_order", 1, { output: "delivered late ".repeat(400) }));
+    const failure = about(steps, { textFor: (prompt: string) => { made.push(prompt); return `${prompt} (run 1)`; } });
+    expect(made).toHaveLength(1);
+    const long = failure.longText!();
+    expect(made).toHaveLength(2);
+    expect(long.length).toBeGreaterThan(failure.text!.length);
+    expect(long).toMatch(/ \(run 1\)$/);
+  });
+
   it("names the file, else the repository the run is tagged with", () => {
     expect(about(run("x", "Error: no\n    at pay (/home/k/shop/pay.ts:3:1)")).file).toBe("pay.ts");
     expect(about(run(), { tags: ["github:acme/shop"] })).toMatchObject({ file: undefined, repository: "acme/shop" });

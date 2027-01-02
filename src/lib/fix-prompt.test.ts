@@ -4,7 +4,7 @@ import { editorRunUrl } from "@/components/dashboard/tracing/format";
 import { hideSecrets } from "./hide-secrets";
 import { redactPayload } from "./redaction";
 import { UNTRUSTED_TRACE_NOTICE } from "./prompt-sanitize";
-import { buildFixPrompt, fixPromptText, fixPromptForRun, FIX_PROMPT_MAX_CHARS, type FixPromptSpan } from "./fix-prompt";
+import { buildFixPrompt, COPIED_PROMPT_MAX_CHARS, fixPromptText, fixPromptForRun, FIX_PROMPT_MAX_CHARS, type FixPromptSpan } from "./fix-prompt";
 import { findTool, toolLink } from "./open-in-tool";
 
 const claudeAppLink = (text: string) => toolLink(findTool("claude")!, text).href;
@@ -127,7 +127,7 @@ describe("buildFixPrompt", () => {
     expect(prompt.length).toBeLessThanOrEqual(FIX_PROMPT_MAX_CHARS);
     expect(prompt).toContain(UNTRUSTED_TRACE_NOTICE);
     expect(prompt).toContain("## What to do\n1. Check that this is the right code");
-    expect(prompt).toContain("\n5. Tell me in two or three plain sentences");
+    expect(prompt).toContain("\n6. Tell me in two or three plain sentences");
     expect(prompt).toContain("Don't try to recover them.");
     for (const name of ["What the agent was asked", "The step that failed", "Error", "Input to the failing step", "Stack trace", "Models used", "Tools used"]) expect(prompt).toContain(`\n## ${name}\n`);
     expect(prompt).toContain("[cut, ");
@@ -161,7 +161,7 @@ describe("fixPromptForRun", () => {
 
   const root = span({ spanId: "r", parentSpanId: "", spanType: "agent", input: "Find order 7" });
   const call = (n: number, over: Partial<FixPromptSpan> = {}) =>
-    span({ spanId: `c${n}`, spanType: "tool_call", toolName: "lookup_order", input: '{"id":7}', output: '{"order":7,"shipped":true}', createdAt: `2026-01-01T00:00:0${n}.000Z`, ...over });
+    span({ spanId: `c${n}`, parentSpanId: "r", spanType: "tool_call", toolName: "lookup_order", input: '{"id":7}', output: '{"order":7,"shipped":true}', createdAt: `2026-01-01T00:00:0${n}.000Z`, ...over });
 
   it("explains a failed run without an error when the trace shows the same call repeating", () => {
     const prompt = fixPromptForRun("failed", [root, call(1), call(2), call(3)])!;
@@ -423,7 +423,7 @@ describe("trace derived labels and notice", () => {
 
   it("states the untrusted notice once in both prompt kinds", () => {
     expect(only({}).split(UNTRUSTED_TRACE_NOTICE)).toHaveLength(2);
-    const loop = [1, 2, 3].map((n) => span({ spanId: `c${n}`, spanType: "tool_call", toolName: "lookup_order", input: '{"id":7}', output: '{"order":7}', createdAt: `2026-01-01T00:00:0${n}.000Z` }));
+    const loop = [1, 2, 3].map((n) => span({ spanId: `c${n}`, parentSpanId: "r", spanType: "tool_call", toolName: "lookup_order", input: '{"id":7}', output: '{"order":7}', createdAt: `2026-01-01T00:00:0${n}.000Z` }));
     const outcome = fixPromptForRun("failed", [span({ spanId: "r", parentSpanId: "", spanType: "agent", input: "Find order 7" }), ...loop])!;
     expect(outcome.split(UNTRUSTED_TRACE_NOTICE)).toHaveLength(2);
   });
@@ -453,8 +453,8 @@ it("keeps uncertain writes actionable and hides alphabetic and short bearer cred
   }
 });
 
-describe("the check in job 4", () => {
-  const checkOf = (prompt: string) => /^4\. (.*)$/m.exec(prompt)?.[1] ?? "";
+describe("the check in job 5", () => {
+  const checkOf = (prompt: string) => /^5\. (.*)$/m.exec(prompt)?.[1] ?? "";
   const root = span({ spanId: "r", parentSpanId: "", spanType: "agent" });
 
   it("repeats a failed request with stand-ins and keeps those runs out of Uncoil", () => {
@@ -517,7 +517,11 @@ describe("What the run shows", () => {
       span({ spanId: "f", spanType: "tool_call", toolName: "issue_refund", input: '{"id":"o1"}', errorType: "ValidationError", errorMessage: "amount is required", createdAt: "2026-01-01T00:00:02.000Z" }),
     ])!;
     expect(shows(prompt)).toBe("`issue_refund` got no `amount`. `find_order`, the step before, returned `total.amount`: 49. It wasn't passed on. (Worked out from the recorded steps. Check it in the code.)");
-    expect(prompt).toContain("4. Check it. Repeat the same request with a stand-in");
+    expect(prompt).toContain("5. Check it. Repeat the same request with a stand-in");
+  });
+
+  it("is left out for a bare refusal, because the reason is often in an earlier step", () => {
+    for (const errorMessage of ["Order refused", "404 Not Found"]) expect(shows(failing({ spanType: "tool_call", toolName: "place_order", errorType: "GatewayError", errorMessage }))).toBe("");
   });
 
   it("is left out when no rule matches the error", () => {
@@ -548,6 +552,14 @@ describe("direction for repeated and multiple failures", () => {
     const prompt = buildFixPrompt([root, tool("a", "get_order", 1, "404 Not Found"), tool("b", "send_email", 2, "field subject is required")])!;
     expect(prompt).toContain("fix each one on its own");
     expect(prompt).not.toContain("Cap how many times");
+  });
+
+  it("names the call that was repeated until the step limit, which the agent itself reports", () => {
+    const limit = { ...root, errorType: "MaxTurnsExceeded", errorMessage: "Max turns (4) exceeded" };
+    const calls = [1, 2, 3].map((n) => span({ spanId: `c${n}`, parentSpanId: "r", spanType: "tool_call", toolName: "get_stock", input: '{"sku":"A1"}', output: "busy", createdAt: `2026-01-01T00:00:0${n}.000Z` }));
+    const prompt = buildFixPrompt([limit, ...calls])!;
+    expect(prompt).toContain("What broke: The agent called `get_stock` 3 times with the same input");
+    expect(prompt).toContain("at most one `get_stock` call per distinct input");
   });
 
   it("adds neither for a single failure", () => {
@@ -586,12 +598,19 @@ describe("steps before the failure", () => {
     const prompt = buildFixPrompt(refund)!;
     expect(prompt).toContain("## What the agent was asked\nI want my money back for my last order\n");
     expect(section(prompt)).toContain('- search_orders (tool)\n  input: {"since":"12/01/2026"}\n  output: []');
-    expect(section(prompt)).toContain('tool_call search_orders({"since":"12/01/2026"})');
+    // The model call before it only asked for that search, so it is not listed as well.
+    expect(section(prompt)).not.toContain("tool_call search_orders");
     expect(section(prompt).match(/instructions: You refund orders/g)).toHaveLength(1);
     expect(section(prompt)).not.toContain("refund-agent");
     expect(section(prompt)).toContain("The failing step started at 2026-01-01T00:00:04.000Z.");
     expect(prompt).toContain("## Tools used\nsearch_orders, issue_refund");
     expect(prompt).toContain("one of them may have returned or passed on a wrong, empty or missing value");
+  });
+
+  it("keeps a model call when the tool ran with other arguments than it asked for", () => {
+    const ran = (input: object) => section(buildFixPrompt(refund.map((step) => step.spanId === "t1" ? { ...step, input: JSON.stringify(input) } : step))!);
+    for (const input of [{ since: "12/01/202" }, {}, { since: "12/01/2026", page: 2 }]) expect(ran(input), JSON.stringify(input)).toContain("tool_call search_orders");
+    expect(ran({ args: [], kwargs: { since: "12/01/2026" } })).not.toContain("tool_call search_orders");
   });
 
   // A LangGraph run as the Python SDK stores it: each wrapper step holds the printed messages of the call inside it.
@@ -824,6 +843,22 @@ describe("long recorded results", () => {
     expect(prompt.length).toBeLessThanOrEqual(FIX_PROMPT_MAX_CHARS);
   });
 
+  it("keeps the item of a long list that the failing call used, in the link and in the longer copied text", () => {
+    const offers = Array.from({ length: 30 }, (_, i) => ({ offer: `OF-${i + 100}`, pack: `CT-${i}`, note: "Carton, packed by hand. ".repeat(12) }));
+    const steps = failedRefund({ offers });
+    steps[3] = { ...steps[3], input: '{"offer":"OF-121"}' };
+    const [short, long] = [buildFixPrompt(steps)!, buildFixPrompt(steps, undefined, COPIED_PROMPT_MAX_CHARS)!];
+    for (const prompt of [short, long]) expect(prompt).toContain('"offer":"OF-121","pack":"CT-21"');
+    expect(long.length).toBeGreaterThan(short.length);
+    expect(long.length).toBeLessThanOrEqual(COPIED_PROMPT_MAX_CHARS);
+  });
+
+  it("writes a Python object as its class, and leaves the place in memory out", () => {
+    const steps = failedRefund(order);
+    steps[3] = { ...steps[3], input: `{"args":["<app.stock.Client object at 0x7f21c2d0a510>",7]}` };
+    expect(buildFixPrompt(steps)!).toContain('{"args":["<Client>",7]}');
+  });
+
   it("shows a result that came back twice only once", () => {
     const prompt = buildFixPrompt(failedRefund(order))!;
     expect(prompt.split('"totals"')).toHaveLength(2);
@@ -843,6 +878,13 @@ describe("long recorded results", () => {
   it("keeps the fields of JSON that a tool returned as text", () => {
     const asText = { content: [{ type: "text", text: JSON.stringify(order) }] };
     expect(buildFixPrompt(failedRefund(asText))!).toContain('"amount":129');
+  });
+
+  it("still reads JSON in which a mask cut a letter in half", () => {
+    const steps = failedRefund(order);
+    for (const step of steps.slice(1, 3)) step.output = `{"email":"tom\\[redacted]",${step.output.slice(1)}`;
+    expect(buildFixPrompt(steps)!).toContain('"email":"tom[redacted]"');
+    expect(buildFixPrompt(steps)!).toContain('"amount":129');
   });
 
   it("keeps short values that come after more text than it reads", () => {

@@ -192,16 +192,16 @@ function Sentence({ parts, onOpenStep }: { parts: SentencePart[]; onOpenStep?: (
 /** The top of a failed run's page: what broke, why, and a button that hands it to a coding agent. */
 function WhatBroke({ failure, others, onOpenStep }: { failure: SharedFailure; others: number; onOpenStep: (id: string) => void }) {
   const [said, setSaid] = useState("");
-  const { text, calm } = failure;
+  const { text, longText = text, calm } = failure;
   const pasteIt = "Paste it into any coding tool, in the agent's folder.";
   const blocked = "Your browser didn't allow copying.";
   const openTool = async (tool: Tool) => {
     if (!text) return;
-    const { copied, cut } = await openInTool(tool, text);
+    const { copied, cut } = await openInTool(tool, text, undefined, longText);
     if (!copied) setSaid(`${cut ? "The text was too long to type in." : "Nothing opened, or text missing?"} Pick Copy fix under the arrow and paste it into any coding tool.`);
     else setSaid(cut ? `The text was too long to type in, so it is copied. Paste it into ${tool.name} and press Enter.` : `${tool.name} opens with this failure typed in. Nothing opened, or text missing? It is copied too. ${pasteIt}`);
   };
-  const copy = async () => { if (text) setSaid(await copyText(text) ? `The fix text is copied. ${pasteIt}` : blocked); };
+  const copy = async () => { if (longText) setSaid(await copyText(longText) ? `The fix text is copied. ${pasteIt}` : blocked); };
   const yellow = `inline-flex h-12 items-center justify-center bg-[#f4d44d] text-[16px] font-semibold text-[#090909] transition-colors hover:bg-[#fff4b5] ${ring}`;
   return (
     <section aria-label="Fix this run">

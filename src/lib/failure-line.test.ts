@@ -21,6 +21,13 @@ describe("failureLine", () => {
     expect(line(steps("refund", order, fails("refund", { id: "o1" }, "amount is required", "ValidationError")))).toMatch(/^`refund` got no `amount`/);
   });
 
+  it("names the call that was repeated until the step limit", () => {
+    const spans = steps("stock", ...[1, 2, 3].map(() => tool("get_stock", { sku: "A1" }, "busy")));
+    Object.assign(spans[0], { errorType: "MaxTurnsExceeded", errorMessage: "Max turns (4) exceeded" });
+    const { title, line: said } = failureLine(spans, spans[0], "ended");
+    expect(`${sentenceText(title)} | ${sentenceText(said)}`).toBe("The agent hit its step limit before it was done | `get_stock` ran 3 times with the same input and gave the same result each time.");
+  });
+
   it("says which step used up the time limit of the run", () => {
     const spans = steps("export", { toolName: "slow_export", errorType: "CancelledError", errorMessage: "CancelledError", latencyMs: 7990 });
     Object.assign(spans[0], { errorType: "TimeoutError", errorMessage: "TimeoutError" });

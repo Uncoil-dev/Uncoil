@@ -1,7 +1,7 @@
 import type { SentencePart } from "./cause-from-steps";
 import { endingFailure } from "./ending-failure.ts";
 import { failureLine, safeToShow, type AfterFailure } from "./failure-line";
-import { buildFixPrompt, type FixPromptSpan } from "./fix-prompt";
+import { buildFixPrompt, COPIED_PROMPT_MAX_CHARS, type FixPromptSpan } from "./fix-prompt";
 import { requestOf } from "./fix-prompt-steps";
 import { isMaskedText } from "./masked-text.ts";
 import { runEndedWell } from "./step-fix.ts";
@@ -15,6 +15,8 @@ export type SharedFailure = {
   calm: boolean;
   /** What the buttons hand to a coding agent. Without it there are no buttons. */
   text?: string;
+  /** The same text with more of the recorded steps, for the clipboard. */
+  longText?: string;
   /** What the agent was asked, when that is recorded as plain words. */
   request?: string;
 };
@@ -92,6 +94,7 @@ export function sharedFailure(steps: FixPromptSpan[], { stepId, after }: { stepI
   return {
     stepId, calm, title: named(said.title), line: named(said.line),
     text: buildFixPrompt(ordered, stepId) ?? undefined,
+    longText: buildFixPrompt(ordered, stepId, COPIED_PROMPT_MAX_CHARS) ?? undefined,
     request: request && !isMaskedText(request) && !/^[[{]/.test(request) ? shorten(request, MAX_REQUEST) : undefined,
   };
 }

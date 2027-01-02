@@ -1131,7 +1131,8 @@ print(ask("Where is order A1?"))`, time: "2 min" },
     code: `// app/api/chat/route.ts
 import { openai } from "@ai-sdk/openai";
 import { streamText, wrapLanguageModel } from "ai";
-import { traceAgent, uncoilMiddleware } from "@uncoil.dev/sdk";
+import { after } from "next/server";
+import { flush, traceAgent, uncoilMiddleware } from "@uncoil.dev/sdk";
 
 const model = wrapLanguageModel({ model: openai("${GUIDE_MODELS.openai}"), middleware: uncoilMiddleware() as never });
 
@@ -1141,6 +1142,7 @@ const handle = traceAgent(async (prompt: string) => {
 }, { name: "chat-route" });
 
 export async function POST(request: Request) {
+  after(() => flush()); // on serverless: send the last steps once the answer has been streamed
   const { prompt } = await request.json();
   return handle(prompt);
 }`,
@@ -1151,7 +1153,8 @@ export async function POST(request: Request) {
       { title: "Wrap the model and the handler", body: "uncoilMiddleware records every generateText and streamText call made with the wrapped model. traceAgent turns each request into one run. In TypeScript, SDK versions before 0.9.0 need the \"as never\", because their types do not match the AI SDK's. Leave it out in plain JavaScript.", language: "typescript", code: `// app/api/chat/route.ts
 import { openai } from "@ai-sdk/openai";
 import { streamText, wrapLanguageModel } from "ai";
-import { traceAgent, uncoilMiddleware } from "@uncoil.dev/sdk";
+import { after } from "next/server";
+import { flush, traceAgent, uncoilMiddleware } from "@uncoil.dev/sdk";
 
 const model = wrapLanguageModel({
   model: openai("${GUIDE_MODELS.openai}"),
@@ -1164,6 +1167,7 @@ const handle = traceAgent(async (prompt: string) => {
 }, { name: "chat-route" });
 
 export async function POST(request: Request) {
+  after(() => flush()); // on serverless: send the last steps once the answer has been streamed
   const { prompt } = await request.json();
   return handle(prompt);
 }` },
@@ -1197,7 +1201,8 @@ export async function register() {
 
 // app/api/ask/route.ts
 import OpenAI from "openai";
-import { traceAgent } from "@uncoil.dev/sdk";
+import { after } from "next/server";
+import { flush, traceAgent } from "@uncoil.dev/sdk";
 
 const openai = new OpenAI();
 
@@ -1210,13 +1215,14 @@ const ask = traceAgent(async (question: string) => {
 }, { name: "ask-route" });
 
 export async function POST(request: Request) {
+  after(() => flush()); // on serverless: send the last steps after the answer
   const { question } = await request.json();
   return Response.json({ answer: await ask(question) });
 }` },
       verify("Your route"),
     ],
     notes: [
-      { title: "Streaming and serverless", body: "A streamed model call is recorded when its stream ends. Data is sent in the background, so on a serverless host the last spans of a request can be lost if the function is frozen right after it responds. Check the first runs in Tracing after you deploy." },
+      { title: "Streaming and serverless", body: "A streamed model call is recorded when its stream ends. Data is sent in the background, so a serverless host can freeze the function before the last steps are out. That is what after(() => flush()) in the routes above is for: it sends them once the answer is done, and your user does not wait for it." },
       { title: "Server Actions", body: "Wrap the function the Server Action calls with traceAgent the same way. Anything marked use server runs on Node.js." },
     ],
     doc: "typescript",

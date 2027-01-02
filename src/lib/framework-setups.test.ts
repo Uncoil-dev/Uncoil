@@ -79,3 +79,18 @@ describe("frameworkSetup", () => {
     expect(frameworkSetup(frameworkSetups[0].slug.toUpperCase())).toBeUndefined();
   });
 });
+
+describe("Next.js route examples", () => {
+  // A serverless host can freeze the function once it has answered, so a route without this line loses its last steps.
+  it("send the last steps after the answer in every route", async () => {
+    const { integrationPages } = await import("./seo-pages");
+    const page = integrationPages.find((p) => p.slug === "nextjs")!;
+    const routes = [page.code, ...(page.steps ?? []).map((step) => step.code ?? "")].filter((code) => code.includes("export async function POST"));
+    expect(routes.length).toBeGreaterThan(0);
+    for (const route of routes) {
+      expect(route).toContain("after(() => flush());");
+      expect(route).toMatch(/import \{[^}]*\bflush\b[^}]*\} from "@uncoil\.dev\/sdk"/);
+      expect(route).toContain('import { after } from "next/server";');
+    }
+  });
+});

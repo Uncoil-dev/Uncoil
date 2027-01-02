@@ -722,13 +722,13 @@ const { text, steps } = await generateText({
       },
     ],
     notes: [
-      { title: "Next.js route handlers", body: "The same three pieces work inside a route handler or Server Action. Routes run on Node.js by default; do not set the runtime to edge. The full route example is on the Next.js page." },
+      { title: "Next.js route handlers", body: "The same three pieces work inside a route handler or Server Action. Routes run on Node.js by default; do not set the runtime to edge. The Next.js guide under Integrations has the full route, with the line that sends the last steps on serverless." },
       { title: "Needs Node.js", body: "The SDK keeps concurrent requests in separate runs with Node.js features, so it does not run on the edge runtime." },
     ],
     doc: "typescript",
     faq: [
       { q: "Does it work with Next.js route handlers?", a: "Yes. The TypeScript SDK traces server-side code including route handlers and Server Actions. Both run on Node.js by default. The edge runtime is not supported." },
-      { q: "Are streamed answers traced?", a: "Yes. streamText calls are recorded as the stream finishes, with the time to first token and the tokens the provider reports." },
+      { q: "Are streamed answers traced?", a: "Yes. streamText calls are recorded as the stream finishes, with the time to first token and the tokens the provider reports. If a model or tool call hangs for 30 seconds, the run names the step it is stuck in." },
       { q: "Does the middleware change my output?", a: "No. It watches the stream and passes every part through unchanged. If Uncoil is unreachable, your call still works." },
       { q: "Which provider packages work?", a: "Any provider that works with wrapLanguageModel, such as OpenAI, Anthropic and Google. The provider and model name are read from the model you wrap." },
       { q: "Can I use OpenTelemetry instead?", a: "Only in part. AI SDK 7 with @ai-sdk/otel can send its model calls over HTTP. From AI SDK 5 and 6 you get much less, so use the middleware there. It records model calls and tool calls in all three versions." },
@@ -985,7 +985,7 @@ except UsageLimitExceeded:
     name: "OpenAI Agents SDK",
     title: "OpenAI Agents SDK tracing: runs, tools and handoffs",
     description: "OpenAI Agents SDK tracing in Uncoil: every model call, tool call, token and failure in one run. Five-minute Python setup with copy-paste code.",
-    answer: "For OpenAI Agents SDK tracing in Uncoil, call uncoil.init() once at startup and wrap your Runner call in trace_agent. Every model call the agent makes joins one run, and one more line adds your function tools.",
+    answer: "For OpenAI Agents SDK tracing in Uncoil, call uncoil.init() once at startup and wrap your Runner call in trace_agent. Every model call the agent makes joins one run, and one more line on each function tool adds its calls.",
     captures: ["One run per Runner call", "Model calls from every agent, handoffs included", "Function tool calls with input and output", "Tokens, time and errors per call"],
     language: "python",
     code: `import uncoil

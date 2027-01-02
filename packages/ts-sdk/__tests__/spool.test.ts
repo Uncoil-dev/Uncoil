@@ -27,6 +27,7 @@ describe("crash-safe spool", () => {
     const first = new UncoilClient({ apiKey: KEY, spool: dir, onError: () => {} });
     await first.ingest({ runId: "r1", spanId: "span-lost", spanType: "llm_call", input: "hi" });
     await first.flush(5_000);
+    dropUnsent(first);
     expect(readFileSync(join(dir, readdirSync(dir)[0]), "utf8")).toContain("span-lost");
 
     pretendWriterDied(dir);
@@ -54,6 +55,7 @@ describe("crash-safe spool", () => {
       attachments: [{ type: "image", mediaType: "image/png", data: "SECRETIMAGE" }], metadata: { toolCalls: [{ name: "search", arguments: args }] },
     });
     await first.flush(5_000);
+    dropUnsent(first);
     expect(readFileSync(join(dir, readdirSync(dir)[0]), "utf8")).toMatch(/SECRETIMAGE.*bob@example/);
 
     pretendWriterDied(dir);

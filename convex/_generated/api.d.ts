@@ -26,6 +26,7 @@ import type * as auditLogs from "../auditLogs.js";
 import type * as auth from "../auth.js";
 import type * as automationRuntime from "../automationRuntime.js";
 import type * as automations from "../automations.js";
+import type * as backupWatch from "../backupWatch.js";
 import type * as billing from "../billing.js";
 import type * as budgets from "../budgets.js";
 import type * as chatAlerts from "../chatAlerts.js";
@@ -127,6 +128,7 @@ declare const fullApi: ApiFromModules<{
   auth: typeof auth;
   automationRuntime: typeof automationRuntime;
   automations: typeof automations;
+  backupWatch: typeof backupWatch;
   billing: typeof billing;
   budgets: typeof budgets;
   chatAlerts: typeof chatAlerts;

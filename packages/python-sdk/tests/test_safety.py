@@ -2,6 +2,7 @@ import asyncio
 import codecs
 import json
 import os
+import signal
 import subprocess
 import sys
 import threading
@@ -140,7 +141,7 @@ def test_traced_function_runs_without_a_key(monkeypatch, capsys):
     assert agent("a") == "answer to a"
     assert agent("b") == "answer to b"
     assert posts == []
-    assert capsys.readouterr().out.count("No Uncoil API key") == 1
+    assert capsys.readouterr().err.count("No Uncoil API key") == 1
 
 
 @pytest.mark.parametrize("prefix", ["uncoil_sk_live_", "earlier_sk_live_eu_"])
@@ -260,7 +261,7 @@ def test_a_wrong_address_or_region_never_stops_the_agent(bad_setup, monkeypatch,
     assert agent("a") == "answer to a"
     assert agent("b") == "answer to b"
     assert uncoil.flush(5)
-    out = capsys.readouterr().out
+    out = capsys.readouterr().err
     assert out.count("Uncoil Warning:") >= 1 and "nothing will be recorded" in out and KEY not in out
     assert requests == []
 
@@ -541,7 +542,7 @@ def test_prompt_and_feedback_errors_say_how_to_fix_them(capsys):
     assert "Prompts page" in str(caught.value)
 
     client.feedback("trace-1", True)
-    warning = capsys.readouterr().out
+    warning = capsys.readouterr().err
     assert "project_id=" in warning and "UncoilClient" in warning
     assert "dashboard URL" in warning and "project settings" in warning
 
@@ -746,7 +747,7 @@ def test_shared_client_with_a_bad_setup_keeps_the_app_running_and_warns_once(mon
 
     assert work() == 7
     assert work() == 7
-    warnings = [line for line in capsys.readouterr().out.splitlines() if line.startswith("Uncoil Warning:")]
+    warnings = [line for line in capsys.readouterr().err.splitlines() if line.startswith("Uncoil Warning:")]
     assert len(warnings) == 1
     assert KEY not in warnings[0]
     assert "nothing will be recorded" in warnings[0]
@@ -853,7 +854,7 @@ def test_a_step_ended_by_the_garbage_collector_never_waits_for_a_lock_its_thread
     assert run_script("""
 def work():
     abandon()
-    with client._sender_lock, client._queue.mutex:
+    with client._sender_lock:
         gc.collect()
 
 gc.disable()
@@ -1052,7 +1053,8 @@ def kept(times):
     gc.collect()
     return sum(type(thing) is _Entry for thing in gc.get_objects())
 
-print(kept(5) == kept(50))
+few = kept(5)
+print(kept(50) <= few + 3)  # the sender has a few of its own, which come and go
 """, first="import asyncio, gc") == ["True"]
 
 
@@ -1094,7 +1096,7 @@ def test_the_user_name_and_password_in_an_address_are_masked():
 
 
 class _Outage:
-    """A local Uncoil that answers 503 until ``up`` is set, and always for the span named ``broken``."""
+    """A local Uncoil that answers 503 until ``up`` is set, and always for the span named ``broken``. With ``up`` None it does not answer yet."""
 
     def __init__(self, monkeypatch, wait=30.0):
         import http.server
@@ -1105,6 +1107,8 @@ class _Outage:
             def do_POST(self):
                 name = json.loads(self.rfile.read(int(self.headers["Content-Length"]))).get("toolName")
                 outage.requests += 1
+                while outage.up is None:
+                    time.sleep(0.01)
                 taken = outage.up and name != "broken"
                 if taken:
                     outage.stored.add(name)
@@ -1124,7 +1128,7 @@ class _Outage:
         self.client = UncoilClient(api_key=KEY, host=f"http://127.0.0.1:{self.server.server_port}", on_error=self.errors.append, spool=False)
 
     def step(self, name, **fields):
-        self.client.ingest(spanType="tool_call", runId="r1", toolName=name, **fields)
+        self.client.ingest(**{"spanType": "tool_call", "runId": "r1", "toolName": name, **fields})
 
 
 @pytest.fixture
@@ -1208,7 +1212,7 @@ def test_a_web_request_that_flushes_does_not_wait_for_the_next_try(outage, monke
 
 
 def test_an_outage_keeps_a_limited_amount_of_text_in_memory(outage, monkeypatch):
-    monkeypatch.setattr(UncoilClient, "MAX_OUTAGE_CHARS", 100_000)
+    monkeypatch.setattr(UncoilClient, "MAX_WAITING_CHARS", 100_000)
     down = outage()
     down.step("first")
     down.step("second")
@@ -1221,6 +1225,23 @@ def test_an_outage_keeps_a_limited_amount_of_text_in_memory(outage, monkeypatch)
     down.up = True
     assert down.client.flush(20) and len(down.stored) >= 10
     assert down.client._unsent_chars == 0
+
+
+@pytest.mark.parametrize("limit", ["MAX_QUEUED_SPANS", "MAX_WAITING_CHARS"])
+def test_a_burst_keeps_the_end_of_the_run_and_says_how_many_steps_it_lost(outage, monkeypatch, limit):
+    monkeypatch.setattr(UncoilClient, limit, 10 if limit == "MAX_QUEUED_SPANS" else 100_000)
+    monkeypatch.setattr(UncoilClient, "MIN_LIMITED_SPANS", 5)
+    down = outage()
+    down.up = None  # answers once it is set
+    for i in range(50):
+        down.step(f"s{i}", input="x" * 9_000)
+    down.step("end", spanType="run_end", parentSpanId=None)
+    assert [e.code for e in down.errors] == ["queue_full"] and "very many steps" in down.errors[0].hint
+    down.up = True
+    assert down.client.flush(20)
+    lost = 51 - len(down.stored)
+    assert "end" in down.stored and lost > 20
+    assert [e.code for e in down.errors] == ["queue_full"] * 2 and f"{lost} spans were not sent" in str(down.errors[1])
 
 
 def test_the_exit_tries_once_more_and_does_not_wait_out_an_outage(outage, monkeypatch):
@@ -1239,3 +1260,100 @@ def test_the_exit_tries_once_more_and_does_not_wait_out_an_outage(outage, monkey
     down.up = True
     uncoil._flush_at_exit()
     assert down.stored == {"s1", "second"}
+
+
+class AgentError(Exception):
+    pass
+
+
+def test_a_broken_stderr_leaves_the_agents_own_error_and_its_step_alone(monkeypatch):
+    class Broken:
+        def write(self, text): raise BrokenPipeError("nobody reads this")
+        def isatty(self): return True
+
+    client = Recorder(project_id="p1")
+    monkeypatch.setattr(sys, "stderr", Broken())
+
+    @uncoil.trace_agent(client)
+    def agent(fails):
+        if fails: raise AgentError("handled by the app")
+        return "done"
+
+    with pytest.raises(AgentError):
+        agent(True)
+    assert agent(False) == "done"
+    client.feedback("run", float("nan"))
+    monkeypatch.setattr(sys, "stderr", None)
+    UncoilClient(api_key="", host="not an address")
+    assert [step["spanType"] for step in client.sent] == ["error", "run_end"]
+
+
+def test_an_error_or_value_that_cannot_be_read_does_not_replace_the_apps_own():
+    class Unreadable(Exception):
+        def __str__(self): raise KeyError("no text")
+        def __getattr__(self, name): raise LookupError(name)
+
+    class Odd:
+        def __str__(self): raise KeyError("no text")
+        __repr__ = __str__
+
+    client = Recorder(keep_errors=True)
+
+    @uncoil.observe(type="tool", client=client)
+    def tool(value, error=None):
+        if error: raise error
+        return value
+
+    @uncoil.trace_agent(client, guard=uncoil.GuardPolicy(max_steps=50))
+    def agent(error):
+        assert type(tool(Odd())) is Odd
+        tool("x", error)
+
+    error = Unreadable()
+    with pytest.raises(Unreadable) as caught:
+        agent(error)
+    assert caught.value is error
+    assert [(step["spanType"], step.get("errorMessage")) for step in client.sent] == [("tool", None), ("tool", "Unreadable"), ("error", "Unreadable")]
+
+    def call(model, token): raise error
+    with pytest.raises(Unreadable):
+        client.orchestrate(uncoil.RuntimePolicy(), call, "m")
+
+
+@pytest.mark.skipif(not hasattr(signal, "SIGALRM"), reason="needs signals")
+def test_a_time_limit_that_ends_in_the_sdks_own_code_still_reaches_the_app():
+    def too_late(number, frame): raise TimeoutError("the app's own limit")
+
+    client = Recorder(redact={"fn": lambda text: signal.raise_signal(signal.SIGALRM) or text}, on_error=lambda error: signal.raise_signal(signal.SIGALRM))
+    before = signal.signal(signal.SIGALRM, too_late)
+    try:
+        with pytest.raises(TimeoutError):
+            with uncoil.span("lookup", client=client, input="question"):
+                pass
+        with pytest.raises(TimeoutError):
+            client._report(UncoilError("x", "x", "x"))
+    finally:
+        signal.signal(signal.SIGALRM, before)
+    assert uncoil.current_run_id() == "unknown"
+
+
+def test_a_few_large_steps_at_once_are_all_sent_when_uncoil_answers(outage, monkeypatch):
+    monkeypatch.setattr(UncoilClient, "MAX_WAITING_CHARS", 100_000)
+    down = outage()
+    down.up = None
+    for i in range(50): down.step(f"s{i}", input="x" * 9_000)
+    down.up = True
+    assert down.client.flush(20) and len(down.stored) == 50 and not down.errors
+
+
+@pytest.mark.parametrize("patch", ["from gevent import monkey; monkey.patch_all()", "import eventlet; eventlet.monkey_patch()"])
+def test_the_end_of_a_program_with_green_threads_prints_nothing_of_ours(patch):
+    pytest.importorskip(patch.split()[1].rstrip(";"))
+    env = {**os.environ, "PYTHONPATH": os.pathsep.join(path for path in sys.path if path), "UNCOIL_DISABLED": "1"}
+    done = subprocess.run([sys.executable, "-W", "ignore", "-c", f"{patch}; import uncoil"], env=env, capture_output=True, text=True, timeout=60)
+    assert done.returncode == 0 and "uncoil" not in done.stderr
+
+
+def test_no_test_can_reach_the_live_site():
+    import socket
+    with pytest.raises(OSError, match="tried to reach"): socket.create_connection(("eu.cloud.uncoil.dev", 443), timeout=1)

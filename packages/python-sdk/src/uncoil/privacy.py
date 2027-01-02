@@ -8,6 +8,8 @@ import os
 import re
 from typing import Any, Callable, Dict, Optional
 
+from ._safe import raised_by_signal
+
 _FALSE_VALUES = {"false", "0", "no", "off"}
 _TRUE_VALUES = {"true", "1", "yes", "on"}
 
@@ -89,7 +91,8 @@ def with_error_code(metadata: Optional[Dict[str, Any]], error: BaseException) ->
     """Metadata with errorCode added when the error has one; metadata is kept when content capture is off."""
     try:
         code = error_code(error)
-    except Exception:  # an error class with a broken attribute must not replace the error being recorded
+    except Exception as problem:  # an error class with a broken attribute must not replace the error being recorded
+        if raised_by_signal(problem): raise
         code = None
     return {**(metadata or {}), "errorCode": code} if code is not None else dict(metadata or {})
 

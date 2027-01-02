@@ -1,8 +1,15 @@
 import json
+import logging
 import re
+import signal
+import socket
+import subprocess
+import sys
 import threading
-from http.server import BaseHTTPRequestHandler, HTTPServer
+import time
+from http.server import BaseHTTPRequestHandler, HTTPServer, ThreadingHTTPServer
 
+import httpx
 import pytest
 import uncoil
 from uncoil import UncoilClient
@@ -296,8 +303,6 @@ for i in range({steps}):
 
 
 def run_exit_script(**options):
-    import subprocess
-    import sys
     import time
     started = time.monotonic()
     done = subprocess.run([sys.executable, "-c", EXIT_SCRIPT.format(**{"spool": False, "status": 202, "steps": 100, "delay": 0.03, **options})], capture_output=True, text=True, timeout=40)
@@ -517,3 +522,278 @@ def test_a_few_steps_are_still_sent_in_order(tmp_path):
         client.ingest(spanId=span_id, runId="r", spanType="tool", input="x")
     assert client.flush(5)
     assert server.ids == ids
+
+
+@pytest.mark.parametrize("method", ["fork", "forkserver", "spawn"])
+def test_a_worker_process_sends_its_steps_before_it_ends(tmp_path, method):
+    import http.server
+    import multiprocessing
+    if method not in multiprocessing.get_all_start_methods(): pytest.skip("not on this system")
+    got = []
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_POST(self):
+            got.append(json.loads(self.rfile.read(int(self.headers["Content-Length"])))["spanType"])
+            self.send_response(202), self.send_header("Content-Length", "2"), self.end_headers()
+            self.wfile.write(b"{}")
+
+        def log_message(self, *args): pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    script = tmp_path / "batch.py"
+    script.write_text(f"""
+import multiprocessing, uncoil
+@uncoil.trace_agent(client=uncoil.UncoilClient(api_key="uncoil_sk_live_xxxxxxxxxxxx", host="http://127.0.0.1:{server.server_port}"))
+def agent(n): return n
+if __name__ == "__main__":
+    workers = [multiprocessing.get_context("{method}").Process(target=agent, args=(n,)) for n in range(3)]
+    for worker in workers: worker.start()
+    for worker in workers: worker.join()
+""")
+    subprocess.run([sys.executable, str(script)], check=True, timeout=60)
+    server.shutdown()
+    assert got == ["run_end"] * 3
+
+
+@pytest.mark.parametrize("value, kept", [
+    (float("nan"), "nan"), ({"a": [1, float("inf")], "b": 2}, {"a": [1, "inf"], "b": 2}), ({(1, 2): 3}, {"(1, 2)": 3}),
+    ("half \ud83d", "half ?"), ({"half \ud83d": ["\ud83d"]}, {"half ?": ["?"]}), ([10 ** 5000], ["[int could not be read]"]),
+])
+def test_metadata_that_json_cannot_hold_does_not_lose_the_step(value, kept):
+    sent = uncoil._cap_metadata({"score": value, ("a", "b"): 1, "plain": 1})
+    assert sent["plain"] == sent["('a', 'b')"] == 1
+    assert sent["score"] == kept
+    json.dumps(sent, allow_nan=False, ensure_ascii=False).encode("utf-8")
+
+
+@pytest.mark.parametrize("way", ["span", "observe", "trace_agent", "log handler"])
+def test_an_app_that_traces_the_http_client_gets_no_steps_of_the_sdks_own_requests(ingest_server, monkeypatch, way):
+    host, received, rejected, _ = ingest_server
+    client = UncoilClient(api_key=KEY, host=host, project_id="p1")
+    send, calls = httpx.Client.send, []
+
+    def recorded(*args, **kwargs):
+        calls.append(1)
+        if way == "log handler":
+            with uncoil.span("log", client=client): return None
+        return send(*args, **kwargs)
+
+    if way == "span":
+        def traced(*args, **kwargs):
+            with uncoil.span("http", client=client): return recorded(*args, **kwargs)
+    elif way == "observe": traced = uncoil.observe(client=client)(recorded)
+    else: traced = uncoil.trace_agent(client)(recorded)
+    if way == "log handler":
+        handler = logging.Handler()
+        handler.emit = recorded
+        log = logging.getLogger("httpx")
+        monkeypatch.setattr(log, "handlers", [handler])
+        monkeypatch.setattr(log, "level", logging.INFO)
+        monkeypatch.setattr(log, "_cache", {})
+    else:
+        monkeypatch.setattr(httpx.Client, "send", traced)
+
+    with uncoil.span("step", client=client): pass
+    client.feedback("run", True)
+    assert client.flush(5)
+    client.feedback("run", True)
+    time.sleep(0.2)
+    assert len(calls) >= 2 and client.flush(5)
+    assert [step["toolName"] for step in received] == ["step"]
+
+
+def test_a_redact_function_that_calls_traced_code_adds_no_steps(ingest_server):
+    host, received, rejected, _ = ingest_server
+
+    @uncoil.trace_agent()
+    def scrub(text):
+        with uncoil.span("inner", type="llm") as step: step.set(model="m", cost_usd=1)
+        return text.replace("secret", "***")
+
+    client = UncoilClient(api_key=KEY, host=host, redact={"fn": scrub})
+
+    @uncoil.trace_agent(client)
+    def agent(text): return text
+
+    assert agent("a secret") == "a secret"
+    assert client.flush(5) and uncoil.last_run_id() == received[0]["runId"]
+    assert [step["output"] for step in received] == ["a ***"]
+
+
+@pytest.mark.parametrize("ask", [lambda client: client.guard_halt("run"), lambda client: client.get_prompt("greeting")])
+def test_an_answer_that_keeps_dripping_is_given_up_on(monkeypatch, ask):
+    monkeypatch.setattr(uncoil, "HALT_CHECK_TIMEOUT_SECONDS", 0.3)
+    monkeypatch.setattr(uncoil, "PROMPT_TIMEOUT_SECONDS", 0.3)
+    listener = socket.create_server(("127.0.0.1", 0))
+
+    def drip():
+        connection, _ = listener.accept()
+        with connection:
+            for byte in b"HTTP/1.1 200 OK\r\nX-Slow: " + b"1" * 40:
+                connection.sendall(bytes([byte]))
+                time.sleep(0.05)
+
+    threading.Thread(target=drip, daemon=True).start()
+    client = UncoilClient(api_key=KEY, host=f"http://127.0.0.1:{listener.getsockname()[1]}")
+    started = time.monotonic()
+    with listener, pytest.raises(TimeoutError):
+        ask(client)
+    assert time.monotonic() - started < 1.5
+
+
+def test_an_error_raised_by_a_signal_handler_leaves_no_lock_held(ingest_server):
+    host, received, rejected, _ = ingest_server
+    script = f"""
+import sys, threading, uncoil
+client = uncoil.UncoilClient(api_key={KEY!r}, host={host!r})
+with uncoil.span("first", client=client): pass
+assert client.flush(5)
+
+def interrupt(frame, event, arg):
+    # What a handler that raises does at the worst moment: a plain lock is taken and nothing protects it yet.
+    if event == "return" and frame.f_code is threading.Condition.__enter__.__code__ and type(frame.f_locals["self"]._lock) is type(threading.Lock()):
+        sys.setprofile(None)
+        raise TimeoutError
+
+sys.setprofile(interrupt)
+try:
+    with uncoil.span("second", client=client): pass
+except TimeoutError:
+    pass
+finally:
+    sys.setprofile(None)
+with uncoil.span("third", client=client): pass
+assert client.flush(3)
+"""
+    subprocess.run([sys.executable, "-c", script], check=True, timeout=10)
+    assert [step["toolName"] for step in received][-1] == "third"
+
+
+@pytest.mark.skipif(not hasattr(signal, "SIGALRM"), reason="needs signals")
+def test_a_signal_handler_can_record_and_flush_while_a_step_is_being_queued(ingest_server):
+    host, received, rejected, _ = ingest_server
+    script = f"""
+import signal, threading, uncoil
+client = uncoil.UncoilClient(api_key={KEY!r}, host={host!r})
+
+class Interrupts(threading.Thread):  # looked at while the lock around the senders is held
+    def is_alive(self):
+        signal.raise_signal(signal.SIGALRM)
+        return False
+
+def handler(number, frame):
+    with uncoil.span("in the handler", client=client): pass
+    client.flush(0.2)
+
+signal.signal(signal.SIGALRM, handler)
+client._senders = {{Interrupts()}}
+with uncoil.span("step", client=client): pass
+client._senders = {{sender for sender in client._senders if type(sender) is threading.Thread}}
+assert client.flush(5)
+"""
+    subprocess.run([sys.executable, "-c", script], check=True, timeout=15)
+    assert sorted(step["toolName"] for step in received) == ["in the handler", "step"]
+
+
+@pytest.fixture
+def answering():
+    """A local address that gives each request the next of a list of answers, and the last one from then on."""
+    servers = []
+
+    def start(*answers):
+        seen = []
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *args): pass
+
+            def do_POST(self):
+                body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                status, headers, text = answers[min(len(seen), len(answers) - 1)]
+                seen.append((status, body["spanId"]))
+                self.send_response(status)
+                for name, value in headers.items(): self.send_header(name, value)
+                self.end_headers()
+                try:
+                    for piece in text: self.wfile.write(piece)
+                except OSError: pass
+
+            do_GET = do_POST
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        servers.append(server)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        return f"http://127.0.0.1:{server.server_port}", seen
+
+    yield start
+    for server in servers:
+        server.shutdown()
+        server.server_close()
+
+
+TAKEN = (200, {"Content-Type": "application/json", "Content-Length": "2"}, [b"{}"])
+
+
+def test_a_404_page_of_a_proxy_is_tried_again_and_stays_on_disk(answering, tmp_path, monkeypatch):
+    monkeypatch.setattr(UncoilClient, "FIRST_OUTAGE_PAUSE_SECONDS", 0.05)
+    page = (404, {"Content-Type": "text/html", "Content-Length": "13", "Retry-After": "0"}, [b"<h1>none</h1>"])
+    host, seen = answering(page, page, page, TAKEN)
+    errors = []
+    client = UncoilClient(api_key=KEY, host=host, on_error=errors.append, spool=str(tmp_path))
+    client.ingest(spanType="tool", runId="r", spanId="kept", input="x", output="y", latencyMs=1)
+    assert client.flush(20)
+    assert seen[-1] == (200, "kept") and [e.code for e in errors] == ["network"]
+    assert "404 page that is not from Uncoil" in str(errors[0]) and "host setting" in errors[0].hint
+
+
+def test_steps_are_kept_when_uncoil_says_wait_zero_seconds(answering):
+    busy = (429, {"Content-Type": "application/json", "Content-Length": "2", "Retry-After": "0"}, [b"{}"])
+    host, seen = answering(busy, busy, TAKEN)
+    client = UncoilClient(api_key=KEY, host=host, on_error=lambda error: None, spool=False)
+    started = time.monotonic()
+    client.ingest(spanType="tool", runId="r", spanId="kept", input="x", output="y", latencyMs=1)
+    assert client.flush(20) and [status for status, _ in seen] == [429, 429, 200]
+    assert time.monotonic() - started > 1.9
+
+
+def test_an_answer_that_never_ends_is_read_up_to_a_limit(answering):
+    def endless():
+        while True: yield b" " * 65_536
+    host, seen = answering((400, {"Content-Type": "application/json"}, endless()))
+    errors = []
+    client = UncoilClient(api_key=KEY, host=host, on_error=errors.append, spool=False)
+    client.ingest(spanType="tool", runId="r", input="x", output="y", latencyMs=1)
+    assert client.flush(5) and [e.code for e in errors] == ["rejected"]
+
+
+def test_a_proxy_setting_that_cannot_be_used_does_not_end_the_app(monkeypatch, capsys):
+    for name in ("http_proxy", "HTTP_PROXY"): monkeypatch.setenv(name, "nonsense://user:hunter22@127.0.0.1:1")
+    client = UncoilClient(api_key=KEY, host="http://127.0.0.1:9")
+
+    @uncoil.trace_agent(client=client)
+    def agent(): return "done"
+
+    assert agent() == "done" and client.flush(1)
+    warnings = capsys.readouterr().err
+    assert warnings.count("Uncoil Warning") == 1 and "proxy settings" in warnings and "hunter22" not in warnings
+
+
+@pytest.mark.parametrize("options", [{"api_key": KEY, "enabled": False}, {"api_key": ""}])
+def test_a_client_that_sends_nothing_opens_no_http_client(monkeypatch, options):
+    monkeypatch.delenv("UNCOIL_API_KEY", raising=False)
+    monkeypatch.setattr(httpx, "Client", lambda **kw: pytest.fail("opened a client"))
+    client = UncoilClient(**options)
+    assert client.get_prompt("greeting", fallback={"template": "Hi"}) == {"template": "Hi"}
+
+
+def test_a_step_keeps_its_length_when_the_machine_sets_its_clock_back(ingest_server, monkeypatch):
+    host, received, *_ = ingest_server
+    client = UncoilClient(api_key=KEY, host=host, spool=False)
+    clock, real = {"shift": 0.0}, time.time
+    monkeypatch.setattr(time, "time", lambda: real() + clock["shift"])
+    with uncoil.span("step", client=client, guard=uncoil.SpendGuard(uncoil.GuardPolicy(max_duration_ms=60_000))):
+        clock["shift"] = 3_600.0
+        time.sleep(0.02)
+        with uncoil.span("inner", client=client): clock["shift"] = -3_600.0
+    assert client.flush(5)
+    assert all(0 <= step["latencyMs"] < 5_000 for step in received) and received[-1]["latencyMs"] >= 20

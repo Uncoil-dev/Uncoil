@@ -324,3 +324,13 @@ def test_trace_agent_records_the_call_arguments_as_the_root_input(client):
     assert roots["support"] == {"args": ["How many days?"], "kwargs": {"tier": "pro"}}
     assert roots["support-async"] == ["How long?"]
     assert roots["support-stream"] == ["How long?"]
+
+
+def test_coroutine_functions_are_found_without_the_function_python_will_remove(monkeypatch):
+    monkeypatch.delattr(asyncio, "iscoroutinefunction")
+    seen = Recorder()
+
+    @uncoil.observe(client=seen)
+    async def lookup(): return 1
+
+    assert asyncio.run(lookup()) == 1

@@ -2,7 +2,7 @@ import pytest
 from uncoil import UncoilClient, UncoilError
 
 KEY = "uncoil_sk_live_eu_abcdefghijklmnop"
-PROMPT = {"name": "greeting", "version": 3, "template": "Hello {{name}}"}
+PROMPT = {"name": "greeting", "version": {"id": "v3", "content": "Hello {{name}}"}}
 
 
 class FakeResponse:
@@ -52,7 +52,7 @@ def test_second_call_inside_ttl_uses_the_cache(server, clock):
 
 
 def test_call_after_ttl_makes_a_new_request(server, clock):
-    newer = {**PROMPT, "version": 4}
+    newer = {**PROMPT, "version": {"id": "v4", "content": "Hi {{name}}"}}
     server["responses"] = [FakeResponse(200, PROMPT), FakeResponse(200, newer)]
     client = make_client()
     client.get_prompt("greeting", cache_ttl_seconds=60)
@@ -91,3 +91,19 @@ def test_prompt_name_is_url_encoded_in_the_path(server, clock):
     server["responses"] = [FakeResponse(200, PROMPT)]
     make_client().get_prompt("support/refund policy?")
     assert server["calls"][0]["url"].endswith("/api/prompts/support%2Frefund%20policy%3F")
+
+
+@pytest.mark.parametrize("answer", [{}, [], {"ok": True}, {"version": None}, {"version": {"id": "v3"}}])
+def test_an_answer_without_a_prompt_is_not_taken_for_one(server, clock, answer):
+    server["responses"] = [FakeResponse(200, answer) for _ in range(3)] + [FakeResponse(200, PROMPT), FakeResponse(200, answer)]
+    client = make_client()
+    with pytest.raises(UncoilError) as raised:
+        client.get_prompt("greeting")
+    assert raised.value.code == "prompt_failed"
+    assert client.get_prompt("greeting", fallback={"template": "Hi"}) == {"template": "Hi"}
+    clock["t"] += 1
+    with pytest.raises(UncoilError):
+        client.get_prompt("greeting")  # the odd answer was not kept either
+    assert client.get_prompt("greeting") == PROMPT
+    clock["t"] += 61
+    assert client.get_prompt("greeting") == PROMPT

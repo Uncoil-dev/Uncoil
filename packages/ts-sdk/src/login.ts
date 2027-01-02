@@ -3,6 +3,7 @@ import { spawn } from "child_process";
 import * as fs from "fs";
 import * as path from "path";
 import { UNCOIL_REGION_HOSTS, type UncoilRegion } from "./index";
+import { errorText, unreachable } from "./doctor";
 import { decodeEnvFile, loadUncoilEnv } from "./env-file";
 
 export { loadUncoilEnv };
@@ -72,10 +73,15 @@ function insideGitRepo(dir: string) {
 export function ensureGitignored(dir: string, envFile: string) {
   if (!insideGitRepo(dir)) return false;
   const target = path.join(dir, ".gitignore");
-  const existing = fs.existsSync(target) ? fs.readFileSync(target, "utf8") : "";
-  if (gitignoreCovers(existing, envFile)) return false;
-  const prefix = existing === "" || existing.endsWith("\n") ? "" : "\n";
-  fs.writeFileSync(target, `${existing}${prefix}${path.basename(envFile)}\n`);
+  const raw = fs.existsSync(target) ? fs.readFileSync(target) : Buffer.alloc(0);
+  const { text: existing, encoding } = decodeEnvFile(raw);
+  const covered = gitignoreCovers(existing, envFile);
+  // PowerShell 5's `>` writes UTF-16. Git cannot read a .gitignore in it, so nothing in it is ignored until it is UTF-8.
+  const utf16 = (raw[0] === 0xff && raw[1] === 0xfe) || (raw[0] === 0xfe && raw[1] === 0xff);
+  if (covered && !utf16) return false;
+  const eol = existing.includes("\r\n") ? "\r\n" : "\n";
+  const addition = covered ? "" : `${existing === "" || existing.endsWith("\n") ? "" : eol}${path.basename(envFile)}${eol}`;
+  fs.writeFileSync(target, existing + addition, encoding);
   return true;
 }
 
@@ -133,7 +139,9 @@ export async function runLogin(options: LoginOptions = {}): Promise<LoginResult>
   try {
     started = await post(`${host}/api/cli/login/start`, { publicKey: spki, newProjectName: options.newProject });
   } catch (error) {
-    return { ok: false, message: `Could not reach ${host} (${(error as Error)?.message ?? error}). Check your internet connection, then try --region eu or us, or --host <url>.` };
+    let why: { message: string; hint: string };
+    try { why = await unreachable(host, errorText(error), 10_000); } catch { why = { message: `"${host}" is not a valid web address.`, hint: "Use --region eu or us, or --host with a full address." }; }
+    return { ok: false, message: `${why.message} ${why.hint}` };
   }
   if (started.status === 429) return { ok: false, message: started.data?.error || "Too many sign-in attempts. Try again in a few minutes." };
   if (started.status !== 200 || !started.data?.deviceCode) return { ok: false, message: started.data?.error || `Uncoil could not start the sign-in (${started.status}).` };
@@ -168,12 +176,20 @@ export async function runLogin(options: LoginOptions = {}): Promise<LoginResult>
         return { ok: false, message: "Could not read the key Uncoil sent. Run the command again." };
       }
       const target = path.resolve(cwd, envFile);
-      const before = fs.existsSync(target) ? decodeEnvFile(fs.readFileSync(target)) : { text: "", encoding: "utf8" as const };
-      fs.mkdirSync(path.dirname(target), { recursive: true });
-      fs.writeFileSync(target, upsertEnv(before.text, { [KEY_NAME]: apiKey, [PROJECT_ID_NAME]: String(polled.data.projectId), [REGION_NAME]: region === "us" ? "us" : undefined }), { mode: 0o600, encoding: before.encoding });
-      const ignored = ensureGitignored(path.dirname(target), envFile);
+      let note = "";
+      try {
+        const before = fs.existsSync(target) ? decodeEnvFile(fs.readFileSync(target)) : { text: "", encoding: "utf8" as const };
+        fs.mkdirSync(path.dirname(target), { recursive: true });
+        fs.writeFileSync(target, upsertEnv(before.text, { [KEY_NAME]: apiKey, [PROJECT_ID_NAME]: String(polled.data.projectId), [REGION_NAME]: region === "us" ? "us" : undefined }), { mode: 0o600, encoding: before.encoding });
+      } catch (error) {
+        // Windows also refuses this for a hidden file.
+        return { ok: false, message: `Could not write ${(error as NodeJS.ErrnoException).path ?? target} (${(error as NodeJS.ErrnoException).code ?? error}). Check that the file is not read-only, hidden or open in another program, then run the command again.` };
+      }
+      try { if (ensureGitignored(path.dirname(target), envFile)) note = ` Added ${path.basename(envFile)} to .gitignore.`; } catch {
+        note = ` Could not write .gitignore: add ${path.basename(envFile)} to it yourself before you commit, or the key goes into git.`;
+      }
       const projectName = String(polled.data.projectName ?? "");
-      const message = `Connected to project "${projectName}" (${region.toUpperCase()}). Key saved to ${envFile}.${ignored ? ` Added ${path.basename(envFile)} to .gitignore.` : ""}`;
+      const message = `Connected to project "${projectName}" (${region.toUpperCase()}). Key saved to ${envFile}.${note}`;
       say("connected", message, { projectId: String(polled.data.projectId), projectName, envFile });
       // ~/.uncoil/.env is the key file shared by the coding-agent plugins, which need no init() call.
       const forCodingAgent = path.basename(target) === ".env" && path.basename(path.dirname(target)) === ".uncoil";

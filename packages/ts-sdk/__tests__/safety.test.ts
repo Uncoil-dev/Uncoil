@@ -6,7 +6,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { UncoilClient, UncoilError, span, buildRedactor, sampleBucket, MAX_IN_FLIGHT_SPANS, uncoilMiddleware, traceTools, traceAgent, flush as flushAll } from "../src/index";
+import { UncoilClient, UncoilError, span, buildRedactor, sampleBucket, MAX_IN_FLIGHT_SPANS, uncoilMiddleware, integrationPayload, traceTools, traceAgent, flush as flushAll } from "../src/index";
 
 const KEY = "uncoil_sk_live_eu_abcdefghijklmnop";
 let sent: any[] = [];
@@ -594,6 +594,57 @@ describe("redaction", () => {
   it("supports custom patterns, plain text and a custom function", () => {
     const redact = buildRedactor({ patterns: [/ACME-\d+/, "secret.word"], fn: (t) => t.toUpperCase(), replacement: "X" })!;
     expect(redact("ACME-99 and secret.word")).toBe("X AND X");
+  });
+  it.each([
+    ["Ask\nbob@example.test or call\n+1 (555) 123-4567", "Ask\n[redacted] or call\n[redacted]"],
+    ["C:\\bob@example.test", "C:\\[redacted]"],
+    ["\u0438\u0432\u0430\u043d@example.test", "[redacted]"],
+    [4111111111111111, "[redacted]"],
+    // Two lines of a table, which are no phone number together.
+    ["10 200\n300 4000\t5000", "10 200\n300 4000\t5000"],
+  ])("keeps JSON readable when a value in it is masked: %j", (value, masked) => {
+    const redact = buildRedactor()!;
+    expect(JSON.parse(redact(JSON.stringify({ a: value, b: [value] })))).toEqual({ a: masked, b: [masked] });
+    // The arguments of a model's tool call are JSON in JSON.
+    const nested = JSON.parse(redact(JSON.stringify({ arguments: JSON.stringify({ a: value }) })));
+    expect(JSON.parse(nested.arguments)).toEqual({ a: masked });
+  });
+  it("keeps JSON readable when a secret is a number", () => {
+    const value = { token: 12345678, secret: [12345678], arguments: JSON.stringify({ password: 12345678 }), n: 1 };
+    const { arguments: nested, ...masked } = JSON.parse(integrationPayload(value));
+    expect(masked).toEqual({ token: "[redacted]", secret: ["[redacted]"], n: 1 });
+    expect(JSON.parse(nested)).toEqual({ password: "[redacted]" });
+  });
+  it.each([12345678, null, true, [12345678], [[[[[[]]]]]], { a: 1 }])("keeps indented JSON in JSON readable when a secret is %j", (password) => {
+    for (const indent of [undefined, 2, "\t"]) {
+      const text = integrationPayload({ arguments: JSON.stringify({ user: "a", password }, null, indent) });
+      expect(JSON.parse(JSON.parse(text).arguments).user).toBe("a");
+      if (!Array.isArray(password)) expect(text).not.toContain("12345678");
+    }
+  });
+  it("masks an email with a name in other letters and the phone number before it", () => {
+    const redact = buildRedactor({ replacement: "HIDDEN" })!;
+    expect(redact("\u8bf7\uff0c\u7528\u6237@example.test ok")).toBe("\u8bf7\uff0cHIDDEN ok");
+    expect(redact("\u6253+15551234567\u6216\u7528\u6237@example.test")).not.toContain("5551234567");
+  });
+  it("keeps escaped letters escaped, so a pattern written for them still finds them", () => {
+    const text = String.raw`{"p":"Jos\u00e9 a@example.test"}`;
+    expect(buildRedactor()!(text)).toBe(text.replace("a@example.test", "[redacted]"));
+    expect(buildRedactor({ patterns: [String.raw`Jos\u00e9`] })!(text)).toBe('{"p":"[redacted] [redacted]"}');
+  });
+  it("keeps the exact text of JSON values that are not masked", () => {
+    const text = String.raw`{ "id": 12345678901234567890, "n": 1.50e3, "s": "a\/\u00e9 1", "e": "a@example.test" }`;
+    expect(buildRedactor()!(text)).toBe(text.replace("a@example.test", "[redacted]"));
+  });
+  it.each(["cookie", "authorization", "credential"])("masks an id behind the name %s in JSON as it does in text", (name) => {
+    const id = "12345678-1234-4234-8234-123456789012";
+    const redact = buildRedactor()!;
+    for (const text of [`${name}: ${id}`, JSON.stringify({ [name]: id }), JSON.stringify({ arguments: JSON.stringify({ [name]: id }) })]) expect(redact(text)).not.toContain(id);
+    expect(redact(JSON.stringify({ id }))).toContain(id);
+  });
+  it("masks a JSON string with millions of escapes", () => {
+    const text = JSON.stringify({ a: '"'.repeat(4_000_000), b: "a@example.test\\" });
+    expect(buildRedactor()!(text)).toBe(text.replace("a@example.test", "[redacted]"));
   });
   it("is applied to what is actually sent", async () => {
     mockFetch();

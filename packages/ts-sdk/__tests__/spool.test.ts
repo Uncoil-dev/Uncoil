@@ -27,6 +27,7 @@ describe("crash-safe spool", () => {
     const first = new UncoilClient({ apiKey: KEY, spool: dir, onError: () => {} });
     await first.ingest({ runId: "r1", spanId: "span-lost", spanType: "llm_call", input: "hi" });
     await first.flush(5_000);
+    dropUnsent(first);
     expect(readFileSync(join(dir, readdirSync(dir)[0]), "utf8")).toContain("span-lost");
 
     pretendWriterDied(dir);
@@ -54,6 +55,7 @@ describe("crash-safe spool", () => {
       attachments: [{ type: "image", mediaType: "image/png", data: "SECRETIMAGE" }], metadata: { toolCalls: [{ name: "search", arguments: args }] },
     });
     await first.flush(5_000);
+    dropUnsent(first);
     expect(readFileSync(join(dir, readdirSync(dir)[0]), "utf8")).toMatch(/SECRETIMAGE.*bob@example/);
 
     pretendWriterDied(dir);
@@ -71,14 +73,11 @@ describe("crash-safe spool", () => {
 
   it("leaves nothing on disk once Uncoil has every span, and skips other keys and live writers", async () => {
     const dir = mkdtempSync(join(tmpdir(), "uncoil-spool-"));
-    vi.stubGlobal("fetch", vi.fn(async () => { throw new Error("offline"); }));
-    const otherKey = new UncoilClient({ apiKey: "uncoil_sk_live_eu_zzzzzzzzzzzzzzzz", spool: dir, onError: () => {} });
-    await otherKey.ingest({ runId: "r1", spanId: "other-key", spanType: "tool_call" });
-    await otherKey.flush(5_000);
+    // Written without clients: a client would try again on its own and add requests on a slow machine.
+    Spool.create("uncoil_sk_live_eu_zzzzzzzzzzzzzzzz", dir)?.write("other-key", JSON.stringify({ runId: "r1", spanId: "other-key", spanType: "tool_call" }));
     pretendWriterDied(dir);
-    const live = new UncoilClient({ apiKey: KEY, spool: dir, onError: () => {} });
-    await live.ingest({ runId: "r1", spanId: "still-running", spanType: "tool_call" });
-    await live.flush(5_000);
+    Spool.create(KEY, dir)?.write("still-running", JSON.stringify({ runId: "r1", spanId: "still-running", spanType: "tool_call" }));
+    expect(readdirSync(dir)).toHaveLength(2);
 
     const fetchMock = vi.fn(async () => new Response("{}", { status: 200 }));
     vi.stubGlobal("fetch", fetchMock);

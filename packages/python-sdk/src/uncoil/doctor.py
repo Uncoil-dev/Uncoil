@@ -12,6 +12,7 @@ from datetime import datetime, timedelta, timezone
 from urllib.parse import quote, urlencode, urlsplit
 from typing import Any, Dict, List, Optional, Tuple
 
+from ._tls import trusted
 from ._env_file import MASKED_KEY_FIX, ODD_KEY_FIX, is_masked_key, key_under_another_name, where_env_was_looked_for
 from ._cli import Parser, can_print, print_any_text
 from .region import region_of_host
@@ -44,7 +45,7 @@ def _request(method: str, url: str, timeout: float, headers: Optional[Dict[str, 
     response: Any
     try:
         import httpx
-        response = httpx.request(method, url, headers=headers, json=body, timeout=timeout, follow_redirects=False)
+        response = httpx.request(method, url, headers=headers, json=body, timeout=timeout, follow_redirects=False, verify=trusted())
     except ImportError:
         import requests
         response = requests.request(method, url, headers=headers, json=body, timeout=timeout, allow_redirects=False)
@@ -57,7 +58,7 @@ def _get_json(url: str, timeout: float, headers: Optional[Dict[str, str]] = None
         response: Any
         try:
             import httpx
-            response = httpx.get(url, headers=headers, timeout=timeout, follow_redirects=False)
+            response = httpx.get(url, headers=headers, timeout=timeout, follow_redirects=False, verify=trusted())
         except ImportError:
             import requests
             response = requests.get(url, headers=headers, timeout=timeout, allow_redirects=False)

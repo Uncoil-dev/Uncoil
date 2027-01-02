@@ -24,8 +24,8 @@ def where_env_was_looked_for() -> str:
         folder = os.getcwd()
     except OSError:
         return ""
-    misnamed = next((name for name in (".env.txt", "env.txt") if os.path.isfile(os.path.join(folder, name))), None)
-    return f" Looked for .env.local and .env in {folder}." + (f" Found {misnamed} there: rename it to .env." if misnamed else "")
+    misnamed = next((name for name in (".env.local.txt", "env.local.txt", ".env.txt", "env.txt") if os.path.isfile(os.path.join(folder, name))), None)
+    return f" Looked for .env.local and .env in {folder}." + (f" Found {misnamed} there: rename it to {'.env.local' if 'local' in misnamed else '.env'}." if misnamed else "")
 
 
 def key_under_another_name() -> str:

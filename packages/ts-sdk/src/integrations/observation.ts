@@ -1,3 +1,4 @@
+import { errorName } from "../cause";
 import {
   UncoilClient,
   currentTraceContext,
@@ -6,20 +7,19 @@ import {
   integrationPayload,
   type SpanData,
 } from "../index";
+import { createId } from "../id";
 import { causeStepId, nextMoment } from "../cause";
 import type { GuardStep } from "../guard";
 import { stepOpened } from "../unfinished";
-import { holdBack, mapToolArguments, withErrorCode, type SpanPart } from "../privacy";
-/** Web Crypto is available on Node 19+, edge runtimes and Workers, so no Node-only import is needed. */
-function randomUUID(): string {
-  return globalThis.crypto.randomUUID();
-}
+import { holdBack, mapToolArguments, saysOff, stripSpanContent, withErrorCode, type SpanPart } from "../privacy";
 
 export type IntegrationOptions = {
   client?: UncoilClient;
   name?: string;
   captureInput?: boolean;
   captureOutput?: boolean;
+  /** With false, no message text is sent for these calls. In `init()` it covers everything the SDK sends, also from `traceAgent`. */
+  captureContent?: boolean;
   calculateCost?: (usage: {
     provider: string;
     model: string;
@@ -69,9 +69,9 @@ export function observation(
   const context = scope?.context ?? currentTraceContext(),
     inheritedRun = currentRunId();
   const implicit = !scope && inheritedRun === "unknown";
-  const runId = scope?.runId ?? (implicit ? randomUUID() : inheritedRun);
-  const id = scope?.spanId ?? randomUUID(),
-    rootId = implicit ? randomUUID() : undefined;
+  const runId = scope?.runId ?? (implicit ? createId() : inheritedRun);
+  const id = scope?.spanId ?? createId(),
+    rootId = implicit ? createId() : undefined;
   const client = clientFor(options, context);
   // Calls observed before they run (no scope) are checked by the run's guard first; a stop throws before the call.
   // Model and tool steps reported by a framework's callbacks (scoped) are checked and counted the same way; the
@@ -110,7 +110,8 @@ export function observation(
   const held = new Set<SpanPart>();
   const safeSend = (value: SpanData) => {
     try {
-      void client.ingest(held.size && !client.captureAllText ? holdBack(value, held) : value).catch(() => {});
+      const sent = held.size && !client.captureAllText ? holdBack(value, held) : value;
+      void client.ingest(saysOff(options.captureContent) ? stripSpanContent(sent) : sent).catch(() => {});
     } catch {
       /* Telemetry cannot change application behavior. */
     }
@@ -205,7 +206,7 @@ export function observation(
       if (error !== undefined || cancelled) {
         data.errorType = cancelled
           ? "AbortError"
-          : errorField(error, "name") ?? "Error";
+          : errorName(error);
         data.errorMessage = integrationPayload(
           cancelled
             ? "Stream cancelled before completion"

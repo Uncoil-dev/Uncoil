@@ -1,8 +1,10 @@
 # Uncoil TypeScript SDK
 
-Observability and tracing for AI agents. Gain full visibility into your agent's decision-making process, tool usage, and LLM costs.
+See the exact step where your AI agent failed, and what the run cost.
 
 Uncoil records each agent run as one trace: every model call, tool call, retry, failure and cost. It also ingests OpenTelemetry. Free plan available. Docs: [uncoil.dev/docs](https://www.uncoil.dev/docs). New to agent observability? Read the [complete guide](https://www.uncoil.dev/blog/ai-agent-observability-complete-guide).
+
+[![A failed run in Uncoil, with the step that broke marked and its error beside it](https://raw.githubusercontent.com/Uncoil-dev/Uncoil/main/docs/images/readme-failed-run.png)](https://www.uncoil.dev/demo/project)
 
 ## Installation
 
@@ -38,20 +40,28 @@ $env:UNCOIL_API_KEY="uncoil_sk_live_..."
 
 The SDK sends to the region your key belongs to, so you need no extra setting. Set `region` (or `UNCOIL_REGION`) only to pin a region; a key from the other region then records nothing. A wrong key, region or host never throws into your code: the client prints one warning (or calls `onError`), and your agent runs as usual.
 
-3. Call `init()` once at startup, then make a normal model call. Every OpenAI and Anthropic call is traced, with no client wrapping:
+3. Install the model library you call (`npm install openai` for this example). Call `init()` once at startup, wrap the function that runs your agent, and mark its tools. Save this as `agent.mjs` and run `node agent.mjs`:
 
 ```typescript
 import OpenAI from "openai";
-import { init } from "@uncoil.dev/sdk";
+import { init, span, traceAgent } from "@uncoil.dev/sdk";
 
-await init().ready;
-
+init(); // records every OpenAI and Anthropic call
 const openai = new OpenAI();
-const reply = await openai.responses.create({ model: process.env.OPENAI_MODEL!, input: "Hello" });
-console.log(reply.output_text);
+
+const agent = traceAgent(async (question) => {
+  const order = await span("find_order", () => "Order 1042: shipped", { type: "tool" });
+  const reply = await openai.chat.completions.create({
+    model: "gpt-6-luna",
+    messages: [{ role: "user", content: `${question}\n${order}` }],
+  });
+  return reply.choices[0].message.content;
+}, { name: "support-agent" });
+
+console.log(await agent("Where is my order?"));
 ```
 
-   The call shows up as a trace with its model, input, output, latency and tokens. `init()` also patches `@anthropic-ai/sdk`; see [Framework one-liners](#framework-one-liners) for LangChain, LangGraph and the Vercel AI SDK. To record steps by hand, see [Manual instrumentation](#manual-instrumentation).
+   The run shows up as one trace named `support-agent`, with the tool call and the model call as its steps. `init()` also records `@anthropic-ai/sdk`; see [Framework one-liners](#framework-one-liners) for LangChain, LangGraph and the Vercel AI SDK. Without `traceAgent`, each model call is a run of its own.
 
 4. Run `npx "@uncoil.dev/sdk" doctor` to [check your setup](#setup-checker).
 
@@ -596,7 +606,7 @@ import { UncoilClient } from "@uncoil.dev/sdk";
 const client = new UncoilClient({ captureContent: false }); // overrides the environment variable
 ```
 
-The variable is read when the client is created. A failed step keeps a short reason in `metadata.errorCode`, whether capture is on or off: the HTTP status (such as `429`) or a Node-style code (such as `ECONNRESET`). Nothing else from the error is copied. Spans sent this way carry `contentRecorded: false` in their metadata. The run page labels their input and output "Content not recorded".
+The variable is read when the client is created. `init({ captureContent: false })` does the same for everything the SDK sends in this process, also for clients that say otherwise and for `traceAgent`. It stays off until `init({ captureContent: true })`. A failed step keeps a short reason in `metadata.errorCode`, whether capture is on or off: the HTTP status (such as `429`) or a Node-style code (such as `ECONNRESET`). Nothing else from the error is copied. Spans sent this way carry `contentRecorded: false` in their metadata. The run page labels their input and output "Content not recorded".
 
 ### Short scripts and serverless functions
 
@@ -641,9 +651,9 @@ Opens your browser so you can sign in (or create a free account), pick or create
 `npx "@uncoil.dev/sdk" <command>` runs the package's CLI directly. Once the package is installed, the same CLI is also available as `uncoil` and `uncoil-doctor`.
 
 `npx "@uncoil.dev/sdk" doctor` also reads `.env.local`/`.env`, and tells you which project traces will land in (`Traces will land in: <name>`). It fails if `UNCOIL_PROJECT_ID` points at a different project than the key. Its last check passes only when a run from your own agent that ended in the last hour has arrived, recorded as one run with its tools (a server from before this check can only say that the run arrived, and `doctor` tells you so). Setup checks, test traces and runs made from another folder do not count, and it exits 1 until your agent's run is there. The SDK keeps the ids of its recent runs in `~/.uncoil/runs` for this (ids only, never prompts or answers, and nothing when `spool: false` or `UNCOIL_SPOOL=off` is set). `doctor` sends them to Uncoil when you run it. If your agent runs in a container, on a server, in another folder, with those notes off or on Node.js before 20.16, pass the name of its run with `--agent "support-agent"`.
-`npx "@uncoil.dev/sdk" rerun <runId> ./agent.ts:refundAgent` checks a fix: it calls your agent with the request of the failed run and says whether the call that failed gets through now, with the same input. No test file or dataset is needed. Your agent's real tools are called, so it asks first; `--yes` skips the question. Name an exported function, best the one wrapped in `traceAgent`. When the run kept no request (`captureAllText` is off by default), it offers the newest message in the first model call. Pass another with `--input`: plain text, or a JSON list of the function's arguments. A request changed by your own `redact` replacement text can't be recognised, so read the call it shows. It loads `.env.local` and `.env` (Node 20.12 or later), exits 1 unless a call of the same step went through with the same input, and the new run shows up in Uncoil. When the input changed, or was not recorded in full in either run, the result is "Not proven", because the tool may have acted on something else. A fix that changes the input on purpose ends there too, so read the two inputs it prints. A step that is a model call is compared by name only. It does not check what your tools did outside Uncoil. One good run can be luck when a model decides the steps, so repeat it before you call the bug fixed.
+`npx "@uncoil.dev/sdk" rerun <runId> ./agent.ts:refundAgent` checks a fix: it calls your agent with the request of the failed run and says whether the call that failed gets through now, with the same input. No test file or dataset is needed. Your agent's real tools are called, so it asks first; `--yes` skips the question. Name an exported function, best the one wrapped in `traceAgent`. When the run kept no request (`captureAllText` is off by default), it offers the newest message in the first model call, and `--newest-message` takes that one without asking. Pass another with `--input`: plain text, or a JSON list of the function's arguments. A request changed by your own `redact` replacement text can't be recognised, so read the call it shows. It loads `.env.local` and `.env` (Node 20.12 or later), exits 1 unless a call of the same step went through with the same input, and the new run shows up in Uncoil. When the input changed, or was not recorded in full in either run, the result is "Not proven", because the tool may have acted on something else. A fix that changes the input on purpose ends there too, so read the two inputs it prints. A call whose answer still holds the error of the failed run is "Not proven" too, when your settings let Uncoil record answers. A step that is a model call is compared by name only. "Passed" shows that the error is gone, not that the result is right: a fix that puts a made-up value in place of the error passes as well. So the command prints what the step and your agent answered. Read both, or save the run to a test set with the right answer as its expected answer. It does not check what your tools did outside Uncoil. One good run can be luck when a model decides the steps, so repeat it before you call the bug fixed.
 
-`npx "@uncoil.dev/sdk" rerun --set "Refund checks" ./agent.ts:refundAgent` runs your agent once for every row of a saved test set, one after the other, and asks once for the whole set. A row added from a failed run passes when the step that failed gets through with the same input. Any other row passes when no step fails, apart from an error that a retry made up for. A row whose run is no longer stored passes only with a matching expected answer; without one it is "Not proven". When a row has an expected answer, what your function returns has to match it too: letter case and spacing don't count, so leave the expected answer empty when a model words it freely. It exits 1 unless every row passed, so it can stop a CI job. A row with hidden or cut text is not run and counts as not passed. An API key can't read a restricted set.
+`npx "@uncoil.dev/sdk" rerun --set "Refund checks" ./agent.ts:refundAgent` runs your agent once for every row of a saved test set, one after the other, and asks once for the whole set. A row added from a failed run passes when the step that failed gets through with the same input. Any other row passes when no step fails, apart from an error that a retry made up for. A row whose run is no longer stored passes only with a matching expected answer; without one it is "Not proven". When a row has an expected answer, what your function returns has to match it too: letter case and spacing don't count, so leave the expected answer empty when a model words it freely. A row without an expected answer is only checked for errors, and the last line says how many of those passed. It exits 1 unless every row passed, so it can stop a CI job. A row with hidden or cut text is not run and counts as not passed. An API key can't read a restricted set.
 
 `npx "@uncoil.dev/sdk" fix <runId> "what fixed it"` saves a short note (up to 500 characters) on a failed run. Uncoil groups failures by cause, so the next run that fails the same way shows the note as `known_fix` in `GET /api/v1/runs/{runId}`. It reads `UNCOIL_API_KEY` like `doctor` and accepts `--key`, `--region`, `--host` and `--json`.
 

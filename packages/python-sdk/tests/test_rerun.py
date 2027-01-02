@@ -86,7 +86,7 @@ def test_reads_a_recorded_call_back_as_its_arguments():
 
 @pytest.fixture
 def uncoil_server(monkeypatch, tmp_path):
-    state = {"input": '{"args": ["ord_1"], "kwargs": {"currency": "EUR"}}', "step_input": "[49]", "step_type": "tool", "sent": [], "rows": [], "busy": 0}
+    state = {"input": '{"args": ["ord_1"], "kwargs": {"currency": "EUR"}}', "step_input": "[49]", "step_type": "tool", "step_error": 'No capture "auth_6Q" found', "newest": "refund ord_1", "sent": [], "rows": [], "busy": 0}
 
     class Handler(BaseHTTPRequestHandler):
         def _reply(self, body, status=200):
@@ -109,7 +109,7 @@ def uncoil_server(monkeypatch, tmp_path):
             if url.path == "/api/v1/datasets":
                 start = int(query.get("cursor", 0))
                 return self._reply({"items": state["rows"][start:start + 2], "next_cursor": str(start + 2) if start + 2 < len(state["rows"]) else None})
-            self._reply({"spans": [{"parentSpanId": None, "input": state["input"]}, {"parentSpanId": "root", "input": '[{"role": "user", "content": "refund ord_0"}, {"role": "assistant", "content": "Done"}, {"role": "user", "content": "refund ord_1"}]'}, {"spanId": "s1", "parentSpanId": "root", "type": state["step_type"], "input": state["step_input"]}]} if "/spans" in self.path else {"run": {"status": "failed", "name": "refund"}, "failure": {"stepId": "s1", "stepName": "issue_refund"}})
+            self._reply({"spans": [{"parentSpanId": None, "input": state["input"]}, {"parentSpanId": "root", "input": json.dumps([{"role": "user", "content": "refund ord_0"}, {"role": "assistant", "content": "Done"}, {"role": "user", "content": state["newest"]}])}, {"spanId": "s1", "parentSpanId": "root", "type": state["step_type"], "input": state["step_input"], "errorMessage": state["step_error"]}]} if "/spans" in self.path else {"run": {"status": "failed", "name": "refund"}, "failure": {"stepId": "s1", "stepName": "issue_refund"}})
 
         def do_POST(self):
             body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
@@ -180,9 +180,49 @@ def test_offers_the_newest_message_when_the_run_kept_no_request(uncoil_server, t
     uncoil_server["input"] = ""
     target = write_agent(tmp_path, "rerun_no_request", "issue_refund(49)")
     assert main(["rerun", "run_old", target, "--yes"]) == 1
-    assert '--input "refund ord_1"' in capsys.readouterr().err
+    assert f"\"refund ord_1\"\nIf that is what your function takes, run this:\nuncoil rerun run_old {target} --newest-message --yes\n" in capsys.readouterr().err
     assert run_rerun("run_old", target, lambda question: True)["status"] == "passed"
-    assert __import__("rerun_no_request").calls == [("refund ord_1", "USD")]
+    assert main(["rerun", "run_old", target, "--newest-message", "--yes"]) == 0
+    assert __import__("rerun_no_request").calls == [("refund ord_1", "USD")] * 2
+    capsys.readouterr()
+    uncoil_server["newest"] = "refund for [REDACTED_EMAIL]"
+    assert main(["rerun", "run_old", target, "--newest-message", "--yes"]) == 1
+    assert f'hidden or cut. Say what to call your agent with:\n"refund for [REDACTED_EMAIL]"\nuncoil rerun run_old {target} --input "the request"' in capsys.readouterr().err
+
+
+def test_does_not_pass_when_the_step_answers_with_the_old_error_and_shows_what_was_answered(uncoil_server, tmp_path, monkeypatch):
+    monkeypatch.syspath_prepend(str(tmp_path))
+    (tmp_path / "rerun_answers.py").write_text("""import uncoil
+answer, final = None, "All done"
+
+@uncoil.observe(type="tool")
+def issue_refund(amount):
+    return answer
+
+def refund(request, currency):
+    issue_refund(49)
+    return final
+""")
+    def verdict(answer):
+        __import__("rerun_answers").answer = answer
+        return run_rerun("run_old", "rerun_answers.py:refund", None)
+    hidden = verdict({"ok": False, "error": uncoil_server["step_error"]})
+    assert hidden["status"] == "hidden_error" and "issue_refund answered: {" in hidden["message"]
+    passed = verdict({"refunded": 0})
+    assert passed["status"] == "passed"
+    assert 'issue_refund answered: {"refunded": 0}\nYour agent answered: All done\nThis shows that the error is gone, not that the result is right.' in passed["message"]
+    assert "issue_refund answered nothing" in verdict(None)["message"]
+    # The answer is the recorded one, masked like any step, and on one line.
+    agent = __import__("rerun_answers")
+    agent.final = {"to": "ann@example.com", "text": "a\x1b[2J"}
+    message = verdict("ok")["message"]
+    assert "Your agent answered: " in message and "ann@example" not in message and "\x1b" not in message
+    agent.final = {(1, 2): 3}
+    agent.final["self"] = agent.final
+    assert verdict("ok")["status"] == "passed"
+    # Too short to tell it from a good answer.
+    uncoil_server["step_error"] = "not found"
+    assert verdict({"not found": []})["status"] == "passed"
 
 
 def row(text, expected=None, run_id=None):
@@ -217,6 +257,7 @@ def test_runs_every_row_of_a_saved_set_and_judges_each_by_what_is_known_about_it
     uncoil_server["busy"] = 1
     results = run_rerun_set("Refund checks", "rerun_set.py:refund", None)
     assert [r["status"] for r in results] == ["passed", "not_reached", "failed", "passed", "other_answer", "failed", "not_run"]
+    assert [r["answerChecked"] for r in results] == [False, False, False, True, True, False, False]
     assert "Expected: Done\nGot: which order?" in results[4]["message"]
     roots = [s for s in uncoil_server["sent"] if not s.get("parentSpanId")]
     assert [(s.get("metadata") or {}).get("rerunOf") for s in roots] == ["run_old", "run_old", None, None, None, None]

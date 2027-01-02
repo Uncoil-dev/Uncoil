@@ -14,7 +14,7 @@ from ._collecting import Var
 from ._streams import elapsed_ms
 from .cut import add_text
 from .guard import GuardStep, GuardStopError, _current as _current_guard
-from .privacy import ALL_PARTS, hold_back, with_error_code
+from .privacy import ALL_PARTS, hold_back, resolve_capture_content, strip_span_content, with_error_code
 from .cause import cause_step_id, next_moment
 from .stack import stack_trace
 from ._unfinished import step_closed, step_opened
@@ -22,8 +22,16 @@ from ._unfinished import step_closed, step_opened
 
 def _dict(value):
     if isinstance(value, dict): return value
-    if hasattr(value, "model_dump"): return value.model_dump()
-    return {}
+    try: fields = value.model_dump() if hasattr(value, "model_dump") else None
+    except Exception: fields = None  # recording must not fail on an object that cannot be read
+    return fields if isinstance(fields, dict) else {}
+
+
+def _plain_text(content):
+    """The text of a streamed piece. Some services, such as Mistral with its thinking models, send a list of typed parts."""
+    if isinstance(content, str): return content
+    parts = [_dict(part).get("text") for part in content] if isinstance(content, list) else []
+    return "".join(part for part in parts if isinstance(part, str))
 
 
 class Observation:
@@ -115,6 +123,12 @@ class Observation:
         self.started = at
         self.data["createdAt"] = __import__("datetime").datetime.fromtimestamp(at, __import__("datetime").timezone.utc).isoformat()
 
+    def drop(self):
+        """Take back a step whose call never happened: nothing is sent, watched or counted."""
+        self.ended = True
+        step_closed(self.data["spanId"])
+        self.leave_guard()
+
     def usage(self, raw, model=None, input_tokens=None):
         """Record a call's tokens. `input_tokens` is the full input with cached tokens, when a framework already worked it out."""
         usage = _dict(raw)
@@ -154,24 +168,36 @@ class Observation:
         if not calls: self.data["metadata"].pop("toolCalls")
 
     def collect(self, value):
+        """Record a reply or a piece of a stream. One that cannot be read is left out, because the caller still has to get it."""
+        try: self._collect(value)
+        except GuardStopError: raise
+        except Exception: pass
+
+    def _collect(self, value):
         event = _dict(value)
         result = next((part for part in (event.get("response"), event.get("message")) if isinstance(part, dict) and part), event)
         if result.get("usage") and event.get("type") != "message_delta": self.usage(result["usage"], result.get("model"))
         if result.get("model"): self.data["modelId"] = result["model"]
+        # Groq counts a stream's tokens on its last chunk, under `x_groq`, and has no option to ask for them.
+        groq = event.get("x_groq")
+        if isinstance(groq, dict) and groq.get("usage"): self.usage(groq["usage"])
         delta = event.get("delta") or {}
         choices = event.get("choices") or []
-        text = (choices[0].get("delta", {}).get("content") if choices else None) or (delta.get("text") if isinstance(delta, dict) else delta if event.get("type") == "response.output_text.delta" else "") or ""
+        piece = _dict(_dict(choices[0]).get("delta")) if choices else {}
+        text = _plain_text(piece.get("content")) or _plain_text(delta.get("text") if isinstance(delta, dict) else delta if event.get("type") == "response.output_text.delta" else "")
         if text:
             self.data.setdefault("ttftMs", int((time.time() - self.started) * 1000))
             self.text = add_text(self.text, text)
         self._anthropic_tools(event, result)
-        for call in (choices[0].get("delta") or {}).get("tool_calls") or [] if choices else []:
+        for call in map(_dict, piece.get("tool_calls") or []):
             # Chat completion streams send each tool call in pieces keyed by index; the arguments string arrives in fragments.
-            entry = self.tool_calls.setdefault(call.get("index", 0), dict(id=None, type="function", function=dict(name="", arguments="")))
+            index = call.get("index")
+            entry = self.tool_calls.setdefault(index if isinstance(index, int) else 0, dict(id=None, type="function", function=dict(name="", arguments="")))
             entry["id"] = call.get("id") or entry["id"]
             function = call.get("function") or {}
             entry["function"]["name"] += function.get("name") or ""
-            entry["function"]["arguments"] = add_text(entry["function"]["arguments"], function.get("arguments") or "")
+            arguments = function.get("arguments") or ""
+            entry["function"]["arguments"] = add_text(entry["function"]["arguments"], arguments if isinstance(arguments, str) else json.dumps(arguments))
         if event.get("type") == "message_delta" and event.get("usage"):
             self.usage(dict(self.data["metadata"].get("usage", {}), **{key: value for key, value in event["usage"].items() if value is not None}))
         reason = (choices[0].get("finish_reason") if choices else None) or (delta.get("stop_reason") if isinstance(delta, dict) else None) or result.get("stop_reason") or (result.get("incomplete_details") or {}).get("reason")
@@ -185,7 +211,6 @@ class Observation:
             # Responses API error events carry the message at the top level instead of under "error".
             message = error.get("message") if isinstance(error, dict) else None
             self.finish(error=RuntimeError(message or (event["message"] if isinstance(event.get("message"), str) else None) or "Provider stream failed"))
-        return text
 
     def finish(self, output=None, error=None, cancelled=False, ended_at=None, reader_left=False, vague_error=False):
         """End the step. `cancelled` records a failure; `reader_left` a stream that nobody reads any more, which is not one.
@@ -220,6 +245,7 @@ class Observation:
             return
         if self.root: self.data["spanType"] = "error" if error is not None or cancelled else "run_end"
         sent = self.data if self.all_text or not self.held else hold_back(self.data, self.held)
+        if self.options.get("capture_content") is not None and not resolve_capture_content(self.options["capture_content"]): sent = strip_span_content(sent)
         try: self.client.ingest(**sent)
         except Exception: pass
         if self.implicit:
@@ -253,12 +279,12 @@ class _Stream:
             if hasattr(self.raw, "__aiter__"):
                 async def texts():
                     async for event in self:
-                        text = _dict(event).get("delta", {}).get("text")
+                        text = _dict(_dict(event).get("delta")).get("text")
                         if text: yield text
                 return texts()
             def texts():
                 for event in self:
-                    text = _dict(event).get("delta", {}).get("text")
+                    text = _dict(_dict(event).get("delta")).get("text")
                     if text: yield text
             return texts()
         return getattr(self.raw, key)
@@ -409,6 +435,10 @@ def _is_raw_response(result):
 
 
 def _is_stream(value):
+    # A manager opens its stream in a `with` block. Datadog's stand-in for one can also be iterated, so the class it stands in
+    # for is asked: a stream's own class always has an iterator.
+    kind = value.__class__
+    if (hasattr(kind, "__enter__") or hasattr(kind, "__aenter__")) and not (hasattr(kind, "__iter__") or hasattr(kind, "__aiter__")): return False
     return hasattr(value, "__aiter__") or hasattr(value, "__iter__") and hasattr(value, "close")
 
 
@@ -503,7 +533,8 @@ def _observe_result(result, obs):
     value = _dict(result)
     if obs.data["spanType"] == "retrieval":
         # Embedding vectors are large and not useful in a trace, so only their count is recorded.
-        obs.finish(dict(embeddings=len(value.get("data") or [])))
+        data = value.get("data")
+        obs.finish(dict(embeddings=len(data) if isinstance(data, list) else 0))
         return result
     obs.finish(value.get("choices", value.get("output", value.get("content", value))))
     return result
@@ -539,6 +570,20 @@ def _refused_usage(error):
     return "stream_options" in reason or "include_usage" in reason
 
 
+def _takes(call, name):
+    """True when `call` accepts the argument `name`, by name or through ``**kwargs``. Also when its signature cannot be read."""
+    try: parameters = inspect.signature(call).parameters
+    except Exception: return True
+    return name in parameters or any(parameter.kind is parameter.VAR_KEYWORD for parameter in parameters.values())
+
+
+def _failed_call(provider, obs, error):
+    """End the step of a call that raised. The Anthropic library refuses a long request without streaming before it sends it,
+    and callers such as Pydantic AI then stream, so inside a run that is no step. Alone, the step is all that shows it."""
+    if provider == "anthropic" and not obs.implicit and isinstance(error, ValueError) and str(error).startswith("Streaming is required"): obs.drop()
+    else: obs.finish(error=error)
+
+
 def _traced_call(provider, path, value, args, kwargs, options, label=None, observed=None, resource=None, hold=False, report=None):
     """Run one provider call (`value`) and record it. Shared by wrapped clients and `auto_instrument`.
 
@@ -553,7 +598,7 @@ def _traced_call(provider, path, value, args, kwargs, options, label=None, obser
     # The caller can read the bytes of a raw response, where nothing can be hidden, so nothing is added to that request.
     raw = "with_raw_response" in path or "X-Stainless-Raw-Response" in (params.get("extra_headers") or {})
     usage_key = _usage_key(resource, params.get("model"))
-    if provider == "openai" and path.startswith("chat.") and params.get("stream") and not raw and not _counts_unasked(usage_key) and "include_usage" not in (params.get("stream_options") or {}) and usage_key not in _refuses_usage:
+    if provider == "openai" and path.startswith("chat.") and params.get("stream") and not raw and not _counts_unasked(usage_key) and "include_usage" not in (params.get("stream_options") or {}) and usage_key not in _refuses_usage and _takes(value, "stream_options"):
         if not params.get("stream_options"): own_params = dict(params)
         params["stream_options"] = dict(params.get("stream_options") or {}, include_usage=True)
         hide_usage = True
@@ -586,7 +631,7 @@ def _traced_call(provider, path, value, args, kwargs, options, label=None, obser
             result = send_own()
             accepted_own()
     except BaseException as error:
-        obs.finish(error=error)
+        _failed_call(provider, obs, error)
         raise
     if inspect.isawaitable(result):
         async def receive():
@@ -599,7 +644,7 @@ def _traced_call(provider, path, value, args, kwargs, options, label=None, obser
         async def resolve():
             try: return _observe_result(await receive(), obs)
             except BaseException as error:
-                obs.finish(error=error)
+                _failed_call(provider, obs, error)
                 raise
         return resolve()
     return _observe_result(result, obs)
@@ -635,6 +680,10 @@ def _init_recorded(resource, method):
 # Calls that wrapped clients did not record before 0.9.0.
 _HELD_PATHS = ("chat.completions.stream", "responses.stream", "messages.parse", "beta.messages.parse")
 
+# What a wrapped client keeps for itself: its own fields, and what it records through. Code that replaces one of the latter has
+# usually built on the recorded one, so passing it on to the client would record the call twice.
+_KEPT_BY_PROXY = ("_target", "_provider", "_options", "_path", "_label", "_cache", "_hold", "chat", "responses", "embeddings", "messages", "beta", "with_options", "copy")
+
 
 class _ClientProxy:
     __class__ = _stands_in_for("_target")
@@ -650,7 +699,19 @@ class _ClientProxy:
         await self._target.__aenter__()
         return self
     async def __aexit__(self, *args): return await self._target.__aexit__(*args)
+    def __setattr__(self, key, value):
+        # A setting such as `api_key` belongs to the client, which reads it for every request.
+        if key in _KEPT_BY_PROXY or self._path: object.__setattr__(self, key, value)
+        else: setattr(self._target, key, value)
+    def __delattr__(self, key):
+        if key in self.__dict__: object.__delattr__(self, key)
+        else: delattr(self._target, key)
+    def __copy__(self):
+        copied = object.__new__(_ClientProxy)
+        copied.__dict__.update(self.__dict__, _target=copy.copy(self._target), _cache={})
+        return copied
     def __getattr__(self, key):
+        if key == "_target": raise AttributeError(key)  # not set yet, as while it is unpickled
         value = getattr(self._target, key)
         full_path = self._path + ("." if self._path else "") + key
         # OpenAI also offers the chat helpers under `client.beta.chat`, where they started.

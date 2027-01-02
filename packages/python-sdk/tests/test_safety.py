@@ -100,6 +100,9 @@ def test_missing_key_names_the_folder_and_a_misnamed_file(monkeypatch, tmp_path)
     (tmp_path / ".env.txt").write_text(f"UNCOIL_API_KEY={FILE_KEY}\n")
     UncoilClient(on_error=seen.append)
     assert "Found .env.txt there: rename it to .env." in str(seen[1])
+    (tmp_path / ".env.local.txt").write_text(f"UNCOIL_API_KEY={FILE_KEY}\n")
+    UncoilClient(on_error=seen.append)
+    assert "Found .env.local.txt there: rename it to .env.local." in str(seen[2])
 
 
 @pytest.mark.parametrize("middle", ["\u2022" * 8, "*" * 12, "...", "\u2026"])

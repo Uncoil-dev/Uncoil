@@ -1,8 +1,10 @@
 # Uncoil Python SDK
 
-Observability and tracing for AI agents. Gain full visibility into your agent's decision-making process, tool usage, and LLM costs.
+See the exact step where your AI agent failed, and what the run cost.
 
 Uncoil records each agent run as one trace: every model call, tool call, retry, failure and cost. It also ingests OpenTelemetry. Free plan available. Docs: [uncoil.dev/docs](https://www.uncoil.dev/docs). New to agent observability? Read the [complete guide](https://www.uncoil.dev/blog/ai-agent-observability-complete-guide).
+
+[![A failed run in Uncoil, with the step that broke marked and its error beside it](https://raw.githubusercontent.com/Uncoil-dev/Uncoil/main/docs/images/readme-failed-run.png)](https://www.uncoil.dev/demo/project)
 
 ## Installation
 
@@ -31,23 +33,31 @@ $env:UNCOIL_API_KEY="uncoil_sk_live_..."
 
 The SDK sends to the region your key belongs to, so you need no extra setting. Set `region` (or `UNCOIL_REGION`) only to pin a region; a key from the other region then records nothing. A wrong key, region or host never raises into your code: the client prints one warning (or calls `on_error`), and your agent runs as usual. To send to a custom endpoint, such as a proxy or self-hosted gateway, set `host` (or `UNCOIL_HOST`); it overrides the region.
 
-3. Install the provider library you call (the SDK does not install it; this example uses OpenAI, so run `pip install openai`, or `pip install 'uncoil-sdk[openai]'` to add it with the SDK). Then call `uncoil.init()` once at startup and make a model call as usual. Every OpenAI, Anthropic and LangChain / LangGraph call is traced, sync and async, with no client wrapping:
+3. Install the provider library you call (the SDK does not install it; this example uses OpenAI, so run `pip install openai`, or `pip install 'uncoil-sdk[openai]'` to add it with the SDK). Then call `uncoil.init()` once at startup, decorate the function that runs your agent, and mark its tools. OpenAI, Anthropic and LangChain / LangGraph calls are recorded, sync and async, with no client wrapping:
 
 ```python
 import uncoil
 from openai import OpenAI
 
-uncoil.init()
-
+uncoil.init()  # records every OpenAI, Anthropic and LangChain call
 client = OpenAI()
-reply = client.chat.completions.create(
-    model="gpt-6-luna",
-    messages=[{"role": "user", "content": "Say hello"}],
-)
-print(reply.choices[0].message.content)
+
+@uncoil.observe(type="tool")
+def find_order():
+    return "Order 1042: shipped"
+
+@uncoil.trace_agent(name="support-agent")
+def agent(question):
+    reply = client.chat.completions.create(
+        model="gpt-6-luna",
+        messages=[{"role": "user", "content": f"{question}\n{find_order()}"}],
+    )
+    return reply.choices[0].message.content
+
+print(agent("Where is my order?"))
 ```
 
-To group several calls into one run, or to record steps yourself, see [Manual instrumentation](#manual-instrumentation).
+The run shows up as one trace named `support-agent`, with the tool call and the model call as its steps. Without `trace_agent`, each model call is a run of its own. To record steps yourself, see [Manual instrumentation](#manual-instrumentation).
 
 4. Run `uncoil doctor` to [check your setup](#setup-checker).
 
@@ -607,7 +617,7 @@ Images in prompts are not sent unless you turn it on: the trace shows a short no
 client = uncoil.UncoilClient(capture_content=False)  # overrides the environment variable
 ```
 
-The variable is read when the client is created. Spans sent this way carry `contentRecorded: false` in their metadata. The run page labels their input and output "Content not recorded".
+The variable is read when the client is created. `uncoil.init(capture_content=False)` does the same for everything the SDK sends in this process, also for clients that say otherwise and for `trace_agent`. It stays off until `uncoil.init(capture_content=True)`. Spans sent this way carry `contentRecorded: false` in their metadata. The run page labels their input and output "Content not recorded".
 
 ## Sending spans in the background
 
@@ -667,9 +677,9 @@ It reads `UNCOIL_API_KEY` (and `UNCOIL_REGION` / `UNCOIL_HOST` if set), tells yo
 `uncoil tail` prints the runs from the last hour, then each new run as it arrives (polled every few seconds, oldest first): start time in UTC, status, name, duration, cost and run id, with the first error under a failed run. Press Ctrl+C to stop. It reads `UNCOIL_API_KEY` like `doctor` and accepts `--key`, `--region`, `--host` and `--json` (one JSON object per line). It uses `GET /api/v1/runs` with `Authorization: Bearer <api key>`.
 
 `uncoil cost <run_id>` prints what a run cost: its ten costliest steps with their share of the total, and how much repeated identical calls wasted. It accepts `--key`, `--region`, `--host` and `--json`, exits 1 when the run is not in your project, and uses `GET /api/v1/runs/{id}/cost` with `Authorization: Bearer <api key>`.
-`uncoil rerun <run_id> agent.py:refund_agent` checks a fix: it calls your agent with the request of the failed run and says whether the call that failed gets through now, with the same input. No test file or dataset is needed. Your agent's real tools are called, so it asks first; `--yes` skips the question. `package.module:function` works too. Name the function decorated with `@uncoil.trace_agent` when you can. When the run kept no request (`capture_all_text` is off by default), it offers the newest message in the first model call. Pass another with `--input`: plain text, or a JSON list of the function's arguments. A request changed by your own `redact` replacement text can't be recognised, so read the call it shows. With `python-dotenv` installed it loads `.env.local` and `.env` for your agent. It exits 1 unless a call of the same step went through with the same input, and the new run shows up in Uncoil. When the input changed, or was not recorded in full in either run, the result is "Not proven", because the tool may have acted on something else. A fix that changes the input on purpose ends there too, so read the two inputs it prints. A step that is a model call is compared by name only. It does not check what your tools did outside Uncoil. One good run can be luck when a model decides the steps, so repeat it before you call the bug fixed.
+`uncoil rerun <run_id> agent.py:refund_agent` checks a fix: it calls your agent with the request of the failed run and says whether the call that failed gets through now, with the same input. No test file or dataset is needed. Your agent's real tools are called, so it asks first; `--yes` skips the question. `package.module:function` works too. Name the function decorated with `@uncoil.trace_agent` when you can. When the run kept no request (`capture_all_text` is off by default), it offers the newest message in the first model call, and `--newest-message` takes that one without asking. Pass another with `--input`: plain text, or a JSON list of the function's arguments. A request changed by your own `redact` replacement text can't be recognised, so read the call it shows. With `python-dotenv` installed it loads `.env.local` and `.env` for your agent. It exits 1 unless a call of the same step went through with the same input, and the new run shows up in Uncoil. When the input changed, or was not recorded in full in either run, the result is "Not proven", because the tool may have acted on something else. A fix that changes the input on purpose ends there too, so read the two inputs it prints. A call whose answer still holds the error of the failed run is "Not proven" too, when your settings let Uncoil record answers. A step that is a model call is compared by name only. "Passed" shows that the error is gone, not that the result is right: a fix that puts a made-up value in place of the error passes as well. So the command prints what the step and your agent answered. Read both, or save the run to a test set with the right answer as its expected answer. It does not check what your tools did outside Uncoil. One good run can be luck when a model decides the steps, so repeat it before you call the bug fixed.
 
-`uncoil rerun --set "Refund checks" agent.py:refund_agent` runs your agent once for every row of a saved test set, one after the other, and asks once for the whole set. A row added from a failed run passes when the step that failed gets through with the same input. Any other row passes when no step fails, apart from an error that a retry made up for. A row whose run is no longer stored passes only with a matching expected answer; without one it is "Not proven". When a row has an expected answer, what your function returns has to match it too: letter case and spacing don't count, so leave the expected answer empty when a model words it freely. It exits 1 unless every row passed, so it can stop a CI job. A row with hidden or cut text is not run and counts as not passed. An API key can't read a restricted set.
+`uncoil rerun --set "Refund checks" agent.py:refund_agent` runs your agent once for every row of a saved test set, one after the other, and asks once for the whole set. A row added from a failed run passes when the step that failed gets through with the same input. Any other row passes when no step fails, apart from an error that a retry made up for. A row whose run is no longer stored passes only with a matching expected answer; without one it is "Not proven". When a row has an expected answer, what your function returns has to match it too: letter case and spacing don't count, so leave the expected answer empty when a model words it freely. A row without an expected answer is only checked for errors, and the last line says how many of those passed. It exits 1 unless every row passed, so it can stop a CI job. A row with hidden or cut text is not run and counts as not passed. An API key can't read a restricted set.
 
 `uncoil fix <run_id> "what fixed it"` saves a short note (up to 500 characters) on a failed run. Uncoil groups failures by cause, so the next run that fails the same way shows the note as `known_fix` in `GET /api/v1/runs/{runId}`. It reads `UNCOIL_API_KEY` like `doctor` and accepts `--key`, `--region`, `--host` and `--json`.
 

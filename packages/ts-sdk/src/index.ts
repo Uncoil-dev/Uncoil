@@ -1,9 +1,10 @@
+import { createId } from "./id";
 import { wasAborted } from './aborted';
 import { AsyncLocalStorage } from "node:async_hooks";
 import { extractImages, hideImageData, IMAGE_NOTE, withoutImage, withoutImageData } from "./images";
-import { causeStepId, nextMoment } from "./cause";
+import { causeStepId, nextMoment, thrownName } from "./cause";
 import { addText, cutText, withRule } from "./cut";
-import { mapToolArguments, maskFeedbackContent, resolveCaptureAllText, resolveCaptureContent, resolveCaptureImages, resolveEnabled, stripFeedbackContent, withErrorCode, stripSpanContent } from "./privacy";
+import { contentOffForApp, mapToolArguments, maskFeedbackContent, resolveCaptureAllText, resolveCaptureContent, resolveCaptureImages, resolveEnabled, stripFeedbackContent, withErrorCode, stripSpanContent } from "./privacy";
 import { regionOfHost } from "./region";
 import { resolveRelease } from "./release";
 import { MASKED_KEY_FIX, ODD_KEY_FIX, isMaskedKey, keyUnderAnotherName, loadUncoilEnv, whereEnvWasLookedFor } from "./env-file";
@@ -15,7 +16,7 @@ import { isFinalStatus, sendUnsentSpans, unsentSpans, type UnsentSpan } from "./
 import { noteStart, notesAreOff, rememberRun } from "./recent-runs";
 import * as signals from "./signals";
 import { setKeepContext, stepOpened } from "./unfinished";
-import { redactNumericParts } from "./diagnostic-tokens";
+import { redactNumericParts, SECRET_CONTEXT } from "./diagnostic-tokens";
 import { GuardStopError, SpendGuard, describeStop, resolveGuard, setCurrentAgent, type GuardPolicy, type GuardReceipt, type GuardStepResult } from "./guard";
 
 export { StepLimitError };
@@ -330,8 +331,17 @@ const MORE_SECRET_PATTERNS: RegExp[] = [
   new RegExp(START + String.raw`(?:gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{22,}|AKIA[0-9A-Z]{16}|xox[abposr]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{35}|npm_[A-Za-z0-9]{36})` + END, "g"),
 ];
 // The optional backslashes let it match JSON that was serialised into a string first, such as model tool call arguments.
-const SECRET_FIELD = /((?:api[_-]?key|password|secret|token)\\*["']?\s*[:=]\s*(?:\\*["'])?)(?:\\+(?!["'\\])|[^\s"',}\\]){6,}/gi;
+const SECRET_FIELD = /((?:api[_-]?key|password|secret|token)\\*["']?\s*[:=]\s*(?:\\*["'])?)((?:\\+(?!["'\\])|[^\s"',}\\]){6,})/gi;
 // A backslash belongs to the value unless it is the escape of a closing quote, so passwords with backslashes are masked whole.
+
+/** The mask for a secret field. JSON writes a number or a list of them without quotes, so the mask brings the quotes of the field name along. */
+function hideField(match: string, name: string, value: string): string {
+  const quote = /(\\{0,32}["'])\s*[:=]\s*$/.exec(name)?.[1];
+  // Line breaks and tabs between the parts are written out in JSON that was serialised into a string first.
+  if (quote && /^(?:[[\]{]|\\+[nrt])+$/.test(value)) return match;
+  const bare = quote && /^((?:\[|\\+[nrt])*)(?:-?\d[\d.eE+-]*|true|false|null)((?:\]|\\+[nrt])*)$/.exec(value);
+  return bare ? `${name}${bare[1]}${quote}[redacted]${quote}${bare[2]}` : `${name}[redacted]`;
+}
 
 const MESSAGE_ROLES: Record<string, string> = { AIMessage: 'assistant', HumanMessage: 'user', SystemMessage: 'system', ToolMessage: 'tool', FunctionMessage: 'tool' };
 
@@ -388,7 +398,7 @@ function cleanText(value: unknown): string {
   // Without a group the second argument is the position of the match, a number.
   const hide = (_match: string, kept: unknown) => (typeof kept === "string" ? kept : "") + "[redacted]";
   for (const pattern of SECRET_PATTERNS) text = text.replace(pattern, hide);
-  text = text.replace(SECRET_FIELD, '$1[redacted]');
+  text = text.replace(SECRET_FIELD, hideField);
   for (const pattern of MORE_SECRET_PATTERNS) text = text.replace(pattern, hide);
   return text;
 }
@@ -433,6 +443,8 @@ function trailingEnd(text: string, chars: string): number {
 const CARD_NUMBER = /\b(?:\d[ -]?){13,19}\b/g;
 // These run beside the ones above and hide more. See START.
 const MORE_EMAILS = /[A-Za-z0-9\u00c0-\u024f._%+-]{1,64}@[A-Za-z0-9\u00c0-\u024f.-]{1,255}\.[A-Za-z]{2,}/g;
+/** A name in letters such as Cyrillic or Chinese, up to the punctuation before it. This one runs last: a phone number right before it would no longer stand alone. */
+const OTHER_EMAILS = /(?<![\ud800-\udbff])[^\x00-\xbf\u2000-\u206f\u3000-\u303f\uff00-\uff20]{1,64}@[A-Za-z0-9\u00c0-\u024f.-]{1,255}\.[A-Za-z]{2,}/g;
 const MORE_PHONES = new RegExp(START + String.raw`(?<!\.)(?:\+(?!\d+\.\d+(?![\d.]))[1-9](?:[ .()-]{0,2}\d){8,14}|\+?\d{1,3}[\s.-]?\(?\d{2,4}\)?[\s.-]\d{3,4}[\s.-]\d{3,4})` + END, "g");
 const MORE_CARDS = new RegExp(START + String.raw`(?:\d[ -]?){13,19}` + END, "g");
 /** The usual groups of a card number, so it is also found beside another number, such as its expiry date. */
@@ -447,6 +459,55 @@ function passesLuhn(digits: string): boolean {
     sum += d;
   }
   return sum % 10 === 0;
+}
+
+/** Whether the digits at `at` are the decimals of a number such as 0.5647800668523641. After any whole number but 0, digits
+ *  with the shape of a real card still count as a card, as in "1.4242424242424242". */
+function areDecimals(digits: string, text: string, at: number): boolean {
+  const before = /(?<![\w.])(\d{1,9})\.$/.exec(text.slice(Math.max(0, at - 11), at));
+  return !!before && /^\d{7}/.test(digits) && (/^0+$/.test(before[1]) || digits.search(CARD_GROUPS) !== 0);
+}
+
+/** Every email has an "@", and every phone or card number has nine digits close together. Most lines have neither. */
+const MAYBE_PERSONAL = /@|(?:\d\D{0,3}){8}\d/;
+/** The start of a string in JSON text, or a number outside one that is long enough for a card. */
+const JSON_VALUE = /"|-?\d[\d.eE+-]{12,}/g;
+
+/** Where the JSON string that opens at `start` ends. One expression for the whole string runs out of stack on millions of escapes. */
+function jsonStringEnd(text: string, start: number): number {
+  for (let end = text.indexOf('"', start + 1); ; end = text.indexOf('"', end + 1)) {
+    let slashes = 0;
+    while (text[end - 1 - slashes] === "\\") slashes++;
+    if (slashes % 2 === 0) return end + 1;
+  }
+}
+
+/**
+ * Masks the strings and numbers of a JSON text one by one, as the values they stand for, so a mask never takes a piece of an
+ * escape such as "\n" or leaves a number without quotes. Returns undefined for any other text.
+ */
+function maskJson(text: string, mask: (value: string) => string): string | undefined {
+  if (!/^\s*["{[]/.test(text)) return undefined;
+  try { JSON.parse(text); } catch { return undefined; }
+  // Letters stay written as they were, so a pattern of the caller that is written for escapes still finds them.
+  const isEscaped = !/[^\x00-\x7f]/.test(text);
+  const next = new RegExp(JSON_VALUE);
+  let output = "", done = 0;
+  for (let found = next.exec(text); found; found = next.exec(text)) {
+    const at = found.index, end = found[0] === '"' ? jsonStringEnd(text, at) : at + found[0].length;
+    next.lastIndex = end;
+    const raw = text.slice(at, end);
+    const value: string = found[0] === '"' ? JSON.parse(raw) : raw;
+    if (!/[@\d]/.test(value)) continue;
+    // An id or date alone is left readable, but not behind a name such as "cookie", so that name has to come along.
+    const named = !/^["{[]/.test(value) && SECRET_CONTEXT.test(text.slice(Math.max(0, at - 128), at + 1)) ? "token:" : "";
+    const masked = mask(named + value).slice(named.length);
+    if (masked === value) continue;
+    const written = JSON.stringify(masked);
+    output += text.slice(done, at) + (isEscaped ? written.replace(/[^\x00-\x7f]/g, (letter) => `\\u${letter.charCodeAt(0).toString(16).padStart(4, "0")}`) : written);
+    done = end;
+  }
+  return output + text.slice(done);
 }
 
 /** Build the clean-up for `redact`. Emails, phone numbers and card numbers are masked unless `pii: false`. */
@@ -465,21 +526,30 @@ function redactorFor(options: RedactionOptions | undefined, run: (text: string, 
     } else patterns.push(new RegExp(pattern.source, pattern.flags.includes("g") ? pattern.flags : `${pattern.flags}g`));
   }
   if (!patterns.length && !maskPii && !options.fn) return undefined;
-  const maskCard = (m: string) => { const d = m.replace(/\D/g, ""); return d.length >= 13 && passesLuhn(d) ? replacement + m.slice(trailingEnd(m, " -")) : m; };
+  const maskCard = (m: string, ...rest: unknown[]) => {
+    const d = m.replace(/\D/g, "");
+    if (d.length < 13 || !passesLuhn(d) || areDecimals(m, rest[rest.length - 1] as string, rest[rest.length - 2] as number)) return m;
+    return replacement + m.slice(trailingEnd(m, " -"));
+  };
   const ownRules = (text: string) => {
     for (const pattern of patterns) text = text.replace(pattern, replacement);
     return options!.fn ? options!.fn(text) : text;
   };
+  const maskPersonal = (text: string) => {
+    text = redactNumericParts(text, (part) => part.replace(CARD_NUMBER, maskCard).replace(CARD_GROUPS, maskCard));
+    // The email rules are slow on a long word, such as an encoded file.
+    if (text.includes("@")) text = text.replace(PII_PATTERNS[0], replacement);
+    text = redactNumericParts(text, (part) => part.replace(PII_PATTERNS[1], replacement));
+    if (text.includes("@")) text = text.replace(MORE_EMAILS, replacement);
+    text = redactNumericParts(text, (part) => part.replace(MORE_PHONES, replacement));
+    text = redactNumericParts(text, (part) => part.replace(MORE_CARDS, maskCard));
+    return text.includes("@") ? text.replace(OTHER_EMAILS, replacement) : text;
+  };
+  // Line by line and column by column, so the numbers of a table do not add up to a phone number.
+  const maskLines = (text: string) => text.split(/([\b\f\n\r\t])/).map((line) => MAYBE_PERSONAL.test(line) ? maskPersonal(line) : line).join("");
+  const maskValue = (value: string): string => maskJson(value, maskValue) ?? maskLines(value);
   return (text: string) => {
-    if (maskPii) {
-      text = redactNumericParts(text, (part) => part.replace(CARD_NUMBER, maskCard).replace(CARD_GROUPS, maskCard));
-      // The email rules are slow on a long word, such as an encoded file.
-      if (text.includes("@")) text = text.replace(PII_PATTERNS[0], replacement);
-      text = redactNumericParts(text, (part) => part.replace(PII_PATTERNS[1], replacement));
-      if (text.includes("@")) text = text.replace(MORE_EMAILS, replacement);
-      text = redactNumericParts(text, (part) => part.replace(MORE_PHONES, replacement));
-      text = redactNumericParts(text, (part) => part.replace(MORE_CARDS, maskCard));
-    }
+    if (maskPii) text = maskJson(text, maskValue) ?? maskPersonal(text);
     return patterns.length || options!.fn ? run(text, ownRules) : text;
   };
 }
@@ -492,14 +562,6 @@ export function sampleBucket(runId: string): number {
     hash = Math.imul(hash, 16777619);
   }
   return (hash >>> 0) / 4294967296;
-}
-
-function createId() {
-  if (globalThis.crypto?.randomUUID) {
-    return globalThis.crypto.randomUUID();
-  }
-
-  return `span_${Date.now().toString(36)}_${Math.random().toString(36).slice(2)}`;
 }
 
 /** Longest an ingest, feedback or score request may take, so a hung network cannot hold sockets open. */
@@ -691,10 +753,9 @@ export class UncoilClient {
   private onError?: (error: UncoilError) => void;
   private warned = new Set<string>();
   private failureLinks: boolean;
-  private captureContent: boolean;
+  private contentAllowed: boolean;
+  private allTextAllowed: boolean;
   private captureImages: boolean;
-  /** @internal */
-  readonly captureAllText: boolean;
   private debug: boolean;
   private pending = new Set<Promise<unknown>>();
   private pendingAll = new Set<Promise<unknown>>();
@@ -716,9 +777,9 @@ export class UncoilClient {
     this.onError = config.onError;
     this.flushOnExit = config.flushOnExit !== false;
     if (this.flushOnExit) installExitFlush();
-    this.captureContent = resolveCaptureContent(config.captureContent);
+    this.contentAllowed = resolveCaptureContent(config.captureContent);
     this.captureImages = resolveCaptureImages(config.captureImages);
-    this.captureAllText = this.captureContent && resolveCaptureAllText(config.captureAllText);
+    this.allTextAllowed = resolveCaptureAllText(config.captureAllText);
     this.debug = config.debug ?? /^(1|true|yes|on)$/i.test((readEnv('UNCOIL_DEBUG') ?? '').trim());
     if (config.sampleRate !== undefined && !(typeof config.sampleRate === "number" && Number.isFinite(config.sampleRate) && config.sampleRate >= 0 && config.sampleRate <= 1)) {
       throw new UncoilError("bad_sample_rate", `sampleRate must be a number from 0 to 1, but got ${String(config.sampleRate)}.`, "Use 1 to record every run, 0.1 to record about one in ten.");
@@ -811,6 +872,20 @@ export class UncoilClient {
 
   private reportRedactFailed(error: unknown, what: "span" | "feedback") {
     this.report(new UncoilError("redact_failed", `The redact function threw ${error instanceof Error ? error.name : 'an error'}, so this ${what} was sent without its content.`, "Fix the function passed as redact: { fn }; it must accept a string and return a string."));
+  }
+
+  /** Read at every step and not once, so that `init({ captureContent: false })` also reaches the clients that exist already. */
+  private get captureContent(): boolean {
+    return this.contentAllowed && !contentOffForApp();
+  }
+
+  private set captureContent(allowed: boolean) {
+    this.contentAllowed = allowed;
+  }
+
+  /** @internal */
+  get captureAllText(): boolean {
+    return this.captureContent && this.allTextAllowed;
   }
 
   /**
@@ -1589,7 +1664,7 @@ export class UncoilClient {
             runId,
             // An `error` step ends the run as failed, so it is only right when no model is left to try.
             spanType: isLastTry && !rootEndsRun ? "error" : "llm_call",
-            errorType: error instanceof Error ? error.name : "Error",
+            errorType: thrownName(error),
             errorMessage: cleanText(errorText(error)),
             input,
             output: errorText(error),
@@ -1753,7 +1828,7 @@ export async function span<T>(name: string, fn: (step: Step) => T | Promise<T>, 
       ownGuard?.close();
     }
     const hidesError = failed && step.heldError && !alreadySent && !client.captureAllText && !(error instanceof GuardStopError || error instanceof StepLimitError);
-    const message = !failed ? '' : hidesError ? (error instanceof Error ? error.name : 'Error') : errorText(error);
+    const message = !failed ? '' : hidesError ? thrownName(error) : errorText(error);
     // Without a model, tokens or cost of its own such a step can end its run itself. That saves a second step.
     const endsOwnRun = ownRunRoot !== undefined && (step.type === 'span' || step.type === 'agent') && Object.keys(step.fields).length === 0;
     const endsRun = options.root || endsOwnRun;
@@ -1776,7 +1851,7 @@ export async function span<T>(name: string, fn: (step: Step) => T | Promise<T>, 
       metadata: withErrorCode({ ...step.metadata, ...(endsRun ? { stepType: step.type } : {}), ...(causeId ? { causeStepId: causeId } : {}) }, failed ? error : undefined),
       ...step.fields,
       ...(failed ? {
-        errorType: error instanceof Error ? error.name : 'Error',
+        errorType: thrownName(error),
         errorMessage: cleanText(message),
         ...(error instanceof Error && error.stack && !hidesError ? { stackTrace: cleanText(error.stack).slice(0, MAX_STACK_TRACE_CHARS) } : {}),
       } : {}),

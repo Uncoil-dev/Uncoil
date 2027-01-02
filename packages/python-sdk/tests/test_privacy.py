@@ -276,6 +276,19 @@ def test_deterministic_diagnostic_corpus_and_mixed_values():
     assert redact("12345678-1234-4234-8234-123456789012, 4111 1111 1111 1111") == "12345678-1234-4234-8234-123456789012, [redacted]"
 
 
+def test_decimals_are_not_taken_for_a_card_number():
+    redact = uncoil.build_redactor()
+    for text in ('{"durationSeconds": 0.5647800668523641}', "[-0.5647800668523641, 12.5647800668523641]", "0.5647800668523641 3"):
+        assert redact(text) == text
+    for text, masked in (
+        ("0.5647800668523641 4242 4242 4242 4242", "0.5647800668523641 [redacted]"),
+        ("$0.4242 4242 4242 4242", "$0.[redacted]"),
+        ("1.4242424242424242", "1.[redacted]"),
+        ("card.4242424242424242", "card.[redacted]"),
+    ):
+        assert redact(text) == masked
+
+
 def test_serialized_secrets_remain_masked_with_diagnostics(requests_sent):
     client = make()
     identifier = "12345678-1234-4234-8234-123456789012"
@@ -493,3 +506,160 @@ def test_the_key_rules_stay_quick_on_a_long_text():
     start = time.monotonic()
     assert uncoil._redact(text) == text
     assert time.monotonic() - start < 2
+
+
+@pytest.fixture
+def app_switch(monkeypatch):
+    """A key in the environment for the clients the SDK makes itself, and the setting of init() put back afterwards."""
+    monkeypatch.setenv("UNCOIL_API_KEY", KEY)
+    monkeypatch.setattr(uncoil, "_default_client", None)
+    monkeypatch.setattr(uncoil, "_HAS_HTTPX", False)
+    yield
+    uncoil.uninit()
+    uncoil.init(capture_content=True)
+    uncoil.uninit()
+
+
+def use_everything(older, made_before):
+    """Text on every way out: both kinds of client, hand-written steps, tools, model calls, LangChain, errors, feedback, scores."""
+    from langchain_core.runnables import RunnableLambda
+    ask = dict(model="test-model", messages=[dict(role="user", content=SECRET)])
+    model = OpenAI(api_key="test", http_client=httpx.Client(transport=transport(CHAT)))
+    streaming = OpenAI(api_key="test", http_client=httpx.Client(transport=streaming_transport(chat_events())))
+    failing = OpenAI(api_key="test", max_retries=0, http_client=httpx.Client(transport=transport(dict(error=dict(message=SECRET)), 400)))
+
+    @uncoil.observe(type="tool")
+    def search(query): return query
+
+    @uncoil.trace_agent(name="made-after")
+    def agent(question):
+        with uncoil.span("lookup", type="tool", input=SECRET) as step: step.set_output(SECRET)
+        uncoil.llm_call(SECRET, SECRET, "m", 0, 1)
+        uncoil.tool_call("t", SECRET, SECRET, 1)
+        search(SECRET)
+        trace_tools({"find": lambda q: q})["find"](SECRET)
+        model.chat.completions.create(**ask)
+        list(streaming.chat.completions.create(stream=True, **ask))
+        with pytest.raises(Exception): failing.chat.completions.create(**ask)
+        RunnableLambda(lambda q: q).invoke(SECRET)
+        return question
+
+    @uncoil.trace_agent(name="failing")
+    def broken(): raise ValueError(SECRET)
+
+    made_before(SECRET)
+    agent(SECRET)
+    with pytest.raises(ValueError): broken()
+    older.feedback("t1", SECRET, comment=SECRET)
+    older.score("t1", "accuracy", 0.9, comment=SECRET)
+    older.ingest(runId="r1", spanType="llm_call", input=SECRET, output=SECRET, metadata={"toolCalls": [{"name": "f", "arguments": SECRET}]})
+    uncoil.flush()
+    assert older.flush(30)
+
+
+@pytest.mark.parametrize("options", [dict(capture_content=False), dict(capture_content="false"), {}])
+def test_capture_content_in_init_covers_everything_the_sdk_sends(requests_sent, app_switch, options):
+    older = make(capture_all_text=True)
+
+    @uncoil.trace_agent(client=make(capture_all_text=True), name="made-before")
+    def made_before(question): return question
+
+    uncoil.init(**options)
+    use_everything(older, made_before)
+    steps = [body for url, body in requests_sent if url.endswith("/api/ingest")]
+    with_text = [body for _, body in requests_sent if SECRET in json.dumps(body, default=str)]
+    assert {"made-before", "made-after", "failing", "lookup", "search", "find"} <= {s.get("toolName") for s in steps}
+    if options:
+        assert not with_text
+        assert all(s["metadata"]["contentRecorded"] is False for s in steps)
+    else:
+        assert len(with_text) > 10  # the same calls do send text without the setting
+
+
+def test_content_stays_off_after_uninit_and_a_later_init(requests_sent, app_switch):
+    client = make()
+
+    def sends_text():
+        requests_sent.clear()
+        client.ingest(runId="r1", spanType="llm_call", input=SECRET)
+        return SECRET in json.dumps(spans(requests_sent, client))
+
+    uncoil.init(capture_content=False)
+    assert not sends_text()
+    uncoil.uninit()
+    uncoil.init()
+    assert not sends_text()
+    uncoil.init(capture_content=True)
+    assert sends_text()
+
+
+@pytest.mark.parametrize("off", [False, "false"])
+def test_capture_content_on_one_wrapped_client_covers_its_calls(requests_sent, off):
+    client = make()
+    raw = OpenAI(api_key="test", http_client=httpx.Client(transport=transport(CHAT)))
+    uncoil.wrap_openai(raw, client=client, capture_content=off).chat.completions.create(model="test-model", messages=[dict(role="user", content=SECRET)])
+    sent = json.dumps(spans(requests_sent, client))
+    assert "test-model" in sent and SECRET not in sent and "hello" not in sent
+
+
+@pytest.mark.parametrize("value, masked", [
+    ("Ask\nbob@example.test or call\n+1 (555) 123-4567", "Ask\n[redacted] or call\n[redacted]"),
+    ("jos\u00e9@example.test, \u8054\u7cfbbob@example.test", "[redacted], \u8054\u7cfb[redacted]"),
+    ("C:\\bob@example.test", "C:\\[redacted]"),
+    ("\u0438\u0432\u0430\u043d@example.test", "[redacted]"),
+    (4111111111111111, "[redacted]"),
+    # Two lines of a table, which are no phone number together.
+    ("10 200\n300 4000\t5000", "10 200\n300 4000\t5000"),
+])
+def test_json_stays_json_when_a_value_in_it_is_masked(value, masked):
+    redact = uncoil.build_redactor()
+    assert json.loads(redact(json.dumps({"a": value, "\u00e9": [value]}))) == {"a": masked, "\u00e9": [masked]}
+    # The arguments of a model's tool call are JSON in JSON.
+    nested = json.loads(redact(json.dumps({"arguments": json.dumps({"a": value})})))
+    assert json.loads(nested["arguments"]) == {"a": masked}
+
+
+def test_json_stays_json_when_a_secret_is_a_number():
+    from uncoil import _payload
+    value = {"token": 12345678, "secret": [12345678], "arguments": json.dumps({"password": 12345678}), "n": 1}
+    masked = json.loads(_payload(value))
+    assert json.loads(masked.pop("arguments")) == {"password": "[redacted]"}
+    assert masked == {"token": "[redacted]", "secret": ["[redacted]"], "n": 1}
+
+
+@pytest.mark.parametrize("indent", [None, 2, "\t"])
+@pytest.mark.parametrize("secret", [12345678, None, True, [12345678], [[[[[[]]]]]], {"a": 1}])
+def test_indented_json_in_json_stays_json(secret, indent):
+    from uncoil import _payload
+    text = _payload({"arguments": json.dumps({"user": "a", "password": secret}, indent=indent)})
+    assert json.loads(json.loads(text)["arguments"])["user"] == "a"
+    assert isinstance(secret, list) or "12345678" not in text
+
+
+def test_values_that_are_not_masked_keep_their_exact_text():
+    text = '{ "id": 12345678901234567890, "n": 1.50e3, "s": "a\\/\\u00e9 1", "e": "a@example.test" }'
+    assert uncoil.build_redactor()(text) == text.replace("a@example.test", "[redacted]")
+
+
+def test_masking_does_not_make_text_longer_by_escaping_its_letters():
+    redact = uncoil.build_redactor()
+    text = json.dumps({"text": "\u5ba2\u6237 a@example.test"}, ensure_ascii=False)
+    assert redact(text) == text.replace("a@example.test", "[redacted]")
+    half = '{"text": "\u5ba2 \\ud800 a@example.test"}'
+    assert redact(half) == half.replace("a@example.test", "[redacted]")
+
+
+def test_an_email_with_a_name_in_other_letters_is_masked_and_hides_no_phone():
+    redact = uncoil.build_redactor(replacement="HIDDEN")
+    assert redact("\u8bf7\uff0c\u7528\u6237@example.test ok") == "\u8bf7\uff0cHIDDEN ok"
+    assert "5551234567" not in redact("\u6253+15551234567\u6216\u7528\u6237@example.test")
+
+
+@pytest.mark.parametrize("name", ["cookie", "authorization", "credential"])
+def test_an_id_behind_a_secret_name_in_json_is_masked_as_in_text(name):
+    identifier = "12345678-1234-4234-8234-123456789012"
+    redact = uncoil.build_redactor()
+    assert identifier not in redact(f"{name}: {identifier}")
+    for text in (json.dumps({name: identifier}), json.dumps({"arguments": json.dumps({name: identifier})})):
+        assert identifier not in redact(text)
+    assert identifier in redact(json.dumps({"id": identifier}))

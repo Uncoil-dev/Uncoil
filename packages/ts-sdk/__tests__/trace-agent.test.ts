@@ -16,6 +16,14 @@ function recordFetch() {
 }
 
 describe("traceAgent", () => {
+  it("runs the agent on Node 18, which has no global crypto", async () => {
+    const sent = recordFetch();
+    vi.stubGlobal("crypto", undefined);
+    await expect(traceAgent(async () => span("search", () => "doc", { type: "tool" }), { apiKey })()).resolves.toBe("doc");
+    await flush();
+    expect(new Set(sent.map((s) => s.runId)).size).toBe(1);
+  });
+
   it("gives each call a new run that its steps share and hang from", async () => {
     const sent = recordFetch();
     const agent = traceAgent(async function answer() {
@@ -75,6 +83,13 @@ describe("traceAgent", () => {
     await expect(traceAgent(async () => { throw error; }, { apiKey, name: "helper" })()).rejects.toBe(error);
     expect(sent).toHaveLength(1);
     expect(sent[0]).toMatchObject({ toolName: "helper", spanType: "error", errorType: "TypeError", errorMessage: "bad input", metadata: { stepType: "agent" } });
+  });
+
+  it("types the run and tool step errors by class when the class sets no name", async () => {
+    const sent = recordFetch();
+    class RateLimitError extends Error {}
+    await expect(traceAgent(async () => span("search", () => { throw new RateLimitError("slow down"); }, { type: "tool" }), { apiKey, name: "helper" })()).rejects.toBeInstanceOf(RateLimitError);
+    expect(sent.map((s) => [s.toolName, s.errorType])).toEqual([["search", "RateLimitError"], ["helper", "RateLimitError"]]);
   });
 
   it("names the root from config.name, then the function name, then agent", async () => {

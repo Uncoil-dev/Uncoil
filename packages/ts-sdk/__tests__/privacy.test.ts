@@ -3,7 +3,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import OpenAI from "openai";
-import { UncoilClient, span, llmCall, toolCall, traceTools, wrapAnthropic, wrapOpenAI } from "../src/index";
+import { UncoilClient, buildRedactor, span, llmCall, toolCall, traceTools, wrapAnthropic, wrapOpenAI, init, uninit, traceAgent, uncoilMiddleware, UncoilLangGraphHandler } from "../src/index";
+import { setContentOffForApp } from "../src/privacy";
 
 const KEY = "uncoil_sk_live_eu_abcdefghijklmnop";
 const SECRET = "zebra-secret-text";
@@ -169,7 +170,16 @@ describe("UNCOIL_CAPTURE_CONTENT", () => {
     expect(JSON.stringify(spans)).not.toContain("hello");
     const llm = spans.find((s) => s.spanType === "llm_call" && !s.errorType);
     expect(llm).toMatchObject({ inputTokens: 8, outputTokens: 3 });
-    expect(spans.some((s) => s.spanType === "llm_call" && s.errorType === "Error")).toBe(true);
+    expect(spans.some((s) => s.spanType === "llm_call" && s.errorType === "BadRequestError")).toBe(true);
+  });
+
+  it("does not take the name of a thrown plain object for an error type", async () => {
+    process.env.UNCOIL_CAPTURE_CONTENT = "false";
+    const client = make();
+    await expect(span("lookup", async () => { throw { name: "Jane", message: "unknown user" }; }, { client })).rejects.toMatchObject({ name: "Jane" });
+    await client.flush();
+    expect(JSON.stringify(spansSent())).not.toContain("Jane");
+    expect(spansSent()[0].errorType).toBe("Error");
   });
 
   it("keeps streamed tool call arguments out of the metadata", async () => {
@@ -361,4 +371,107 @@ describe("masking next to other text", () => {
     await client.flush();
     expect(JSON.stringify(spansSent())).not.toContain("hunter");
   });
+});
+
+describe("init({ captureContent: false })", () => {
+  beforeEach(() => { process.env.UNCOIL_API_KEY = KEY; });
+  afterEach(() => { uninit(); setContentOffForApp(false); delete process.env.UNCOIL_API_KEY; vi.restoreAllMocks(); });
+
+  /** Text on every way out: both kinds of client, hand-written steps, tools, model calls, callbacks, errors, feedback and scores. */
+  async function useEverything(older: UncoilClient, agentMadeBefore: (question: string) => Promise<string>) {
+    const model = new OpenAI({ apiKey: "test", maxRetries: 0, fetch: async () => json(completion) });
+    const broken = new OpenAI({ apiKey: "test", maxRetries: 0, fetch: async () => json({ error: { message: SECRET } }, 400) });
+    const ask = { model: "test-model", messages: [{ role: "user" as const, content: SECRET }] };
+    await agentMadeBefore(SECRET);
+    await traceAgent(async (question: string) => {
+      await span("lookup", async (step) => { step.setOutput(SECRET); return SECRET; }, { type: "tool", input: SECRET });
+      llmCall({ runId: "r", input: SECRET, output: SECRET });
+      toolCall({ runId: "r", input: SECRET, output: SECRET });
+      await traceTools({ search: async (q: string) => q }).search(SECRET);
+      await wrapOpenAI(model).chat.completions.create(ask);
+      await wrapOpenAI(broken).chat.completions.create(ask).catch(() => {});
+      const middleware = uncoilMiddleware() as any;
+      await middleware.wrapGenerate({ doGenerate: async () => ({ text: SECRET, content: [{ type: "text", text: SECRET }], usage: {} }), params: { prompt: [{ role: "user", content: [{ type: "text", text: SECRET }] }] }, model: { provider: "p", modelId: "m" } });
+      const handler = new UncoilLangGraphHandler() as any;
+      await handler.handleChainStart({ name: "graph" }, { question: SECRET }, "chain-1");
+      await handler.handleChainError(new Error(SECRET), "chain-1");
+      return question;
+    }, { name: "made-after" })(SECRET);
+    await traceAgent(async () => { throw new Error(SECRET); }, { name: "failing" })().catch(() => {});
+    older.feedback("t1", SECRET, { comment: SECRET });
+    older.score("t1", "accuracy", 0.9, { comment: SECRET });
+    await older.ingest({ runId: "r", spanType: "llm_call", input: SECRET, output: SECRET, metadata: { toolCalls: [{ name: "f", arguments: SECRET }] } });
+    const { flush } = await import("../src/index");
+    await flush();
+    await older.flush();
+  }
+  const before = () => [make({ captureAllText: true }), traceAgent(async (q: string) => q, { name: "made-before", captureAllText: true })] as const;
+
+  it("keeps text out of everything the SDK sends, also from clients made earlier", async () => {
+    const [older, agent] = before();
+    init({ captureContent: false });
+    await useEverything(older, agent);
+    expect(spansSent().length).toBeGreaterThan(10);
+    expect(spansSent().every((s: any) => s.metadata.contentRecorded === false)).toBe(true);
+    expect(JSON.stringify(sent)).not.toContain(SECRET);
+  });
+
+  it("sends that same text without the setting, so the test above can fail", async () => {
+    const [older, agent] = before();
+    init();
+    await useEverything(older, agent);
+    expect(spansSent().filter((s) => JSON.stringify(s).includes(SECRET)).length).toBeGreaterThan(10);
+  });
+
+  it("stays off after uninit() and a later init(), until text is asked for", async () => {
+    const client = make();
+    const send = async () => { sent = []; await client.ingest({ runId: "r", spanType: "llm_call", input: SECRET }); return JSON.stringify(sent).includes(SECRET); };
+    init({ captureContent: false });
+    expect(await send()).toBe(false);
+    uninit();
+    init();
+    expect(await send()).toBe(false);
+    init({ captureContent: true });
+    expect(await send()).toBe(true);
+  });
+
+  it.each(["false", "0", "no", " Off "])("reads the text %j as off, and null as not given", async (value) => {
+    const client = make();
+    init({ captureContent: value } as never);
+    init({ captureContent: null } as never);
+    await client.ingest({ runId: "r", spanType: "llm_call", input: SECRET });
+    expect(spansSent()).toHaveLength(1);
+    expect(JSON.stringify(sent)).not.toContain(SECRET);
+  });
+
+  it("names options that init() does not use", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    init({ captureContents: false, enabled: false } as never);
+    expect(warn.mock.calls.flat().join()).toMatch(/does not use captureContents, enabled\. Runs are still recorded.*UNCOIL_DISABLED=true/);
+    warn.mockClear();
+    init({ name: "a", captureInput: true, captureOutput: true, calculateCost: () => 0 });
+    expect(warn.mock.calls.flat().join()).not.toContain("does not use");
+  });
+});
+
+it.each([
+  ["a wrapped client", {}, { captureContent: false }],
+  ["a wrapped client, as text", {}, { captureContent: "false" }],
+  ["an UncoilClient, as text", { captureContent: "false" }, {}],
+])("captureContent: false on %s keeps the text of its calls out", async (_, config, options) => {
+  const client = make(config);
+  const model = wrapOpenAI(new OpenAI({ apiKey: "test", fetch: async () => json(completion) }), { client, ...options } as never);
+  await model.chat.completions.create({ model: "test-model", messages: [{ role: "user", content: SECRET }] });
+  await client.flush();
+  expect(spansSent().length).toBeGreaterThan(0);
+  expect(JSON.stringify(sent)).not.toMatch(new RegExp(`${SECRET}|hello`));
+});
+
+it("does not take decimals for a card number", () => {
+  const redact = buildRedactor({})!;
+  for (const text of ['{"durationSeconds": 0.5647800668523641}', "[-0.5647800668523641, 12.5647800668523641]", "0.5647800668523641 3"]) expect(redact(text)).toBe(text);
+  expect(redact("0.5647800668523641 4242 4242 4242 4242")).toBe("0.5647800668523641 [redacted]");
+  expect(redact("$0.4242 4242 4242 4242")).toBe("$0.[redacted]");
+  expect(redact("1.4242424242424242")).toBe("1.[redacted]");
+  expect(redact("card.4242424242424242")).toBe("card.[redacted]");
 });

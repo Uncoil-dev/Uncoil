@@ -40,7 +40,7 @@ export const HELP = `Usage: uncoil init [options]
        uncoil check --release <tag> [limits] [options]
        uncoil report <runId> [--include-io] [options]
        uncoil guard simulate [options]
-       uncoil rerun <runId> <file>:<function> [--input <json or text>] [--yes] [options]
+       uncoil rerun <runId> <file>:<function> [--input <json or text>] [--newest-message] [--yes] [options]
        uncoil rerun --set <name> <file>:<function> [--yes] [options]
        uncoil fix <runId> "note" [options]
        uncoil verify <runId> [--since <2h|date|release>] [options]
@@ -58,7 +58,7 @@ topics  List what your traces are about: topic names, counts and sample trace id
 cost    Show what each step of one run cost and how much repeated identical calls wasted.
 status  Show the project, key prefix and host in use, and whether the host accepts the key.
 test-trace  Send one small 3-step run (model call, tool call, final answer) and print its dashboard link.
-rerun   Run your agent again with the request of a failed run, and say whether the step that failed gets through now. --set runs every row of a saved test set instead. Your agent's real tools are called, so it asks first; --yes skips the question. Exit code 1 unless everything passed, 2 on bad usage.
+rerun   Run your agent again with the request of a failed run, and say whether the step that failed gets through now. --set runs every row of a saved test set instead. Your agent's real tools are called, so it asks first; --yes skips the question. When the run kept no request, --newest-message uses the newest message of its first model call. A pass shows that the error is gone, not that the result is right. Exit code 1 unless everything passed, 2 on bad usage.
 fix     Save a note on what fixed a failed run; later runs that fail the same way show it.
 verify  Did the fix work? Runs that failed the same way since the fix (or --since) against before it. Exit code 1 if it still fails, 2 on errors.
 open    Open your dashboard (or one run) in the browser. --print shows the address only.
@@ -231,6 +231,7 @@ export async function main(argv: string[]) {
   let input: string | undefined;
   let set: string | undefined;
   let yes = false;
+  let newestMessage = false;
   try {
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
@@ -282,6 +283,7 @@ export async function main(argv: string[]) {
     else if (arg === "--to" && command === "users") to = value();
     else if (arg === "--csv" && command === "users") csv = true;
     else if (command === "rerun" && arg === "--yes") yes = true;
+    else if (command === "rerun" && arg === "--newest-message") newestMessage = true;
     // Its value may start with dashes, unlike other values.
     else if (command === "rerun" && arg === "--input") { input = args[++i]; if (input === undefined) throw new UsageError("Missing value for --input."); }
     else if (command === "rerun" && arg === "--set") set = value();
@@ -377,7 +379,7 @@ export async function main(argv: string[]) {
   }
   if (command === "rerun") {
     // With --set the agent is the only name left, wherever the options stand.
-    if (set !== undefined ? !runId || target || input !== undefined : !runId || !target) return fail(json, "usage", "Usage: uncoil rerun <runId> <file>:<function> [--input <json or text>] [--yes]\n       uncoil rerun --set <name> <file>:<function> [--yes]", 2);
+    if (set !== undefined ? !runId || target || input !== undefined || newestMessage : !runId || !target) return fail(json, "usage", "Usage: uncoil rerun <runId> <file>:<function> [--input <json or text>] [--newest-message] [--yes]\n       uncoil rerun --set <name> <file>:<function> [--yes]", 2);
     loadAgentEnv(process.cwd());
     // An agent can end the program itself, or wait for something that never comes. Neither may look like a pass.
     const ended = () => { process.exitCode = 1; console.error("Not checked: the program ended before the agent was done."); };
@@ -388,10 +390,11 @@ export async function main(argv: string[]) {
         const result = await runRerunSet({ ...options, set, target: runId!, confirm });
         if (!result) return fail(json, "not_run", "Not run. Add --yes to run it without this question.");
         const ok = result.passed === result.rows.length;
-        console.log(json ? JSON.stringify({ ok, ...result }) : `${result.passed} of ${result.rows.length} passed.`);
+        const onlyErrors = result.rows.filter((row) => row.status === "passed" && !row.answerChecked).length;
+        console.log(json ? JSON.stringify({ ok, ...result }) : `${result.passed} of ${result.rows.length} passed.${onlyErrors ? ` ${onlyErrors} of those had no expected answer, so only errors were checked.` : ""}`);
         return ok ? 0 : 1;
       }
-      const verdict = await runRerun({ ...options, runId: runId!, target: target!, input, confirm });
+      const verdict = await runRerun({ ...options, runId: runId!, target: target!, input, newestMessage, confirm });
       if (!verdict) return fail(json, "not_run", "Not run. Add --yes to run it without this question.");
       console.log(json ? JSON.stringify({ ok: verdict.status === "passed", ...verdict }) : verdict.message);
       return verdict.status === "passed" ? 0 : 1;

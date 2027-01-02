@@ -23,6 +23,7 @@ import inspect
 from urllib.parse import quote, urlsplit
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
+from ._tls import trusted
 from ._env_file import MASKED_KEY_FIX as _MASKED_KEY_FIX, ODD_KEY_FIX as _ODD_KEY_FIX, is_masked_key as _is_masked_key, key_under_another_name as _key_under_another_name, read_env_text as _read_env_text, where_env_was_looked_for as _where_env_was_looked_for
 from .region import region_of_host
 from .release import resolve_release
@@ -37,7 +38,7 @@ import _thread
 from _thread import start_new_thread
 from ._unfinished import reset_after_fork as _forget_open_steps, step_closed, step_opened
 from ._streams import OpenStep, StreamStep, elapsed_ms, end_open_streams, is_stream_function, note_flush, restore, wrap_generator
-from ._diagnostic_tokens import redact_numeric_parts
+from ._diagnostic_tokens import _after_secret_name, redact_numeric_parts
 from concurrent.futures import Future, ThreadPoolExecutor, TimeoutError as FuturesTimeout
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple, Union, TypeVar, cast
@@ -53,7 +54,7 @@ import requests as _requests_fallback
 from .images import extract_images, hide_image_data, without_images, without_image_data
 from ._rerun import note as note_for_rerun, running as rerun_running
 from .cut import cut_text, with_rule
-from .privacy import resolve_capture_all_text, resolve_capture_content, resolve_capture_images, resolve_enabled, mask_feedback_content, strip_feedback_content, strip_span_content, turns_content_off, with_error_code
+from .privacy import content_off_for_app, resolve_capture_all_text, resolve_capture_content, resolve_capture_images, resolve_enabled, mask_feedback_content, strip_feedback_content, strip_span_content, turns_content_off, with_error_code
 from .cause import cause_step_id, next_moment
 from .stack import MAX_STACK_TRACE_CHARS, stack_trace
 
@@ -119,8 +120,12 @@ _SECRET_PATTERNS = [
     # Provider token formats with a fixed prefix: GitHub, AWS access key ids, Slack, Google API keys and npm.
     re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{22,}|AKIA[0-9A-Z]{16}|xox[abposr]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{35}|npm_[A-Za-z0-9]{36})(?![A-Za-z0-9_])"),
     # Backslashes (at any nesting depth) let it match JSON that was serialised into a string first, such as model tool call arguments.
-    re.compile(r"(?i)((?:api[_-]?key|password|secret|token)\\*[\"']?\s*[:=]\s*(?:\\*[\"'])?)(?:[^\s\"',}\\]|\\+(?![\"'\\])){6,}"),
+    re.compile(r"(?i)((?:api[_-]?key|password|secret|token)\\*[\"']?\s*[:=]\s*(?:\\*[\"'])?)((?:[^\s\"',}\\]|\\+(?![\"'\\])){6,})"),
 ]
+_QUOTED_NAME = re.compile(r"(\\{0,32}[\"'])\s*[:=]\s*$")
+# Line breaks and tabs between the parts are written out in JSON that was serialised into a string first.
+_BARE_VALUE = re.compile(r"((?:\[|\\+[nrt])*)(?:-?[0-9][0-9.eE+-]*|true|false|null)((?:\]|\\+[nrt])*)")
+_ONLY_BRACKETS = re.compile(r"(?:[\[\]{]|\\+[nrt])+")
 # The patterns below look again for values that stand right after something else. Text is mostly masked as JSON, where a line break
 # is written as a backslash and an "n", and a letter can be "\u" and four digits: those are not part of the value after them.
 # Letters outside ASCII can stand straight before and after a value, as in Korean and Japanese.
@@ -134,9 +139,22 @@ _MORE_SECRET_PATTERNS = [
 ]
 
 
+def _hide(match: "re.Match[str]") -> str:
+    """The mask, after the part of the match that stays. JSON writes a number or a list of them without quotes, so in a secret field
+    the mask brings the quotes of the field name along."""
+    kept = match.group(1) if match.lastindex else ""
+    if match.lastindex == 2:
+        name, bare = _QUOTED_NAME.search(kept), _BARE_VALUE.fullmatch(match.group(2))
+        if name and _ONLY_BRACKETS.fullmatch(match.group(2)):
+            return match.group(0)
+        if name and bare:
+            return f"{kept}{bare.group(1)}{name.group(1)}[redacted]{name.group(1)}{bare.group(2)}"
+    return kept + "[redacted]"
+
+
 def _redact(text: str) -> str:
     for pattern in _SECRET_PATTERNS + _MORE_SECRET_PATTERNS:
-        text = pattern.sub(lambda m: (m.group(1) if m.lastindex else "") + "[redacted]", text)
+        text = pattern.sub(_hide, text)
     return text
 
 
@@ -161,10 +179,13 @@ _PII_PATTERNS = [
 _CARD_NUMBER = re.compile(r"\b(?:\d[ -]?){13,19}\b")
 # These run beside the ones above and hide more. See _START.
 _MORE_EMAILS = re.compile(r"[A-Za-z0-9\u00c0-\u024f._%+-]{1,64}@[A-Za-z0-9\u00c0-\u024f.-]{1,255}\.[A-Za-z]{2,}")
+# A name in letters such as Cyrillic or Chinese, up to the punctuation before it. This one runs last: a phone number right before it would no longer stand alone.
+_OTHER_EMAILS = re.compile(r"[^\x00-\xbf\u2000-\u206f\u3000-\u303f\uff00-\uff20]{1,64}@[A-Za-z0-9\u00c0-\u024f.-]{1,255}\.[A-Za-z]{2,}")
 _MORE_PHONES = re.compile(_START + r"(?<!\.)(?:\+(?!\d+\.\d+(?![\d.]))[1-9](?:[ .()-]{0,2}\d){8,14}|\+?\d{1,3}[\s.-]?\(?\d{2,4}\)?[\s.-]\d{3,4}[\s.-]\d{3,4})" + _END)
 _MORE_CARDS = re.compile(_START + r"(?:\d[ -]?){13,19}" + _END)
 # The usual groups of a card number, so it is also found beside another number, such as its expiry date.
 _CARD_GROUPS = re.compile(_START + r"(?:(?:4\d|5[1-5]|2[2-7]|6\d|3[0-9])\d\d([ -]?)\d{4}\1\d{4}\1\d{4}|3[47]\d\d([ -]?)\d{6}\2\d{5})" + _END)
+_BEFORE_DECIMALS = re.compile(r"(?<![\w.])(\d{1,9})\.$")
 _ESCAPED_LETTER = re.compile(r"\\+u(?:([dD][89abAB][0-9a-fA-F]{2})\\+u([dD][c-fC-F][0-9a-fA-F]{2})|(?![dD][89a-fA-F])([0-9a-fA-F]{4}))")
 
 
@@ -192,6 +213,49 @@ def _passes_luhn(digits: str) -> bool:
     return total % 10 == 0
 
 
+def _are_decimals(match: "re.Match[str]") -> bool:
+    """Whether the digits are the decimals of a number such as 0.5647800668523641. After any whole number but 0, digits
+    with the shape of a real card still count as a card, as in "1.4242424242424242"."""
+    before = _BEFORE_DECIMALS.search(match.string[max(0, match.start() - 11):match.start()])
+    if not before or not match.group(0)[:7].isdigit():
+        return False
+    return not before.group(1).strip("0") or not _CARD_GROUPS.match(match.group(0))
+
+
+# Every email has an "@", and every phone or card number has nine digits close together. Most lines have neither.
+_MAYBE_PERSONAL = re.compile(r"@|(?:\d\D{0,3}){8}\d")
+# A string in JSON text, or a number outside one that is long enough for a card.
+_JSON_VALUE = re.compile(r'"[^"\\]*(?:\\.[^"\\]*)*"|-?[0-9][0-9.eE+-]{12,}')
+# Half of a character pair, which cannot be sent as itself.
+_HALF_PAIR = re.compile("[\ud800-\udfff]")
+_LINE_OR_COLUMN = re.compile(r"([\b\f\n\r\t])")
+
+
+def _mask_json(text: str, mask: Callable[[str], str]) -> Optional[str]:
+    """Masks the strings and numbers of a JSON text one by one, as the values they stand for, so a mask never takes a piece of an
+    escape such as "\\n" or "\\u00e9" or leaves a number without quotes. Returns None for any other text."""
+    if text.lstrip()[:1] not in ('"', "{", "["):
+        return None
+    try:
+        json.loads(text, parse_int=str)
+    except (ValueError, RecursionError):
+        return None
+
+    def one(match: "re.Match[str]") -> str:
+        raw = match.group(0)
+        value = json.loads(raw) if raw[0] == '"' else raw
+        # An id or date alone is left readable, but not behind a name such as "cookie", so that name has to come along.
+        named = "token:" if _after_secret_name(text[max(0, match.start() - 128):match.start() + 1]) and value[:1] not in ("{", "[", '"') else ""
+        masked = mask(named + value)[len(named):] if re.search(r"[@\d]", value) else value
+        if masked == value:
+            return raw
+        # Letters stay written as they were: an escape is six characters, and a text over the limit is cut.
+        written = json.dumps(masked, ensure_ascii=text.isascii())
+        return _HALF_PAIR.sub(lambda half: "\\u%04x" % ord(half.group(0)), written)
+
+    return _JSON_VALUE.sub(one, text)
+
+
 def build_redactor(pii: bool = True, patterns: Optional[List[Any]] = None, fn: Optional[Callable[[str], str]] = None, replacement: str = "[redacted]") -> Optional[Callable[[str], str]]:
     """Build the clean-up applied to prompts and answers. Emails, phone numbers and card numbers are masked unless pii=False."""
     return _redactor_for(lambda text, rule: rule(text), pii, patterns, fn, replacement)
@@ -211,7 +275,7 @@ def _redactor_for(run: Callable[[str, Callable[[str], str]], str], pii: bool = T
     def _card(match: "re.Match[str]") -> str:
         text = match.group(0)
         digits = re.sub(r"\D", "", text)
-        if len(digits) < 13 or not _passes_luhn(digits):
+        if len(digits) < 13 or not _passes_luhn(digits) or _are_decimals(match):
             return text
         # The pattern can end on a separator; keep it so the next word stays apart.
         return replacement + text[len(text.rstrip(" -")):]
@@ -221,16 +285,28 @@ def _redactor_for(run: Callable[[str, Callable[[str], str]], str], pii: bool = T
             text = pattern.sub(replacement, text)
         return text
 
+    def personal(text: str) -> str:
+        text = redact_numeric_parts(text, lambda part: _CARD_GROUPS.sub(_card, _CARD_NUMBER.sub(_card, part)))
+        if "@" in text:  # the email rules are slow on a long word, such as an encoded file
+            text = _PII_PATTERNS[0].sub(replacement, text)
+        text = redact_numeric_parts(text, lambda part: _PII_PATTERNS[1].sub(replacement, part))
+        if "@" in text:
+            text = _MORE_EMAILS.sub(replacement, text)
+        text = redact_numeric_parts(text, lambda part: _MORE_PHONES.sub(replacement, part))
+        text = redact_numeric_parts(text, lambda part: _MORE_CARDS.sub(_card, part))
+        return _OTHER_EMAILS.sub(replacement, text) if "@" in text else text
+
+    def one_value(value: str) -> str:
+        masked = _mask_json(value, one_value)
+        if masked is not None:
+            return masked
+        # Line by line and column by column, so the numbers of a table do not add up to a phone number.
+        return "".join(personal(line) if _MAYBE_PERSONAL.search(line) else line for line in _LINE_OR_COLUMN.split(value))
+
     def redact(text: str) -> str:
         if pii:
-            text = redact_numeric_parts(text, lambda part: _CARD_GROUPS.sub(_card, _CARD_NUMBER.sub(_card, part)))
-            if "@" in text:  # the email rules are slow on a long word, such as an encoded file
-                text = _PII_PATTERNS[0].sub(replacement, text)
-            text = redact_numeric_parts(text, lambda part: _PII_PATTERNS[1].sub(replacement, part))
-            if "@" in text:
-                text = _MORE_EMAILS.sub(replacement, text)
-            text = redact_numeric_parts(text, lambda part: _MORE_PHONES.sub(replacement, part))
-            text = redact_numeric_parts(text, lambda part: _MORE_CARDS.sub(_card, part))
+            masked = _mask_json(text, one_value)
+            text = personal(text) if masked is None else masked
         return run(text, users_rules) if compiled or fn else text
 
     def users_rules(text: str) -> str:
@@ -617,7 +693,7 @@ def _reset_clients_after_fork() -> None:
             # Open connections are shared with the parent, so an answer could reach the wrong process. The old client is
             # kept, not closed: closing it could end the parent's connections.
             _PARENT_HTTP.append(live._http)
-            live._http = httpx.Client(timeout=INGEST_TIMEOUT_SECONDS)
+            live._http = httpx.Client(timeout=INGEST_TIMEOUT_SECONDS, verify=trusted())
 
 
 if hasattr(os, "register_at_fork"):
@@ -756,12 +832,12 @@ class UncoilClient:
         # and address in the file may belong to another key, so only UNCOIL_CAPTURE_CONTENT=false is taken from it.
         has_key = bool(api_key or os.environ.get("UNCOIL_API_KEY"))
         load_uncoil_env(only_content_off=has_key)
-        self.capture_content = resolve_capture_content(capture_content)
+        self._capture_content = resolve_capture_content(capture_content)
         self.capture_images = resolve_capture_images(capture_images)
         # Send all text. That adds what SDKs before 0.9.0 did not send: the arguments of a function wrapped as an agent and the
         # text it streams, prompts, tool inputs, error causes, session and user of the OpenAI Agents SDK, and the text of model
         # calls that were not recorded before. Off unless turned on.
-        self.capture_all_text = self.capture_content and resolve_capture_all_text(capture_all_text)
+        self._capture_all_text = resolve_capture_all_text(capture_all_text)
         self._warned: set = set()
         self._warned_lock = threading.RLock()
         enabled = resolve_enabled(enabled)
@@ -826,7 +902,7 @@ class UncoilClient:
         self.debug = debug if debug is not None else (os.environ.get("UNCOIL_DEBUG") or "").strip().lower() in ("1", "true", "yes", "on")
         self.ingest_url = f"{self.host}/api/ingest"
         self.check_cost_url = f"{self.host}/api/orchestration/check-cost"
-        self._http = httpx.Client(timeout=INGEST_TIMEOUT_SECONDS) if _HAS_HTTPX else None
+        self._http = httpx.Client(timeout=INGEST_TIMEOUT_SECONDS, verify=trusted()) if _HAS_HTTPX else None
         self._last_fail_open = False
         self._own_spend: Dict[str, float] = {}
         self._own_spend_lock = threading.RLock()  # the garbage collector can end a step while this thread holds it
@@ -1401,6 +1477,23 @@ class UncoilClient:
 
     def _report_redact_failed(self, error: Exception, what: str):
         self._report(UncoilError("redact_failed", f"The redact function raised {error.__class__.__name__}, so this {what} was sent without its content.", "Fix the function passed as redact={'fn': ...}; it must accept a string and return a string."))
+
+    # Read at every step and not once, so that init(capture_content=False) also reaches the clients that exist already.
+    @property
+    def capture_content(self) -> bool:
+        return self._capture_content and not content_off_for_app()
+
+    @capture_content.setter
+    def capture_content(self, value: bool) -> None:
+        self._capture_content = value
+
+    @property
+    def capture_all_text(self) -> bool:
+        return self.capture_content and self._capture_all_text
+
+    @capture_all_text.setter
+    def capture_all_text(self, value: bool) -> None:
+        self._capture_all_text = value
 
     def _allowed(self, span: Dict[str, Any], saved: bool = False) -> Dict[str, Any]:
         """The step as the settings in force allow it to be sent. New steps go through here, and so do ``saved`` ones, which an

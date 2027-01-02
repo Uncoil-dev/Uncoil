@@ -23,6 +23,8 @@ export interface RerunOptions extends AgentOptions {
   runId: string;
   /** Replaces the recorded input: JSON, or plain text. A JSON list is the function's arguments. */
   input?: string;
+  /** When the run kept no request, use the newest message of its first model call without asking. */
+  newestMessage?: boolean;
 }
 
 export interface RerunSetOptions extends AgentOptions {
@@ -30,11 +32,11 @@ export interface RerunSetOptions extends AgentOptions {
   set: string;
 }
 
-export interface RecordedStep { runId?: string; parentSpanId?: string | null; spanType: string; input?: unknown; toolName?: string | null; modelId?: string | null; errorType?: string | null; errorMessage?: string | null; createdAt?: string; latencyMs?: number; metadata?: Record<string, unknown> | null }
-export interface RerunVerdict { status: "passed" | "still_failing" | "other_failure" | "not_reached" | "other_input" | "no_evidence" | "nothing_recorded" | "failed" | "other_answer" | "not_run"; message: string }
-export interface RerunSetResult { set: string; passed: number; rows: (RerunVerdict & { input: string; runId: string | null })[] }
+export interface RecordedStep { runId?: string; parentSpanId?: string | null; spanType: string; input?: unknown; output?: unknown; toolName?: string | null; modelId?: string | null; errorType?: string | null; errorMessage?: string | null; createdAt?: string; latencyMs?: number; metadata?: Record<string, unknown> | null }
+export interface RerunVerdict { status: "passed" | "still_failing" | "hidden_error" | "other_failure" | "not_reached" | "other_input" | "no_evidence" | "nothing_recorded" | "failed" | "other_answer" | "not_run"; message: string }
+export interface RerunSetResult { set: string; passed: number; rows: (RerunVerdict & { input: string; runId: string | null; answerChecked: boolean })[] }
 interface FailedRun { run: { status: string; name?: string }; failure: { stepId?: string; stepName: string } | null }
-interface StoredStep { spanId?: string; parentSpanId: string | null; type?: string; input?: string }
+interface StoredStep { spanId?: string; parentSpanId: string | null; type?: string; input?: string; errorMessage?: string | null }
 interface SetRow { input: string; expectedOutput: string | null; runId: string | null }
 
 const HIDDEN = /\[redacted\]|\[REDACTED[A-Z0-9_ -]*\]|… \[truncated \d+ chars\]|\[[^\[\]\n]{0,60}\bnot sent\]|\[Circular\]/i;
@@ -50,18 +52,20 @@ export function argumentsFrom(input: string): unknown[] {
   return Array.isArray(value) ? value : [value];
 }
 
-/** The newest thing the user said in the first model call. An older message of the chat would repeat an earlier request. A guess: the agent may take something else. */
-function newestRequest(spans: { input?: string }[]): string | undefined {
+/** The newest thing the user said in the first model call, "" when there is none. An older message of the chat would repeat an earlier request. A guess: the agent may take something else. */
+function newestRequest(spans: { input?: string }[]): string {
   for (const span of spans) {
     let value: unknown;
     try { value = JSON.parse(span.input ?? ""); } catch { continue; }
     const list = Array.isArray(value) ? value : (value as { messages?: unknown } | null)?.messages;
     const message = Array.isArray(list) ? (list as { role?: string; content?: unknown }[]).filter((item) => item?.role === "user").pop() : undefined;
-    if (message) return typeof message.content !== "string" || HIDDEN.test(message.content) ? undefined : message.content;
+    if (message) return typeof message.content === "string" ? message.content : "";
   }
+  return "";
 }
 
-const inputOf = (step: RecordedStep) => (typeof step.input === "string" ? step.input : JSON.stringify(step.input) ?? "");
+const textOf = (value: unknown) => (typeof value === "string" ? value : JSON.stringify(value) ?? "");
+const inputOf = (step: RecordedStep) => textOf(step.input);
 const readable = (input: string) => Boolean(input.trim()) && !HIDDEN.test(input);
 
 /** Spacing and the order of keys don't count. Long numbers are compared as text only: parsing rounds them, so two ids could look the same. */
@@ -77,6 +81,23 @@ function failedInput(spans: StoredStep[], stepId?: string): string | undefined {
   return step && (!step.parentSpanId || /^(llm|llm_call|model|generation)$/i.test(step.type ?? "")) ? undefined : step?.input ?? "";
 }
 
+/** Whether a step's answer holds the error of the failed run. A short error, such as "not found", can stand in a good answer too. */
+function holdsError(step: RecordedStep, error = "") {
+  const text = textOf(step.output), old = error.trim();
+  return old.length >= 12 && !HIDDEN.test(old) && (text.includes(old) || text.includes(JSON.stringify(old).slice(1, -1)));
+}
+
+/** The agent itself is the last step without a parent. */
+const agentStep = (steps: RecordedStep[]) => steps.filter((step) => !step.parentSpanId && !step.metadata?.implicitRoot).pop();
+
+/** One line, without control characters: a model may have written it, and it goes to the terminal. */
+const oneLine = (text: string) => text.replace(/[\x00-\x1f\x7f-\x9f]+/g, " ").trim();
+
+const answered = (who: string, answer: unknown) => {
+  const text = oneLine(textOf(answer));
+  return !text || text === "null" ? `${who} answered nothing that was recorded.` : `${who} answered: ${short(text, 500)}`;
+};
+
 const after = (later: RecordedStep, step: RecordedStep) => !failed(later) && nameOf(later) === nameOf(step) && startOf(later) >= startOf(step) + (step.latencyMs ?? 0);
 
 /** Failed steps that no retry made up for. A retry is a later call of the same step with the same input. */
@@ -87,10 +108,11 @@ function unrecovered(steps: RecordedStep[]) {
 /**
  * Compares the steps of the new run with the step that failed before. Without such a step, any error that no retry made up for counts.
  * With `wanted`, the input of the call that failed, only a call with that input is proof: the same tool can act on something else.
+ * With `error`, the message of the call that failed, a call that gives that message back as its answer is no proof either.
  */
-export function judgeRerun(before: string | undefined, steps: RecordedStep[], thrown?: unknown, wanted?: string): RerunVerdict {
-  // The agent itself is the last step without a parent. With `failedWhen` it can fail without throwing.
-  const root = steps.filter((step) => !step.parentSpanId && !step.metadata?.implicitRoot).pop();
+export function judgeRerun(before: string | undefined, steps: RecordedStep[], thrown?: unknown, wanted?: string, error?: string): RerunVerdict {
+  // With `failedWhen` the agent can fail without throwing.
+  const root = agentStep(steps);
   const returned = thrown === undefined && root && failed(root) ? root : undefined;
   const crash = returned ? errorOf(returned) : thrown === undefined ? "" : thrown instanceof Error ? `${thrown.name}: ${thrown.message}` : String(thrown);
   if (!steps.length) return { status: "nothing_recorded", message: `Not checked: the agent ran, but recorded no steps${crash ? ` and stopped with ${crash}` : ""}.` };
@@ -103,19 +125,24 @@ export function judgeRerun(before: string | undefined, steps: RecordedStep[], th
   if (again && !crash && steps.some((later) => after(later, again))) return { status: "other_input", message: `Not proven: ${before} failed, and only a later call with another input went through.\n${errorOf(again)}` };
   if (again) return { status: "still_failing", message: `Still failing: ${before} failed again.\n${errorOf(again)}` };
   const reached = steps.some((step) => nameOf(step) === before);
-  const given = steps.filter((step) => nameOf(step) === before && !failed(step)).map(inputOf).filter(readable);
-  const proven = reached && (wanted === undefined || (readable(wanted) && given.some((input) => sameInput(input, wanted))));
+  const through = steps.filter((step) => nameOf(step) === before && !failed(step));
+  const given = through.map(inputOf).filter(readable);
+  const same = wanted === undefined ? through : readable(wanted) ? through.filter((step) => readable(inputOf(step)) && sameInput(inputOf(step), wanted)) : [];
+  const hidden = same.length > 0 && same.every((step) => holdsError(step, error));
+  const proven = reached && !hidden && (wanted === undefined || same.length > 0);
   if (crash) {
     const other = returned ?? open.find((step) => step.parentSpanId) ?? open[0];
     const where = other ? `${nameOf(other)} failed. ${errorOf(other)}` : crash;
     return { status: "other_failure", message: `${proven ? `${before} works now, but the run failed at another step` : "The run failed at another step"}: ${where}` };
   }
   if (!reached) return { status: "not_reached", message: `Not proven: the run ended without an error, but it never got to ${before}.` };
-  if (!proven && !(readable(wanted!) && given.length)) return { status: "no_evidence", message: `Not proven: ${before} went through, but its input was not recorded in full in ${readable(wanted!) ? "this run" : "the failed run"}, so it may have acted on something else.` };
-  if (!proven) return { status: "other_input", message: `Not proven: ${before} went through, but with another input than the call that failed. Check that your fix meant to change it.\nFailed call: ${short(wanted!, 300)}\nThis run: ${short(given[given.length - 1], 300)}` };
+  const answer = answered(before, (same.length ? same : through).pop()?.output);
+  if (hidden) return { status: "hidden_error", message: `Not proven: ${before} no longer fails, but its answer still holds the error of the failed run. The error was caught, not solved. That can be right when the cause is outside your code.\n${answer}` };
+  if (!proven && !(readable(wanted!) && given.length)) return { status: "no_evidence", message: `Not proven: ${before} went through, but its input was not recorded in full in ${readable(wanted!) ? "this run" : "the failed run"}, so it may have acted on something else.\n${answer}` };
+  if (!proven) return { status: "other_input", message: `Not proven: ${before} went through, but with another input than the call that failed. Check that your fix meant to change it.\nFailed call: ${short(wanted!, 300)}\nThis run: ${short(given[given.length - 1], 300)}\n${answer}` };
   const rest = open.filter((step) => step.parentSpanId).map(nameOf);
   const note = rest.length ? `\nThe agent went on after an error in ${[...new Set(rest)].join(", ")}.` : "";
-  return { status: "passed", message: `Passed: ${before} went through this time${wanted === undefined ? "" : " with the same input"}.${note}` };
+  return { status: "passed", message: `Passed: ${before} went through this time${wanted === undefined ? "" : " with the same input"}.${note}\n${answer}` };
 }
 
 /** The file and the function in it. The colon that parts them is the last one, so C:\\agent.ts stays a path. */
@@ -217,16 +244,20 @@ export async function runRerun(options: RerunOptions): Promise<RerunVerdict | nu
   const found = findAgent(options.target, options.cwd ?? process.cwd());
   const { spans } = (await load<{ spans: StoredStep[] }>(`${path}/spans?limit=500`, missing))!;
   const wanted = failedInput(spans, failure.stepId);
+  const error = spans.find((span) => span.spanId && span.spanId === failure.stepId)?.errorMessage ?? undefined;
   let input = options.input;
+  const command = `npx "@uncoil.dev/sdk" rerun ${options.runId} ${/\s/.test(options.target) ? `"${options.target}"` : options.target}${options.region ? ` --region ${options.region}` : ""}${options.host ? ` --host ${options.host}` : ""}${options.apiKey ? ' --key "your key"' : ""}`;
   if (input === undefined) {
     input = spans.find((span) => !span.parentSpanId && span.input?.trim())?.input;
     if (!input) {
       const guess = newestRequest(spans);
-      if (!guess || !options.confirm) throw new Error(`This run has no recorded request, so say what to call your agent with: --input ${guess ? `${JSON.stringify(guess)}\nThat is the newest message in its first model call. Change it if your function takes something else.` : "'the request'"}\nWith captureAllText: true in traceAgent, later runs keep their request.`);
-      out("This run has no recorded request. The newest message in its first model call was:");
+      const own = `${command} --input "the request"\nWith captureAllText: true in traceAgent, later runs keep their request.`;
+      if (!guess || HIDDEN.test(guess)) throw new Error(`This run has no recorded request${guess ? ", and part of the newest message in its first model call was hidden or cut" : ""}. Say what to call your agent with:\n${guess ? `${JSON.stringify(guess)}\n` : ""}${own}`);
+      if (!options.confirm && !options.newestMessage) throw new Error(`This run has no recorded request. The newest message in its first model call was:\n${JSON.stringify(guess)}\nIf that is what your function takes, run this:\n${command} --newest-message --yes\nIf not, pass the request yourself:\n${own}`);
+      out(`This run has no recorded request, so this uses the newest message in its first model call${options.newestMessage ? "" : " (--newest-message does that without asking)"}:`);
       input = JSON.stringify([guess]);
     }
-    if (HIDDEN.test(input)) throw new Error("Part of this run's request was hidden or cut before it was saved, so it cannot be repeated as it was. Pass it with --input.");
+    if (HIDDEN.test(input)) throw new Error(`Part of this run's request was hidden or cut before it was saved, so it cannot be repeated as it was. Pass it yourself:\n${command} --input "the request"`);
   }
   const args = argumentsFrom(input);
   out(showCall(found.shown, args));
@@ -234,7 +265,17 @@ export async function runRerun(options: RerunOptions): Promise<RerunVerdict | nu
   if (options.confirm && !(await options.confirm("This runs your agent for real, with its real tools. Go on? [y/N] "))) return null;
 
   const { steps, thrown } = await callAgent(await prepareAgent(found, apiKey, host), run.name || found.shown, args, options.runId);
-  return judgeRerun(failure.stepName, steps, thrown, wanted);
+  return withAnswer(judgeRerun(failure.stepName, steps, thrown, wanted, error), steps);
+}
+
+/**
+ * Adds what the agent gave back, and what a pass leaves open: a fix that puts a made-up value in place of an error gets through too.
+ * The answer is the recorded one, so text that your settings hide or mask is not printed either.
+ */
+function withAnswer(verdict: RerunVerdict, steps: RecordedStep[], inSet = false): RerunVerdict {
+  if (!["passed", "hidden_error", "other_input", "no_evidence"].includes(verdict.status)) return verdict;
+  const open = verdict.status !== "passed" ? "" : inSet ? "\nThis shows that no error is left, not that the answer is right. Give this row an expected answer to check that too." : "\nThis shows that the error is gone, not that the result is right. Check the answers above before you call it fixed.";
+  return { ...verdict, message: `${verdict.message}\n${answered("Your agent", agentStep(steps)?.output)}${open}` };
 }
 
 const plain = (text: string) => text.trim().toLowerCase().replace(/\s+/g, " ");
@@ -269,7 +310,7 @@ export async function runRerunSet(options: RerunSetOptions): Promise<RerunSetRes
   const earlier = new Set<string | undefined>();
   for (const [index, row] of rows.entries()) {
     const args = calls[index];
-    let verdict: RerunVerdict;
+    let verdict: RerunVerdict, answerChecked = false;
     if (!args) verdict = { status: "not_run", message: "Not run: part of this request or its expected answer is hidden or cut." };
     else {
       try {
@@ -281,7 +322,7 @@ export async function runRerunSet(options: RerunSetOptions): Promise<RerunSetRes
         const root = steps.filter((step) => !step.parentSpanId && step.spanType === "run_end").pop()?.runId ?? steps.filter((step) => !step.parentSpanId).pop()?.runId;
         const own = steps.filter((step) => step.runId === root || !earlier.has(step.runId));
         earlier.add(root);
-        verdict = judgeRerun(old?.failure?.stepName, own, thrown, old?.failure ? failedInput(stored?.spans ?? [], old.failure.stepId) : undefined);
+        verdict = judgeRerun(old?.failure?.stepName, own, thrown, old?.failure ? failedInput(stored?.spans ?? [], old.failure.stepId) : undefined, stored?.spans.find((span) => span.spanId && span.spanId === old?.failure?.stepId)?.errorMessage ?? undefined);
         if (verdict.status === "passed" && row.expectedOutput !== null && !sameAnswer(answer, row.expectedOutput)) {
           verdict = { status: "other_answer", message: answer === undefined ? "Not proven: no error, but the agent returned no answer to compare with the expected one." : `Another answer: no error, but not the expected answer.\nExpected: ${short(row.expectedOutput, 300)}\nGot: ${short(typeof answer === "string" ? answer : String(JSON.stringify(answer)), 300)}` };
         }
@@ -289,10 +330,12 @@ export async function runRerunSet(options: RerunSetOptions): Promise<RerunSetRes
           const gone = "the run it came from is no longer stored, so the step that failed there could not be looked for.";
           verdict = row.expectedOutput !== null ? { status: "passed", message: `Passed: the answer is the expected one, but ${gone}` } : { status: "no_evidence", message: `Not proven: no error, but ${gone} Give this row an expected answer to check instead.` };
         }
+        answerChecked = row.expectedOutput !== null && (verdict.status === "passed" || verdict.status === "other_answer");
+        if (!answerChecked) verdict = withAnswer(verdict, own, true);
       } catch (error) { verdict = { status: "not_run", message: `Not run: ${(error as Error).message}` }; }
     }
     if (verdict.status === "passed") result.passed++;
-    result.rows.push({ ...verdict, input: row.input, runId: row.runId });
+    result.rows.push({ ...verdict, input: row.input, runId: row.runId, answerChecked });
     out(`${index + 1}/${rows.length} ${args ? showCall(found.shown, args, 100) : short(row.input, 100)}\n${verdict.message.replace(/^/gm, "    ")}`);
   }
   return result;

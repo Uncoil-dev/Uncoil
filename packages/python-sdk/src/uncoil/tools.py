@@ -2,6 +2,7 @@ import asyncio
 import functools
 import inspect
 import time
+from datetime import datetime, timezone
 from typing import Any, Callable, Dict, Optional
 
 
@@ -39,6 +40,7 @@ def _wrap(name: str, fn: Callable, client: Any = None) -> Callable:
             "toolName": name,
             "input": describe(args, kwargs),
             "output": output,
+            "createdAt": datetime.fromtimestamp(started, timezone.utc).isoformat(),
             "latencyMs": int((time.time() - started) * 1000),
         }
         if error is None:

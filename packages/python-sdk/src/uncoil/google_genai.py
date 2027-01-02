@@ -19,11 +19,17 @@ def _parts(response):
 
 def _text(response):
     # Reads the parts directly: the SDK's `.text` property logs a warning when the reply also holds a function call.
-    return "".join(part["text"] for part in _parts(response) if isinstance(part.get("text"), str) and not part.get("thought"))
+    try: return "".join(part["text"] for part in _parts(response) if isinstance(part.get("text"), str) and not part.get("thought"))
+    except Exception: return ""
 
 
 def _record(obs, value):
-    """Fold one response, or one stream chunk, into the observation."""
+    """Fold one response, or one stream chunk, into the observation. What cannot be read is left out, because the caller still has to get it."""
+    try: _read(obs, value)
+    except Exception: pass
+
+
+def _read(obs, value):
     response = _dict(value)
     usage = _dict(response.get("usage_metadata"))
     if usage:
@@ -173,6 +179,7 @@ class _GoogleProxy:
     def __init__(self, target, options, path=""):
         self._target, self._options, self._path = target, options, path
     def __getattr__(self, key):
+        if key == "_target": raise AttributeError(key)  # not set yet, as while it is copied
         value = getattr(self._target, key)
         path = self._path + ("." if self._path else "") + key
         if self._path.endswith("models") and callable(value) and key in ("generate_content", "generate_content_stream"):

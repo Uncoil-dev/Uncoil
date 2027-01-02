@@ -1098,6 +1098,11 @@ describe("a process that ends early", () => {
     expect(result).toMatchObject({ code: exitCode, onDisk: 0 });
   }, 15_000);
 
+  it("starts under a policy that forbids code from text", () => {
+    const script = `const { init, span } = require(${JSON.stringify(join(dist, "index.js"))}); init(); span("s", () => "the answer").then((answer) => process.stdout.write(answer));`;
+    expect(execFileSync(process.execPath, ["--disallow-code-generation-from-strings", "-e", script], { env: { PATH: process.env.PATH, UNCOIL_DISABLED: "1" }, encoding: "utf8", stdio: "pipe" })).toBe("the answer");
+  });
+
   it("keeps the disk copy when a proxy answers 404 in place of Uncoil", async () => {
     expect(await runScript("process.exit(3)", { status: 404 })).toMatchObject({ code: 3, onDisk: 2 });
     expect(await runScript("setTimeout(() => {}, 50)", { status: 404 })).toMatchObject({ onDisk: 2 });

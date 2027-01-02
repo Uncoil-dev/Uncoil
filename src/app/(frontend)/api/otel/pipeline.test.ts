@@ -461,9 +461,9 @@ test("an export with a step without times counts again when it is resent, becaus
 
 test("a step with a value storage refuses does not hold back the other steps of its export", async () => {
   services.refusedStep = "step10";
-  expect(await post(...batchOf(200))).toBe(503);
-  expect(await post(...batchOf(200))).toBe(503);
-  expect(services.problems.splice(0)).toHaveLength(2);
+  // Not a 503: the exporter would send the whole export again, and storage would refuse the step every time.
+  expect(await post(...batchOf(200))).toBe(202);
+  expect(services.problems.splice(0)).toEqual(["POST /api/otel refused value"]);
   expect(services.stored).toHaveLength(199);
   expect(new Set(services.stored.map((row) => row.spanId)).size).toBe(199);
   expect(await run()).toMatchObject({ status: "completed", spans: 199 });
@@ -497,8 +497,8 @@ test("a resend that stops at a refused step does not forget the calls saved afte
   const early = Array.from({ length: 50 }, (_, index) => reported(`early${index}`, "root", "app", `e${index}`, { "gen_ai.prompt": "hi" }));
   const late = reported("late", "root", "openai", "late");
   services.refusedStep = "early10";
-  expect(await postScoped(...early, late)).toBe(503);
-  // The second time storage is down when it gets to the refused step.
+  expect(await postScoped(...early, late)).toBe(202);
+  // Sent again all the same, and storage is down when it gets to the refused step.
   services.refusedStep = "";
   services.storageDownFor = "early10";
   expect(await postScoped(...early, late)).toBe(503);
@@ -510,7 +510,7 @@ test("a resend that stops at a refused step does not forget the calls saved afte
 
 test("a group of only refused steps does not hold back the steps after it", async () => {
   services.refusedStep = "early";
-  expect(await post(...Array.from({ length: 50 }, (_, index) => ({ ...lookup, spanId: "early", startTimeUnixNano: `${START + index}000000` })), root())).toBe(503);
+  expect(await post(...Array.from({ length: 50 }, (_, index) => ({ ...lookup, spanId: "early", startTimeUnixNano: `${START + index}000000` })), root())).toBe(202);
   expect(services.problems.splice(0)).toHaveLength(1);
   expect(services.stored.map((row) => row.spanId)).toEqual(["root"]);
 });
@@ -518,4 +518,37 @@ test("a group of only refused steps does not hold back the steps after it", asyn
 test("a step with an impossible end time does not hold back its run", async () => {
   await send({ ...lookup, endTimeUnixNano: "9999999999999999999999" }, root());
   expect(await run()).toMatchObject({ status: "completed", spans: 2 });
+});
+
+test("badly formed steps and values do not hold back the rest of their export", async () => {
+  const text = (key: string, stringValue: unknown) => ({ key, value: { stringValue } });
+  const nested = (depth: number): object => (depth === 0 ? { stringValue: "x" } : { arrayValue: { values: [nested(depth - 1)] } });
+  const odd: Record<string, object> = {
+    numberAsText: { attributes: [text("ai.input", "hi"), text("enduser.id", 42)] },
+    nullAttribute: { attributes: [null, text("ai.input", "hi"), { key: "x", value: null }, { value: {} }] },
+    attributesAsObject: { attributes: { "ai.input": "hi" } },
+    nullList: { attributes: [text("ai.input", "hi"), { key: "x", value: { arrayValue: null, kvlistValue: { values: [null] } } }] },
+    nullEvent: { events: [null, { name: "exception", attributes: null }], status: { code: 2, message: { code: 503 } } },
+    lateTimes: { startTimeUnixNano: "99999999999999999999", endTimeUnixNano: {} },
+    halfEmoji: { name: "cut \ud83d", attributes: [text("ai.input", "cut \ud83d"), text("session.id", "s\ud83d")] },
+    noName: { name: undefined, kind: null, status: null, parentSpanId: null },
+    deep: { attributes: [text("ai.input", "hi"), { key: "x", value: nested(40) }] },
+  };
+  const endless = { ...lookup, spanId: "endless", attributes: [{ key: "x", value: nested(500) }] };
+  const spans = [endless, ...Object.entries(odd).map(([spanId, fields]) => ({ ...lookup, spanId, ...fields })), null, { ...lookup, spanId: undefined }, root()];
+  const send = (resourceSpans: unknown[]) => POST(new Request("https://uncoil.test/api/otel", {
+    method: "POST", headers: { authorization: `Bearer ${sender}`, "content-type": "application/json" }, body: JSON.stringify({ resourceSpans }),
+  }) as never);
+
+  const resource = { attributes: [{ key: "deep", value: nested(500) }, text("service.name", "odd-service")] };
+  const answer = await send([null, { resource, scopeSpans: [null, { spans: null }, { scope: null, spans }] }]);
+  expect(answer.status).toBe(202);
+  expect(await answer.json()).toMatchObject({ accepted: 10, failed: 3, partialSuccess: { rejectedSpans: 3, errorMessage: expect.stringContaining("3 spans were not saved") } });
+  const rows = new Map(services.stored.map((row) => [row.spanId, row as unknown as Record<string, unknown>]));
+  expect([...rows.keys()].sort()).toEqual([...Object.keys(odd), "root"].sort());
+  expect(rows.get("numberAsText")?.endUserId).toBe("42");
+  expect(rows.get("attributesAsObject")?.input).toBe("hi");
+  expect(rows.get("halfEmoji")).toMatchObject({ traceName: "cut \ufffd", input: "cut \ufffd", sessionId: "s\ufffd" });
+  expect(new Date(String(rows.get("lateTimes")?.createdAt)).getFullYear()).toBe(new Date().getFullYear());
+  expect(await run()).toMatchObject({ status: "completed", spans: 10 });
 });

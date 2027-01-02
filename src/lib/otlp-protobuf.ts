@@ -244,16 +244,19 @@ export function decodeTracesRequest(bytes: Uint8Array): { resourceSpans: Json[] 
   return { resourceSpans };
 }
 
-/** Encodes an ExportTraceServiceResponse; empty unless some spans were rejected (partial_success.rejected_spans). */
-export function encodeTracesResponse(rejectedSpans = 0): Uint8Array {
+/** Encodes an ExportTraceServiceResponse; empty unless some spans were rejected. Exporters log `message` (partial_success). */
+export function encodeTracesResponse(rejectedSpans = 0, message = ""): Uint8Array {
   if (rejectedSpans <= 0) return new Uint8Array(0);
-  const varint: number[] = [];
-  let n = BigInt(Math.floor(rejectedSpans));
-  while (n > BigInt(0x7f)) {
-    varint.push(Number(n & BigInt(0x7f)) | 0x80);
-    n >>= BigInt(7);
-  }
-  varint.push(Number(n));
-  const partial = [0x08, ...varint];
-  return Uint8Array.from([0x0a, partial.length, ...partial]);
+  const varint = (value: number) => {
+    const bytes: number[] = [];
+    let n = BigInt(Math.floor(value));
+    while (n > BigInt(0x7f)) {
+      bytes.push(Number(n & BigInt(0x7f)) | 0x80);
+      n >>= BigInt(7);
+    }
+    return [...bytes, Number(n)];
+  };
+  const text = new TextEncoder().encode(message);
+  const partial = [0x08, ...varint(rejectedSpans), ...(text.length > 0 ? [0x12, ...varint(text.length), ...text] : [])];
+  return Uint8Array.from([0x0a, ...varint(partial.length), ...partial]);
 }

@@ -7,9 +7,13 @@ import { api } from "convex/_generated/api";
 import type { Id } from "convex/_generated/dataModel";
 import { useLiveRefresh, useRefreshOnChange } from "@/hooks/use-live-refresh";
 import { tweenCount } from "@/lib/count-tween";
+import { readIngestQuota, withCountedSpans } from "@/lib/counted-spans";
+import { hasNoSpanCap } from "@/lib/plan-limits";
 import { DEMO_PROJECT_ID } from "@/lib/demo/demo-config";
 
-export type MonthlyUsage = FunctionReturnType<typeof api.billing.getMonthlyUsage>;
+type Usage = FunctionReturnType<typeof api.billing.getMonthlyUsage>;
+/** `outsideRuns` is the part of `spans` that is not in the saved runs. */
+export type MonthlyUsage = (NonNullable<Usage> & { outsideRuns?: number }) | null;
 
 /** About the time between activity refreshes, so the count keeps moving until the next real number arrives. */
 const CLIMB_MS = 55_000;
@@ -40,7 +44,14 @@ export function useMonthlyUsage(projectId: string | null | undefined, enabled = 
     let cancelled = false;
     convex
       .query(api.billing.getMonthlyUsage, { projectId: projectId as Id<"projects"> })
-      .then((next) => { if (!cancelled) setUsage(next); })
+      // Shown together, or the page would first say there is room left.
+      .then(async (next) => {
+        const quota = next && !hasNoSpanCap(next.planTier) ? await readIngestQuota(projectId) : undefined;
+        if (cancelled) return;
+        // When the count cannot be read, the last one stays: the saved runs alone could say there is room while data is refused.
+        const unread = quota === null || quota?.available === false;
+        setUsage((last) => next && withCountedSpans(next, unread ? last?.spans : quota?.monthSpans));
+      })
       .catch(() => {});
     return () => { cancelled = true; };
   }, [convex, active, projectId, tick]);

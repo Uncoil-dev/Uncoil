@@ -113,6 +113,11 @@ test("a Free owner's projects share one usage counter even before a billing acco
   expect((await t.query(api.projects.getProjectByApiKey, { apiKeyHash: "b" }))?.ownerId).toBe("owner");
   expect((await t.query(api.projects.getProjectByApiKey, { apiKeyHash: "c" }))?.ownerId).toBeUndefined();
   expect((await t.query(api.projects.getProjectByApiKey, { apiKeyHash: "d" }))?.ownerId).toBeUndefined();
+  // The usage page reads the same count as the one new data is refused on.
+  const shown = await t.run((ctx) => ctx.db.query("projects").collect());
+  const owner = t.withIdentity({ subject: "owner" });
+  const counts = await Promise.all(shown.map(async ({ _id }) => (await owner.query(api.projects.getProjectById, { projectId: _id }))?.spanOwnerId));
+  expect(counts).toEqual(["owner", "owner", null, null]);
 });
 
 type ExtraKey = { hash?: string; scope?: "full" | "ingest" | "read"; expiresAt?: number };

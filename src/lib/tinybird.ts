@@ -17,6 +17,7 @@ import { CALL_ENDING, TOLD_IT_WORKED } from "./voice-calls/call-ending.ts";
 import { unresolvedGroupCondition, type ResolvedAtBySignature } from "./error-group-resolution";
 import type { RunLabelRow } from "./run-labels";
 import { isFailed } from "./trace-diff";
+import { stringifyWellFormed } from "./well-formed";
 /**
  * ClickHouse query client (the file name is historical).
  * All span analytics queries go through here — never Convex.
@@ -120,9 +121,7 @@ async function missingLabelsTable(table: string, res: Response) {
 /** Saves failure labels for finished runs in one insert. A later row for the same run replaces the earlier one. */
 export async function insertRunLabels(rows: readonly RunLabelRow[]) {
   if (!rows.length) return;
-  // ClickHouse refuses the whole insert over one lone surrogate (half an emoji), so those are replaced.
-  const wellFormed = (_key: string, value: unknown) => (typeof value === "string" ? value.replace(/[\uD800-\uDFFF]/gu, "\uFFFD") : value);
-  const res = await analyticsInsert("run_labels", rows.map((row) => JSON.stringify(row, wellFormed)).join("\n"));
+  const res = await analyticsInsert("run_labels", rows.map(stringifyWellFormed).join("\n"));
   if (!res.ok) throw new Error(`Could not save run labels: ${res.status}`);
 }
 
@@ -161,8 +160,8 @@ export function clampDays(days: number, fallback = 30, maxDays = 365) {
 // alongside the row so two steps in one second can still be read in start order.
 function encodeSpan(span: Parameters<typeof ingestSpan>[0]) {
   const ms = new Date(span.createdAt).getUTCMilliseconds();
-  if (!ms && !Object.hasOwn(span.metadata ?? {}, START_MS)) return JSON.stringify(span);
-  return JSON.stringify({ ...span, metadata: { ...span.metadata, [START_MS]: ms || undefined } });
+  if (!ms && !Object.hasOwn(span.metadata ?? {}, START_MS)) return stringifyWellFormed(span);
+  return stringifyWellFormed({ ...span, metadata: { ...span.metadata, [START_MS]: ms || undefined } });
 }
 
 function restorePrecision(span: SpanRow): SpanRow {

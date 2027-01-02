@@ -6,6 +6,7 @@ import { useSearchParams } from "next/navigation";
 import type { FunctionReturnType } from "convex/server";
 import { api } from "convex/_generated/api";
 import { BillingPortalButton } from "@/components/dashboard/billing-portal-button";
+import { useCountedUsage } from "@/hooks/use-counted-usage";
 import { SELF_HOSTED_TIER } from "@/lib/self-hosted";
 import { planById, plans, type PlanId } from "@/lib/pricing-plans";
 
@@ -17,7 +18,7 @@ type Usage = NonNullable<FunctionReturnType<typeof api.billing.getMyUsage>>;
  * that never paid, so the start screen of a new account does not open with limits.
  */
 export function AccountPlanBar({ hideFree = false }: { hideFree?: boolean }) {
-  const usage = useQuery(api.billing.getMyUsage, {});
+  const usage = useCountedUsage(useQuery(api.billing.getMyUsage, {}));
   const justPaid = useSearchParams().get("checkout") === "success";
   if (hideFree && usage?.planTier === "free" && !usage.hasCustomer && !usage.hasSubscription && !usage.workspaceTier && !justPaid) return null;
   return usage ? <AccountPlanBarView usage={usage} justPaid={justPaid} /> : null;

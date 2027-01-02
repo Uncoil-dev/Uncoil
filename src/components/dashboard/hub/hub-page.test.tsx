@@ -4,7 +4,7 @@ import type { OpenFailure, ProjectNumbers, ProjectsOverview } from "@/lib/projec
 
 const page = vi.hoisted(() => ({ overview: undefined as unknown, error: null as unknown, search: "", alerts: [] as unknown[] }));
 vi.mock("next/navigation", () => ({ useSearchParams: () => new URLSearchParams(page.search), usePathname: () => "/dashboard/projects" }));
-vi.mock("convex/_generated/api", () => ({ api: { alerts: { listNeedingAttention: "alerts" }, billing: { getMyUsage: "usage" } } }));
+vi.mock("convex/_generated/api", () => ({ api: { alerts: { listNeedingAttention: "alerts" }, billing: { getMyUsage: "usage" }, projectActivity: { lastActivity: "activity" } } }));
 vi.mock("convex/react", () => ({ useQuery: (name: string) => (name === "alerts" ? page.alerts : { planTier: "team", spans: 236000, truncated: false, projects: 2, maxProjects: 10, status: null, billingProjectId: "p0" }) }));
 vi.mock("@/components/auth/auth-identity-context", () => ({ useAuthIdentity: () => "me:org" }));
 vi.mock("@/hooks/use-projects-overview", () => ({ useProjectsOverview: () => ({ data: page.overview, error: page.error, loading: false, revalidate: () => {} }) }));

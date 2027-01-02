@@ -13,7 +13,7 @@ vi.mock("@/lib/auth-client", () => ({ authClient: { useSession: () => session.cu
 const address = vi.hoisted(() => ({ query: "code=BCDF-GHJK" }));
 
 // What the terminal sign-in page reads from the backend and the address bar.
-const terminal = vi.hoisted(() => ({ newProjectName: null as string | null, projects: [] as { _id: string; name: string; apiKeyLastUsedAt: number | null }[] }));
+const terminal = vi.hoisted(() => ({ newProjectName: null as string | null, projects: [] as { _id: string; name: string; apiKeyLastUsedAt: number | null; canAdmin?: boolean }[] }));
 vi.mock("next/navigation", async (original) => ({ ...(await original<typeof import("next/navigation")>()), useSearchParams: () => new URLSearchParams(address.query) }));
 vi.mock("@/hooks/use-convex-auth-readiness", () => ({ useConvexAuthReadiness: () => ({ status: "authenticated" }) }));
 vi.mock("convex/react", async () => {
@@ -116,5 +116,14 @@ describe("terminal sign-in opened while a setup page is waiting", () => {
     const html = renderTerminalPage("p2");
     expect(html).toContain("Choose a project first");
     expect(html).not.toContain("setup page is waiting");
+  });
+
+  it("says before anything is picked that a project needs an admin, and never starts from it", () => {
+    terminal.newProjectName = null;
+    terminal.projects = [{ ...projects[0], canAdmin: true }, { ...projects.find((project) => project._id === "p2")!, canAdmin: false }];
+    const html = renderTerminalPage("p2");
+    expect(html).toContain("Choose a project first");
+    expect(html).toContain("Only an owner or admin of your workspace can make a key for Refund agent.");
+    expect(html.match(/<input type="radio"[^>]*disabled=""/g)).toHaveLength(1);
   });
 });

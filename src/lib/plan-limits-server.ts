@@ -120,6 +120,19 @@ export async function readDayUsage(project: Parameters<typeof usageCounterKey>[0
 }
 
 /**
+ * This month's spans on the counter that `planLimitResponse` enforces, or null for plans without a limit. Throws when Redis is unavailable.
+ * It can be higher than the spans found in the saved runs: it also has those of runs that began last month and of deleted projects.
+ */
+export async function readMonthUsage(project: Parameters<typeof usageCounterKey>[0] & { planTier?: string; spanOwnerId?: string | null }, now = new Date()): Promise<number | null> {
+  const limit = enforcedSpanLimit(project.planTier);
+  if (limit === null) return null;
+  // Without `spanOwnerId` the server does not say whose count it is, so none is shown rather than someone else's.
+  if (project.spanOwnerId === undefined) return null;
+  const counter = usageCounterKey({ _id: project._id, ownerId: project.spanOwnerId });
+  return (await peekRateLimit(`ingest-month:${counter}:${monthKey(now)}`, limit)).used;
+}
+
+/**
  * Counts a rate-limit refusal for a Free project. A minute with too many refusals is one bad minute, and enough bad minutes
  * close together pause the key. The owner is emailed and can turn it back on from the API keys page. Paid plans are never paused here.
  */

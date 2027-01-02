@@ -1,8 +1,10 @@
 # Uncoil Python SDK
 
-Observability and tracing for AI agents. Gain full visibility into your agent's decision-making process, tool usage, and LLM costs.
+See the exact step where your AI agent failed, and what the run cost.
 
 Uncoil records each agent run as one trace: every model call, tool call, retry, failure and cost. It also ingests OpenTelemetry. Free plan available. Docs: [uncoil.dev/docs](https://www.uncoil.dev/docs). New to agent observability? Read the [complete guide](https://www.uncoil.dev/blog/ai-agent-observability-complete-guide).
+
+[![A failed run in Uncoil, with the step that broke marked and its error beside it](https://raw.githubusercontent.com/Uncoil-dev/Uncoil/main/docs/images/readme-failed-run.png)](https://www.uncoil.dev/demo/project)
 
 ## Installation
 
@@ -31,23 +33,31 @@ $env:UNCOIL_API_KEY="uncoil_sk_live_..."
 
 The SDK sends to the region your key belongs to, so you need no extra setting. Set `region` (or `UNCOIL_REGION`) only to pin a region; a key from the other region then records nothing. A wrong key, region or host never raises into your code: the client prints one warning (or calls `on_error`), and your agent runs as usual. To send to a custom endpoint, such as a proxy or self-hosted gateway, set `host` (or `UNCOIL_HOST`); it overrides the region.
 
-3. Install the provider library you call (the SDK does not install it; this example uses OpenAI, so run `pip install openai`, or `pip install 'uncoil-sdk[openai]'` to add it with the SDK). Then call `uncoil.init()` once at startup and make a model call as usual. Every OpenAI, Anthropic and LangChain / LangGraph call is traced, sync and async, with no client wrapping:
+3. Install the provider library you call (the SDK does not install it; this example uses OpenAI, so run `pip install openai`, or `pip install 'uncoil-sdk[openai]'` to add it with the SDK). Then call `uncoil.init()` once at startup, decorate the function that runs your agent, and mark its tools. OpenAI, Anthropic and LangChain / LangGraph calls are recorded, sync and async, with no client wrapping:
 
 ```python
 import uncoil
 from openai import OpenAI
 
-uncoil.init()
-
+uncoil.init()  # records every OpenAI, Anthropic and LangChain call
 client = OpenAI()
-reply = client.chat.completions.create(
-    model="gpt-6-luna",
-    messages=[{"role": "user", "content": "Say hello"}],
-)
-print(reply.choices[0].message.content)
+
+@uncoil.observe(type="tool")
+def find_order():
+    return "Order 1042: shipped"
+
+@uncoil.trace_agent(name="support-agent")
+def agent(question):
+    reply = client.chat.completions.create(
+        model="gpt-6-luna",
+        messages=[{"role": "user", "content": f"{question}\n{find_order()}"}],
+    )
+    return reply.choices[0].message.content
+
+print(agent("Where is my order?"))
 ```
 
-To group several calls into one run, or to record steps yourself, see [Manual instrumentation](#manual-instrumentation).
+The run shows up as one trace named `support-agent`, with the tool call and the model call as its steps. Without `trace_agent`, each model call is a run of its own. To record steps yourself, see [Manual instrumentation](#manual-instrumentation).
 
 4. Run `uncoil doctor` to [check your setup](#setup-checker).
 

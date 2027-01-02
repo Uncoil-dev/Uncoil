@@ -220,7 +220,9 @@ function stable(value: unknown): string {
 
 /** Fingerprint text so near-identical repeats match: ids, timestamps and long numbers do not count as progress. */
 export function fingerprint(value: unknown): string {
-  const text = stable(value).slice(0, 4_000).toLowerCase()
+  const all = stable(value);
+  // A long input often starts with the same instructions every time, so its end counts as well.
+  const text = (all.length > 8_000 ? `${all.slice(0, 4_000)}\n${all.slice(-4_000)}` : all).toLowerCase()
     .replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g, "<id>")
     .replace(/\d{4}-\d{2}-\d{2}t[\d:.]+z?/g, "<time>")
     .replace(/\b[0-9a-f]{16,}\b/g, "<hex>")
@@ -603,7 +605,7 @@ export class SpendGuard {
     const size = this.policy.loop?.window ?? 20;
     const w = this.windowOf(step);
     const tools = isTool(step.type) ? [...w.tools, { ...entry, ...toolSeen() }].slice(-(MAX_PERIOD * this.toolRepeats() + 1)) : w.tools;
-    this.windows.set(this.agentOf(step), { steps: [...w.steps, entry].slice(-size), tools });
+    this.windows.set(this.agentOf(step), { steps: [...w.steps, unknownInput ? { ...entry, signature: unique } : entry].slice(-size), tools });
 
     function toolSeen() {
       const outcome = error === undefined ? exact(result.output) : `error:${exact(error)}`;

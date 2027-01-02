@@ -166,7 +166,7 @@ function toldCallerFix(tool: string, known: GroupFix | null): GroupFix {
 }
 
 /** An error that says the agent used up the number of steps it may take. */
-export const STEP_LIMIT = /max(?:imum)?[\s_-]?(?:steps|iterations|turns)|\b(?:step|turn|iteration|recursion)[\s_-]?limit|GraphRecursionError/i;
+export const STEP_LIMIT = /max(?:imum)?[\s_-]?(?:number of )?(?:steps|iterations|turns)|\b(?:step|turn|iteration|recursion)[\s_-]?limit|GraphRecursionError/i;
 
 // First match wins. Keep narrow causes above generic status codes.
 const RULES: Rule[] = [

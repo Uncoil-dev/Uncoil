@@ -107,7 +107,6 @@ export function stripFailure(spans: FixPromptSpan[], problem: { spanId: string; 
     return { title: [name, what], line: ["It didn't report an error, so the agent may have gone on without noticing."], others: 0, calm: true };
   }
   const prompt = buildFixPrompt(spans, step.spanId);
-  const longer = prompt && buildFixPrompt(spans, step.spanId, COPIED_PROMPT_MAX_CHARS);
   // An agent can report the error at the end and still do other things first.
   const last = !ordered.some((span) => span.parentSpanId && span.createdAt > step.createdAt);
   const request = userTurns(ordered) > 1 ? "" : safeToShow(requestOf(ordered));
@@ -115,7 +114,7 @@ export function stripFailure(spans: FixPromptSpan[], problem: { spanId: string; 
   const said = failureLine(ordered, step, run.after ?? (problem.endedRun && last ? "ended" : "unknown"));
   const asShown = (parts: SentencePart[]) => parts.map((part) => (typeof part === "object" && "step" in part ? { ...part, name: run.nameOf(part.step) } : part));
   return {
-    title: asShown(said.title), line: asShown(said.line), others: run.others, calm: Boolean(run.after), text: prompt ? run.textFor(prompt) : undefined, longText: longer ? run.textFor(longer) : undefined,
+    title: asShown(said.title), line: asShown(said.line), others: run.others, calm: Boolean(run.after), text: prompt ? run.textFor(prompt) : undefined, longText: prompt ? () => run.textFor(buildFixPrompt(spans, step.spanId, COPIED_PROMPT_MAX_CHARS) ?? prompt) : undefined,
     file: ownCodeFile(step.stackTrace) || undefined, repository: REPOSITORY.test(repository) ? repository : undefined,
     // A cut, masked or structured request is not something to type again, and one turn of a longer chat means nothing alone.
     request: request && request.length <= MAX_REQUEST && !isMaskedText(request) && !/^[[{]|\[truncated/.test(request) ? request : undefined,

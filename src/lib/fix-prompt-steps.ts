@@ -42,6 +42,17 @@ const HALF_ESCAPE = /(?<!\\)\\+(?=\[redacted)/gi;
 /** A recorded payload with secrets hidden, parsed when it is JSON. */
 const readPayload = (payload: string) => parsePayload(hideSecrets(payload).replace(HALF_ESCAPE, ""));
 
+type Recorded = { input: unknown; given: unknown; output: unknown };
+const recordings = new WeakMap<PromptStep, Partial<Recorded>>();
+
+/** What a step recorded, read once however many texts are built from it. `given` is the input without printed objects. */
+function recorded<K extends keyof Recorded>(step: PromptStep, part: K): unknown {
+  const known = recordings.get(step) ?? {};
+  recordings.set(step, known);
+  if (!(part in known)) known[part] = readPayload(part === "given" ? withoutObjects(step.input) : step[part as "input" | "output"]);
+  return known[part];
+}
+
 const asRecord = (value: unknown) => (value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : null);
 
 /** The conversation in a model call's input: a message list, or an object holding one next to its instructions. */
@@ -111,7 +122,7 @@ const printedKey = (message: string) => messageKey(printedText(message), [...(/ 
 function passedAlong(step: PromptStep): string[] | null {
   if (stepKind(step.spanType) !== "agent" || step.errorType || step.errorMessage) return null;
   const keys: string[] = [];
-  for (const value of [readPayload(step.input), readPayload(step.output)]) {
+  for (const value of [recorded(step, "input"), recorded(step, "output")]) {
     const list = printedList(value);
     if (!list || Object.keys(asRecord(value) ?? {}).some((name) => name !== "messages" && name !== "remaining_steps")) return null;
     keys.push(...list.map(printedKey));
@@ -121,7 +132,7 @@ function passedAlong(step: PromptStep): string[] | null {
 
 /** The key of a LangChain model call's answer, to recognise it in the agent steps around that call. */
 function answerKey(step: PromptStep): string {
-  const value = readPayload(step.output);
+  const value = recorded(step, "output");
   const generations = asRecord(value)?.generations;
   const message = asRecord(Array.isArray(generations) && Array.isArray(generations[0]) ? asRecord(generations[0][0])?.message : null);
   if (!message) return "";
@@ -271,7 +282,8 @@ function askedCalls(answer: unknown, found: { name: string; given: string }[] = 
 
 /** The named arguments a tool step was called with, or null when some were given by position. */
 function namedArguments(step: PromptStep): string | null {
-  const value = readPayload(withoutObjects(step.input));
+  if (step.input.length > READ_CHARS) return null;
+  const value = recorded(step, "given");
   const record = asRecord(Array.isArray(value) && value.length === 1 ? value[0] : value);
   if (!record || !Array.isArray(record.args) || !("kwargs" in record)) return record ? sameText(record) : null;
   return record.args.every((item) => /^<\w+>$/.test(String(item))) ? sameText(record.kwargs) : null;
@@ -287,11 +299,12 @@ function onlyStarted(all: PromptStep[]): Set<PromptStep> {
   const nearest = steps.findLast(isModel);
   steps.forEach((step, index) => {
     if (!isModel(step) || step === nearest || step.errorType || step.errorMessage) return;
-    const answer = readPayload(step.output);
-    // What the model said besides the calls can hold its reasoning.
-    if (!answer || typeof answer !== "object" || valuesIn(step.output).some((value) => value.length > 80 && !/^\s*[[{]/.test(value))) return;
     const next = steps.findIndex((other, at) => at > index && isModel(other));
     const started = steps.slice(index + 1, next < 0 ? undefined : next).filter((other) => stepKind(other.spanType) === "tool");
+    if (!started.length) return;
+    const answer = recorded(step, "output");
+    // What the model said besides the calls can hold its reasoning.
+    if (!answer || typeof answer !== "object" || valuesIn(answer).some((value) => value.length > 80 && !/^\s*[[{]/.test(value))) return;
     const asked = askedCalls(answer);
     if (asked.length && asked.length === started.length && asked.every((call, at) => call.name === started[at].toolName && call.given === namedArguments(started[at]))) found.add(step);
   });
@@ -299,22 +312,22 @@ function onlyStarted(all: PromptStep[]): Set<PromptStep> {
 }
 
 /** Separate values of three characters or more in a payload, so a step that first produced one can be found. */
-function valuesIn(payload: string): string[] {
+function valuesIn(payload: unknown): string[] {
   const found = new Set<string>();
   const walk = (value: unknown) => {
     if (found.size >= 20) return;
     if (value && typeof value === "object") Object.values(value).forEach(walk);
     else if ((typeof value === "string" || typeof value === "number") && String(value).length >= 3 && !isMaskedText(String(value))) found.add(String(value));
   };
-  walk(readPayload(withoutObjects(payload)));
+  walk(payload);
   return [...found];
 }
 
 /** The steps most likely to explain a failure, best first: where its values first came from, empty or failed results, then the nearest ones. */
-function mostTelling(recorded: PromptStep[], failing: PromptStep, request: string): PromptStep[] {
+function mostTelling(ran: PromptStep[], failing: PromptStep, request: string): PromptStep[] {
   // The steps nearest to the failure keep their messages, so repeats are looked for from there.
-  const before = withoutRepeats([...recorded].reverse(), request).reverse();
-  const origins = valuesIn(failing.input).flatMap((value) => before.find((step) => step.output.includes(value)) ?? []);
+  const before = withoutRepeats([...ran].reverse(), request).reverse();
+  const origins = valuesIn(recorded(failing, "given")).flatMap((value) => before.find((step) => step.output.includes(value)) ?? []);
   const nearest = [...before].reverse();
   const problems = nearest.filter((step) => step.errorType || (!isModel(step) && isEmptyToolResult(step.output)));
   return [...new Set([...[...new Set(origins)].slice(0, 3), ...problems.slice(0, 2), ...nearest])].slice(0, MAX_STEPS_LONG);
@@ -330,10 +343,13 @@ function squeeze(text: string, max: number): { text: string; cut: boolean } {
   return { text: `${chars.slice(0, head).join("")} … [${chars.length - max} characters cut] … ${chars.slice(-tail).join("")}`, cut: true };
 }
 
+const holdsOne = (value: unknown, wanted: Set<string>): boolean =>
+  value && typeof value === "object" ? Object.entries(value).some(([name, item]) => wanted.has(name) || holdsOne(item, wanted)) : typeof value === "string" && wanted.has(value);
+
 /** The items of a list to keep: first the ones a later step used, such as the offer that was ordered, then from the start. */
-function mostWanted(list: unknown[], items: number, picked: string[]): unknown[] {
-  if (list.length <= items || !picked.length) return list.slice(0, items);
-  const places = list.slice(0, MAX_LIST).map((item, at) => { const text = JSON.stringify(item) ?? ""; return { at, used: picked.some((value) => text.includes(`"${value}"`)) }; });
+function mostWanted(list: unknown[], items: number, picked: Set<string>): unknown[] {
+  if (list.length <= items || !picked.size) return list.slice(0, items);
+  const places = list.slice(0, MAX_LIST).map((item, at) => ({ at, used: holdsOne(item, picked) }));
   const kept = [...places.filter((place) => place.used), ...places.filter((place) => !place.used)].slice(0, items);
   return kept.sort((a, b) => a.at - b.at).map(({ at }) => list[at]);
 }
@@ -342,7 +358,7 @@ function mostWanted(list: unknown[], items: number, picked: string[]): unknown[]
  * A JSON value with its long lists and texts shortened but every field name kept, because the name or value the code
  * should have used is often in the middle. Texts are cleaned before they are cut, so a secret is never cut in half.
  */
-function shortValue(value: unknown, items: number, chars: number, picked: string[], room = { left: READ_CHARS }): unknown {
+function shortValue(value: unknown, items: number, chars: number, picked: Set<string>, room = { left: READ_CHARS }): unknown {
   if (room.left <= 0 && value && (typeof value === "object" || (typeof value === "string" && value.length > chars))) return "[not read]";
   room.left -= 20;
   if (typeof value === "string") {
@@ -372,7 +388,7 @@ const oneLine = (value: unknown) => sanitizePromptText((typeof value === "string
 type Side = { name: string; text: string; value?: unknown; raw?: string; short: string[] };
 
 /** A side within `max` characters: whole, else with its JSON shortened, else cut in the middle. */
-function fitSide(side: Side, max: number, picked: string[]): { text: string; cut: boolean } {
+function fitSide(side: Side, max: number, picked: Set<string>): { text: string; cut: boolean } {
   if (side.text.length <= max || !side.value || typeof side.value !== "object") return squeeze(side.text, max);
   let text = side.text;
   for (const [i, [items, chars]] of JSON_LIMITS.entries()) {
@@ -386,15 +402,15 @@ function fitSide(side: Side, max: number, picked: string[]): { text: string; cut
 function sidesOf(step: PromptStep, request: string): { instructions: string; sides: Side[]; partial: boolean } {
   const sides: Side[] = [];
   const add = (name: string, value: unknown) => { const text = oneLine(value); if (text.trim()) sides.push({ name, text, value, raw: name === "input" ? step.input : step.output, short: [] }); };
-  const input = shortMessages(readPayload(withoutObjects(step.input)));
+  const input = shortMessages(recorded(step, "given"));
   const messages = isModel(step) ? conversation(input) : null;
   const printed = isModel(step) && Array.isArray(input) && Array.isArray(input[0]) ? input[0] : null;
   const asked = printed?.length === 1 && printed[0] === `'${request}'`;
   if (!messages && !asked && (!isModel(step) || step.input.trim() !== request.trim())) add("input", input);
   if (step.errorType || step.errorMessage) add("error", [step.errorType, hideSecrets(step.errorMessage ?? "")].filter(Boolean).join(": "));
   else {
-    const recorded = readPayload(step.output);
-    const output = shortMessages(isModel(step) ? generatedMessage(recorded) : recorded);
+    const answer = recorded(step, "output");
+    const output = shortMessages(isModel(step) ? generatedMessage(answer) : answer);
     const reply = isModel(step) ? chatMessages(output, { reply: true })?.map((message) => message.content).filter(Boolean).join("\n") : "";
     const stopped = isModel(step) && CUT_SHORT.test(`${step.output} ${typeof step.metadata === "string" ? step.metadata : JSON.stringify(step.metadata ?? "")}`);
     add(stopped ? "output, stopped at the model's output limit" : "output", reply || output || "(nothing recorded)");
@@ -418,18 +434,21 @@ export function stepsBefore(ordered: PromptStep[], failing: PromptStep, request:
   const started = onlyStarted([...ran, failing]);
   const before = ran.filter((step) => !started.has(step));
   if (!before.length) return () => "";
-  const ranked = mostTelling(before, failing, request).map((step) => ({ step, ...sidesOf(step, request) }));
+  const ranked = mostTelling(before, failing, request);
+  const cleaned = new Map<PromptStep, ReturnType<typeof sidesOf>>();
+  const sidesFor = (step: PromptStep) => cleaned.get(step) ?? cleaned.set(step, sidesOf(step, request)).get(step)!;
   // The time lets a reader judge recorded dates, such as a token that had already expired.
   const time = Date.parse(failing.createdAt);
   const startedAt = Number.isFinite(time) ? ` The failing step started at ${new Date(time).toISOString()}.` : "";
   // Ids and other exact values that the steps were called with.
-  const picked = [...new Set([failing, ...before].filter((step) => !isModel(step)).flatMap((step) => valuesIn(step.input)).filter((value) => value.length >= 4 && value.length <= 60 && /\d/.test(value)))];
+  const picked = new Set([failing, ...before].filter((step) => !isModel(step) && step.input.length <= READ_CHARS).flatMap((step) => valuesIn(recorded(step, "given"))).filter((value) => value.length >= 4 && value.length <= 60 && /\d/.test(value)));
   const render = (count: number, limit: number) => {
-    const steps = ranked.slice(0, count).sort((a, b) => before.indexOf(b.step) - before.indexOf(a.step));
+    const steps = ranked.slice(0, count).sort((a, b) => before.indexOf(b) - before.indexOf(a));
     const left = before.length - steps.length;
     const seen = new Set<string>();
     const shown = new Map<string, string>();
-    const lines = steps.map(({ step, instructions, sides, partial }) => {
+    const lines = steps.map((step) => {
+      const { instructions, sides, partial } = sidesFor(step);
       const fresh: Side[] = instructions && !seen.has(instructions) ? [{ name: "instructions", text: instructions, short: [] }] : [];
       seen.add(instructions);
       const short = [...fresh, ...sides].map((side) => {

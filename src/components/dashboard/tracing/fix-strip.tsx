@@ -20,8 +20,8 @@ export type StripFailure = FailureLine & {
   calm: boolean;
   /** What the buttons hand to a coding agent. Without it there are no buttons. */
   text?: string;
-  /** The same text with more of the recorded steps, for the clipboard. */
-  longText?: string;
+  /** Builds the same text with more of the recorded steps, for the clipboard. Only on a click, because a large run takes a moment to read. */
+  longText?: () => string;
   /** The file it failed in, else the repository the run names. */
   file?: string; repository?: string;
   /** What the agent was asked, when that is recorded and short enough to repeat. */
@@ -75,16 +75,16 @@ export function FixStrip({ failure: latest, onOpenStep, onSend, askFeedback = fa
   const section = useRef<HTMLElement>(null);
   const failure = handed?.failure ?? latest;
   if (!failure) return null;
-  const { text, longText = text } = failure;
+  const { text, longText } = failure;
 
   // The pressed button leaves the page, so the focus moves to the strip and not back to the top.
   const show = (to: typeof handed) => { setBlocked(false); setHanded(to); setShowCause(!to); section.current?.focus({ preventScroll: true }); };
   // Copying the text again from the steps is the same hand-off, so the runs made since still count.
   const handedOff = () => { if (handed) return; if (askFeedback) firstFix(); onHanded?.(); };
-  const openTool = async (tool: Tool) => { if (!text) return; const { copied, cut } = await openInTool(tool, text, undefined, longText); handedOff(); show({ failure, to: { tool, cut, copied } }); };
+  const openTool = async (tool: Tool) => { if (!text) return; const { copied, cut } = await openInTool(tool, text, undefined, longText?.()); handedOff(); show({ failure, to: { tool, cut, copied } }); };
   const copy = async () => {
-    if (!longText) return;
-    if (!(await copyText(longText))) { setBlocked(true); return; }
+    if (!text) return;
+    if (!(await copyText(longText?.() ?? text))) { setBlocked(true); return; }
     handedOff();
     show({ failure, to: null });
   };

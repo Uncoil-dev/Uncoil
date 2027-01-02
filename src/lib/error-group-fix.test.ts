@@ -578,4 +578,5 @@ test("a request that never arrived gets advice about the connection, not about t
 test("a limit in the agent's own business is not its step limit", () => {
   for (const errorMessage of ["Return limit exceeded for this order", "LimitsExceeded: cost limit of $3 exceeded"]) assert.doesNotMatch(suggestStepFix({ toolName: "t", spanType: "tool", errorType: "Error", errorMessage })?.cause ?? "", /step limit/);
   assert.match(suggestStepFix({ toolName: "agent", spanType: "agent", errorType: "MaxTurnsExceeded", errorMessage: "Max turns (10) exceeded" })!.cause, /step limit/);
+  assert.match(suggestStepFix({ toolName: "agent", spanType: "agent", errorType: "Error", errorMessage: "Reached maximum number of turns (1)" })!.cause, /step limit/);
 });

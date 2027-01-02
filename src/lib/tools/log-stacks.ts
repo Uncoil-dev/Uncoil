@@ -9,6 +9,14 @@ const JS_FRAME = /^\s+at (?:.+[:(]|<anonymous>|new |async )/;
 /** Java prints what led to an exception below its frames, and .NET marks where a stack continues. */
 const STACK_NOTE = /^\s*(?:Caused by: |Suppressed: |\.\.\. \d+ (?:more|common frames)|--- End of (?:inner exception )?stack trace)/;
 const PY_FRAME = /^\s*File ".+", line \d+/;
+/** People cut the middle out of a crash before they paste it. */
+const HEAD = "Traceback (most recent call last):";
+const CUT = /^\s*[|+]?\s*(?:\.{3}|…|\[(?:\.{3}|…|snip)\])\s*$/;
+/** What stands under the frames of a traceback: the name of an exception, with or without a message. */
+const UNDER_FRAMES = /^[A-Za-z_][\w.]*(?::\s|$)/;
+const RUST_PANIC = /^(?:thread '.*' (?:\(\d+\) )?)?panicked at (.+)$/;
+const GO_PANIC = /^(?:panic|fatal error): (.+)$/;
+const GO_FRAMES = /^(?:goroutine \d+ |\t|\s{4,}\S+\.go:\d+|[\w./*()\-\[\]{}]+\(.*\)$|created by |exit status \d|\[signal |\s*$)/;
 /** A notebook puts the name of the exception in front of the word Traceback. */
 const NOTEBOOK_HEAD = /^([\w.]+)\s{2,}Traceback \(most recent call last\)/;
 /** Help that libraries print under their error message. */
@@ -17,7 +25,12 @@ const LIBRARY = /site-packages|dist-packages|node_modules|[\\/]lib[\\/]python|[\
 /** The bars and corners that Python draws around grouped exceptions. */
 const GROUP_EDGE = /^\s*[|+][-+|\s\d]*/;
 
-export const isStack = (entry: string) => /\n/.test(entry) && (/^.*Traceback \(most recent call last\)/m.test(entry) || /^\s+at /m.test(entry));
+export const isStack = (entry: string) => RUST_PANIC.test(entry.split("\n", 1)[0]) || isGoPanic(entry) || /\n/.test(entry) && (/^.*Traceback \(most recent call last\)/m.test(entry) || /^\s+at /m.test(entry));
+
+/** Frames of a crash without the exception they led to. */
+export const isStackPart = (text: string) => PY_FRAME.test(text.split("\n", 1)[0]);
+
+const isGoPanic = (entry: string) => GO_PANIC.test(entry.split("\n", 1)[0]) && /^goroutine \d+ /m.test(entry);
 
 /** Joins the lines of each crash, and the rest of a message under a failed line, into one entry. Every other line stays an entry of its own. */
 export function foldStacks(raw: string[], failed: (line: string) => boolean): string[] {
@@ -44,12 +57,25 @@ export function foldStacks(raw: string[], failed: (line: string) => boolean): st
       i = end;
       continue;
     }
+    const panic = panicEnd(lines, i);
+    if (panic > i) {
+      out.push(lines.slice(i, panic).join("\n").trimEnd());
+      i = panic;
+      continue;
+    }
     if (PY_FRAME.test(line)) {
       // The top of the traceback was not copied, or a program logged only where it was.
       let end = i + 1;
-      while (end < lines.length && /^\s+\S/.test(lines[end])) end++;
-      const crashed = end < lines.length && namesException(lines[end]);
-      addCrash(out, lines, i, [...(crashed ? ["Traceback (most recent call last):"] : []), ...lines.slice(i, crashed ? ++end : end)].join("\n"));
+      while (end < lines.length && (/^\s+\S/.test(lines[end]) || PY_FRAME.test(lines[end]) || CUT.test(lines[end]))) end++;
+      // Some programs print the exception first and its frames below it.
+      const above = out[out.length - 1];
+      if (above !== undefined && lines[i - 1]?.trim() && !isStack(above) && namesException(above.split("\n").at(-1) ?? "")) {
+        out[out.length - 1] = `${above}\n${lines.slice(i, end).join("\n")}`;
+        i = end;
+        continue;
+      }
+      const crashed = end < lines.length && !LOG_LINE.test(lines[end]) && (namesException(lines[end]) || UNDER_FRAMES.test(lines[end]));
+      addCrash(out, lines, i, [...(crashed ? [HEAD] : []), ...lines.slice(i, crashed ? ++end : end)].join("\n"));
       i = end;
       continue;
     }
@@ -78,7 +104,9 @@ export function foldStacks(raw: string[], failed: (line: string) => boolean): st
       continue;
     }
     const last = out.length - 1;
-    const rest = i > 0 && lines[i - 1].trim() && last >= 0 && !isStack(out[last]) && !LOG_LINE.test(line) && continues(out[last], line) && failed(out[last].split("\n", 1)[0]);
+    // The reason can follow an empty line when the message above stopped at a colon.
+    const next = i > 0 && (lines[i - 1].trim() || (i > 1 && /\S:\s*$/.test(lines[i - 2]) && line.trim()));
+    const rest = next && last >= 0 && !isStack(out[last]) && !LOG_LINE.test(line) && (continues(out[last], line) || saysWhy(out[last], line)) && failed(out[last].split("\n", 1)[0]);
     const cut = !rest && failed(line) ? bracketsEnd(lines, i) : i;
     if (cut > i) {
       out.push(lines.slice(i, cut + 1).join("\n"));
@@ -113,6 +141,22 @@ function bracketsEnd(lines: string[], from: number): number {
   return from;
 }
 
+/** The line after a Rust or Go panic with its message and frames, or the same line when none starts here. */
+function panicEnd(lines: string[], from: number): number {
+  let i = from + 1;
+  if (RUST_PANIC.test(lines[from])) {
+    while (i < lines.length && lines[i].trim() && !LOG_LINE.test(lines[i]) && !/^note: /.test(lines[i])) i++;
+    if (/^note: /.test(lines[i] ?? "")) i++;
+    return i;
+  }
+  if (!GO_PANIC.test(lines[from])) return from;
+  while (i < lines.length && !LOG_LINE.test(lines[i]) && (GO_FRAMES.test(lines[i]) || i === from + 1)) i++;
+  return lines.slice(from, i).some((l) => /^goroutine \d+ /.test(l)) ? i : from;
+}
+
+/** An exception right under a log line that only said something went wrong. */
+const saysWhy = (entry: string, line: string) => !entry.includes("\n") && LOG_LINE.test(entry) && !namesException(entry) && !/(?:Error|Exception)\b\S*: \S/.test(entry) && namesException(line);
+
 /** Whether a line is the rest of the message above it: it is indented, closes a bracket, or the message stopped at a colon. */
 function continues(entry: string, line: string): boolean {
   const parts = entry.split("\n");
@@ -143,11 +187,11 @@ function openBoxes(lines: string[]): string[] {
 function pythonEnd(lines: string[], head: number): number {
   let i = head + 1;
   if (/Exception Group Traceback/.test(lines[head])) {
-    while (i < lines.length && /^\s*[|+]/.test(lines[i])) i++;
+    while (i < lines.length && (/^\s*[|+]/.test(lines[i]) || CUT.test(lines[i]))) i++;
   } else {
     const indent = /^\s*Traceback/.test(lines[head]) ? lines[head].search(/\S/) : 0;
     const deeper = (l: string) => l.trim() !== "" && l.search(/\S/) > indent;
-    while (i < lines.length && deeper(lines[i])) i++;
+    while (i < lines.length && (deeper(lines[i]) || CUT.test(lines[i]) || PY_FRAME.test(lines[i]))) i++;
     if (i < lines.length && lines[i].trim() && !LOG_LINE.test(lines[i])) i++;
     // The rest of a long message is indented, or sits above a line that is.
     while (i < lines.length && lines[i].trim() && !LOG_LINE.test(lines[i]) && !PY_HEAD.test(lines[i]) && (deeper(lines[i]) || deeper(lines[i + 1] ?? "") || /^During task with name/.test(lines[i]) || HELP.test(lines[i]))) i++;
@@ -164,7 +208,13 @@ function pythonEnd(lines: string[], head: number): number {
 
 /** What went wrong, read from a crash: the last exception, and the one that led to it when that says more. */
 export function stackError(entry: string): string | undefined {
-  const lines = entry.split("\n").map((l) => (/^\s*[|+]/.test(l) ? l.replace(GROUP_EDGE, (edge) => " ".repeat(Math.max(0, edge.length - edge.trimEnd().length - 1))) : l));
+  const rows = entry.split("\n");
+  const panicked = rows[0].match(RUST_PANIC)?.[1];
+  // Older Rust prints the message and the place on one line.
+  if (panicked) return panicked.match(/^'(.*)', /)?.[1] ?? (rows.slice(1).filter((l) => l.trim() && !/^note: /.test(l)).map((l) => l.trim()).join(" ") || rows[0]);
+  if (isGoPanic(entry)) return rows[0];
+  // The divider above each exception of a group stands in for the head of its own traceback.
+  const lines = rows.filter((l) => !CUT.test(l)).map((l) => (/^\s*\+-\+-+ \d+ -+\s*$/.test(l) ? `  | ${HEAD}` : l)).map((l) => (/^\s*[|+]/.test(l) ? l.replace(GROUP_EDGE, (edge) => " ".repeat(Math.max(0, edge.length - edge.trimEnd().length - 1))) : l));
   const python = lines.some((l) => PY_HEAD.test(l));
   if (!python) {
     const at = lines.findIndex((l) => JS_FRAME.test(l));
@@ -177,6 +227,7 @@ export function stackError(entry: string): string | undefined {
   let inside = false;
   let message = -1;
   let notebook: string | undefined;
+  let code = "";
   for (const line of lines) {
     if (PY_HEAD.test(line)) {
       notebook = line.match(NOTEBOOK_HEAD)?.[1];
@@ -185,12 +236,15 @@ export function stackError(entry: string): string | undefined {
     } else if (PY_CHAIN.test(line)) {
       inside = false;
       message = -1;
-    } else if (inside && line.trim() && !/^\s/.test(line) && (!notebook || line.startsWith(`${notebook}:`))) {
-      message = found.push(line.trim()) - 1;
+    } else if (inside && line.trim() && !/^\s/.test(line) && !PY_FRAME.test(line) && (!notebook || line.startsWith(`${notebook}:`))) {
+      // An exception without a message says nothing, but the line that raised it does.
+      const bare = /^[\w.]+:?$/.test(line.trim()) && code;
+      message = found.push(bare ? `${line.trim()} at: ${code}` : line.trim()) - 1;
       inside = false;
     } else if (message >= 0 && line.trim() && !/^During task with name/.test(line)) {
       found[message] += ` ${line.trim()}`;
     }
+    if (inside && /^\s+[^\s~^]/.test(line) && !PY_FRAME.test(line)) code = line.trim();
   }
   const last = found[found.length - 1];
   const cause = found[0];
@@ -203,6 +257,10 @@ export function stackError(entry: string): string | undefined {
 /** Where a crash happened, in the person's own code when a line of it is in the stack. */
 export function stackPlace(entry: string): string | undefined {
   const part = entry.slice(Math.max(0, entry.lastIndexOf("Traceback (most recent call last)")));
+  const panicked = entry.split("\n", 1)[0].match(RUST_PANIC)?.[1].match(/([^\s/\\:]+):(\d+)(?::\d+)?:?$/);
+  if (panicked) return `${panicked[1]} line ${panicked[2]}`;
+  const go = isGoPanic(entry) ? [...entry.matchAll(/^\s+(\S+\.go):(\d+)/gm)].find((m) => !/[\\/](?:go|src)[\\/](?:src[\\/])?(?:runtime|net|pkg)[\\/]/.test(m[1])) : undefined;
+  if (go) return `${go[1].split(/[\\/]/).pop()} line ${go[2]}`;
   const cell = part.match(/^Cell In\[(\d+)\], line (\d+)/m);
   if (cell) return `notebook cell ${cell[1]}, line ${cell[2]}`;
   const python = [...part.matchAll(/File (?:"([^"]+)", line |(\S+?):)(\d+)(?:, in ([^\n(]+))?/g)].map((m) => ({ file: m[1] ?? m[2], line: m[3], fn: m[4]?.trim() }));

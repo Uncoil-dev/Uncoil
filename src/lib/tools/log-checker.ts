@@ -8,8 +8,8 @@
  */
 
 import { sessionMessages } from "./agent-session.ts";
-import { cleanLines, namesException, TS_RE } from "./log-lines.ts";
-import { foldStacks, isStack, stackError, stackPlace } from "./log-stacks.ts";
+import { cleanLines, namesException, PY_HEAD, TS_RE } from "./log-lines.ts";
+import { foldStacks, isStack, isStackPart, stackError, stackPlace } from "./log-stacks.ts";
 import { completionMessages, copiedScreen, jsonFromPython, langChainMessages, prettyPrinted, saysItFailed } from "./pasted-chat.ts";
 import { heuristicTokens } from "./tokens.ts";
 
@@ -77,6 +77,8 @@ export type Analysis = {
 const MAX_STEPS = 5000;
 /** An error says what it is at its start. Further on, a long tool result can mention anything. */
 const ERROR_START = 400;
+/** A failure that is printed over and over does not need every copy. */
+const ENOUGH = 10_000;
 const MAX_INPUT = 4_000_000;
 
 // ---------------------------------------------------------------- helpers
@@ -258,6 +260,7 @@ function errorFrom(o: Obj, attrs: Obj): string | undefined {
   if (code !== undefined && code >= 400 && code < 600) return `HTTP ${code}${str(first(o, ["message", "reason"])) ? `: ${str(first(o, ["message", "reason"]))}` : ""}`;
   const exit = num(first(o, ["exit_code", "exitCode"]));
   if (exit !== undefined && exit !== 0) return str(first(o, ["stderr", "message", "output"])) ?? `Exit code ${exit}`;
+  if (o.is_error === true || o.isError === true || (/^error$/i.test(str(o.type) ?? "") && str(o.message))) return textOf(o.content ?? o.message ?? o.result) || "Marked as an error";
   if (o.ok === false || o.success === false) return str(first(o, ["message", "reason"])) ?? "Reported as unsuccessful";
   return undefined;
 }
@@ -431,7 +434,7 @@ function parseLineTime(raw: string): number | undefined {
   return Number.isNaN(ms) ? undefined : ms;
 }
 
-const ERROR_LINE = /❌|\bERR!|\bis_?error["']?\s*[:=]\s*true\b|\b(error(?!\()|panic|crashed|exception|traceback|fatal|failed|failure|timed? ?out|timeout|refused|denied|unauthorized|forbidden|rate.?limit|invalid|exceeded|overloaded)\b/i;
+const ERROR_LINE = /❌|\bERR!|\bpanicked at\b|\b[Ee]xit(?:ed with)? (?:code|status):? [1-9]\d*\b|\bis_?error["']?\s*[:=]\s*true\b|\b(error(?!\()|panic|crashed|exception|traceback|fatal|failed|failure|timed? ?out|timeout|refused|denied|unauthorized|forbidden|rate.?limit|invalid|exceeded|overloaded)\b/i;
 /** Text about errors that is not one: a heading, a web page, a command with its filter, a warning from Python itself. */
 const NOT_LOG = /^(?!Traceback)\S.{0,300}:\d+: \w+Warning: |^\*\*[^*]+\*\*:?$|^#{1,6} \S|^<\/?[a-z!][^>]*>|^(?:\$|❯|PS [A-Z]:\\[^>]*>) \S|\|\s*(?:grep|tail|head|jq)\s|^echo ["']|^File ".+", line \d+/i;
 /** A bare 500 can be a row count, so the number has to be named as a status. */
@@ -460,8 +463,14 @@ const NO_ERROR = /\berror["']?\s*[:=]\s*(?:null|none|false|""|'')/gi;
 /** Whether a step that did not count as failed still speaks of a failure, so the person is told to look at it. */
 function mentionsFailure(s: Step): boolean {
   const said = (typeof s.output === "string" ? s.output : s.output === undefined ? "" : safeStringify(s.output)).slice(0, ERROR_START).replace(SETTING, "").replace(NO_ERROR, "");
-  return !NOT_ERROR_LINE.test(said) && !NOT_LOG.test(said) && (ERROR_LINE.test(said) || ERROR_STATUS.test(said) || /\bnot found\b|[\s:=](?:40[13]|429|50[0234])\s*$/i.test(said));
+  return !NOT_ERROR_LINE.test(said) && !NOT_LOG.test(said) && (ERROR_LINE.test(said) || ERROR_STATUS.test(said) || /\bnot found\b|[\s:=](?:40\d|42\d|50[0234])\s*$|\b(?:could ?n(?:o|['’])t|unable to|can ?not|does not exist|at capacity|disconnected)\b|失败|失敗/i.test(said));
 }
+
+/** An HTTP client writes this line when the answer is in. */
+const REQUEST_DONE = /\b(?:GET|POST|PUT|PATCH|DELETE) https?:\/\/\S+.{0,20}\bHTTP\/[\d.]+ \d{3}\b/;
+const MODEL_REQUEST = /\bPOST https?:\/\/([^\s"/]+)\S{0,200}(?:\/(?:completions|responses|messages|converse(?:-stream)?)|generateContent)\b.{0,20}\bHTTP\/[\d.]+ \d{3}\b/i;
+const TOOL_CALL = /\btool[_ ]call\b(?! (?:failed|returned|finished|result|error))|\b(?:calling|using|invoking|running|executing) tool\b/i;
+const TOOL_DONE = /\btool[_ ](?:result|response|output)\b|\btool\b.{1,80}\b(?:failed|returned|finished|completed|succeeded|errored|timed out|result|response|error)\b/i;
 
 /** The tool, model and step name a log line speaks of. Also run on the masked line, so a kept run cannot take a name from what was hidden. */
 export function namesInLine(entry: string): { tool: RegExpMatchArray | null; model?: string; name: string; kind?: string } {
@@ -471,31 +480,71 @@ export function namesInLine(entry: string): { tool: RegExpMatchArray | null; mod
   if (path) return { tool: null, model: undefined, name: path[2], kind: path[1] };
   const result = body.match(/\bname=['"]([\w.-]+)['"][^)]{0,400}\bis_error=True/)?.[1];
   if (result) return { tool: null, model: undefined, name: result, kind: "tool" };
-  const tool = body.match(/\b(?:tool(?:[_ ]call)?|calling tool|invok(?:ed?|ing)|using tool|action|function(?:[_ ]call)?)\b["']?\s*[:=]?\s*[`'"]?(?!(?:calls?|calling|input|name|messages?|results?|returned|failed|errors?|is|was|use|with|for|must)\b)([A-Za-z_][\w.-]{1,60})/i);
+  const tool = body.match(/\b(?:tool(?:[_ ]call|_(?:result|response|output))?|calling tool|invok(?:ed?|ing)|using tool|action|function(?:[_ ]call)?)\b["']?\s*[:=]?\s*[`'"]?(?!(?:calls?|calling|specification|execution|permission|choice|result|input|name|messages?|results?|returned|failed|errors?|is|was|use|with|for|must)\b)([A-Za-z_][\w.-]{1,60})/i);
   const place = !tool && isStack(entry) ? stackPlace(entry) : undefined;
   if (place) return { tool: null, model: undefined, name: place };
+  const thrown = isStack(entry) && PY_HEAD.test(body) ? stackError(entry)?.match(/^[\w.]+/)?.[0] : undefined;
+  if (thrown) return { tool: null, model: undefined, name: thrown };
+  const host = body.match(MODEL_REQUEST)?.[1];
+  if (host) return { tool: null, model: undefined, name: host, kind: "llm" };
   const model = body.match(/\b(gpt-[\w.-]+|claude-[\w.-]+|gemini-[\w.-]+|llama-?[\w.-]*|mistral-[\w.-]+|o[34](?:-mini)?)\b/i)?.[1];
-  const name = tool ? tool[1] : model ?? body.replace(/^\[?(?:INFO|DEBUG|WARN(?:ING)?|ERROR|TRACE|CRITICAL|FATAL)\b\]?\s*[-:|]?\s*/i, "").slice(0, 60);
+  const name = tool ? tool[1].replace(/[.-]+$/, "") : model ?? body.replace(/^\[?(?:INFO|DEBUG|WARN(?:ING)?|ERROR|TRACE|CRITICAL|FATAL)\b\]?\s*[-:|]?\s*/i, "").slice(0, 60);
   return { tool, model, name };
+}
+
+const MARKED_ERROR = /^\[?(?:ERROR|error|ERR)\]?[\s:|-]*/;
+
+/** Some programs print every line as an error, because it came over the error stream. Then the word says nothing. */
+function allMarkedError(lines: string[]): boolean {
+  const said = lines.map((l) => l.replace(TS_RE, "").trim()).filter(Boolean);
+  return said.length >= 5 && said.filter((l) => MARKED_ERROR.test(l)).length >= said.length * 0.9;
+}
+
+/** Whether two failures in a row are one, because the second repeats what the first said. */
+function sameError(one: string, two: string): boolean {
+  const reason = (text: string) => text.split("\n", 1)[0].slice(0, ERROR_START).replace(TS_RE, "").replace(/^.*\b\w*(?:Error|Exception|ERROR|failed|error)\b\S*\s*[:-]\s*/, "").trim();
+  const [a, b] = [reason(one), reason(two)];
+  return (a.length >= 20 && two.includes(a)) || (b.length >= 20 && one.includes(b));
 }
 
 function stepsFromText(text: string): Step[] {
   const steps: Step[] = [];
-  const failed = (entry: string) => isErrorLine(entry.replace(TS_RE, "").trim());
-  for (const entry of foldStacks(cleanLines(text), failed)) {
+  const calls = new Set<Step>();
+  /** When a step ended, for steps whose log says so. */
+  const ends = new Map<Step, number | undefined>();
+  const lines = cleanLines(text);
+  const shouts = allMarkedError(lines);
+  const isFailed = (body: string) => isErrorLine(shouts ? body.replace(MARKED_ERROR, "") : body);
+  const failed = (entry: string) => isFailed(entry.replace(TS_RE, "").trim());
+  for (const entry of foldStacks(lines, failed)) {
     const tsMatch = entry.match(TS_RE);
     const startMs = tsMatch ? parseLineTime(tsMatch[1]) : undefined;
     const body = (tsMatch ? entry.slice(tsMatch[0].length) : entry).trim();
     if (!body) continue;
     const crash = isStack(body) ? stackError(body) ?? body : undefined;
-    const isError = crash !== undefined || isErrorLine(body);
+    const isError = crash !== undefined || isFailed(body);
     // What a tool gave back in an agent's printed thoughts belongs to the action above it.
     const action = /^Observation:/.test(body) ? steps.findLast((s) => s.kind === "tool") : undefined;
     if (action && isError) {
       Object.assign(action, { status: "error", error: crash ?? body, output: `${action.output}\n${body}` });
       continue;
     }
+    // Programs log an error and print it again right after.
+    const before = steps[steps.length - 1];
+    if (isError && before?.status === "error" && sameError(`${before.error}\n${before.output}`.slice(0, 2_000), crash ?? body)) {
+      if (textOf(before.output).length < ENOUGH) before.output = `${before.output}\n${body}`;
+      continue;
+    }
     const { tool: toolMatch, model, name, kind } = namesInLine(body);
+    // The line that says how a tool call ended belongs to the line that started it.
+    const open = toolMatch && !TOOL_CALL.test(body) && TOOL_DONE.test(body.split("\n", 1)[0]) ? steps.findLast((s) => s.kind === "tool" && s.name === name) : undefined;
+    if (open && calls.delete(open)) {
+      open.output = `${open.output}\n${body}`;
+      if (isError) Object.assign(open, { status: "error", error: crash ?? body });
+      if (startMs !== undefined && open.startMs !== undefined && startMs >= open.startMs) open.durationMs = startMs - open.startMs;
+      ends.set(open, startMs);
+      continue;
+    }
     const tokenMatch = body.match(/(\d[\d,]*)\s*(?:prompt|input)\s*tokens?[^\d]{0,40}(\d[\d,]*)\s*(?:completion|output)\s*tokens?/i) ?? body.match(/(?:prompt|input)[_ ]tokens?\s*[:=]\s*(\d[\d,]*)[^\d]{1,20}(?:completion|output)[_ ]tokens?\s*[:=]\s*(\d[\d,]*)/i);
     const durMatch = body.match(/\b(?:took|in|duration|elapsed|latency)[:=\s]+(\d+(?:\.\d+)?)\s*(ms|s|sec|seconds|milliseconds)\b/i);
     steps.push({
@@ -512,13 +561,22 @@ function stepsFromText(text: string): Step[] {
       inputKey: toolMatch ? body.slice(toolMatch.index! + toolMatch[0].length).trim() || undefined : undefined,
       output: body,
     });
+    const step = steps[steps.length - 1];
+    if (toolMatch && TOOL_CALL.test(body)) calls.add(step);
+    if (REQUEST_DONE.test(body) && startMs !== undefined && before) {
+      // The request ran from the line above until this one.
+      const from = ends.get(before) ?? before.startMs;
+      if (from !== undefined && startMs >= from) Object.assign(step, { startMs: from, durationMs: startMs - from });
+      ends.set(step, startMs);
+      if (!ends.has(before)) ends.set(before, before.startMs);
+    }
     if (steps.length >= MAX_STEPS) break;
   }
   // When lines carry timestamps, a line lasts until the next one starts.
   for (let i = 0; i < steps.length - 1; i++) {
     const a = steps[i];
     const b = steps[i + 1];
-    if (a.durationMs === undefined && a.startMs !== undefined && b.startMs !== undefined && b.startMs >= a.startMs) a.durationMs = b.startMs - a.startMs;
+    if (!ends.has(a) && a.durationMs === undefined && a.startMs !== undefined && b.startMs !== undefined && b.startMs >= a.startMs) a.durationMs = b.startMs - a.startMs;
   }
   return steps;
 }
@@ -530,26 +588,29 @@ export type ErrorClass = { id: string; label: string; fix: string };
 const ERROR_CLASSES: Array<ErrorClass & { test: RegExp }> = [
   { id: "cut", label: "The reply hit its output limit", test: /finish_reason: length/, fix: "Raise the maximum output tokens for this call, or ask for a shorter reply. A tool call that was cut off has broken arguments." },
   { id: "steps", label: "The agent hit its step limit before it finished", test: /recursion.?limit|GraphRecursionError|(?<![\w])max(?:imum)?[_ ]?(?:number of )?(?:turns|iterations|steps)|MaxTurnsExceeded|exceeded \d+ [\w -]*(?:round ?trips|turns|steps)/i, fix: "Look at the last few steps first: the agent is often repeating a call that keeps failing. Fix that call or give the agent a clear way to stop, and raise the limit only if the work really needs more steps." },
-  { id: "quota", label: "The account is out of credit", test: /insufficient_quota|exceeded your current quota|credit balance is too low/i, fix: "Add credit or raise the spending limit on your provider's billing page. Waiting and retrying will not help." },
+  { id: "quota", label: "The account is out of credit", test: /insufficient_quota|usage limit reached|billing[_ ]exhausted|exceeded your current quota|credit balance is too low/i, fix: "Add credit or raise the spending limit on your provider's billing page. Waiting and retrying will not help." },
   { id: "history", label: "The message history has a tool call without its result", test: /must be followed by tool messages|tool_use.{0,60}without.{0,20}tool_result|unexpected.{0,20}tool_use_id/i, fix: "Add one tool result for every tool call before the next model call, also when the tool failed. Check that trimming the history does not cut between the two." },
   { id: "context", label: "The prompt was too long for the model", test: /context[_ ]length|max_seq_len|maximum context|too many tokens|token limit|prompt is too long|input is too long|string too long|input tokens exceed|(?:payload|request)(?: entity)? too large|exceeds? the (?:model'?s )?(?:context|limit)/i, fix: "Trim the history, summarise older turns or retrieve fewer chunks. Check how large the prompt grew just before this step." },
   { id: "tool-missing", label: "The agent called a tool that does not exist", test: /unknown tool|unavailable tool|NoSuchTool|tool ["'`]?[^\s"'`]+["'`]?[^\w.]{0,6}(?:was |is )?not (?:found|available)|no such tool|unknown function|function .* not found|not a valid tool/i, fix: "Make tool names exact and unique, and list only the tools that are really available on this call." },
-  { id: "install", label: "A package is missing or does not match", test: /ModuleNotFoundError|No module named|Cannot find (?:module|package)|cannot import name|ERR_MODULE_NOT_FOUND|ERR_PACKAGE_PATH_NOT_EXPORTED|MissingMethodException|command not found/i, fix: "Install the package in the environment the agent runs in. If it is there, two packages expect different versions of it: update them together." },
-  { id: "file-access", label: "The computer refused access to a file or program", test: /EACCES|EPERM|Errno 13|operation not permitted/i, fix: "Check who owns the file named in the error and that the agent runs as a user who may open it. In a container, check how the folder is mounted." },
-  { id: "schema", label: "The model output or tool input was not valid", test: /JSONDecodeError|JsonParseException|ValidationError|(?:failed to|could not|cannot) (?:parse|deserialize)|error in code parsing|invalid (?:arguments|schema) for|missing \d+ required|validation errors? (?:for|detected)/i, fix: "Tighten the tool definition, add an example and return the exact validation error to the model so it can correct itself once." },
+  { id: "install", label: "A package is missing or does not match", test: /ModuleNotFoundError|No module named|Cannot find (?:module|package)|cannot import name|DLL load failed|executable not found|OUTDATED_LOCKFILE|failed to build `|please install|ERR_MODULE_NOT_FOUND|ERR_PACKAGE_PATH_NOT_EXPORTED|MissingMethodException|command not found/i, fix: "Install the package in the environment the agent runs in. If it is there, two packages expect different versions of it: update them together." },
+  { id: "file-access", label: "The computer refused access to a file or program", test: /EACCES|EPERM|Errno 13|permission denied(?: @|:? ["'(]?[~/\\.])|operation not permitted/i, fix: "Check who owns the file named in the error and that the agent runs as a user who may open it. In a container, check how the folder is mounted." },
+  { id: "schema", label: "The model output or tool input was not valid", test: /JSONDecodeError|Json(?:Parse|Mapping)?Exception|ValidationError|ZodError|InvalidDataException|extra inputs are not permitted|cannot be converted to type|unsupported (?!operand)[\w ]*(?:format|type)\b|\bexpected:? \w+, (?:but )?received|\bexpected [`"'].{1,12} at line \d|must be (?:less|greater|at (?:least|most))\b|"?code\\?"?: \\?"invalid_(?:type|value)|(?:failed to|could not|cannot) (?:parse|deserialize)|error in code parsing|invalid (?:arguments|schema) for|missing \d+ required|validation errors? (?:for|detected)/i, fix: "Tighten the tool definition, add an example and return the exact validation error to the model so it can correct itself once." },
   { id: "rate", label: "A rate limit was hit", test: /\b429\b|rate.?limit|too many requests|quota|insufficient_quota|tokens per min|requests per min/i, fix: "Slow down or queue calls, retry with growing waits, and compare your usage with the limits on your provider dashboard." },
   { id: "timeout", label: "A call timed out", test: /timed? ?out|timeout|deadline exceeded|ETIMEDOUT|took too long/i, fix: "Raise the timeout only if the work is really slow. Otherwise shorten the prompt, cut the output length or split the step." },
-  { id: "auth", label: "Credentials were rejected", test: /(?<![.\d])40[13]\b(?!\.\d)|unauthori[sz]ed|forbidden|invalid api key|authentication_failed|could not load credentials|api_key .{0,30}must be set|incorrect api key|permission denied|authentication/i, fix: "Check the API key in this environment, its project and whether it may use this model or tool." },
-  { id: "connection", label: "A connection failed", test: /connection (?:refused|closed|error|reset|broken|dropped|lost|aborted)|could not connect|(?:stream|server) disconnected|stopped arriving|session terminated|ECONNREFUSED|ENOTFOUND|EAI_AGAIN|getaddrinfo|failed to fetch|fetch failed/i, fix: "Check that the service or MCP server is running and that this address and port can be reached from where the agent runs." },
-  { id: "overloaded", label: "The provider was overloaded or down", test: /\b50[0234]\b|overloaded|service unavailable|bad gateway|internal server error|temporarily unavailable|ECONNRESET|ECONNREFUSED|ENOTFOUND|socket hang up|network/i, fix: "Retry with a short wait and add a fallback model. Check the provider status page for an incident." },
-  { id: "schema", label: "The model output or tool input was not valid", test: /(?<!\.)\bjson|schema|validation|\bpars(?:e|ing)\b|malformed|unexpected token|missing (?:required )?(?:field|argument|parameter)|invalid (?:argument|parameter|input|tool|value)|pydantic(?!_ai)/i, fix: "Tighten the tool definition, add an example and return the exact validation error to the model so it can correct itself once." },
+  { id: "auth", label: "Credentials were rejected", test: /(?<![.\d])40[13]\b(?!\.\d)|unauthori[sz]ed|forbidden|invalid api key|authentication_failed|could not load credentials|no (?:\w+ ){0,2}credentials?\b|api_key .{0,30}must be set|incorrect api key|permission denied|authentication/i, fix: "Check the API key in this environment, its project and whether it may use this model or tool." },
+  { id: "connection", label: "A connection failed", test: /connection attempts? failed|connection (?:refused|closed|error|reset|broken|dropped|lost|aborted)|could not connect|(?:stream|server) disconnected|stopped arriving|session terminated|ECONNREFUSED|\bENOTFOUND|EAI_AGAIN|getaddrinfo|failed to fetch(?! \w)|fetch failed/i, fix: "Check that the service or MCP server is running and that this address and port can be reached from where the agent runs." },
+  { id: "overloaded", label: "The provider was overloaded or down", test: /\b50[0234]\b|overloaded|at capacity|server[_ ](?:is )?busy|service unavailable|bad gateway|internal server error|temporarily unavailable|ECONNRESET|ECONNREFUSED|\bENOTFOUND|socket hang up|network/i, fix: "Retry with a short wait and add a fallback model. Check the provider status page for an incident." },
+  { id: "schema", label: "The model output or tool input was not valid", test: /(?<!\.)\bjson(?!rpc)|schema|validation|\bpars(?:e|ing)\b|malformed|unexpected token|missing (?:required )?(?:field|argument|parameter)|invalid (?:argument|parameter|input|tool|value)/i, fix: "Tighten the tool definition, add an example and return the exact validation error to the model so it can correct itself once." },
   { id: "filter", label: "A safety filter blocked the reply", test: /content[_ ]filter|content policy|safety|blocked|(?<!["'])refus(?:ed|al)|cannot assist/i, fix: "Look at the prompt and the retrieved text that triggered it. Rephrase, or handle the refusal as its own outcome." },
-  { id: "not-found", label: "Something the agent looked for was missing", test: /(?<!method )not found|\b404\b|no such file|does not exist|ENOENT/i, fix: "Check the id, path or URL the agent used, and make tools say clearly when a lookup has no result." },
+  { id: "not-found", label: "Something the agent looked for was missing", test: /(?<!method )not found|\b404\b|no such file|FileNotFound|does not exist|ENOENT/i, fix: "Check the id, path or URL the agent used, and make tools say clearly when a lookup has no result." },
 ];
 
 export function classifyError(text: string | undefined): ErrorClass | undefined {
-  if (!text) return undefined;
-  const hit = ERROR_CLASSES.find((c) => c.test.test(text));
+  // These say the code itself is wrong, whatever word its names or values happen to hold.
+  if (!text || /^(?:[\w.]+\.)?(?:AttributeError|NameError|KeyError|IndexError|AssertionError|UnboundLocalError|ZeroDivisionError|ReferenceError|NotImplementedError|NullPointerException|NullReferenceException)\b/.test(text)) return undefined;
+  // A line number such as 503, or a file called schema.py, says nothing about the error.
+  const said = text.replace(/File "[^"\n]*", line \d+(?:, in \S+)?|\bline \d+(?=, in\b)/g, "");
+  const hit = ERROR_CLASSES.find((c) => c.test.test(said));
   return hit ? { id: hit.id, label: hit.label, fix: hit.fix } : undefined;
 }
 
@@ -571,7 +632,10 @@ export function formatMs(ms: number | undefined): string {
 
 const SAYS_WHY_WITHIN = 40;
 /** A failure without a reason: "Status: Failed", or a request that came back with an error code. */
-const isBare = (s: Step) => /^\W*(?:[\w ]{0,20}:\s*)?\W*(?:[\w-]+ ){0,3}(?:failed|failure|error|errored)\W*$|^\W*(?:[\w.]+\W{1,3})?INFO\b.*\bHTTP\/\d/i.test(s.error?.slice(0, ERROR_START) ?? "");
+const isBare = (s: Step) => /^\W*(?:[\w ]{0,20}:\s*)?\W*(?:[\w-]+ ){0,3}(?:failed|failure|error|errored)\W*$|^\W*(?:[\w.]+\W{1,3})?INFO\b.*\bHTTP\/\d|^HTTP \d{3}[\w ]*$/i.test(s.error?.slice(0, ERROR_START) ?? "");
+
+/** A failure the log itself only warns about. */
+const isWarning = (s: Step) => /^\W*(?:[\w.]+\W{1,3})?WARN(?:ING)?\b/i.test(typeof s.output === "string" ? s.output : "");
 
 function stepLabel(s: Step) {
   return `step ${s.index + 1} (${s.name})`;
@@ -646,7 +710,7 @@ export function analyzeLog(raw: string): Analysis {
     const only = steps[0];
     if (steps.length === 1 && only.kind === "other" && only.status === "ok" && only.startMs === undefined) steps = [];
   }
-  if (steps.length === 0) return { ...empty, notes: [...notes, "Nothing in this paste looked like a step or a log line."] };
+  if (steps.length === 0) return { ...empty, notes: [...notes, isStackPart(trimmed) ? "This is the middle of a crash, and the line that names the error is not in it. Copy the lines below it too." : "Nothing in this paste looked like a step or a log line."] };
 
   steps = steps.map((s, i) => ({ ...s, index: i }));
 
@@ -660,7 +724,9 @@ export function analyzeLog(raw: string): Analysis {
   const inner = errors.filter((s) => !s.failedInside);
   // A log often prints that something failed a few lines before it says why.
   const says = format === "text-log" && inner[0] && isBare(inner[0]) ? inner.find((s) => !isBare(s) && s.index - inner[0].index <= SAYS_WHY_WITHIN) : undefined;
-  const firstFailure = says ?? inner[0] ?? errors[0];
+  // A warning about something else can come before the error that stopped the run.
+  const passed = format === "text-log" && inner[0] && isWarning(inner[0]) ? inner.find((s) => !isWarning(s) && !isBare(s)) : undefined;
+  const firstFailure = passed ?? says ?? inner[0] ?? errors[0];
 
   // ---- failures
   if (firstFailure) {
@@ -690,6 +756,21 @@ export function analyzeLog(raw: string): Analysis {
         stepIndexes: list.map((s) => s.index),
       });
     }
+  }
+
+  // ---- an answer given although a tool failed
+  const last = steps[steps.length - 1];
+  const unsolved = last && last.status === "ok" && (format === "messages" ? last.kind === "llm" && textOf(last.output).trim() : format === "text-log" && /\bfinal[_ ](?:answer|output|response)\b/i.test(textOf(last.output)))
+    ? errors.findLast((s) => s.kind === "tool" && !steps.some((t) => t.index > s.index && t.kind === "tool" && t.status === "ok")) : undefined;
+  if (unsolved) {
+    findings.push({
+      id: "answer-after-failure",
+      severity: "warning",
+      title: `The agent still answered after ${stepLabel(unsolved)} failed`,
+      detail: `No tool call worked after that failure. The run ends with: “${textOf(last.output).trim().slice(0, 220)}”.`,
+      fix: "Check that the answer does not claim something that never happened. Give the error back to the model and tell it to say so when an action did not go through.",
+      stepIndexes: [unsolved.index, last.index],
+    });
   }
 
   // ---- slow steps

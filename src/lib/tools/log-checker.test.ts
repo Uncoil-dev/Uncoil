@@ -208,7 +208,8 @@ test("reads a Python crash as one step, with its last line and the place in the 
   assert.match(a.firstFailure?.error ?? "", /^json\.decoder\.JSONDecodeError: Unterminated/);
 
   const logged = analyzeLog(`2026-12-30 14:02:13 INFO calling tool lookup_order\n2026-12-30 14:02:43 ERROR tool lookup_order failed\n${crash}\n\nThe above exception was the direct cause of the following exception:\n\nTraceback (most recent call last):\n  File "/app/tools.py", line 22, in lookup_order\n    raise ToolError("bad arguments") from exc\nToolError: bad arguments\n2026-12-30 14:02:44 INFO run finished`);
-  assert.deepEqual(logged.steps.map((s) => s.status), ["ok", "error", "ok"]);
+  assert.deepEqual(logged.steps.map((s) => s.status), ["error", "ok"]);
+  assert.equal(logged.firstFailure?.durationMs, 30_000);
   assert.equal(logged.firstFailure?.name, "lookup_order");
   assert.match(logged.firstFailure?.error ?? "", /^ToolError: bad arguments \(first error: json\.decoder/);
 
@@ -367,7 +368,7 @@ test("gives advice that fits errors people paste often", () => {
 
 test("reads very long lines and many crashes quickly", () => {
   const started = performance.now();
-  for (const text of ["timeout".repeat(100_000), `INFO "${"a".repeat(500_000)}`, "error: {[\n".repeat(30_000), 'Traceback (most recent call last):\n  File "a.py", line 1, in x\nValueError: y\n\n'.repeat(10_000)]) analyzeLog(text);
+  for (const text of ["timeout".repeat(100_000), "ERROR the same long failure again\n".repeat(60_000), `INFO "${"a".repeat(500_000)}`, "error: {[\n".repeat(30_000), 'Traceback (most recent call last):\n  File "a.py", line 1, in x\nValueError: y\n\n'.repeat(10_000)]) analyzeLog(text);
   assert.ok(performance.now() - started < 3_000);
 });
 
@@ -390,4 +391,86 @@ test("says so when a step only mentions a failure", () => {
     assert.deepEqual(a.findings.filter((f) => f.severity !== "tip").map((f) => [f.id, f.stepIndexes]), [["mentioned-failure", [1]]]);
   }
   assert.ok(!analyzeLog("INFO start, timeout=30s\nINFO tool rows ok: 502 rows\nINFO done").findings.some((f) => f.id === "mentioned-failure"));
+});
+
+test("reads a crash that was shortened before it was pasted", () => {
+  assert.equal(analyzeLog("Traceback (most recent call last):\n...\napp.errors.PlanError: no plan left").firstFailure?.error, "app.errors.PlanError: no plan left");
+  assert.equal(analyzeLog("Traceback (most recent call last):\n...\napp.errors.PlanError: no plan left").firstFailure?.name, "app.errors.PlanError");
+  assert.equal(analyzeLog('  File "/app/a.py", line 3, in send\n    raise QueueClosed\napp.queue.QueueClosed').firstFailure?.error, "app.queue.QueueClosed at: raise QueueClosed");
+  assert.equal(analyzeLog('+ Exception Group Traceback (most recent call last):\n  ...\n  | ExceptionGroup: 1 sub-exception\n  +-+---------------- 1 ----------------\n    |   File "/app/a.py", line 3, in go\n    |     run()\n    | ValueError: no city').firstFailure?.error, "ValueError: no city");
+  assert.match(analyzeLog('File "/app/a.py", line 3, in go\n    run()\n  File "/app/b.py", line 9, in run').notes.join(" "), /middle of a crash/);
+  // The exception can also stand above its frames.
+  assert.equal(analyzeLog('2026-03-01 10:00:00 ERROR Task exception was never retrieved\nRuntimeError: no lock held\n  File "/app/a.py", line 503, in go\n    run()\n2026-03-01 10:00:01 INFO done').totals.errors, 1);
+});
+
+test("shows the line behind an exception that has no message", () => {
+  assert.equal(analyzeLog('Traceback (most recent call last):\n  File "/app/a.py", line 3, in <module>\n    assert total == 3\n           ^^^^^^^^^^\nAssertionError').firstFailure?.error, "AssertionError at: assert total == 3");
+});
+
+test("reads Rust and Go panics as one step", () => {
+  const rust = analyzeLog("loading\n\nthread 'main' (41) panicked at src/plan.rs:12:5:\nno step left\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\nbye");
+  assert.deepEqual(rust.steps.map((s) => s.status), ["ok", "error", "ok"]);
+  assert.deepEqual([rust.firstFailure?.name, rust.firstFailure?.error], ["plan.rs line 12", "no step left"]);
+  const go = analyzeLog("loading\npanic: assignment to entry in nil map\n\ngoroutine 1 [running]:\nmain.plan(0x1)\n\t/app/plan.go:12 +0x1d\nmain.main()\n\t/app/main.go:8 +0x1d\nexit status 2");
+  assert.deepEqual(go.steps.map((s) => s.status), ["ok", "error"]);
+  assert.deepEqual([go.firstFailure?.name, go.firstFailure?.error], ["plan.go line 12", "panic: assignment to entry in nil map"]);
+});
+
+test("does not believe the word error when a program puts it on every line", () => {
+  const all = ["starting", "checking files", "3 files checked", "installing", "finished"];
+  const calm = analyzeLog(all.map((l, i) => `10:00:0${i} ERROR ${l}`).join("\n"));
+  assert.equal(calm.totals.errors, 0);
+  const failed = analyzeLog([...all.slice(0, 4), "connection refused"].map((l, i) => `10:00:0${i} ERROR ${l}`).join("\n"));
+  assert.match(failed.firstFailure?.error ?? "", /connection refused/);
+  assert.equal(failed.totals.errors, 1);
+});
+
+test("counts a failure once when it is printed again, and looks past warnings and bare status lines", () => {
+  assert.equal(analyzeLog("ValueError: the city of this order is missing\nAgentError: step failed: the city of this order is missing").totals.errors, 1);
+  assert.match(analyzeLog("warning: signal handler failed: Invalid argument\nbuilding\nError: plan.json: Open failed").firstFailure?.error ?? "", /plan\.json/);
+  assert.match(analyzeLog('HTTP 403\n{"error":{"message":"No usable credential for provider a"}}').firstFailure?.error ?? "", /No usable credential/);
+  assert.equal(analyzeLog(JSON.stringify({ type: "tool_result", is_error: true, content: "no callback given" })).firstFailure?.error, "no callback given");
+  assert.match(analyzeLog("device_run: Exit code 255 (no output)\nstarted").firstFailure?.error ?? "", /255/);
+  assert.equal(analyzeLog("INFO start\nSorry, could not call the tool\nINFO done").findings[0].id, "mentioned-failure");
+});
+
+test("gives no advice on a bug in the code, and none because of a file name or a line number", () => {
+  const cases: Array<[string, string | undefined]> = [
+    ["AttributeError: 'NoneType' object has no attribute 'json'", undefined],
+    ["TypeError: unsupported operand type(s) for +: 'NoneType' and 'str'", undefined],
+    ['RuntimeError: no lock held File "/app/schema.py", line 503, in go', undefined],
+    ["refresh FileNotFoundError", "not-found"],
+    ['{"jsonrpc":"2.0","error":{"message":"Session not found"}}', "not-found"],
+    ["Permission denied @ dir_initialize - /data", "file-access"],
+    ["Free usage limit reached", "quota"],
+    ["The server is busy. Please try again later.", "overloaded"],
+    ["ConnectError: All connection attempts failed", "connection"],
+    ["output_config: Extra inputs are not permitted", "schema"],
+  ];
+  for (const [error, id] of cases) assert.equal(classifyError(error)?.id, id, error);
+});
+
+test("times a tool call until its result, a model request until its answer, and points out an answer given after a failure", () => {
+  const post = 'INFO httpx: HTTP Request: POST https://api.openai.com/v1/chat/completions "HTTP/1.1 200 OK"';
+  const a = analyzeLog([
+    "2026-03-01 10:00:00,000 INFO agent: started",
+    `2026-03-01 10:00:01,000 ${post}`,
+    '2026-03-01 10:00:01,100 INFO agent: tool_call find_customer {"id": 1}',
+    "2026-03-01 10:00:01,400 INFO agent: tool_result find_customer []",
+    `2026-03-01 10:00:03,400 ${post}`,
+    '2026-03-01 10:00:03,500 INFO agent: tool_call send_refund {"customer": null}',
+    "2026-03-01 10:00:03,700 ERROR agent: tool send_refund failed",
+    "ValueError: customer is required",
+    `2026-03-01 10:00:08,700 ${post}`,
+    "2026-03-01 10:00:08,800 INFO agent: final answer: Your refund was sent",
+  ].join("\n"));
+  assert.deepEqual(a.steps.slice(1, 6).map((s) => [s.name, s.kind, s.status, s.durationMs]), [
+    ["api.openai.com", "llm", "ok", 1000], ["find_customer", "tool", "ok", 300], ["api.openai.com", "llm", "ok", 2000], ["send_refund", "tool", "error", 200], ["api.openai.com", "llm", "ok", 5000],
+  ]);
+  assert.deepEqual(a.findings.find((f) => f.id === "answer-after-failure")?.stepIndexes, [4, 6]);
+  // A later call that worked means the agent had something to answer with.
+  const calls = (...results: string[]) => JSON.stringify([...results.flatMap((content, i) => [{ role: "assistant", tool_calls: [{ id: `c${i}`, function: { name: "pay", arguments: `{"try":${i}}` } }] }, { role: "tool", tool_call_id: `c${i}`, content }]), { role: "assistant", content: "Paid" }]);
+  const ids = (log: string) => analyzeLog(log).findings.map((f) => f.id);
+  assert.ok(ids(calls("Error: declined")).includes("answer-after-failure"));
+  assert.ok(!ids(calls("Error: declined", "paid")).includes("answer-after-failure"));
 });

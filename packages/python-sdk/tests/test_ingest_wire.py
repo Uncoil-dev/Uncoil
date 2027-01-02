@@ -694,3 +694,16 @@ assert client.flush(5)
 """
     subprocess.run([sys.executable, "-c", script], check=True, timeout=15)
     assert sorted(step["toolName"] for step in received) == ["in the handler", "step"]
+
+
+def test_a_step_keeps_its_length_when_the_machine_sets_its_clock_back(ingest_server, monkeypatch):
+    host, received, *_ = ingest_server
+    client = UncoilClient(api_key=KEY, host=host, spool=False)
+    clock, real = {"shift": 0.0}, time.time
+    monkeypatch.setattr(time, "time", lambda: real() + clock["shift"])
+    with uncoil.span("step", client=client, guard=uncoil.SpendGuard(uncoil.GuardPolicy(max_duration_ms=60_000))):
+        clock["shift"] = 3_600.0
+        time.sleep(0.02)
+        with uncoil.span("inner", client=client): clock["shift"] = -3_600.0
+    assert client.flush(5)
+    assert all(0 <= step["latencyMs"] < 5_000 for step in received) and received[-1]["latencyMs"] >= 20

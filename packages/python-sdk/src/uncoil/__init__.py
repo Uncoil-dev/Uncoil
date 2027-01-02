@@ -55,7 +55,7 @@ from .images import extract_images, hide_image_data, without_images, without_ima
 from ._rerun import note as note_for_rerun, running as rerun_running
 from ._budget import within_budget
 from .cut import clean_and_cut, clean_long, cut_text, with_rule
-from ._safe import raised_by_signal, say, text_of
+from ._safe import Moment, passed, raised_by_signal, say, text_of
 from .privacy import content_off_for_app, resolve_capture_all_text, resolve_capture_content, resolve_capture_images, resolve_enabled, mask_feedback_content, strip_feedback_content, strip_span_content, turns_content_off, with_error_code
 from .cause import cause_step_id, next_moment
 from .stack import MAX_STACK_TRACE_CHARS, stack_trace
@@ -2029,7 +2029,7 @@ class UncoilClient:
 
             for attempt in range(1, max_attempts + 1):
                 span_id = str(uuid.uuid4())
-                start_time = time.time()
+                start_time = Moment.now()
                 # The server adds the latency to find when a step ended, so it needs the start, not the moment of recording.
                 created_at = datetime.fromtimestamp(start_time, timezone.utc).isoformat().replace("+00:00", "Z")
 
@@ -2053,7 +2053,7 @@ class UncoilClient:
                         return call(m, token)
 
                     result = _run_with_timeout(attempt_call, timeout)
-                    latency_ms = int((time.time() - start_time) * 1000)
+                    latency_ms = int(passed(start_time) * 1000)
                     # None when the function gave no usable number (NaN, infinite, None) or raised: the cost is unknown, not $0.
                     cost_usd: Optional[Union[int, float]] = 0
                     if calculate_cost:
@@ -2093,7 +2093,7 @@ class UncoilClient:
                     return result
 
                 except Exception as error:
-                    latency_ms = int((time.time() - start_time) * 1000)
+                    latency_ms = int(passed(start_time) * 1000)
                     last_error = error
                     a_try_failed = True
 
@@ -2358,7 +2358,7 @@ def span(name: str, type: str = "span", input: Any = None, metadata: Optional[Di
     if is_agent: values += [(_current_guard, guard_token), (_current_limit, limit_token)]
     place = Place(lambda: _current_span.get() == current.id, values)
     ended_after: Optional[int] = None
-    started = time.time()
+    started = Moment.now()
     started_at = next_moment()
     error: Optional[BaseException] = None
 

@@ -16,6 +16,7 @@ import weakref
 from typing import Any, Callable, ContextManager, Dict, Iterator, List, Optional, Sequence, Tuple
 
 from ._collecting import Var
+from ._safe import Moment, passed
 
 # How long the end of a stream may wait for the run's last spans, when its route called flush() before returning it.
 END_WAIT_SECONDS = 2.0
@@ -28,11 +29,11 @@ _abandoned: "Var[Optional[Tuple[float, float]]]" = Var("uncoil_stream_abandoned"
 def elapsed_ms(started: float, ended: Optional[float] = None) -> int:
     """How long a step took. A stream nobody reads any more can sit in memory for minutes before Python closes it; that
     wait is left out."""
-    ended = ended or time.time()
-    gap = _abandoned.get()
+    ended = ended or Moment.now()
+    took, gap = passed(started, ended), _abandoned.get()
     if gap and started <= gap[0] and ended >= gap[1]:
-        ended -= gap[1] - gap[0]
-    return int((ended - started) * 1000)
+        took -= passed(*gap)
+    return max(0, int(took * 1000))
 
 
 def restore(var: "Var[Any]", token: Any, value: Any) -> None:
@@ -85,7 +86,7 @@ class StreamStep:
 
     def closed_by_reader(self) -> None:
         assert self._saved is not None
-        self._saved[-1] = (self._last_item_at, time.time())  # _abandoned is the last variable
+        self._saved[-1] = (self._last_item_at, Moment.now())  # _abandoned is the last variable
 
     def unsent(self) -> Iterator[float]:
         """Pauses to make before the reader is told that the stream ended, until its spans are sent."""
@@ -103,7 +104,7 @@ class StreamStep:
         return f"[stream, {self._count} parts]" if self._count else ""
 
     def add(self, item: Any) -> None:
-        self._last_item_at = time.time()
+        self._last_item_at = Moment.now()
         self._count += 1
         # Items past this count could never fit in the recorded output, so a long stream is not kept in memory.
         if self._keeps_items and len(self._items) < self._max_items:
@@ -268,7 +269,7 @@ class _HandedOver(StreamStep):
         self._opened = opened
         self._flushes = flushes
         self._saved = [var.get() for var in self._variables]
-        self._last_item_at = time.time()
+        self._last_item_at = Moment.now()
         self._opened_now()
 
     def __enter__(self) -> "StreamStep":
@@ -319,7 +320,7 @@ class _HandedOverBody(_HandedOver):
     def add(self, item: Any) -> None:
         if not isinstance(item, (str, bytes, bytearray, memoryview)):
             return super().add(item)  # an event object that the response class turns into text itself
-        self._last_item_at = time.time()
+        self._last_item_at = Moment.now()
         is_text = not self.media_type or re.match(r"text/|.*(json|xml)", self.media_type, re.I)
         self._size += item.nbytes if isinstance(item, memoryview) else len(item)
         # Twice the recorded size, so a secret at the cut is still seen whole and a long answer is not kept in memory.

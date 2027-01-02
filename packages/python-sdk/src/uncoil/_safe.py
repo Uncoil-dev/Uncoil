@@ -2,6 +2,8 @@
 import signal
 import sys
 import threading
+import time
+from typing import Optional
 
 
 def raised_by_signal(error: BaseException) -> bool:
@@ -38,3 +40,23 @@ def text_of(error: BaseException) -> str:
     except Exception as problem:
         if raised_by_signal(problem): raise
         return type(error).__name__
+
+
+class Moment(float):
+    """A time of day, as ``time.time()`` gives it, that also knows the monotonic clock. The time of day can jump while a step runs,
+    when the machine sets its clock."""
+    ticks: float
+
+    @classmethod
+    def now(cls) -> "Moment":
+        moment = cls(time.time())
+        moment.ticks = time.monotonic()
+        return moment
+
+
+def passed(started: float, ended: Optional[float] = None) -> float:
+    """Seconds between two moments, never below zero."""
+    if ended is None: ended = Moment.now()
+    if isinstance(started, Moment) and isinstance(ended, Moment):
+        return max(0.0, ended.ticks - started.ticks)
+    return max(0.0, ended - started)

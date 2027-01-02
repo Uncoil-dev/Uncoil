@@ -13,7 +13,7 @@ from datetime import datetime, timezone
 from typing import Any, Callable, Dict, Optional
 
 from ._collecting import in_collection
-from ._safe import raised_by_signal
+from ._safe import Moment, passed, raised_by_signal
 
 NOTE_AFTER_SECONDS = 30.0
 CHECK_EVERY_SECONDS = 5.0
@@ -27,7 +27,7 @@ class _Open:
     def __init__(self, client: Any, parent: Optional[str], read: Callable[[], Optional[Dict[str, Any]]]):
         self.client, self.parent, self.read = client, parent, read
         self.context = contextvars.copy_context()
-        self.started = time.time()
+        self.started = Moment.now()
         self.quiet_since = time.monotonic()
         self.noted = False
 
@@ -93,7 +93,7 @@ def _note_quiet_steps() -> None:
 
 
 def _send_note(span_id: str, step: _Open, data: Dict[str, Any]) -> None:
-    open_for = time.time() - step.started
+    open_for = passed(step.started)
     note = {key: data[key] for key in _FIELDS if data.get(key) is not None}
     # A step without a parent would read as the end of the run, so the note of an outermost step hangs from that step.
     note.setdefault("parentSpanId", span_id)

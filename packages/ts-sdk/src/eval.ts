@@ -1,6 +1,8 @@
 // Eval runner: runs a task over test cases, scores each output, and fails CI on a low pass rate or on regressions against a baseline.
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { builtin } from "./builtin";
 import { span } from "./index";
+
+const { existsSync, readFileSync, writeFileSync } = builtin("node:fs", () => require("node:fs") as typeof import("node:fs"));
 
 export interface EvalCase<I = unknown, E = unknown> { name?: string; input: I; expected?: E; metadata?: Record<string, unknown> }
 export interface ScorerArgs<I, O, E> { input: I; output: O; expected?: E }

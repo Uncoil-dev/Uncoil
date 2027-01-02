@@ -540,7 +540,7 @@ const nextConfig = {
 export default nextConfig;
 ```
 
-With another bundler, mark the same packages as external. Or wrap your client with `wrapOpenAI` or `wrapAnthropic`, which works in every bundle. An ES module bundle made by esbuild (`--format=esm`) stops at the start with `Dynamic require of "node:async_hooks" is not supported`, unless it defines `require`: add `--banner:js="import{createRequire}from'module';const require=createRequire(import.meta.url);"`, or use `--format=cjs`. Call the function that `init()` returns to switch it off. Use it or the per-framework options below for the same calls, not both. The LangChain handler and the OpenAI Agents processor (`@openai/agents` 0.4 and later) are exceptions: with `init()` on as well, each model call is still recorded once. LangChain / LangGraph need `callbacks: [new UncoilLangGraphHandler()]`, and the Vercel AI SDK needs the middleware shown here.
+With another bundler, mark the same packages as external. Or wrap your client with `wrapOpenAI` or `wrapAnthropic`, which works in every bundle. Call the function that `init()` returns to switch it off. Use it or the per-framework options below for the same calls, not both. The LangChain handler and the OpenAI Agents processor (`@openai/agents` 0.4 and later) are exceptions: with `init()` on as well, each model call is still recorded once. LangChain / LangGraph need `callbacks: [new UncoilLangGraphHandler()]`, and the Vercel AI SDK needs the middleware shown here.
 
 ```ts
 import { wrapLanguageModel } from "ai";

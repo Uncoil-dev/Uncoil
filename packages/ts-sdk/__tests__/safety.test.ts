@@ -1098,9 +1098,13 @@ describe("a process that ends early", () => {
     expect(result).toMatchObject({ code: exitCode, onDisk: 0 });
   }, 15_000);
 
-  it("starts under a policy that forbids code from text", () => {
-    const script = `const { init, span } = require(${JSON.stringify(join(dist, "index.js"))}); init(); span("s", () => "the answer").then((answer) => process.stdout.write(answer));`;
-    expect(execFileSync(process.execPath, ["--disallow-code-generation-from-strings", "-e", script], { env: { PATH: process.env.PATH, UNCOIL_DISABLED: "1" }, encoding: "utf8", stdio: "pipe" })).toBe("the answer");
+  it.each([
+    ["under a policy that forbids code from text", ["--disallow-code-generation-from-strings"], ""],
+    // esbuild replaces `require` in an ES module by a function that throws.
+    ["in a bundle without require", [], `const Module = require("module"); const load = Module._load; Module._load = function (name) { if (Module.isBuiltin(name)) throw new Error("Dynamic require of " + name + " is not supported"); return load.apply(this, arguments); };`],
+  ])("starts %s", (_name, flags, before) => {
+    const script = `${before} const { init, span } = require(${JSON.stringify(join(dist, "index.js"))}); init(); span("s", () => "the answer").then((answer) => process.stdout.write(answer));`;
+    expect(execFileSync(process.execPath, [...flags, "-e", script], { env: { PATH: process.env.PATH, UNCOIL_DISABLED: "1" }, encoding: "utf8", stdio: "pipe" })).toBe("the answer");
   });
 
   it("keeps the disk copy when a proxy answers 404 in place of Uncoil", async () => {

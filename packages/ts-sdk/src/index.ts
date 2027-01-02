@@ -1,7 +1,7 @@
 import { createId } from "./id";
 import { wasAborted } from './aborted';
 import { ignoreRejection } from "./callback";
-import { AsyncLocalStorage } from "node:async_hooks";
+import { builtin } from "./builtin";
 import { extractImages, hideImageData, IMAGE_NOTE, withoutImage, withoutImageData } from "./images";
 import { causeStepId, nextMoment, thrownName, errorText, readableError } from "./cause";
 import { addText, cutText, withRule, cutFirst, firstPart, isCutFirst, FIRST_CUT_CHARS } from "./cut";
@@ -264,6 +264,7 @@ function hasNoAnswer(output: unknown): boolean {
  * chain, so its jobs need `AsyncResource.bind`.
  */
 type StepContext = { runId: string; spanId?: string; traceName?: string; client?: UncoilClient; agent?: AgentScope; stepLimit?: StepLimit; guard?: SpendGuard; brokenStream?: BrokenStream; chainId?: string };
+const { AsyncLocalStorage } = builtin("node:async_hooks", () => require("node:async_hooks") as typeof import("node:async_hooks"));
 const stepContext = new AsyncLocalStorage<StepContext>();
 setCurrentAgent(() => stepContext.getStore()?.agent);
 setKeepContext(() => {

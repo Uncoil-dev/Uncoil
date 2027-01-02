@@ -332,7 +332,8 @@ def _cut_long_list(items: List[Any], size: Callable[[Any], int]) -> List[Any]:
             if room <= 0 or index in kept:
                 break
             kept[index] = _first_cut(items[index], size, 2)
-            room -= size(kept[index]) + 2
+            # A long one fills no more than half of the start, so the short ones after it are there too.
+            room -= min(size(kept[index]) + 2, _FIRST_HEAD // 2)
     if len(kept) < len(items):
         question = _newest_question(items)
         if question >= 0 and question not in kept:

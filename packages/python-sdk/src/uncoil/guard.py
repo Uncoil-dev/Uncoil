@@ -138,7 +138,8 @@ def _plain(value: Any) -> Any:
         return {str(k): _plain(v) for k, v in value.items()}
     if isinstance(value, (list, tuple)):
         return [_plain(v) for v in value]
-    return value
+    # str() would read a streaming reply and leave the caller nothing. Each one is a new answer, so its id tells it apart.
+    return value if streamed_reply(value) is None else f"stream {id(value)}"
 
 
 def _stable(value: Any) -> str:

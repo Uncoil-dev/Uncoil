@@ -354,3 +354,13 @@ def test_a_chat_reply_that_is_still_streaming_is_not_read_to_record_it():
     recorder = Recorder()
     with uncoil.span("run", client=recorder) as step: step.set_output({"reply": reply})
     assert reply.queue.qsize() == 1 and "[streamed answer not read]" in recorder.sent[0]["output"]
+
+
+def test_a_guard_leaves_a_stream_inside_a_tool_result_to_the_caller(recorder):
+    get_dispatcher().span_handlers.clear(), get_dispatcher().event_handlers.clear()  # no instrumentation
+    tools = uncoil.trace_tools({"ask": lambda: (ask(Pieces(), False), 1)}, client=recorder)
+
+    @uncoil.trace_agent(client=recorder, guard=uncoil.GuardPolicy(max_steps=20))
+    def agent(): return tools["ask"]()
+
+    assert list(agent()[0].response_gen) == ["one", "two"]

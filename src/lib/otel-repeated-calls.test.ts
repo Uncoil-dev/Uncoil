@@ -93,3 +93,12 @@ test("two instrumentations that give one response id report one call, also when 
   // One instrumentation that repeats an id reports two calls.
   expect(countCallsOnce(null, [first, { ...second, scope: first.scope }]).verdicts.get("openllmetry")).toMatchObject(counted);
 });
+
+test("a response id that a server repeats goes to the call with the same token counts first", () => {
+  const step = { parentSpanId: "root", models: ["m"], startMs: 0, endMs: 9, priced: 1, hasText: true, responseId: "r" };
+  const calls = [{ ...step, spanId: "a1", scope: "a", tokens: "10:1" }, { ...step, spanId: "a2", scope: "a", tokens: "900:9" }];
+  const { state } = countCallsOnce(null, calls);
+  const later = countCallsOnce(state, [{ ...step, spanId: "b2", scope: "b", tokens: "900:9" }]);
+  const members = (JSON.parse(later.state) as { tokens: string; members: unknown[] }[]).map((call) => [call.tokens, call.members.length]);
+  expect(members).toEqual([["10:1", 1], ["900:9", 2]]);
+});

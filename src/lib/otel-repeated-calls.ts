@@ -91,9 +91,10 @@ export function countCallsOnce(state: string | null, reports: CallReport[]) {
       member = { spanId, parentSpanId, scope, responseId, models, startMs, endMs, priced: priced > 0, countsTokens: false, countsCost: false };
       const step = member;
       const alike = calls.filter((call) => call.tokens === tokens);
-      const sameId = calls.find((known) => responseId && known.members.some((other) => other.responseId === responseId)
+      const sameId = calls.filter((known) => responseId && known.members.some((other) => other.responseId === responseId)
         && !known.members.some((other) => other.scope === step.scope));
-      const call = sameId ?? alike.find((known) => nearest(step, known) < BY_TIME && !known.members.some((other) => other.scope === step.scope))
+      const call = sameId.find((known) => known.tokens === tokens) ?? sameId[0]
+        ?? alike.find((known) => nearest(step, known) < BY_TIME && !known.members.some((other) => other.scope === step.scope))
         ?? pairByTime(step, alike, new Set());
       if (call) call.members.push(step);
       else calls.push({ tokens, members: [step] });

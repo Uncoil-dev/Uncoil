@@ -70,7 +70,7 @@ result = chain.invoke({"question": "What changed in the last release?"})`, time:
 
 handler = uncoil.langgraph_callback(name="my-agent")  # the name of the run
 
-# agent comes from create_agent in LangChain
+# agent comes from create_agent in the langchain package
 result = agent.invoke(
     {"messages": [{"role": "user", "content": "Summarize today's failed runs"}]},
     config={"callbacks": [handler]},
@@ -423,7 +423,7 @@ const reply = await groq.chat.completions.create({
     doc: "provider-integrations",
     faq: [
       openAiCompatibleFaq("Groq"),
-      { q: "Does streaming work?", a: "Yes, with the OpenAI client pointed at Groq, which works today. The wrapper records the streamed response and the time to first token. Streaming through the groq library needs an SDK newer than 0.12.0." },
+      { q: "Does streaming work?", a: "Yes. With SDK 0.12.0 and older, a streamed call through a wrapped groq client raises a TypeError, so stream with the OpenAI client pointed at Groq (base URL https://api.groq.com/openai/v1). The wrapper records the response and the time to first token." },
       { q: "Will rate-limit errors show up?", a: "Yes. A 429 from Groq is recorded on the call and raised again, so you can see exactly when you were limited." },
     ],
   },

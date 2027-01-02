@@ -886,7 +886,7 @@ export const mastra = new Mastra({
       { title: "Install", body: "The exporter is in the Uncoil SDK. Mastra's own observability package runs it. The call below uses top-level await, so a plain script project has to use ES modules, which the first line sets.", language: "bash", code: `npm pkg set type=module
 npm install "@uncoil.dev/sdk" @mastra/core @mastra/observability`, time: "1 min" },
       KEY_STEP,
-      { title: "Add the exporter", body: "Put it in the config of the Mastra instance that holds your agents. In TypeScript, SDK versions before 0.9.0 need the \"as never\", because their types do not match Mastra's. Leave it out in plain JavaScript.", language: "typescript", code: `import { Mastra } from "@mastra/core";
+      { title: "Add the exporter", body: "Put it in the config of the Mastra instance that holds your agents, for example in mastra.ts. In TypeScript, SDK versions before 0.9.0 need the \"as never\", because their types do not match Mastra's. Leave it out in plain JavaScript.", language: "typescript", code: `import { Mastra } from "@mastra/core";
 import { Observability } from "@mastra/observability";
 import { UncoilMastraExporter } from "@uncoil.dev/sdk";
 
@@ -898,7 +898,9 @@ export const mastra = new Mastra({
     },
   }),
 });`, time: "2 min" },
-      { title: "Call the agent through Mastra", body: "Get the agent from the mastra object, so its calls go through the exporter. An agent that is not in the agents list is not traced. Run your file with npx tsx, for example npx tsx run.ts.", language: "typescript", code: `const agent = mastra.getAgent("support");
+      { title: "Call the agent through Mastra", body: "Get the agent from the mastra object, so its calls go through the exporter. An agent that is not in the agents list is not traced. Run your file with npx tsx, for example npx tsx run.ts.", language: "typescript", code: `import { mastra } from "./mastra";
+
+const agent = mastra.getAgent("support");
 const result = await agent.generate("Where is order A1?");
 console.log(result.text);`, time: "1 min" },
       verify("Your agent"),

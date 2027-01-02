@@ -17,6 +17,9 @@ export function errorName(error: unknown): string {
   return own && /.(?:Error|Exception)$/.test(own) ? own : "Error";
 }
 
+/** The type of what an app's own function threw. A thrown plain object can have any text as its name, such as a person's. */
+export const thrownName = (error: unknown) => error instanceof Error ? errorName(error) : "Error";
+
 /**
  * The step that raised the error in `cause`, when an agent throws its own error over a step's. Ties `error` to `stepId`,
  * the step it leaves now. An error that a step inside already threw only passes through, so it stays tied to that step.

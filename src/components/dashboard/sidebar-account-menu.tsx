@@ -6,6 +6,7 @@ import { useParams, useRouter } from "next/navigation";
 import { useQuery } from "convex/react";
 import { api } from "../../../convex/_generated/api";
 import { authClient } from "@/lib/auth-client";
+import { signOutFromMenu } from "@/lib/sign-out";
 import { UserAvatar } from "@/components/dashboard/user-avatar";
 import { UsageBar } from "@/components/dashboard/usage-bar";
 import { hasNoSpanCap, usageLevel } from "@/lib/plan-limits";
@@ -140,7 +141,7 @@ export function SidebarAccountMenu({
           </DropdownMenuItem>
         ) : (
           <DropdownMenuItem
-            onClick={() => void authClient.signOut({ fetchOptions: { onSuccess: () => router.push("/") } })}
+            onClick={() => void signOutFromMenu(authClient, router.push)}
           >
             <LogOut className="size-4" />
             <span>Sign out</span>

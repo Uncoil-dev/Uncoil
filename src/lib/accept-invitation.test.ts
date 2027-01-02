@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { acceptInvitationAndOpen, invitationProblem, NOT_OPEN, WRONG_ACCOUNT, type InvitationClient } from "./accept-invitation";
+import { acceptInvitationAndOpen, invitationProblem, NOT_OPEN, WORKSPACE_FULL, WRONG_ACCOUNT, type InvitationClient } from "./accept-invitation";
 
 function client(overrides: Partial<InvitationClient> = {}) {
   const calls: string[] = [];
@@ -26,6 +26,11 @@ test("a refused invitation stays on the page with a plain reason", async () => {
   const message = await acceptInvitationAndOpen(fake, "inv_1", (path) => opened.push(path));
   expect(message).toBe("This invitation belongs to a different account. Sign out and use the invited email address.");
   expect(opened).toEqual([]);
+});
+
+test("a full workspace is not blamed on the invited person's account", async () => {
+  const { fake } = client({ acceptInvitation: async () => ({ error: { code: "ORGANIZATION_MEMBERSHIP_LIMIT_REACHED", message: "Organization membership limit reached" } }) });
+  expect(await acceptInvitationAndOpen(fake, "inv_1", () => {})).toBe(WORKSPACE_FULL);
 });
 
 test.each([

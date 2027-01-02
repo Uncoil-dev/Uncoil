@@ -16,7 +16,7 @@ vi.mock("@/lib/auth-client", () => ({
 }));
 
 const { ProjectStep } = await import("./project-step");
-const { queuedSubmitAction, verificationSentMessage } = await import("./project-step-queue");
+const { queuedSubmitAction, resendConfirmation, verificationSentMessage } = await import("./project-step-queue");
 
 describe("ProjectStep", () => {
   it("starts with a project name so the first step is one click", () => {
@@ -54,6 +54,12 @@ describe("ProjectStep", () => {
 
   it("names the address the confirmation email went to", () => {
     expect(verificationSentMessage("a@example.com")).toContain("a@example.com");
+  });
+
+  it("does not say the confirmation email was sent when the send was refused or never left", async () => {
+    expect(await resendConfirmation(async () => ({ error: { status: 429 } }), "a@example.com")).toEqual({ sent: false, note: "Too many tries. Wait a minute, then try again." });
+    expect((await resendConfirmation(async () => { throw new TypeError("Failed to fetch"); }, "a@example.com")).sent).toBe(false);
+    expect(await resendConfirmation(async () => ({}), "a@example.com")).toEqual({ sent: true, note: verificationSentMessage("a@example.com") });
   });
 
   it("has an alert region on the page, so a failed create is read out", () => {

@@ -10,6 +10,7 @@ import { SidebarField } from "@/components/dashboard/sidebar-field";
 import { SIDEBAR_WIDTH, fadeMask, rowActive, rowClass, rowIdle, useScrollFades } from "@/components/dashboard/sidebar-look";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { authClient } from "@/lib/auth-client";
+import { signOutFromMenu } from "@/lib/sign-out";
 import { SETTINGS_BACK_KEY, SETTINGS_PAGES, backToAppHref, settingsHref, settingsPageAt, type SettingsGroup } from "@/lib/settings-pages";
 import { cn } from "@/lib/utils";
 import { warmSettingsPage } from "./settings-queries";
@@ -121,7 +122,7 @@ export function SettingsSidebar({ fullPage }: { fullPage: boolean }) {
       </nav>
 
       <div className="shrink-0 border-t border-white/10 py-2">
-        <button type="button" onClick={() => void authClient.signOut({ fetchOptions: { onSuccess: () => router.push("/") } })} className={cn(rowClass, rowIdle, row, "w-[calc(100%-1rem)]")}>
+        <button type="button" onClick={() => void signOutFromMenu(authClient, router.push)} className={cn(rowClass, rowIdle, row, "w-[calc(100%-1rem)]")}>
           <LogOut className="size-4 shrink-0" strokeWidth={1.7} aria-hidden /> Sign out
         </button>
       </div>

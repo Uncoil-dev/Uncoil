@@ -23,6 +23,8 @@ export type InvitationClient = {
   setActive: (args: { organizationId: string }) => Promise<unknown>;
 };
 
+export const WORKSPACE_FULL = "This workspace has no free seats. Ask the person who invited you to make room, then open this invitation again.";
+
 /** Plain words for an invitation error from the auth server. */
 export function invitationErrorMessage(raw: string | undefined, fallback: string): string {
   const lower = (raw || "").toLowerCase();
@@ -41,6 +43,7 @@ export async function acceptInvitationAndOpen(client: InvitationClient, invitati
   const invitation = await client.getInvitation({ query: { id: invitationId } });
   if (invitation.error) return invitationProblem(invitation.error);
   const result = await client.acceptInvitation({ invitationId });
+  if (result.error?.code === "ORGANIZATION_MEMBERSHIP_LIMIT_REACHED") return WORKSPACE_FULL;
   if (result.error) return invitationErrorMessage(result.error.message, "Could not accept invitation.");
   const organizationId = invitation.data?.organizationId;
   if (organizationId) await client.setActive({ organizationId });

@@ -28,6 +28,7 @@ import { WhatsNewPanel } from "@/components/dashboard/whats-new-panel";
 import { AlertBellItem } from "@/components/dashboard/alerts/alert-bell-item";
 
 import { authClient } from "@/lib/auth-client";
+import { signOutFromMenu } from "@/lib/sign-out";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -205,7 +206,7 @@ export function DashboardTopbar({ title, description }: DashboardTopbarProps) {
             </DropdownMenuGroup>
             <DropdownMenuSeparator />
             <DropdownMenuItem
-              onClick={() => void authClient.signOut({ fetchOptions: { onSuccess: () => router.push("/") } })}
+              onClick={() => void signOutFromMenu(authClient, router.push)}
             >
               <LogOut size={14} className="opacity-60" />
               <span>Sign Out</span>

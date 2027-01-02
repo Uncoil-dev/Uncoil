@@ -788,3 +788,29 @@ test("a date after an escape in a web address stays, and a phone there is hidden
     assert.doesNotMatch(clean("tel=%202026-55-0143"), /0143/);
   }
 });
+
+test("dates, times, private addresses and decimals are not taken for phone or card numbers", () => {
+  for (const text of [
+    "2026-11-05 08:30:00 started", "window 2026-11-05 08:30 to 09:30", "2026-01-01 - 2026-03-31", "due 05.11.2026 or 11-25-2026",
+    "http://10.4.0.134:8080", "127.0.0.1", "period 1880-1920", "took 0.016666666666666666 s",
+    '{"score":0.8437219465,"took":-12.345678901234567,"tiny":1.2345678901e-05,"list":[0.4111111111111111]}',
+  ]) {
+    assert.equal(redactString(text), text);
+    assert.equal(redactString(JSON.stringify({ text })), JSON.stringify({ text }));
+  }
+});
+
+test("a number that can be a phone, a card, a birth date or a position stays hidden beside or in the shape of one", () => {
+  for (const text of [
+    "2026-11-05 08 30 12 34", "2026-11-05 4155550132", "10.4.0.134 555 1234", "+10.4.0.134", "06.10.53.87.66", "20.12.34.56", "2012-2015", "1920-1880",
+    "0.171.1234567", "visa 1.4111111111111111", "born 03.02.1990", "lat 59.913868800000012",
+  ]) assert.match(redactString(text), /REDACTED/, text);
+  assert.equal(
+    redactString('{"phone":4155550132.0,"card":4111111111111111.0,"sci":4.155550132e9,"lat":59.9138688,"location":[10.7522454]}'),
+    '{"phone":"[REDACTED_PHONE]","card":"[REDACTED_PHONE]","sci":"[REDACTED_PHONE]e9","lat":"[REDACTED_PHONE]","location":["[REDACTED_PHONE]"]}',
+  );
+});
+
+test("a shared run keeps a decimal in JSON and hides a position", () => {
+  assert.equal(redactForShare('{"score":0.8437219465,"gps":{"lat":59.9138688}}'), '{"score":0.8437219465,"gps":{"lat":"[REDACTED_PHONE]"}}');
+});

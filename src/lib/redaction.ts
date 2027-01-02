@@ -1,4 +1,5 @@
 import { redactNumericParts } from "./diagnostic-tokens.ts";
+import { isMeasurement, isOrdinaryNumber } from "./ordinary-numbers.ts";
 import { redactJson, type JsonRules } from "./redaction-json.ts";
 import { isReason, looksLikeCredential, redactSecretFields, SECRET_MASK, SECRET_WORD } from "./redaction-secrets.ts";
 
@@ -44,6 +45,12 @@ function hasCheckDigit(digits: string) {
   return sum % 10 === 0;
 }
 
+// The card rule matches only the digits after the point.
+function isOrdinaryDecimal(value: string, match: string, start: number) {
+  const whole = /(?<![\d.])\d{1,3}\.$/.exec(value.slice(Math.max(0, start - 5), start))?.[0];
+  return whole !== undefined && isOrdinaryNumber(whole + match, value, start - whole.length);
+}
+
 function applyRule(value: string, rule: RedactionRule) {
   if (rule === "email" && !value.includes("@")) return value;
   const { pattern, replacement } = PATTERNS[rule];
@@ -53,6 +60,7 @@ function applyRule(value: string, rule: RedactionRule) {
     return value.replace(/(\b(?![\w-]{60})[\w-]{0,40}(?:passwords?|passwd|passphrases?|pwds?|private[_-]?key|credentials?|secrets?|token(?:s(?!["']?\s*[:=]\s*(?:["']?|\{\s*["']?\w{1,40}["']?\s*[:=]\s*)\d+(?!\w)))?|api[_-]?key|cookie)["']?\s*[:=]\s*["']?)(?!\[REDACTED_[A-Z_]+\](?:["'\s,;}&#]|$))[^\s"',;&}#]+/gi, "$1[REDACTED_SECRET]");
   }
   if (rule === "credit_card") value = value.replace(PLUS_CARD, (match) => hasCheckDigit(match.replaceAll("+", "")) ? replacement : match);
+  if (rule === "credit_card") return value.replace(pattern, (match, start: number) => isOrdinaryDecimal(value, match, start) ? match : replacement);
   return value.replace(pattern, replacement);
 }
 
@@ -76,7 +84,7 @@ function redactPhones(value: string, rules: RedactionRule[]) {
     const tokens = match.trim().split(/\s+/);
     // "to%202026-12-31": the first two digits belong to the escape in front of the date.
     const isEncodedDate = value[start - 1] === "%" && isDateOrVersion(match.slice(2));
-    if (isEncodedDate || tokens.every(isDateOrVersion)) return match;
+    if (isEncodedDate || tokens.every(isDateOrVersion) || isOrdinaryNumber(match, value, start)) return match;
     const labelled = specific.reduce(applyRule, match);
     return /\d/.test(labelled) ? PATTERNS.phone.replacement : labelled;
   });
@@ -120,6 +128,7 @@ function redactText(value: string, pass: Pass): string {
   const inside = { ...pass, depth: depth + 1 };
   const rules: JsonRules = {
     clean: (text) => redactText(text, inside),
+    isMeasurement,
     isTokenList: (key) => hidesSecrets && TOKEN_LIST.test(key),
     looksLikeCredential,
     isReason: (text) => isError && isReason(text),
@@ -371,12 +380,12 @@ function redactShareString(value: string, limit: EncodedLimit): string {
 }
 
 /** `inJson` is true inside JSON text a customer sent, where a long whole number can be a phone or a card. */
-function redactShareValue(value: unknown, depth: number, limit: EncodedLimit, inJson = false): unknown {
+function redactShareValue(value: unknown, depth: number, limit: EncodedLimit, inJson = false, field = ""): unknown {
   if (typeof value === "string") {
     const trimmed = value.trim();
     if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
       try {
-        return JSON.stringify(redactShareValue(JSON.parse(trimmed), depth + 1, limit, true));
+        return JSON.stringify(redactShareValue(JSON.parse(trimmed), depth + 1, limit, true, field));
       } catch {
         // Not JSON: fall through to plain string masking.
       }
@@ -385,16 +394,17 @@ function redactShareValue(value: unknown, depth: number, limit: EncodedLimit, in
   }
   if (inJson && typeof value === "number") {
     const text = String(value);
+    if (isMeasurement(text, field)) return value;
     const masked = redactShareString(text, limit);
     return masked === text ? value : masked;
   }
   if (!value || typeof value !== "object") return value;
   if (depth > SHARE_MAX_DEPTH) return "[REDACTED_DEEP]";
-  if (Array.isArray(value)) return value.map((entry) => redactShareValue(entry, depth + 1, limit, inJson));
+  if (Array.isArray(value)) return value.map((entry) => redactShareValue(entry, depth + 1, limit, inJson, field));
   return Object.fromEntries(
     Object.entries(value).map(([key, item]) => [
       key,
-      (SENSITIVE_KEY.test(key) || isSecretName(key)) && item !== null && item !== undefined ? SECRET_MASK : redactShareValue(item, depth + 1, limit, inJson),
+      (SENSITIVE_KEY.test(key) || isSecretName(key)) && item !== null && item !== undefined ? SECRET_MASK : redactShareValue(item, depth + 1, limit, inJson, key),
     ]),
   );
 }

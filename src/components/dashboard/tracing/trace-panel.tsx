@@ -55,7 +55,8 @@ import { classifyRepeatedCalls } from "@/lib/evidence-classifier";
 import { isInternalCall } from "@/lib/internal-calls";
 import { spokenLines } from "@/lib/voice-calls/spoken";
 import { findSaidDoneDidNothing } from "@/lib/said-done";
-import type { SentencePart } from "@/lib/cause-from-steps";
+import { unknownToolSentence, type SentencePart } from "@/lib/cause-from-steps";
+import { findUnknownTool, type UnknownTool } from "@/lib/unknown-tool";
 import { stepKind, TraceGraph, TraceTimeline, TypeIcon } from "./trace-views";
 
 type Span = {
@@ -91,7 +92,7 @@ const MAX_REQUEST = 80;
 const REPOSITORY = /^[A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}$/;
 
 /** What the strip above a run says about the step that broke it, and the text it hands to a coding agent. */
-export function stripFailure(spans: FixPromptSpan[], problem: { spanId: string; reason: ProblemReason; endedRun?: boolean }, run: {
+export function stripFailure(spans: FixPromptSpan[], problem: { spanId: string; reason: ProblemReason; endedRun?: boolean; unknown?: UnknownTool }, run: {
   /** Steps that failed besides this one. */
   others: number;
   tags?: string[]; after?: "went on" | "running"; textFor: (prompt: string) => string;
@@ -102,7 +103,11 @@ export function stripFailure(spans: FixPromptSpan[], problem: { spanId: string; 
   const step = ordered.find((span) => span.spanId === problem.spanId);
   if (!step) return null;
   const name = { step: step.spanId, name: run.nameOf(step.spanId) };
-  if (problem.reason !== "error") {
+  if (problem.unknown) {
+    const said = unknownToolSentence(problem.unknown, name);
+    return { title: said.title, line: said.detail, others: 0, calm: true };
+  }
+  if (problem.reason !== "error" && problem.reason !== "unknown-tool") {
     const what = { "empty-output": " came back empty", "invalid-json": " returned broken JSON", "error-result": " gave back an error as its result" }[problem.reason];
     return { title: [name, what], line: ["It didn't report an error, so the agent may have gone on without noticing."], others: 0, calm: true };
   }
@@ -464,11 +469,13 @@ export function TracePanel({ projectId, runId, summary, view, onView, onClose, o
     const ending = endingFailure(normalized);
     if (ending) return { spanId: ending.step.spanId, reason: "error" as const, endedRun: ending.endedRun };
     const recoveredIds = recoveredFailures(normalized);
+    const unknown = findUnknownTool(normalized);
+    if (unknown) return { spanId: unknown.spanId, reason: "unknown-tool" as const, unknown };
     return firstProblemSpan(normalized.filter((span) => !recoveredIds.has(span.spanId) && !failures.has(span.spanId) && !isFailed(span)));
   }, [shownSpans, failures]);
   // A run opens on the step the banner names. When every failure was retried past, it opens on the first of them.
-  // A killed run opens on the innermost step that never finished, and one without errors that kept repeating a call on that call.
-  const hungStep = useMemo(() => hungStepId(shownSpans.map((span) => ({ ...span, createdAt: toIso(span.createdAt) })), summary), [summary, shownSpans]);
+  // A killed run opens on the innermost step that never finished, one that asked for an unknown tool on that model call, and one without errors that kept repeating a call on that call.
+  const hungStep = useMemo(() => hungStepId(shownSpans.map((span) => ({ ...span, createdAt: toIso(span.createdAt) })), summary) ?? (problem?.reason === "unknown-tool" ? problem.spanId : undefined), [summary, shownSpans, problem]);
   const loop = useMemo(() => repeatedCallChip(spans ?? []), [spans]);
   const openingFailure = problem?.reason === "error" ? problem.spanId : earliestFailure ?? hungStep ?? (loop && loop.count >= REPEATS_WITHOUT_ERROR ? loop.spanIds[0] : undefined);
   const selectedId = visibleStepId(requestedId, bySpanId, openingFailure);

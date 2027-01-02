@@ -513,6 +513,20 @@ describe("stripFailure", () => {
   });
 });
 
+it("says which tool a model asked for that the agent does not have, and opens on that call without calling the run failed", () => {
+  const step = (spanId: string, second: number, more: object) => ({ spanId, parentSpanId: "root", spanType: "llm_call", createdAt: `2027-01-02T05:00:0${second}.000Z`, latencyMs: 900, costUsd: 0, modelId: "gpt-5-mini", input: "[]", ...more });
+  rememberSpans("p1", "run_unknown_tool", [
+    step("root", 0, { parentSpanId: "", spanType: "run_end", modelId: "", toolName: "support-agent", output: "Order A1 shipped." }),
+    step("asks", 1, { input: JSON.stringify({ tools: [{ type: "function", name: "lookup_order" }] }), output: JSON.stringify([{ type: "tool_use", id: "t1", name: "web_search", input: {} }]) }),
+    step("ends", 2, { input: JSON.stringify([{ type: "tool_result", tool_use_id: "t1", content: "Unknown tool: web_search" }]), output: "Order A1 shipped." }),
+  ] as never);
+  const html = renderToStaticMarkup(createElement(TracePanel, { projectId: "p1", runId: "run_unknown_tool", summary: undefined, view: "tree", onView: () => {}, onClose: () => {}, onFilter: () => {}, onStep: () => {} }));
+  expect(strip(html)).toContain("gpt-5-mini asked for web_search , a tool your agent doesn&#x27;t have");
+  expect(strip(html)).toContain("It could use lookup_order . Add the tool, or tell the model which tools it has.");
+  expect(html).toMatch(/id="step-asks"[\s\S]*?aria-current="true"[\s\S]*?id="step-ends"/);
+  expect(html).not.toContain("1 error");
+});
+
 it("leaves out the output of a failed step only when it is empty or repeats the error", () => {
   const error = { errorType: "Error", errorMessage: "no stock" };
   for (const output of ["", "null", "no stock", '"Error: no stock"', '{"error":"no stock","ok":false}']) expect(outputRepeatsError({ ...error, output }), output).toBe(true);

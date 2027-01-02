@@ -1,3 +1,4 @@
+import { runLabelRow } from "./run-labels";
 import { describe, expect, it } from "vitest";
 import { classifyRun, FAILURE_TYPES, type ClassifySpan } from "./failure-types";
 
@@ -393,4 +394,26 @@ it("never ends the reason on half an emoji", () => {
     const label = classifyRun([span("a", { spanType: "error", modelId: "gpt-4o", errorType: `${"x".repeat(pad)}😀 more` })], { status: "failed" });
     expect(label?.evidence).not.toMatch(/[\uD800-\uDBFF]$/);
   }
+});
+
+describe("classifyRun, a tool the agent does not have", () => {
+  const time = (second: number) => `2027-01-02T05:00:0${second}.000Z`;
+  const call = { id: "c1", type: "function", function: { name: "web_search", arguments: "{}" } };
+  const asks = { spanId: "asks", parentSpanId: "root", spanType: "llm_call", createdAt: time(1), input: "[]", output: JSON.stringify([{ message: { role: "assistant", content: null, tool_calls: [call] } }]) };
+  const ends = { spanId: "ends", parentSpanId: "root", spanType: "llm_call", createdAt: time(2), input: JSON.stringify([{ role: "tool", tool_call_id: "c1", content: "Unknown tool: web_search" }]), output: "Order A1 shipped." };
+  const root = { spanId: "root", spanType: "run_end", createdAt: time(0) };
+
+  it("names the model call that asked, and never calls a run that finished failed", () => {
+    expect(classifyRun([root, asks, ends], { status: "completed" })).toMatchObject({ type: "bad_tool_input", recovered: true, stepId: "asks", evidence: "The model asked for web_search, a tool your agent doesn't have" });
+    expect(runLabelRow("p", "r", [root, asks, ends], { status: "completed" }).status).toBe("recovered");
+  });
+
+  it("puts an action the answer wrongly reports first", () => {
+    expect(classifyRun([root, asks, { ...ends, output: "I've refunded your order." }], { status: "completed" })?.type).toBe("claimed_without_doing");
+  });
+
+  it("names it as the cause when the library ended the run on it", () => {
+    const failed = { ...root, spanType: "error", errorType: "ModelBehaviorError", errorMessage: "Tool web_search not found in agent Support" };
+    expect(classifyRun([failed, asks], { status: "failed" })).toMatchObject({ type: "bad_tool_input", recovered: false, stepId: "asks" });
+  });
 });

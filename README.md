@@ -50,7 +50,7 @@ capture → diagnose → assign → fix → verify → prevent
 
 - Traces: nested runs, LLM calls, tool calls, retries and errors in one timeline.
 - Costs: spend per run, per model and per release.
-- Alerts when a run fails, slows down or costs too much.
+- An email when a run fails, on every plan. Alert rules for slow or costly runs, by email or Slack, on Pro and Team.
 - Evals: datasets, scores and experiments to test a fix before you ship it.
 - Prompt versions and labels, linked to the traces that used them.
 - SDKs that fail safe. If Uncoil is down, your agent keeps running. The one exception is the optional remote kill switch, which stops a run it cannot check.

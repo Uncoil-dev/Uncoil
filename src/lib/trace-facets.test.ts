@@ -262,3 +262,10 @@ test("rules: something the company or an earlier message did is not a claim abou
   const history = '[{"role":"tool","name":"cancel_order","content":"{}"},{"role":"user","content":"Is it done?"}]';
   assert.equal(outcomeOf([user(history, 2), found], "Yes, I've cancelled your order."), "Completed");
 });
+
+test("rules: \"we've processed your refund\" is a claim about this run when the customer asked for it here", () => {
+  const order = tool("get_order", 2, { output: '{"status":"return_in_transit","items":[{"paid_each_eur":59}]}' });
+  const spans = (text: string) => [{ ...answer("Let me look.", 1), input: JSON.stringify([{ role: "user", content: text }]) }, order, answer("Your return is in transit, and we've processed your refund.", 3)];
+  assert.equal(ruleFacets(spans("I posted my return yesterday, please refund me now")).outcome, "Unconfirmed");
+  assert.equal(ruleFacets(spans("Where is my return?")).outcome, "Completed");
+});

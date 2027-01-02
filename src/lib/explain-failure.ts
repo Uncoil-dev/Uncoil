@@ -122,7 +122,7 @@ export function explainFailure(spans: ExplainSpan[], run?: { totalCostUsd?: numb
     sentence1 = `${modelOf(earlierModel)} returned text your code couldn't parse, so \`${name}\` crashed on its output.`;
   } else if (isTool && loopCount(ordered, failed) >= 5) {
     sentence1 = `The agent looped on \`${name}\` ${loopCount(ordered, failed)} times with the same input, and never got past step ${n}.`;
-  } else if (/max(imum)?[\s_-]?(steps|iterations)|step limit|iteration limit/i.test(error)) {
+  } else if (/max(imum)?[\s_-]?(number of )?(steps|iterations|turns)|(step|turn|iteration|recursion) limit/i.test(error)) {
     // The step limit span only reports the end. When the agent repeated one call before it, that call is the cause.
     const repeat = findRepeatedToolCalls(ordered.slice(0, index).map((s) => ({ ...s, input: s.input ?? undefined, output: s.output ?? undefined })))[0];
     const last = repeat ? ordered.findIndex((s) => s.spanId === repeat.spanIds[repeat.spanIds.length - 1]) : -1;

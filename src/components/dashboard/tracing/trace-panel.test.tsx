@@ -413,6 +413,11 @@ describe("TracePanel repeat chip", () => {
     expect(chip([call("a", 1, {}), call("b", 2, {}), call("c", 3, {})])).toContain("Looped x3");
   });
 
+  it("says Stuck when the run ended at its step limit on the repeated call", () => {
+    const end = call("end", 0, { spanType: "run_end", toolName: "", input: "", output: "Stopped after 3 steps." });
+    expect(chip([end, call("a", 1, {}), call("b", 2, {}), call("c", 3, {})])).toContain("Stuck x3");
+  });
+
   it("omits it when the panel would call the repeats polling", () => {
     const poll = { toolName: "check_job_status", input: '{"job":"j1"}', output: '{"status":"pending"}' };
     expect(chip([call("a", 1, poll), call("b", 2, poll), call("c", 3, poll)])).not.toContain("Looped");
@@ -451,6 +456,13 @@ describe("TracePanel failure banner", () => {
     const { banner, detail } = open([{ ...root, errorType: "KeyError", errorMessage: "'total'" }, lookup]);
     expect(banner).toMatch(/^refund-agent failed .* 1 more step failed\./);
     expect(detail).toBe("refund-agent");
+  });
+
+  it("opens a run that hit its turn limit on the call it kept repeating", () => {
+    const again = [1, 2, 3].map((n) => ({ ...lookup, ...at(n), spanId: `again${n}`, errorType: "", errorMessage: "", input: '{"id":7}', output: '{"total":12}' }));
+    const { banner, detail } = open([{ ...root, errorType: "MaxTurnsExceeded", errorMessage: "Max turns (10) exceeded" }, ...again]);
+    expect(banner).toMatch(/^The agent hit its step limit/);
+    expect(detail).toBe("lookup_customer");
   });
 
   it("does not claim a step ended a run whose agent finished or has not reported yet", () => {

@@ -9,6 +9,7 @@ import {
 } from "../index";
 import { createId } from "../id";
 import { ignoreRejection } from "../callback";
+import { clock, msSince } from "../clock";
 import { causeStepId, nextMoment, readableError } from "../cause";
 import type { GuardStep } from "../guard";
 import { stepOpened } from "../unfinished";
@@ -96,6 +97,7 @@ export function observation(
     if (!scope?.reportOnly) throw stop;
   }
   const start = scope?.startedAt ?? Date.now();
+  const begun = clock() - (scope?.startedAt === undefined ? 0 : Date.now() - start);
   const startMoment = nextMoment();
   let ended = false;
   const data: SpanData = {
@@ -196,7 +198,7 @@ export function observation(
         }
     },
     token() {
-      data.ttftMs ??= Date.now() - start;
+      data.ttftMs ??= msSince(begun);
     },
     /** `facts` are not recorded as such: the late input and whether the error hides its cause are for the run's guard, and `endedAt` is when the step ended if that was before now. */
     finish(output?: unknown, error?: unknown, cancelled = false, facts: { input?: unknown; vagueError?: boolean; endedAt?: number } = {}) {
@@ -209,7 +211,7 @@ export function observation(
   };
   function describe(output: unknown, thrown: unknown, cancelled: boolean, facts: { input?: unknown; vagueError?: boolean; endedAt?: number }) {
     const error = readableError(thrown);
-    data.latencyMs = (facts.endedAt ?? Date.now()) - start;
+    data.latencyMs = facts.endedAt === undefined ? msSince(begun) : Math.max(0, facts.endedAt - start);
     data.output =
       options.captureOutput === false ? "[not captured]" : (output ?? "");
     if (error !== undefined || cancelled) {

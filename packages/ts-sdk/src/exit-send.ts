@@ -1,3 +1,4 @@
+import { clock } from "./clock";
 import type { Spool } from "./spool";
 
 /** A span whose request has no answer yet. */
@@ -51,7 +52,7 @@ Promise.all(Array.from({ length: 8 }, lane)).finally(() => { Atomics.store(slots
  */
 export function sendUnsentSpans(waitMs = EXIT_WAIT_MS) {
   // A pause Uncoil asked for that outlasts the wait would only end in refusals; with `spool` on those spans stay on disk for the next start.
-  const spans = [...unsentSpans].filter((span) => span.heldUntil() <= Date.now() + waitMs);
+  const spans = [...unsentSpans].filter((span) => span.heldUntil() <= clock() + waitMs);
   unsentSpans.clear();
   if (spans.length === 0) return;
   try {

@@ -4,6 +4,7 @@
  */
 
 import { ignoreRejection } from "./callback";
+import { clock, msSince } from "./clock";
 import { readableError } from "./cause";
 import { createBudget, shorten } from "./json";
 import { warn } from "./warn";
@@ -316,7 +317,7 @@ export class SpendGuard {
   readonly sessionId?: string;
   private readonly policy: GuardPolicy;
   private readonly controller = new AbortController();
-  private readonly startedAt = Date.now();
+  private readonly startedAt = clock();
   private costUsd = 0;
   private reservedUsd = 0;
   private maxStepCost = 0;
@@ -378,7 +379,7 @@ export class SpendGuard {
   async start() {
     const remote = this.policy.remote;
     if (!remote || this.receipt || this.remoteTimer) return;
-    this.remoteOkAt = Date.now();
+    this.remoteOkAt = clock();
     await this.refresh(true);
     if (this.receipt || this.closed) return;
     this.remoteTimer = setInterval(() => { void this.refresh(); }, remote.refreshMs ?? 2_000);
@@ -394,12 +395,12 @@ export class SpendGuard {
         remote.check(),
         new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error(`no answer within ${maxStale} ms`)), maxStale); }),
       ]);
-      this.remoteOkAt = Date.now();
+      this.remoteOkAt = clock();
       if (this.closed) return;
       this.remoteCapUsd = typeof answer?.maxCostUsd === "number" && answer.maxCostUsd > 0 ? answer.maxCostUsd : undefined;
       if (answer?.halted) this.kill(answer.reason || "Stopped by kill switch.", answer.scope);
     } catch (error) {
-      if (!this.closed && (first || Date.now() - this.remoteOkAt >= maxStale)) this.staleRemote(error);
+      if (!this.closed && (first || clock() - this.remoteOkAt >= maxStale)) this.staleRemote(error);
     } finally {
       if (timer) clearTimeout(timer);
     }
@@ -413,7 +414,7 @@ export class SpendGuard {
 
   /** Stop a run that has gone past `maxDurationMs`, even in the middle of a step. */
   enforceDeadline() {
-    const elapsed = Date.now() - this.startedAt;
+    const elapsed = msSince(this.startedAt);
     const max = this.policy.maxDurationMs;
     if (max !== undefined && elapsed >= max && !this.receipt && !this.closed) {
       this.trip({ primitive: "cost_cap", reason: "max_duration_ms", message: "The run has used up its time limit.", threshold: max, observed: elapsed });
@@ -503,11 +504,11 @@ export class SpendGuard {
     let primitive: GuardPrimitive = "kill_switch";
     try {
       const remote = this.policy.remote;
-      if (remote && this.remoteTimer && Date.now() - this.remoteOkAt >= (remote.maxStaleMs ?? 10_000)) this.staleRemote();
+      if (remote && this.remoteTimer && clock() - this.remoteOkAt >= (remote.maxStaleMs ?? 10_000)) this.staleRemote();
       if (this.receipt) throw new GuardStopError(this.receipt);
       primitive = "cost_cap";
       const p = this.policy;
-      const elapsed = Date.now() - this.startedAt;
+      const elapsed = msSince(this.startedAt);
       if (p.maxDurationMs !== undefined && elapsed >= p.maxDurationMs) this.limit(step, "max_duration_ms", p.maxDurationMs, elapsed, "The run has used up its time limit.");
       if (p.maxSteps !== undefined && this.steps + 1 > p.maxSteps) this.limit(step, "max_steps", p.maxSteps, this.steps + 1, "The run would start more steps than allowed.");
       const reserve = p.estimateCostUsd ? ignoreRejection(p.estimateCostUsd(step)) : step.type === "llm" ? this.maxStepCost : 0;
@@ -674,7 +675,7 @@ export class SpendGuard {
       failedClosed: false, ...rest,
       runId: this.runId, agent: this.agent,
       ...(attemptedStep ? { attemptedStep: { name: attemptedStep.name, type: attemptedStep.type } } : {}),
-      spent: { costUsd: this.costUsd, tokens: this.tokens, steps: this.steps, durationMs: Date.now() - this.startedAt },
+      spent: { costUsd: this.costUsd, tokens: this.tokens, steps: this.steps, durationMs: msSince(this.startedAt) },
       trail: this.trail,
       ...(this.lastCheckpoint !== undefined ? { checkpoint: this.lastCheckpoint } : {}),
       ...(this.policy.dryRun ? { dryRun: true } : {}),

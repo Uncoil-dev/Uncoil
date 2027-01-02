@@ -15,6 +15,7 @@ import { readEnv, workingDirectory } from "./env";
 import { countStep, createStepLimit, StepLimitError, type StepLimit } from "./step-limit";
 import { nodeModules, Spool } from "./spool";
 import { currentChainId, openChainSteps } from "./integrations/langchain-context";
+import { clock, msSince } from "./clock";
 import { isFinalStatus, sendUnsentSpans, unsentSpans, type UnsentSpan } from "./exit-send";
 import { noteStart, notesAreOff, rememberRun } from "./recent-runs";
 import * as signals from "./signals";
@@ -743,7 +744,7 @@ const pauseListeners = new Set<() => void>();
 
 async function waitFor(sends: Set<Promise<unknown>>, timeoutMs: number, waitsForNextTry = timeoutMs > DEFAULT_FLUSH_MS): Promise<boolean> {
   if (sends.size === 0) return true;
-  const deadline = Date.now() + timeoutMs;
+  const deadline = clock() + timeoutMs;
   let onPause = () => {};
   let timer: ReturnType<typeof setTimeout> | undefined;
   // setTimeout fires immediately for Infinity or anything above 2^31-1 ms, so cap the wait at the largest delay it accepts.
@@ -805,7 +806,7 @@ function installExitFlush() {
   const proc = (globalThis as { process?: { on?: (event: string, listener: () => void) => unknown } }).process;
   if (typeof proc?.on !== "function") return;
   exitFlushInstalled = true;
-  proc.on("beforeExit", () => { finishedAt ??= Date.now(); return waitFor(pendingSends, DEFAULT_FLUSH_MS, true); });
+  proc.on("beforeExit", () => { finishedAt ??= clock(); return waitFor(pendingSends, DEFAULT_FLUSH_MS, true); });
   proc.on("exit", () => {
     noteOpenSteps(); // without them a run cut off here has only its good steps, and reads as completed
     sendUnsentSpans();
@@ -1110,10 +1111,10 @@ export class UncoilClient {
       if (header && Number.isNaN(retryAfter)) retryAfter = (Date.parse(header) - Date.now()) / 1000;
       const pauseMs = Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter * 1000 : 0;
       if (await this.reportPlanLimit(response.clone())) {
-        this.planUsedUpUntil = Date.now() + Math.min(pauseMs, 3_600_000);
+        this.planUsedUpUntil = clock() + Math.min(pauseMs, 3_600_000);
         return false;
       }
-      this.pausedUntil = Date.now() + Math.min(pauseMs || 1000, MAX_RATE_LIMIT_PAUSE_MS);
+      this.pausedUntil = clock() + Math.min(pauseMs || 1000, MAX_RATE_LIMIT_PAUSE_MS);
       const limit = Number(response.headers.get("X-RateLimit-Limit") || NaN);
       this.maxOpen = limit < SMALL_LIMIT_PER_MINUTE ? 1 : MAX_OPEN_REQUESTS_NEAR_LIMIT;
       this.takenSinceGrowth = 0;
@@ -1148,7 +1149,7 @@ export class UncoilClient {
   private async record(data: SpanData): Promise<void> {
     if (!this.apiKey || isUnrecorded()) return;
     if (!data.runId && currentRunId() === 'unknown') return this.ingestAlone(data);
-    if (Date.now() < this.planUsedUpUntil) { this.log(`dropped span "${data.toolName ?? data.spanType}": the plan's spans are used up`); return; }
+    if (clock() < this.planUsedUpUntil) { this.log(`dropped span "${data.toolName ?? data.spanType}": the plan's spans are used up`); return; }
 
     const context = activeStep();
     const spanId = data.spanId || createId();
@@ -1172,6 +1173,7 @@ export class UncoilClient {
       parentSpanId,
       createdAt: data.createdAt || new Date().toISOString(),
       ...(badCost ? { costUsd: undefined } : {}),
+      ...(data.latencyMs !== undefined && !isUsableNumber(data.latencyMs) ? { latencyMs: data.latencyMs < 0 ? 0 : undefined } : {}),
       metadata,
       release: data.release ?? run.release,
       environment: data.environment ?? run.environment,
@@ -1242,7 +1244,7 @@ export class UncoilClient {
     pendingSends.add(send);
     heldUntil.set(send, (waitsForNextTry) => this.sendsHeldUntil(waitsForNextTry));
     this.waiting.push({
-      body, spanId: span.spanId, runId: span.runId ?? "", name: String(span.toolName ?? span.spanType), refusals: 0, queuedAt: Date.now(), failuresWhileUp: 0, acceptedAtStart: 0, failures: 0, notBefore: 0,
+      body, spanId: span.spanId, runId: span.runId ?? "", name: String(span.toolName ?? span.spanType), refusals: 0, queuedAt: clock(), failuresWhileUp: 0, acceptedAtStart: 0, failures: 0, notBefore: 0,
       done: (accepted) => {
         settle(accepted);
         unsentSpans.delete(unsent);
@@ -1270,7 +1272,7 @@ export class UncoilClient {
 
   private sendsHeldUntil(waitsForNextTry: boolean) {
     if (this.waiting.length === 0 || this.openRequests > 0) return 0;
-    const now = Date.now();
+    const now = clock();
     const nextTry = Math.max(this.pausedUntil, Math.min(...this.waiting.map((span) => span.notBefore)));
     if (this.mayHangAgain(now) && (finishedAt !== undefined || !waitsForNextTry)) return Infinity;
     // A pause Uncoil asked for ends at a known time, and what waits is then taken.
@@ -1289,14 +1291,14 @@ export class UncoilClient {
 
   private wakeAt(time: number) {
     clearTimeout(this.wakeTimer);
-    this.wakeTimer = setTimeout(() => this.sendWaiting(), time - Date.now());
+    this.wakeTimer = setTimeout(() => this.sendWaiting(), time - clock());
     // The timer alone does not keep a finished script running for up to a minute.
     (this.wakeTimer as { unref?: () => void }).unref?.();
   }
 
   /** Uncoil could not be reached: hold all sends back for a while, longer each time. Requests that failed together count once. */
   private pauseForOutage(span: WaitingSpan, retryAfter: number, mayBeTheSpan: boolean) {
-    const now = Date.now();
+    const now = clock();
     this.failingSince ??= now;
     const another = this.lastFailed !== undefined && this.lastFailed !== span;
     this.lastFailed = span;
@@ -1312,8 +1314,8 @@ export class UncoilClient {
   private keepForOutage(span: WaitingSpan): boolean {
     if (span.acceptedAtFailure !== undefined && this.acceptedSpans > span.acceptedAtFailure) span.failuresWhileUp++;
     span.acceptedAtFailure = this.acceptedSpans;
-    if (this.outageTries === 0) span.notBefore = Date.now() + Math.min(FIRST_OUTAGE_PAUSE_MS * 2 ** span.failures++, MAX_OUTAGE_PAUSE_MS);
-    const oldest = Date.now() - MAX_OUTAGE_WAIT_MS;
+    if (this.outageTries === 0) span.notBefore = clock() + Math.min(FIRST_OUTAGE_PAUSE_MS * 2 ** span.failures++, MAX_OUTAGE_PAUSE_MS);
+    const oldest = clock() - MAX_OUTAGE_WAIT_MS;
     const tooOld = this.waiting.filter((other) => other.queuedAt < oldest);
     if (tooOld.length > 0) this.waiting = this.waiting.filter((other) => other.queuedAt >= oldest);
     for (const other of tooOld) other.done(false);
@@ -1324,7 +1326,7 @@ export class UncoilClient {
   /** Starts as many waiting spans as may be open at once, oldest first. During a pause it only sets a timer for the end of it. */
   private readonly wake = () => this.sendWaiting();
   private sendWaiting() {
-    const now = Date.now();
+    const now = clock();
     if (now < this.planUsedUpUntil) {
       // Uncoil refuses all of them until the plan resets; with `spool` on they stay on disk for a later start.
       for (const span of this.waiting.splice(0)) span.done(false);
@@ -1419,13 +1421,13 @@ export class UncoilClient {
       }
       if (response.ok) {
         this.acceptedSpans++;
-        lastAcceptedAt = Date.now();
+        lastAcceptedAt = clock();
       }
       const refused = await this.checkIngestResponse(response);
       return isOutageStatus(response.status) ? "unreachable" : refused ? "refused" : "done";
     } catch (err) {
       this.hangs = (err as Error)?.name === "TimeoutError";
-      if (this.hangs) lastTimeoutAt = Date.now();
+      if (this.hangs) lastTimeoutAt = clock();
       this.pauseForOutage(span, 0, this.hangs);
       this.report(new UncoilError("network", `Could not reach Uncoil (${(err as Error)?.message ?? err}).`, `Check your internet connection and the host setting. Your app keeps running. ${this.outageFate()}`));
       return "unreachable";
@@ -1675,6 +1677,7 @@ export class UncoilClient {
       for (let attempt = 1; attempt <= maxAttempts; attempt++) {
         const spanId = createId();
         const startTime = Date.now();
+        const begun = clock();
         // The server adds the latency to find when a step ended, so it needs the start, not the moment of recording.
         const createdAt = new Date(startTime).toISOString();
 
@@ -1735,7 +1738,7 @@ export class UncoilClient {
 
         try {
           const result = await call(currentModel, controller.signal);
-          const latencyMs = Date.now() - startTime;
+          const latencyMs = msSince(begun);
           let costUsd = 0;
           if (calculateCost) {
             // The model already answered, so a cost function that throws must not look like a failed call and run it again.
@@ -1776,7 +1779,7 @@ export class UncoilClient {
 
           return result;
         } catch (thrown) {
-          const latencyMs = Date.now() - startTime;
+          const latencyMs = msSince(begun);
           if (latencyTimer) clearTimeout(latencyTimer);
           lastError = thrown;
           const error = readableError(thrown);
@@ -1921,6 +1924,7 @@ export async function span<T>(name: string, fn: (step: Step) => T | Promise<T>, 
   // A step outside any run gets a run of its own, which has to end with it.
   const ownRunRoot = !options.root && inheritedRun === "unknown" ? createId() : undefined;
   const started = Date.now();
+  const begun = clock();
   const startedAt = nextMoment();
   const outer = !options.root && parent?.runId === runId ? parent : undefined;
   const isAgent = options.root || options.nested;
@@ -1956,7 +1960,7 @@ export async function span<T>(name: string, fn: (step: Step) => T | Promise<T>, 
       const failed = thrown !== undefined;
       void client.ingest({
         spanId: step.id, runId, parentSpanId: options.root ? undefined : parentSpanId, toolName: name,
-        spanType: options.root ? (failed ? 'error' : 'run_end') : step.type, latencyMs: Date.now() - started, costUsd: 0,
+        spanType: options.root ? (failed ? 'error' : 'run_end') : step.type, latencyMs: msSince(begun), costUsd: 0,
         createdAt: new Date(started).toISOString(), ...(failed ? { errorType: 'Error' } : {}),
       });
     }
@@ -1982,7 +1986,7 @@ export async function span<T>(name: string, fn: (step: Step) => T | Promise<T>, 
       input: step.input,
       // An agent that returned still has an answer to show next to the reason it failed.
       output: failed && thrown !== step.failure ? message : client.captureAllText ? step.output : step.heldOutput ?? step.output,
-      latencyMs: Date.now() - started,
+      latencyMs: msSince(begun),
       costUsd: 0,
       createdAt: new Date(started).toISOString(),
       metadata: withErrorCode({ ...step.metadata, ...(endsRun ? { stepType: step.type } : {}), ...(causeId ? { causeStepId: causeId } : {}) }, failed ? error : undefined),

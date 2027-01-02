@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { analyzeLog, classifyError, formatMs } from "./log-checker.ts";
+import { adviceFor, analyzeLog, classifyError, formatMs } from "./log-checker.ts";
 
 const trace = [
   { name: "plan", type: "llm", model: "gpt-4o", usage: { prompt_tokens: 1200, completion_tokens: 150 }, duration_ms: 900, start_time: "2026-10-17T10:00:00Z" },
@@ -208,7 +208,8 @@ test("reads a Python crash as one step, with its last line and the place in the 
   assert.match(a.firstFailure?.error ?? "", /^json\.decoder\.JSONDecodeError: Unterminated/);
 
   const logged = analyzeLog(`2026-12-30 14:02:13 INFO calling tool lookup_order\n2026-12-30 14:02:43 ERROR tool lookup_order failed\n${crash}\n\nThe above exception was the direct cause of the following exception:\n\nTraceback (most recent call last):\n  File "/app/tools.py", line 22, in lookup_order\n    raise ToolError("bad arguments") from exc\nToolError: bad arguments\n2026-12-30 14:02:44 INFO run finished`);
-  assert.deepEqual(logged.steps.map((s) => s.status), ["ok", "error", "ok"]);
+  assert.deepEqual(logged.steps.map((s) => s.status), ["error", "ok"]);
+  assert.equal(logged.firstFailure?.durationMs, 30_000);
   assert.equal(logged.firstFailure?.name, "lookup_order");
   assert.match(logged.firstFailure?.error ?? "", /^ToolError: bad arguments \(first error: json\.decoder/);
 
@@ -367,7 +368,7 @@ test("gives advice that fits errors people paste often", () => {
 
 test("reads very long lines and many crashes quickly", () => {
   const started = performance.now();
-  for (const text of ["timeout".repeat(100_000), `INFO "${"a".repeat(500_000)}`, "error: {[\n".repeat(30_000), 'Traceback (most recent call last):\n  File "a.py", line 1, in x\nValueError: y\n\n'.repeat(10_000)]) analyzeLog(text);
+  for (const text of ["timeout".repeat(100_000), "ERROR the same long failure again\n".repeat(60_000), `INFO "${"a".repeat(500_000)}`, "error: {[\n".repeat(30_000), 'Traceback (most recent call last):\n  File "a.py", line 1, in x\nValueError: y\n\n'.repeat(10_000), 'Traceback (most recent call last):\n  File "a.py", line 1, in x\nValueError: y\n\nDuring handling of the above exception, another exception occurred:\n\n'.repeat(8_000)]) analyzeLog(text);
   assert.ok(performance.now() - started < 3_000);
 });
 
@@ -390,4 +391,157 @@ test("says so when a step only mentions a failure", () => {
     assert.deepEqual(a.findings.filter((f) => f.severity !== "tip").map((f) => [f.id, f.stepIndexes]), [["mentioned-failure", [1]]]);
   }
   assert.ok(!analyzeLog("INFO start, timeout=30s\nINFO tool rows ok: 502 rows\nINFO done").findings.some((f) => f.id === "mentioned-failure"));
+});
+
+test("reads a crash that was shortened before it was pasted", () => {
+  assert.equal(analyzeLog("Traceback (most recent call last):\n...\napp.errors.PlanError: no plan left").firstFailure?.error, "app.errors.PlanError: no plan left");
+  assert.equal(analyzeLog("Traceback (most recent call last):\n...\napp.errors.PlanError: no plan left").firstFailure?.name, "app.errors.PlanError");
+  assert.equal(analyzeLog('  File "/app/a.py", line 3, in send\n    raise QueueClosed\napp.queue.QueueClosed').firstFailure?.error, "app.queue.QueueClosed at: raise QueueClosed");
+  assert.equal(analyzeLog('+ Exception Group Traceback (most recent call last):\n  ...\n  | ExceptionGroup: 1 sub-exception\n  +-+---------------- 1 ----------------\n    |   File "/app/a.py", line 3, in go\n    |     run()\n    | ValueError: no city').firstFailure?.error, "ValueError: no city");
+  assert.match(analyzeLog('File "/app/a.py", line 3, in go\n    run()\n  File "/app/b.py", line 9, in run').notes.join(" "), /middle of a crash/);
+  // The exception can also stand above its frames.
+  assert.equal(analyzeLog('2026-03-01 10:00:00 ERROR Task exception was never retrieved\nRuntimeError: no lock held\n  File "/app/a.py", line 503, in go\n    run()\n2026-03-01 10:00:01 INFO done').totals.errors, 1);
+});
+
+test("shows the line behind an exception that has no message", () => {
+  assert.equal(analyzeLog('Traceback (most recent call last):\n  File "/app/a.py", line 3, in <module>\n    assert total == 3\n           ^^^^^^^^^^\nAssertionError').firstFailure?.error, "AssertionError at: assert total == 3");
+});
+
+test("reads Rust and Go panics as one step", () => {
+  const rust = analyzeLog("loading\n\nthread 'main' (41) panicked at src/plan.rs:12:5:\nno step left\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\nbye");
+  assert.deepEqual(rust.steps.map((s) => s.status), ["ok", "error", "ok"]);
+  assert.deepEqual([rust.firstFailure?.name, rust.firstFailure?.error], ["plan.rs line 12", "no step left"]);
+  const go = analyzeLog("loading\npanic: assignment to entry in nil map\n\ngoroutine 1 [running]:\nmain.plan(0x1)\n\t/app/plan.go:12 +0x1d\nmain.main()\n\t/app/main.go:8 +0x1d\nexit status 2");
+  assert.deepEqual(go.steps.map((s) => s.status), ["ok", "error"]);
+  assert.deepEqual([go.firstFailure?.name, go.firstFailure?.error], ["plan.go line 12", "panic: assignment to entry in nil map"]);
+});
+
+test("does not believe the word error when a program puts it on every line", () => {
+  const all = ["starting", "checking files", "3 files checked", "installing", "finished"];
+  const calm = analyzeLog(all.map((l, i) => `10:00:0${i} ERROR ${l}`).join("\n"));
+  assert.equal(calm.totals.errors, 0);
+  const failed = analyzeLog([...all.slice(0, 4), "connection refused"].map((l, i) => `10:00:0${i} ERROR ${l}`).join("\n"));
+  assert.match(failed.firstFailure?.error ?? "", /connection refused/);
+  assert.equal(failed.totals.errors, 1);
+});
+
+test("counts a failure once when it is printed again, and looks past warnings and bare status lines", () => {
+  assert.equal(analyzeLog("ValueError: the city of this order is missing\nAgentError: step failed: the city of this order is missing").totals.errors, 1);
+  assert.match(analyzeLog("warning: signal handler failed: Invalid argument\nbuilding\nError: plan.json: Open failed").firstFailure?.error ?? "", /plan\.json/);
+  assert.match(analyzeLog('HTTP 403\n{"error":{"message":"No usable credential for provider a"}}').firstFailure?.error ?? "", /No usable credential/);
+  assert.equal(analyzeLog(JSON.stringify({ type: "tool_result", is_error: true, content: "no callback given" })).firstFailure?.error, "no callback given");
+  assert.match(analyzeLog("device_run: Exit code 255 (no output)\nstarted").firstFailure?.error ?? "", /255/);
+  assert.equal(analyzeLog("INFO start\nSorry, could not call the tool\nINFO done").findings[0].id, "mentioned-failure");
+});
+
+test("gives no advice on a bug in the code, and none because of a file name or a line number", () => {
+  const cases: Array<[string, string | undefined]> = [
+    ["AttributeError: 'NoneType' object has no attribute 'json'", undefined],
+    ["TypeError: unsupported operand type(s) for +: 'NoneType' and 'str'", undefined],
+    ['RuntimeError: no lock held File "/app/schema.py", line 503, in go', undefined],
+    ["refresh FileNotFoundError", "not-found"],
+    ['{"jsonrpc":"2.0","error":{"message":"Session not found"}}', "not-found"],
+    ["Permission denied @ dir_initialize - /data", "file-access"],
+    ["Free usage limit reached", "quota"],
+    ["The server is busy. Please try again later.", "overloaded"],
+    ["ConnectError: All connection attempts failed", "connection"],
+    ["output_config: Extra inputs are not permitted", "schema"],
+  ];
+  for (const [error, id] of cases) assert.equal(classifyError(error)?.id, id, error);
+});
+
+test("times a tool call until its result, a model request until its answer, and points out an answer given after a failure", () => {
+  const post = 'INFO httpx: HTTP Request: POST https://api.openai.com/v1/chat/completions "HTTP/1.1 200 OK"';
+  const a = analyzeLog([
+    "2026-03-01 10:00:00,000 INFO agent: started",
+    `2026-03-01 10:00:01,000 ${post}`,
+    '2026-03-01 10:00:01,100 INFO agent: tool_call find_customer {"id": 1}',
+    "2026-03-01 10:00:01,400 INFO agent: tool_result find_customer []",
+    `2026-03-01 10:00:03,400 ${post}`,
+    '2026-03-01 10:00:03,500 INFO agent: tool_call send_refund {"customer": null}',
+    "2026-03-01 10:00:03,700 ERROR agent: tool send_refund failed",
+    "ValueError: customer is required",
+    `2026-03-01 10:00:08,700 ${post}`,
+    "2026-03-01 10:00:08,800 INFO agent: final answer: Your refund was sent",
+  ].join("\n"));
+  assert.deepEqual(a.steps.slice(1, 6).map((s) => [s.name, s.kind, s.status, s.durationMs]), [
+    ["api.openai.com", "llm", "ok", 1000], ["find_customer", "tool", "ok", 300], ["api.openai.com", "llm", "ok", 2000], ["send_refund", "tool", "error", 200], ["api.openai.com", "llm", "ok", 5000],
+  ]);
+  assert.deepEqual(a.findings.find((f) => f.id === "answer-after-failure")?.stepIndexes, [4, 6]);
+  // A later call that worked means the agent had something to answer with.
+  const calls = (...results: string[]) => JSON.stringify([...results.flatMap((content, i) => [{ role: "assistant", tool_calls: [{ id: `c${i}`, function: { name: "pay", arguments: `{"try":${i}}` } }] }, { role: "tool", tool_call_id: `c${i}`, content }]), { role: "assistant", content: "Paid" }]);
+  const ids = (log: string) => analyzeLog(log).findings.map((f) => f.id);
+  assert.ok(ids(calls("Error: declined")).includes("answer-after-failure"));
+  assert.ok(!ids(calls("Error: declined", "paid")).includes("answer-after-failure"));
+});
+
+test("reads a crash with a changed head, a missing head or a pasted note in it", () => {
+  const crash = (head: string, middle = "") => failures(`${head}\n${middle}  File "/app/a.py", line 3, in go\n    run()\nValueError: no city`);
+  for (const head of ["Traceback (most recent call last), own frames only:", "Traceback (key frames):"]) assert.deepEqual(crash(head), ["go, a.py line 3 <- ValueError: no city"], head);
+  assert.deepEqual(crash("Traceback (most recent call last):", "<... skipped many lines>\n"), ["go, a.py line 3 <- ValueError: no city"]);
+  const chained = failures('ERROR plan failed\nTraceback (most recent call last):\n  File "/app/a.py", line 3, in go\n    yield step\nGeneratorExit\n\nDuring handling of the above exception, another exception occurred:\n  File "/app/b.py", line 9, in stop\n    reset()\nValueError: made in another context');
+  assert.equal(chained.length, 1);
+  assert.match(chained[0], /ValueError: made in another context/);
+  assert.match(failures('Traceback (most recent call last):\n  File "/app/a.py", line 3, in go\n      ValueError: Tool pay not found.\nAvailable tools: refund')[0], /<- ValueError: Tool pay not found/);
+  const java = failures("com.shop.PlanException: no plan\n    at com.shop.Agent.run(Agent.java:20)\n    ...\nCaused by: java.lang.NoClassDefFoundError: com/shop/Step\n    at com.shop.Plan.go(Plan.java:3)");
+  assert.equal(java.length, 1);
+  assert.match(java[0], /cause: java\.lang\.NoClassDefFoundError/);
+});
+
+test("reads the error of a failed test run, and takes advice from the cause", () => {
+  assert.match(analyzeLog("app/a.py:3: in go\n    run()\nE   app.errors.PlanError: no plan left\n==== short test summary info ====\nERROR tests/test_a.py").firstFailure?.error ?? "", /no plan left/);
+  assert.equal(adviceFor("BeanCreationException: cannot make the client (cause: java.net.ConnectException)")?.id, "connection");
+  assert.equal(adviceFor("RuntimeError: gave up (first error: ModuleNotFoundError: No module named 'a')")?.id, "install");
+});
+
+test("does not read calm status lines, notes and text about errors as failures", () => {
+  const calm = ['time=2026-03-01T10:00:00Z level=INFO msg="waiting for the model" status="server error"', "#   run invalid input twice", "The message of an exception is written for developers", "Error handling is set to send the message to the model"];
+  for (const line of calm) assert.equal(analyzeLog(`${line}\nrun finished`).totals.errors, 0, line);
+  const offline = analyzeLog("2026-03-01T10:00:00Z WARN link attempt 4 failed: Error: The host is offline.\n2026-03-01T10:00:01Z INFO link peer state: failed");
+  assert.match(offline.firstFailure?.error ?? "", /host is offline/);
+  assert.equal(analyzeLog(JSON.stringify({ status: "error", error: "Unknown agent id", role: "cursor" })).firstFailure?.error, "Unknown agent id");
+});
+
+test("reads exceptions printed in other ways", () => {
+  for (const line of ['IssuerMismatchError (kind "metadata"): issuer differs', "ToolCallError | retries: 1", 'AggregateError "" ECONNREFUSED ::1:1025', "worker 12 stopped: SIGKILL", "/app/plan.rb:12:in 'Plan#go': no step left (Plan::EmptyError)"]) assert.equal(analyzeLog(`started\n${line}\nbye`).totals.errors, 1, line);
+  const ruby = analyzeLog("/app/plan.rb:12:in 'Plan#go': no step left (Plan::EmptyError)\n\tfrom /app/main.rb:3:in '<main>'");
+  assert.equal(ruby.steps.length, 1);
+  const task = failures("Task exception was never retrieved\nfuture: <Task finished coro=<go() done>\n         exception=LinkError('link is closed')>\n  File \"/app/a.py\", line 3, in go\n    send()");
+  assert.equal(task.length, 1);
+  assert.match(task[0], /link is closed/);
+  const notebook = analyzeLog("LinkStatusError                     Traceback (most recent call last)\n...\n\nRequestError: unknown field a");
+  assert.equal(notebook.firstFailure?.error, "RequestError: unknown field a");
+  const wrapped = analyzeLog('app.RequestError: temperature is not allowed\n\nThe above exception was the direct cause of the following exception:\n\nTraceback (most recent call last):\n  File "/app/a.py", line 3, in go\n    raise PlanError from exc\napp.PlanError');
+  assert.equal(wrapped.totals.errors, 1);
+  assert.match(wrapped.firstFailure?.error ?? "", /first error: app\.RequestError: temperature is not allowed/);
+});
+
+test("finds an error deep inside JSON, and in a single result", () => {
+  assert.match(analyzeLog(JSON.stringify({ update: "info", _meta: { agent: { error: { code: -32000, kind: "authentication_failed" } } } })).firstFailure?.error ?? "", /authentication_failed/);
+  assert.equal(analyzeLog(JSON.stringify({ session: "s", is_error: true, result: "API key is disabled" })).firstFailure?.error, "API key is disabled");
+  assert.equal(analyzeLog(JSON.stringify({ id: 1, status: "failed", error: "" })).totals.errors, 1);
+  assert.equal(analyzeLog(JSON.stringify({ update: "info", _meta: { agent: { error: null } } })).totals.errors, 0);
+});
+
+test("does not count zero failures, chat text in a request or a heading as failures", () => {
+  for (const line of ["Passed: 3, Failed: 0", "total=14 error=0 warn=2", "12 passed, 0 failed", "No exception. Output:", "finished without errors", '{ "role": "system", "content": "Error: connection error" },', "Full traceback:"]) assert.equal(analyzeLog(`${line}\nrun finished`).totals.errors, 0, line);
+  assert.equal(analyzeLog("Passed: 3, Failed: 1\nrun finished").totals.errors, 1);
+  assert.equal(classifyError("500 Internal Server Error: model startup failed: out of memory")?.id, "memory");
+});
+
+test("keeps later tries apart, and gives side by side calls their own results", () => {
+  const line = "ERROR fetch_order failed: connection refused by orders.internal:8080";
+  assert.equal(analyzeLog(`2026-01-02 10:00:00 ${line}\n2026-01-02 10:00:05 ${line}\n2026-01-02 10:00:15 ${line}`).totals.errors, 3);
+  const calls = "2026-01-02 10:00:00 INFO tool_call: get_order id=1\n2026-01-02 10:00:01 INFO tool_call: get_order id=2\n";
+  const both = analyzeLog(`${calls}2026-01-02 10:00:03 INFO tool get_order returned ok\n2026-01-02 10:00:04 INFO tool get_order failed: HTTP 500`);
+  assert.deepEqual(both.steps.map((s) => [s.status, s.durationMs]), [["ok", 3000], ["error", 3000]]);
+});
+
+test("still sees a failure on a line that also says there was no error", () => {
+  for (const line of ["tool pay stopped without an error message, status 500", "Worker failed without error", "no exception handler for tool pay, crashed"]) assert.equal(analyzeLog(`run started\n${line}`).totals.errors, 1, line);
+});
+
+test("takes the word ERROR at its word when no line says more", () => {
+  const found = analyzeLog(["order 5 rejected by bank", "card not charged", "stock is empty", "customer not notified", "job stopped"].map((l) => `ERROR ${l}`).join("\n"));
+  assert.match(found.firstFailure?.error ?? "", /order 5 rejected by bank/);
 });

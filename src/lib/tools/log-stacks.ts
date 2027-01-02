@@ -11,7 +11,7 @@ const STACK_NOTE = /^\s*(?:Caused by: |Suppressed: |\.\.\. \d+ (?:more|common fr
 const PY_FRAME = /^\s*File ".+", line \d+/;
 /** People cut the middle out of a crash before they paste it. */
 const HEAD = "Traceback (most recent call last):";
-const CUT = /^\s*[|+]?\s*(?:\.{3}|…|\[(?:\.{3}|…|snip)\])\s*$/;
+const CUT = /^\s*[|+]?\s*(?:[<[(]?\s*(?:\.{3}|…)(?! \d+ (?:more|common))(?:\s.*|[>\])]*)|-{3,}|[<[(]snip[>\])])\s*$/;
 /** What stands under the frames of a traceback: the name of an exception, with or without a message. */
 const UNDER_FRAMES = /^[A-Za-z_][\w.]*(?::\s|$)/;
 const RUST_PANIC = /^(?:thread '.*' (?:\(\d+\) )?)?panicked at (.+)$/;
@@ -21,11 +21,11 @@ const GO_FRAMES = /^(?:goroutine \d+ |\t|\s{4,}\S+\.go:\d+|[\w./*()\-\[\]{}]+\(.
 const NOTEBOOK_HEAD = /^([\w.]+)\s{2,}Traceback \(most recent call last\)/;
 /** Help that libraries print under their error message. */
 const HELP = /^(?:Error message: |For (?:more|further|troubleshooting|additional)\b|Please (?:retry|try|check|see|visit|contact)\b|(?:handle|future|task|protocol|transport): <)/;
-const LIBRARY = /site-packages|dist-packages|node_modules|[\\/]lib[\\/]python|[\\/]Lib[\\/]|<frozen|<string>|node:/;
+const LIBRARY = /(?:^|[\\/])(?:asyncio|anyio|concurrent[\\/]futures|json|importlib)[\\/]|pydantic[\\/]main\.py|site-packages|dist-packages|node_modules|[\\/]lib[\\/]python|[\\/]Lib[\\/]|<frozen|<string>|node:/;
 /** The bars and corners that Python draws around grouped exceptions. */
 const GROUP_EDGE = /^\s*[|+][-+|\s\d]*/;
 
-export const isStack = (entry: string) => RUST_PANIC.test(entry.split("\n", 1)[0]) || isGoPanic(entry) || /\n/.test(entry) && (/^.*Traceback \(most recent call last\)/m.test(entry) || /^\s+at /m.test(entry));
+export const isStack = (entry: string) => RUST_PANIC.test(entry.split("\n", 1)[0]) || isGoPanic(entry) || /\n/.test(entry) && (entry.split("\n").some((l) => PY_HEAD.test(l)) || /Traceback \(most recent call last\)/.test(entry) || /^\s+at /m.test(entry));
 
 /** Frames of a crash without the exception they led to. */
 export const isStackPart = (text: string) => PY_FRAME.test(text.split("\n", 1)[0]);
@@ -87,7 +87,7 @@ export function foldStacks(raw: string[], failed: (line: string) => boolean): st
     }
     if (JS_FRAME.test(line) && out.length > 0) {
       let end = i;
-      while (end < lines.length && (JS_FRAME.test(lines[end]) || STACK_NOTE.test(lines[end]))) end++;
+      while (end < lines.length && (JS_FRAME.test(lines[end]) || STACK_NOTE.test(lines[end]) || (/^\s/.test(lines[end]) && CUT.test(lines[end])))) end++;
       // Extra fields of the error object follow its last frame in braces.
       if (/\{\s*$/.test(lines[end - 1])) {
         const close = lines.slice(end, end + 200).findIndex((l) => /^\}/.test(l));
@@ -201,7 +201,7 @@ function pythonEnd(lines: string[], head: number): number {
   if (next < lines.length && PY_CHAIN.test(lines[next])) {
     next++;
     while (next < lines.length && !lines[next].trim()) next++;
-    if (next < lines.length && PY_HEAD.test(lines[next])) return pythonEnd(lines, next);
+    if (next < lines.length && (PY_HEAD.test(lines[next]) || PY_FRAME.test(lines[next]))) return pythonEnd(lines, next);
   }
   return i;
 }
@@ -236,7 +236,7 @@ export function stackError(entry: string): string | undefined {
     } else if (PY_CHAIN.test(line)) {
       inside = false;
       message = -1;
-    } else if (inside && line.trim() && !/^\s/.test(line) && !PY_FRAME.test(line) && (!notebook || line.startsWith(`${notebook}:`))) {
+    } else if (inside && line.trim() && (!/^\s/.test(line) || /^\s+(?:\w+\.)*\w*(?:Error|Exception): \S/.test(line)) && !PY_FRAME.test(line) && (!notebook || line.startsWith(`${notebook}:`))) {
       // An exception without a message says nothing, but the line that raised it does.
       const bare = /^[\w.]+:?$/.test(line.trim()) && code;
       message = found.push(bare ? `${line.trim()} at: ${code}` : line.trim()) - 1;
@@ -244,6 +244,8 @@ export function stackError(entry: string): string | undefined {
     } else if (message >= 0 && line.trim() && !/^During task with name/.test(line)) {
       found[message] += ` ${line.trim()}`;
     }
+    // The head of a further traceback is sometimes left out.
+    if (PY_FRAME.test(line) && message < 0) inside = true;
     if (inside && /^\s+[^\s~^]/.test(line) && !PY_FRAME.test(line)) code = line.trim();
   }
   const last = found[found.length - 1];
@@ -266,7 +268,9 @@ export function stackPlace(entry: string): string | undefined {
   const python = [...part.matchAll(/File (?:"([^"]+)", line |(\S+?):)(\d+)(?:, in ([^\n(]+))?/g)].map((m) => ({ file: m[1] ?? m[2], line: m[3], fn: m[4]?.trim() }));
   const js = [...part.matchAll(/^\s+at (?:async )?(?:(.+?) \()?((?:file:\/\/|node:|[A-Za-z]:\\|\/|\.)[^\s()]*?):(\d+)(?::\d+)?\)?/gm)].map((m) => ({ file: m[2], line: m[3], fn: m[1] }));
   const own = python.length > 0 ? python.reverse() : js;
-  const place = own.find((f) => !LIBRARY.test(f.file)) ?? own[0];
+  // A lookup that Python runs by itself says less than the line that asked for it.
+  const named = own.filter((f) => !/^__(?:getattr|getattribute|call|await|getitem)/.test(f.fn ?? ""));
+  const place = named.find((f) => !LIBRARY.test(f.file)) ?? named[0] ?? own[0];
   if (!place) return undefined;
   const file = `${place.file.split(/[\\/]/).pop()} line ${place.line}`;
   return place.fn && !/^<.*>$/.test(place.fn) ? `${place.fn}, ${file}` : file;

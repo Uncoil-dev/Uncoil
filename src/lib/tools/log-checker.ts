@@ -234,9 +234,11 @@ function readSteps(list: Obj[]): Step[] {
   return steps;
 }
 
+const CHAT_ROLE = /^(?:user|assistant|system|developer|tool|function|human|ai|model)$/;
+
 function isMessageList(list: unknown[]): boolean {
   const objs = list.filter(isObj);
-  return objs.length > 0 && objs.filter((o) => typeof o.role === "string").length >= Math.ceil(objs.length * 0.8);
+  return objs.length > 0 && objs.filter((o) => CHAT_ROLE.test(str(o.role) ?? "")).length >= Math.ceil(objs.length * 0.8);
 }
 
 function errorFrom(o: Obj, attrs: Obj): string | undefined {
@@ -436,24 +438,26 @@ function parseLineTime(raw: string): number | undefined {
 
 const ERROR_LINE = /❌|\bERR!|\bpanicked at\b|\b[Ee]xit(?:ed with)? (?:code|status):? [1-9]\d*\b|\bis_?error["']?\s*[:=]\s*true\b|\b(error(?!\()|panic|crashed|exception|traceback|fatal|failed|failure|timed? ?out|timeout|refused|denied|unauthorized|forbidden|rate.?limit|invalid|exceeded|overloaded)\b/i;
 /** Text about errors that is not one: a heading, a web page, a command with its filter, a warning from Python itself. */
-const NOT_LOG = /^(?!Traceback)\S.{0,300}:\d+: \w+Warning: |^\*\*[^*]+\*\*:?$|^#{1,6} \S|^<\/?[a-z!][^>]*>|^(?:\$|❯|PS [A-Z]:\\[^>]*>) \S|\|\s*(?:grep|tail|head|jq)\s|^echo ["']|^File ".+", line \d+/i;
+const NOT_LOG = /^(?!Traceback)\S.{0,300}:\d+: \w+Warning: |^\*\*[^*]+\*\*:?$|^#{1,6}\s+\S|^<\/?[a-z!][^>]*>|^(?:\$|❯|PS [A-Z]:\\[^>]*>) \S|\|\s*(?:grep|tail|head|jq)\s|^echo ["']|^File ".+", line \d+/i;
 /** A bare 500 can be a row count, so the number has to be named as a status. */
 const ERROR_STATUS = /"HTTP\/[\d.]+ 4\d\d\b|\b(?:HTTP(?:\/[\d.]+)?|status(?:[_ ]?code)?|code|error|response|returned|got)\W{1,4}(?:4(?!04)\d\d|50[0234]|529)\b(?!\s+(?:rows?|results?|items?|records?|docs|documents?|tokens?|ms|chars|characters|bytes|lines?|messages?|chunks?)\b)|\brate.?limit\W{1,3}429\b|\b(?:429 Too Many|50[0234] (?:Internal|Bad Gateway|Service|Gateway))/i;
 const NOT_ERROR_LINE = /\b(0 errors|no errors?|error[s]? (?:count|rate)\s*[:=]\s*0|retry(?:ing)? (?:succeeded|ok)|recovered)\b|\berror["']?\s*[:=]\s*(?:null|none|false|""|'')/i;
-const CALM_LINE = /^\W{0,3}(?:[\w.]+\W{1,3})?(?:INFO|Info|DEBUG)\b|^\[(?:info|debug)\s*\]/;
+const CALM_LINE = /^(?:time=\S+\s+)?level=["']?(?:info|INFO|debug|DEBUG)\b|^\W{0,3}(?:[\w.]+\W{1,3})?(?:INFO|Info|DEBUG)\b|^\[(?:info|debug)\s*\]/;
 /** On a calm line a lone word "error" can be a state or a topic. */
 const CALM_ERROR = /\b(?:errored|failed|failure|exception|traceback|timed? ?out|refused|denied|unauthorized|forbidden|overloaded|exceeded)\b|\bfatal:|["'][\w.]*(?:Error|Exception): |\berror["']?\s*[:=]/i;
 /** What an agent thinks or plans can speak of an earlier failure. */
 const THOUGHT = /^(?:INFO\s+)?(?:\[[\w.]+\]\s*)?[^\w\s]{0,4}\s*(?:Thought|Thinking|Reasoning|Eval|Memory|Next goal)\s*:(?!\s*fail)/iu;
 /** A limit that was set, not one that was reached. */
 const SETTING = /\b\w{0,40}(?:timeout|limit)(?!\w{0,40}(?:error|exception|exceeded))\w{0,40}\s*[=:]\s*[\d.]+\s*(?!exceeded|reached)\w*/gi;
+/** Text about what happens when something fails. */
+const TOPIC = /\b(?:error|exception)s?[ _-]handl\w+|\bof an (?:error|exception)\b|\ban (?:error|exception) (?:that|in the|thrown by)\b/gi;
 const ERROR_START_WORD = /^\s*(?:error|exception|traceback|failed)\b/i;
 
 function isErrorLine(body: string): boolean {
   if (/^(ERROR|CRITICAL|FATAL)\b/.test(body) || namesException(body)) return true;
   if (NOT_ERROR_LINE.test(body) || NOT_LOG.test(body) || THOUGHT.test(body)) return false;
   // "timeout=30s" is a setting, and a calm line may quote words like "failed" from the agent's own answer.
-  const said = body.replace(SETTING, "");
+  const said = body.replace(SETTING, "").replace(TOPIC, "");
   if (CALM_LINE.test(body)) return FAILED_STATUS.test(body) || CALM_ERROR.test(said.replace(/"([^"]*)"(\s*:)?/g, (quote, words, key) => (key || ERROR_START_WORD.test(words) || saysItFailed(words) ? quote : ""))) || ERROR_STATUS.test(body);
   return ERROR_LINE.test(said) || ERROR_STATUS.test(body);
 }
@@ -591,27 +595,33 @@ const ERROR_CLASSES: Array<ErrorClass & { test: RegExp }> = [
   { id: "quota", label: "The account is out of credit", test: /insufficient_quota|usage limit reached|billing[_ ]exhausted|exceeded your current quota|credit balance is too low/i, fix: "Add credit or raise the spending limit on your provider's billing page. Waiting and retrying will not help." },
   { id: "history", label: "The message history has a tool call without its result", test: /must be followed by tool messages|tool_use.{0,60}without.{0,20}tool_result|unexpected.{0,20}tool_use_id/i, fix: "Add one tool result for every tool call before the next model call, also when the tool failed. Check that trimming the history does not cut between the two." },
   { id: "context", label: "The prompt was too long for the model", test: /context[_ ]length|max_seq_len|maximum context|too many tokens|token limit|prompt is too long|input is too long|string too long|input tokens exceed|(?:payload|request)(?: entity)? too large|exceeds? the (?:model'?s )?(?:context|limit)/i, fix: "Trim the history, summarise older turns or retrieve fewer chunks. Check how large the prompt grew just before this step." },
-  { id: "tool-missing", label: "The agent called a tool that does not exist", test: /unknown tool|unavailable tool|NoSuchTool|tool ["'`]?[^\s"'`]+["'`]?[^\w.]{0,6}(?:was |is )?not (?:found|available)|no such tool|unknown function|function .* not found|not a valid tool/i, fix: "Make tool names exact and unique, and list only the tools that are really available on this call." },
-  { id: "install", label: "A package is missing or does not match", test: /ModuleNotFoundError|No module named|Cannot find (?:module|package)|cannot import name|DLL load failed|executable not found|OUTDATED_LOCKFILE|failed to build `|please install|ERR_MODULE_NOT_FOUND|ERR_PACKAGE_PATH_NOT_EXPORTED|MissingMethodException|command not found/i, fix: "Install the package in the environment the agent runs in. If it is there, two packages expect different versions of it: update them together." },
+  { id: "tool-missing", label: "The agent called a tool that does not exist", test: /unknown tool|unavailable tool|NoSuchTool|tool ["'`]?[^\s"'`]+["'`]?[^\w.]{0,6}(?:was |is )?not (?:found|available)|no such tool|tool reference \S+ not found|unknown function|function .* not found|not a valid tool/i, fix: "Make tool names exact and unique, and list only the tools that are really available on this call." },
+  { id: "install", label: "A package is missing or does not match", test: /ModuleNotFoundError|No module named|Cannot find (?:module|package)|cannot import name|DLL load failed|PackageNotFoundError|(?:is |are )?not installed|unmet prerequisites|version [`'"]\S+ not found|dlopen\(|NoClassDefFound|ClassNotFound|unknown model architecture|got an unexpected keyword argument|executable not found|OUTDATED_LOCKFILE|failed to build `|please install|ERR_MODULE_NOT_FOUND|ERR_PACKAGE_PATH_NOT_EXPORTED|MissingMethodException|command not found/i, fix: "Install the package in the environment the agent runs in. If it is there, two packages expect different versions of it: update them together." },
   { id: "file-access", label: "The computer refused access to a file or program", test: /EACCES|EPERM|Errno 13|permission denied(?: @|:? ["'(]?[~/\\.])|operation not permitted/i, fix: "Check who owns the file named in the error and that the agent runs as a user who may open it. In a container, check how the folder is mounted." },
-  { id: "schema", label: "The model output or tool input was not valid", test: /JSONDecodeError|Json(?:Parse|Mapping)?Exception|ValidationError|ZodError|InvalidDataException|extra inputs are not permitted|cannot be converted to type|unsupported (?!operand)[\w ]*(?:format|type)\b|\bexpected:? \w+, (?:but )?received|\bexpected [`"'].{1,12} at line \d|must be (?:less|greater|at (?:least|most))\b|"?code\\?"?: \\?"invalid_(?:type|value)|(?:failed to|could not|cannot) (?:parse|deserialize)|error in code parsing|invalid (?:arguments|schema) for|missing \d+ required|validation errors? (?:for|detected)/i, fix: "Tighten the tool definition, add an example and return the exact validation error to the model so it can correct itself once." },
+  { id: "schema", label: "The model output or tool input was not valid", test: /JSONDecodeError|Json(?:Parse|Mapping)?Exception|ValidationError|ZodError|InvalidDataException|un(?:supported|known) parameter|expecting property name|invalid (?:message format|byte sequence)|can't decode byte|extra inputs are not permitted|cannot be converted to type|unsupported (?!operand)[\w ]*(?:format|type)\b|\bexpected:? \w+, (?:but )?received|\bexpected [`"'].{1,12} at line \d|must be (?:less|greater|at (?:least|most))\b|"?code\\?"?: \\?"invalid_(?:type|value)|(?:failed to|could not|cannot) (?:parse|deserialize)|error in code parsing|invalid (?:arguments|schema) for|missing \d+ required|validation errors? (?:for|detected)/i, fix: "Tighten the tool definition, add an example and return the exact validation error to the model so it can correct itself once." },
   { id: "rate", label: "A rate limit was hit", test: /\b429\b|rate.?limit|too many requests|quota|insufficient_quota|tokens per min|requests per min/i, fix: "Slow down or queue calls, retry with growing waits, and compare your usage with the limits on your provider dashboard." },
   { id: "timeout", label: "A call timed out", test: /timed? ?out|timeout|deadline exceeded|ETIMEDOUT|took too long/i, fix: "Raise the timeout only if the work is really slow. Otherwise shorten the prompt, cut the output length or split the step." },
   { id: "auth", label: "Credentials were rejected", test: /(?<![.\d])40[13]\b(?!\.\d)|unauthori[sz]ed|forbidden|invalid api key|authentication_failed|could not load credentials|no (?:\w+ ){0,2}credentials?\b|api_key .{0,30}must be set|incorrect api key|permission denied|authentication/i, fix: "Check the API key in this environment, its project and whether it may use this model or tool." },
-  { id: "connection", label: "A connection failed", test: /connection attempts? failed|connection (?:refused|closed|error|reset|broken|dropped|lost|aborted)|could not connect|(?:stream|server) disconnected|stopped arriving|session terminated|ECONNREFUSED|\bENOTFOUND|EAI_AGAIN|getaddrinfo|failed to fetch(?! \w)|fetch failed/i, fix: "Check that the service or MCP server is running and that this address and port can be reached from where the agent runs." },
+  { id: "connection", label: "A connection failed", test: /connection attempts? failed|connection prematurely closed|no close frame|ConnectException|ConnectError\b|ClosedChannel|Connection(?:Closed)?Error\b|ClosedResource|error sending http|server has gone away|connection (?:refused|closed|error|reset|broken|dropped|lost|aborted)|could not connect|(?:stream|server) disconnected|stopped arriving|session terminated|ECONNREFUSED|\bENOTFOUND|EAI_AGAIN|getaddrinfo|failed to fetch(?! \w)|fetch failed/i, fix: "Check that the service or MCP server is running and that this address and port can be reached from where the agent runs." },
   { id: "overloaded", label: "The provider was overloaded or down", test: /\b50[0234]\b|overloaded|at capacity|server[_ ](?:is )?busy|service unavailable|bad gateway|internal server error|temporarily unavailable|ECONNRESET|ECONNREFUSED|\bENOTFOUND|socket hang up|network/i, fix: "Retry with a short wait and add a fallback model. Check the provider status page for an incident." },
   { id: "schema", label: "The model output or tool input was not valid", test: /(?<!\.)\bjson(?!rpc)|schema|validation|\bpars(?:e|ing)\b|malformed|unexpected token|missing (?:required )?(?:field|argument|parameter)|invalid (?:argument|parameter|input|tool|value)/i, fix: "Tighten the tool definition, add an example and return the exact validation error to the model so it can correct itself once." },
   { id: "filter", label: "A safety filter blocked the reply", test: /content[_ ]filter|content policy|safety|blocked|(?<!["'])refus(?:ed|al)|cannot assist/i, fix: "Look at the prompt and the retrieved text that triggered it. Rephrase, or handle the refusal as its own outcome." },
-  { id: "not-found", label: "Something the agent looked for was missing", test: /(?<!method )not found|\b404\b|no such file|FileNotFound|does not exist|ENOENT/i, fix: "Check the id, path or URL the agent used, and make tools say clearly when a lookup has no result." },
+  { id: "not-found", label: "Something the agent looked for was missing", test: /(?<!method )not found|\b404\b|no such file|FileNotFound|cannot find the (?:path|file)|does not exist|ENOENT/i, fix: "Check the id, path or URL the agent used, and make tools say clearly when a lookup has no result." },
 ];
 
 export function classifyError(text: string | undefined): ErrorClass | undefined {
   // These say the code itself is wrong, whatever word its names or values happen to hold.
-  if (!text || /^(?:[\w.]+\.)?(?:AttributeError|NameError|KeyError|IndexError|AssertionError|UnboundLocalError|ZeroDivisionError|ReferenceError|NotImplementedError|NullPointerException|NullReferenceException)\b/.test(text)) return undefined;
+  if (!text || /^(?:[\w.]+\.)?(?:AttributeError|NameError|KeyError|IndexError|AssertionError|UnboundLocalError|ZeroDivisionError|ReferenceError|NotImplementedError|NullPointerException|NullReferenceException|\w*SerializationError)\b/.test(text)) return undefined;
   // A line number such as 503, or a file called schema.py, says nothing about the error.
   const said = text.replace(/File "[^"\n]*", line \d+(?:, in \S+)?|\bline \d+(?=, in\b)/g, "");
   const hit = ERROR_CLASSES.find((c) => c.test.test(said));
   return hit ? { id: hit.id, label: hit.label, fix: hit.fix } : undefined;
+}
+
+/** The advice for a failed step. What led to an error says more than the error that was thrown because of it. */
+export function adviceFor(error: string | undefined): ErrorClass | undefined {
+  const cause = error?.match(/\((?:cause|caused by|first error):? ([^]+)\)\s*$/)?.[1];
+  return classifyError(cause?.slice(0, ERROR_START)) ?? classifyError(error?.slice(0, ERROR_START));
 }
 
 function median(values: number[]): number {
@@ -632,7 +642,7 @@ export function formatMs(ms: number | undefined): string {
 
 const SAYS_WHY_WITHIN = 40;
 /** A failure without a reason: "Status: Failed", or a request that came back with an error code. */
-const isBare = (s: Step) => /^\W*(?:[\w ]{0,20}:\s*)?\W*(?:[\w-]+ ){0,3}(?:failed|failure|error|errored)\W*$|^\W*(?:[\w.]+\W{1,3})?INFO\b.*\bHTTP\/\d|^HTTP \d{3}[\w ]*$/i.test(s.error?.slice(0, ERROR_START) ?? "");
+const isBare = (s: Step) => /^\W*(?:\S+:\d+:\s*)?(?:[\w ]{0,20}:\s*)?\W*(?:[\w-]+ ){0,3}(?:failed|failure|error|errored)\W*$|^\W*(?:[\w.]+\W{1,3})?INFO\b.*\bHTTP\/\d|^\W*HTTP(?:\/[\d.]+)? \d{3}[\w ]*\W*$/i.test(s.error?.slice(0, ERROR_START) ?? "");
 
 /** A failure the log itself only warns about. */
 const isWarning = (s: Step) => /^\W*(?:[\w.]+\W{1,3})?WARN(?:ING)?\b/i.test(typeof s.output === "string" ? s.output : "");
@@ -725,12 +735,12 @@ export function analyzeLog(raw: string): Analysis {
   // A log often prints that something failed a few lines before it says why.
   const says = format === "text-log" && inner[0] && isBare(inner[0]) ? inner.find((s) => !isBare(s) && s.index - inner[0].index <= SAYS_WHY_WITHIN) : undefined;
   // A warning about something else can come before the error that stopped the run.
-  const passed = format === "text-log" && inner[0] && isWarning(inner[0]) ? inner.find((s) => !isWarning(s) && !isBare(s)) : undefined;
+  const passed = format === "text-log" && inner[0] && isWarning(inner[0]) ? inner.find((s) => !isWarning(s) && !isBare(s) && !CALM_LINE.test(textOf(s.output))) : undefined;
   const firstFailure = passed ?? says ?? inner[0] ?? errors[0];
 
   // ---- failures
   if (firstFailure) {
-    const cls = classifyError(firstFailure.error?.slice(0, ERROR_START));
+    const cls = adviceFor(firstFailure.error);
     const after = steps.length - firstFailure.index - 1;
     findings.push({
       id: "first-failure",
@@ -742,7 +752,7 @@ export function analyzeLog(raw: string): Analysis {
     });
     const groups = new Map<string, Step[]>();
     for (const e of errors.filter((s) => s !== firstFailure)) {
-      const key = classifyError(e.error?.slice(0, ERROR_START))?.id ?? "other";
+      const key = adviceFor(e.error)?.id ?? "other";
       groups.set(key, [...(groups.get(key) ?? []), e]);
     }
     for (const [key, list] of groups) {

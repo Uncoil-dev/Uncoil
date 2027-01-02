@@ -12,7 +12,8 @@ const LEVEL = String.raw`(?:DEBUG|INFO|WARN(?:ING)?|ERROR|CRITICAL|FATAL)\b`;
 /** A line that starts a log entry of its own. */
 export const LOG_LINE = new RegExp(String.raw`^\s*(?:[\[(]?(?:\d{4}-\d{2}-\d{2}[T ]|\d{2}:\d{2}:\d{2}|${LEVEL})|[\w.]+(?: - |:)${LEVEL}|(?:time|level|ts)=)`);
 
-export const PY_HEAD = /Traceback \(most recent call last\):?\s*$/;
+/** The head of a traceback, also when the person who pasted it added a word about what they left out. */
+export const PY_HEAD = /Traceback \([\w ]{3,40}\)(?:,[\w ]{0,40})?:?\s*$/;
 export const PY_CHAIN = /^\s*(?:The above exception was the direct cause of|During handling of the above exception)/;
 /** A line that names an exception, such as "openai.RateLimitError: ..." or "Uncaught TypeError: ...". */
 const EXCEPTION = /^\s*(?:Uncaught |Unhandled )?(?:\(in promise\) )?(?:(?:[\w$]+\.)*[A-Za-z_$][\w$]*(?:Error|Exception|Interrupt|Timeout|Exit|Group)(?: \[\w+\])?(?::|\s*$)|Error(?: \[\w+\])?: (?!null|none|0\b))/;
@@ -23,12 +24,14 @@ const COLOUR = /(?:\u001b|\^\[)\[[\d;?]*[A-Za-z]/g;
 const SCRIPT = new RegExp(String.raw`^(?:[^\t]+\t[^\t]+\t)?${TIME}\s(?:\u001b|\^\[)\[36;1m`);
 /** Where a line came from: a job and step, a system service, a process of a server, a pod. */
 const SOURCE = new RegExp(String.raw`^(?:[^\t]+\t[^\t]+\t(?=\d{4}-)|[A-Z][a-z]{2} [ \d]\d \d{2}:\d{2}:\d{2} \S+ [\w.@-]+\[\d+\]: |\([\w:. -]*\bpid=\d+[^)]*\)\s?|\[pod/[^\]]+\] )`);
+/** Pytest marks the lines of an error with a letter. */
+const TEST_ERROR = /^E {2,7}(?=\S)/;
 const CONTAINER = /^[A-Za-z][\w.-]*\s*\| ?/;
 /** The time, or the level, time and file, that some programs repeat on every line of a crash. */
 const CRASH_TIME = new RegExp(String.raw`^(?:${TIME}(?: \| | |\t|$)|${LEVEL} \d\d-\d\d ${TIME} \[[^\]]+\](?: |$))`);
 
 export function cleanLines(text: string): string[] {
-  let lines = text.split(/\r?\n/).filter((line) => !SCRIPT.test(line)).map((line) => line.replace(COLOUR, "").replace(SOURCE, ""));
+  let lines = text.split(/\r?\n/).filter((line) => !SCRIPT.test(line)).map((line) => line.replace(COLOUR, "").replace(SOURCE, "").replace(TEST_ERROR, ""));
   const filled = lines.filter((line) => line.trim());
   if (filled.length > 1 && filled.filter((line) => CONTAINER.test(line)).length >= filled.length * 0.8) lines = lines.map((line) => line.replace(CONTAINER, ""));
 

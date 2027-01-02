@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { analyzeLog, classifyError, formatMs } from "./log-checker.ts";
+import { adviceFor, analyzeLog, classifyError, formatMs } from "./log-checker.ts";
 
 const trace = [
   { name: "plan", type: "llm", model: "gpt-4o", usage: { prompt_tokens: 1200, completion_tokens: 150 }, duration_ms: 900, start_time: "2026-10-17T10:00:00Z" },
@@ -473,4 +473,31 @@ test("times a tool call until its result, a model request until its answer, and 
   const ids = (log: string) => analyzeLog(log).findings.map((f) => f.id);
   assert.ok(ids(calls("Error: declined")).includes("answer-after-failure"));
   assert.ok(!ids(calls("Error: declined", "paid")).includes("answer-after-failure"));
+});
+
+test("reads a crash with a changed head, a missing head or a pasted note in it", () => {
+  const crash = (head: string, middle = "") => failures(`${head}\n${middle}  File "/app/a.py", line 3, in go\n    run()\nValueError: no city`);
+  for (const head of ["Traceback (most recent call last), own frames only:", "Traceback (key frames):"]) assert.deepEqual(crash(head), ["go, a.py line 3 <- ValueError: no city"], head);
+  assert.deepEqual(crash("Traceback (most recent call last):", "<... skipped many lines>\n"), ["go, a.py line 3 <- ValueError: no city"]);
+  const chained = failures('ERROR plan failed\nTraceback (most recent call last):\n  File "/app/a.py", line 3, in go\n    yield step\nGeneratorExit\n\nDuring handling of the above exception, another exception occurred:\n  File "/app/b.py", line 9, in stop\n    reset()\nValueError: made in another context');
+  assert.equal(chained.length, 1);
+  assert.match(chained[0], /ValueError: made in another context/);
+  assert.match(failures('Traceback (most recent call last):\n  File "/app/a.py", line 3, in go\n      ValueError: Tool pay not found.\nAvailable tools: refund')[0], /<- ValueError: Tool pay not found/);
+  const java = failures("com.shop.PlanException: no plan\n    at com.shop.Agent.run(Agent.java:20)\n    ...\nCaused by: java.lang.NoClassDefFoundError: com/shop/Step\n    at com.shop.Plan.go(Plan.java:3)");
+  assert.equal(java.length, 1);
+  assert.match(java[0], /cause: java\.lang\.NoClassDefFoundError/);
+});
+
+test("reads the error of a failed test run, and takes advice from the cause", () => {
+  assert.match(analyzeLog("app/a.py:3: in go\n    run()\nE   app.errors.PlanError: no plan left\n==== short test summary info ====\nERROR tests/test_a.py").firstFailure?.error ?? "", /no plan left/);
+  assert.equal(adviceFor("BeanCreationException: cannot make the client (cause: java.net.ConnectException)")?.id, "connection");
+  assert.equal(adviceFor("RuntimeError: gave up (first error: ModuleNotFoundError: No module named 'a')")?.id, "install");
+});
+
+test("does not read calm status lines, notes and text about errors as failures", () => {
+  const calm = ['time=2026-03-01T10:00:00Z level=INFO msg="waiting for the model" status="server error"', "#   run invalid input twice", "The message of an exception is written for developers", "Error handling is set to send the message to the model"];
+  for (const line of calm) assert.equal(analyzeLog(`${line}\nrun finished`).totals.errors, 0, line);
+  const offline = analyzeLog("2026-03-01T10:00:00Z WARN link attempt 4 failed: Error: The host is offline.\n2026-03-01T10:00:01Z INFO link peer state: failed");
+  assert.match(offline.firstFailure?.error ?? "", /host is offline/);
+  assert.equal(analyzeLog(JSON.stringify({ status: "error", error: "Unknown agent id", role: "cursor" })).firstFailure?.error, "Unknown agent id");
 });

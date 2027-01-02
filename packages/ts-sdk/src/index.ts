@@ -4,8 +4,9 @@ import { ignoreRejection } from "./callback";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { extractImages, hideImageData, IMAGE_NOTE, withoutImage, withoutImageData } from "./images";
 import { causeStepId, nextMoment, thrownName, errorText, readableError } from "./cause";
-import { addText, cutText, withRule } from "./cut";
+import { addText, cutText, withRule, cutFirst, firstPart, isCutFirst, FIRST_CUT_CHARS } from "./cut";
 import { contentOffForApp, mapToolArguments, maskFeedbackContent, resolveCaptureAllText, resolveCaptureContent, resolveCaptureImages, resolveEnabled, stripFeedbackContent, withErrorCode, stripSpanContent } from "./privacy";
+import { boundedJson, createBudget } from "./json";
 import { regionOfHost } from "./region";
 import { resolveRelease } from "./release";
 import { MASKED_KEY_FIX, ODD_KEY_FIX, isMaskedKey, keyUnderAnotherName, loadUncoilEnv, whereEnvWasLookedFor } from "./env-file";
@@ -363,7 +364,7 @@ function langChainMessage(val: any): Record<string, unknown> | undefined {
     ...val.kwargs.additional_kwargs,
     ...(name ? { name } : {}),
     ...(Array.isArray(calls) && calls.length ? {
-      tool_calls: calls.map((call) => ({ id: call?.id, type: 'function', function: { name: call?.name, arguments: JSON.stringify(call?.args ?? {}, safeReplacer()) } })),
+      tool_calls: calls.map((call) => ({ id: call?.id, type: 'function', function: { name: call?.name, arguments: toJson(call?.args ?? {}) } })),
     } : {}),
     ...(Array.isArray(invalid) && invalid.length ? { invalid_tool_calls: invalid } : {}),
     ...(tool_call_id ? { tool_call_id } : {}),
@@ -373,33 +374,46 @@ function langChainMessage(val: any): Record<string, unknown> | undefined {
 }
 
 /** JSON replacer that leaves out image data unless told to keep it, and writes BigInt as text, Map as entry pairs, Set as arrays, Error as name and message, LangChain messages as chat messages, and cycles as "[Circular]"; repeated non-cyclic references stay intact. */
-function safeReplacer(keepImages = false): (this: unknown, key: string, value: unknown) => unknown {
+function safeReplacer(keepImages = false, count?: (value: unknown) => void): (this: unknown, key: string, value: unknown) => unknown {
   const originals: unknown[] = [];
   const emitted: unknown[] = [];
   return function (this: unknown, key, original) {
     const val = keepImages ? original : withoutImage(this, key, original);
+    count?.(val);
     if (typeof val === 'bigint') return val.toString();
     if (typeof val !== 'object' || val === null) return val;
     while (emitted.length > 0 && emitted[emitted.length - 1] !== this) { emitted.pop(); originals.pop(); }
     if (originals.includes(val)) return '[Circular]';
-    const out = val instanceof Map ? [...val.entries()]
-      : val instanceof Set ? [...val.values()]
-      : val instanceof Error ? { name: val.name, message: val.message }
-      : langChainMessage(val) ?? val;
+    const out = plainForm(val);
     originals.push(val);
     emitted.push(out);
     return out;
   };
 }
 
-/** Serialise an input or output and remove obvious secrets and image data. Images that may be sent travel as attachments. */
-function cleanText(value: unknown): string {
+const plainForm = (val: object): object => val instanceof Map ? [...val.entries()]
+  : val instanceof Set ? [...val.values()]
+  : val instanceof Error ? { name: val.name, message: val.message }
+  : langChainMessage(val) ?? val;
+
+/** JSON of any value without its image data. One that is very large, or whose objects point at each other, is shortened. */
+function toJson(value: unknown): string | undefined {
+  return boundedJson(value, () => JSON.stringify(value, safeReplacer(false, createBudget())), (holder, key, original) => {
+    const val = withoutImage(holder, key, original);
+    return typeof val === 'bigint' ? val.toString() : typeof val === 'object' && val !== null ? plainForm(val) : val;
+  });
+}
+
+/** An input or output as text, without image data. Images that may be sent travel as attachments. */
+function textOf(value: unknown): string {
   if (value === undefined || value === null) return '';
-  let text: string;
-  if (typeof value === 'string') text = hideImageData(value);
-  else {
-    try { text = JSON.stringify(value, safeReplacer()) ?? String(value); } catch { text = hideImageData(String(value)); }
-  }
+  if (typeof value === 'string') return hideImageData(value);
+  try { return toJson(value) ?? String(value); } catch { /* text below */ }
+  try { return hideImageData(String(value)); } catch { return '[could not be read]'; }
+}
+
+/** Remove obvious secrets. */
+function hideSecrets(text: string): string {
   // Without a group the second argument is the position of the match, a number.
   const hide = (_match: string, kept: unknown) => (typeof kept === "string" ? kept : "") + "[redacted]";
   for (const pattern of SECRET_PATTERNS) text = text.replace(pattern, hide);
@@ -408,8 +422,33 @@ function cleanText(value: unknown): string {
   return text;
 }
 
+const cleanText = (value: unknown) => hideSecrets(textOf(value));
+
+/**
+ * Cleans a text and cuts it to size. Cleaning takes a time that grows with the text, and it runs on the app's own thread, so a long text
+ * is cut to about `FIRST_CUT_CHARS` before it. That cut lies far outside what is sent. Where it could show in the result after all, the
+ * whole text is cleaned, so a secret that the cut went through never stays behind in half.
+ */
+function cleanAndCut(text: string, clean: (text: string) => string): string {
+  const first = text.length > FIRST_CUT_CHARS ? cutFirst(text) : undefined;
+  if (first !== undefined) {
+    const cleaned = clean(first);
+    const short = cleaned.length < 2 * MAX_PAYLOAD_CHARS ? undefined : cutText(cleaned, MAX_PAYLOAD_CHARS);
+    if (short !== undefined && !isCutFirst(short)) return short;
+  }
+  return cutText(clean(text), MAX_PAYLOAD_CHARS);
+}
+
+/** The first `max` characters of a cleaned text, such as a stack trace, where the lines nearest to the failure come first. */
+function cleanStart(text: string, clean: (text: string) => string, max: number): string {
+  const first = text.length > FIRST_CUT_CHARS ? firstPart(text) : undefined;
+  const cleaned = first === undefined ? '' : clean(first);
+  if (cleaned.length >= 2 * max) return cleaned.slice(0, max);
+  return clean(text).slice(0, max);
+}
+
 /** An input or output as it is sent: cleaned and cut to size. */
-const payload = (value: unknown) => cutText(cleanText(value), MAX_PAYLOAD_CHARS);
+const payload = (value: unknown) => cleanAndCut(textOf(value), hideSecrets);
 
 /** Leave image data out of metadata and cut values longer than the payload cap so one oversized value cannot push the span past the server's body limit. */
 function capMetadata(metadata: Record<string, unknown>): Record<string, unknown> {
@@ -418,7 +457,8 @@ function capMetadata(metadata: Record<string, unknown>): Record<string, unknown>
     let text: string | undefined;
     if (typeof value === 'string') text = hideImageData(value);
     else if (value !== null && typeof value === 'object') {
-      try { text = JSON.stringify(value, safeReplacer()); } catch { text = undefined; }
+      // A value that cannot be read must not cost the whole step.
+      try { text = toJson(value); } catch { capped[key] = '[could not be read]'; continue; }
     }
     capped[key] = text !== undefined && text.length > MAX_PAYLOAD_CHARS
       ? cutText(text, MAX_PAYLOAD_CHARS)
@@ -758,6 +798,7 @@ export class UncoilClient {
   private sampleRate = 1;
   private keepErrors = true;
   private redactor?: (text: string) => string;
+  private hasOwnRules: boolean;
   private onError?: (error: UncoilError) => void;
   private warned = new Set<string>();
   private failureLinks: boolean;
@@ -794,6 +835,7 @@ export class UncoilClient {
     }
     this.sampleRate = config.sampleRate ?? 1;
     this.keepErrors = config.keepErrors ?? true;
+    this.hasOwnRules = Boolean(config.redact?.patterns?.length || config.redact?.fn);
     this.redactor = redactorFor(config.redact, (text, rule) => withRule(text, MAX_PAYLOAD_CHARS, rule));
     if (enabled && !this.apiKey) {
       this.report(new UncoilError("missing_key", "No Uncoil API key was found, so nothing will be recorded.", `Pass { apiKey } to the client, set the UNCOIL_API_KEY environment variable, or add it to .env or .env.local. You can create a key on the API keys page of your dashboard.${whereEnvWasLookedFor(cwd)}${keyUnderAnotherName()}`));
@@ -866,16 +908,23 @@ export class UncoilClient {
   }
 
   /** Text cleaned of secrets, passed through the caller's own redaction and then cut to size, so no half of a secret is left at a cut. `cleaned` text only gets the redaction. */
-  private mask(value: unknown, cleaned = false, max = MAX_PAYLOAD_CHARS): string {
-    const isSaved = cleaned && typeof value === 'string';
-    const text = isSaved ? value : cleanText(value);
+  private mask(value: unknown, cleaned = false, startOnly = false): string {
+    if (cleaned && typeof value === 'string') return this.redact(value);
+    const text = textOf(value);
+    const clean = (part: string) => this.redact(hideSecrets(part));
+    // A rule of the app can depend on the whole text, so that one gets it uncut.
+    if (this.hasOwnRules) return startOnly ? clean(text).slice(0, MAX_PAYLOAD_CHARS) : cutText(clean(text), MAX_PAYLOAD_CHARS);
+    return startOnly ? cleanStart(text, clean, MAX_PAYLOAD_CHARS) : cleanAndCut(text, clean);
+  }
+
+  private redact(text: string): string {
     const masked = this.redactor && text ? this.redactor(text) : text;
     if (typeof masked !== 'string') {
       // An async function: its promise is not used, and nobody else would handle its rejection, which ends the process.
       Promise.resolve(masked).catch(() => {});
       throw new TypeError("redact did not return a string");
     }
-    return isSaved ? masked : cutText(masked, max);
+    return masked;
   }
 
   private reportRedactFailed(error: unknown, what: "span" | "feedback") {
@@ -917,7 +966,7 @@ export class UncoilClient {
         output: mask(span.output),
         errorMessage: span.errorMessage === undefined ? undefined : mask(span.errorMessage),
         // The lines nearest to the failure come first.
-        stackTrace: span.stackTrace === undefined ? undefined : this.mask(span.stackTrace, saved, Infinity).slice(0, MAX_PAYLOAD_CHARS),
+        stackTrace: span.stackTrace === undefined ? undefined : this.mask(span.stackTrace, saved, true).slice(0, MAX_PAYLOAD_CHARS),
       };
     } catch (error) {
       // A failing redaction hook must not break the caller's agent or let unredacted text through.
@@ -1679,7 +1728,7 @@ export class UncoilClient {
             // An `error` step ends the run as failed, so it is only right when no model is left to try.
             spanType: isLastTry && !rootEndsRun ? "error" : "llm_call",
             errorType: thrownName(error),
-            errorMessage: cleanText(errorText(error)),
+            errorMessage: errorText(error),
             input,
             output: errorText(error),
             modelId: currentModel,
@@ -1867,8 +1916,8 @@ export async function span<T>(name: string, fn: (step: Step) => T | Promise<T>, 
       ...step.fields,
       ...(failed ? {
         errorType: thrownName(error),
-        errorMessage: cleanText(message),
-        ...(error instanceof Error && error.stack && !hidesError ? { stackTrace: cleanText(error.stack).slice(0, MAX_STACK_TRACE_CHARS) } : {}),
+        errorMessage: message,
+        ...(error instanceof Error && error.stack && !hidesError ? { stackTrace: cleanStart(error.stack, hideSecrets, MAX_STACK_TRACE_CHARS) } : {}),
       } : {}),
     };
     client.ingest(sent);

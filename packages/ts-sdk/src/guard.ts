@@ -5,6 +5,7 @@
 
 import { ignoreRejection } from "./callback";
 import { readableError } from "./cause";
+import { createBudget, shorten } from "./json";
 import { warn } from "./warn";
 
 export type GuardPrimitive = "cost_cap" | "loop_stop" | "kill_switch";
@@ -196,13 +197,23 @@ function hash(text: string): string {
   return (h >>> 0).toString(16).padStart(8, "0");
 }
 
+/** JSON replacer that puts the fields of every object in one order. It throws on a value with too much in it to compare. */
+function sortedFields() {
+  const count = createBudget();
+  return (_key: string, value: unknown) => {
+    count(value);
+    return value && typeof value === "object" && !Array.isArray(value)
+      ? Object.fromEntries(Object.keys(value).sort().map((key) => [key, (value as Record<string, unknown>)[key]])) : value;
+  };
+}
+
 function stable(value: unknown): string {
   if (value === undefined) return "";
   if (typeof value === "string") return value;
   try {
-    return JSON.stringify(value, (_k, v) => v && typeof v === "object" && !Array.isArray(v)
-      ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, v[k]])) : v) ?? "";
-  } catch { /* text below */ }
+    return JSON.stringify(value, sortedFields()) ?? "";
+  } catch { /* very large, or with objects that point at each other */ }
+  try { return JSON.stringify(shorten(value)) ?? ""; } catch { /* text below */ }
   try { return String(value); } catch { return ""; }
 }
 
@@ -220,8 +231,8 @@ export function fingerprint(value: unknown): string {
 /** Hash of the complete value, so calls for different records never match. Undefined when the value cannot be read in full. */
 function exact(value: unknown): string | undefined {
   try {
-    const text = typeof value === "string" ? value : JSON.stringify(value, (_k, v) => v instanceof Map || v instanceof Set ? [...v]
-      : v && typeof v === "object" && !Array.isArray(v) ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, v[k]])) : v);
+    const sorted = sortedFields();
+    const text = typeof value === "string" ? value : JSON.stringify(value, (key, v) => sorted(key, v instanceof Map || v instanceof Set ? [...v] : v));
     return text === undefined ? undefined : `${text.length}:${hash(text)}`;
   } catch { return undefined; }
 }

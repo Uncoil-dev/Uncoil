@@ -266,6 +266,7 @@ describe("the app's own error", () => {
     "a status that cannot be read": () => broken("status"),
     "no text form": () => Object.create(null),
     "a revoked proxy": revoked,
+    "a very long secret in its message": () => new Error(`{"token":"${"x".repeat(6_000_000)}"}`),
   };
   const wrap: Record<string, (fn: () => Promise<never>) => () => Promise<unknown>> = {
     traceAgent: (fn) => traceAgent(fn, { apiKey: "uncoil_sk_live_eu_test", name: "step", guard: "safe" }),

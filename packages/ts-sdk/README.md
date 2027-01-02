@@ -135,7 +135,7 @@ message and its newest ones. Avoid sending anything else you would not want stor
 
 ### Agents that share a job queue
 
-A queue that several agents use at once (Bottleneck, fastq, a p-queue with a low `concurrency`) can start the job of one
+A queue that several agents use at once (Bottleneck, fastq, p-queue up to 9, p-limit up to 3) can start the job of one
 agent from the run of another, and its steps then land in the wrong run. Bind each job to the run that adds it:
 
 ```ts

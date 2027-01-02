@@ -1,8 +1,10 @@
 # Uncoil TypeScript SDK
 
-Observability and tracing for AI agents. Gain full visibility into your agent's decision-making process, tool usage, and LLM costs.
+See the exact step where your AI agent failed, and what the run cost.
 
 Uncoil records each agent run as one trace: every model call, tool call, retry, failure and cost. It also ingests OpenTelemetry. Free plan available. Docs: [uncoil.dev/docs](https://www.uncoil.dev/docs). New to agent observability? Read the [complete guide](https://www.uncoil.dev/blog/ai-agent-observability-complete-guide).
+
+[![A failed run in Uncoil, with the step that broke marked and its error beside it](https://raw.githubusercontent.com/Uncoil-dev/Uncoil/main/docs/images/readme-failed-run.png)](https://www.uncoil.dev/demo/project)
 
 ## Installation
 
@@ -38,20 +40,28 @@ $env:UNCOIL_API_KEY="uncoil_sk_live_..."
 
 The SDK sends to the region your key belongs to, so you need no extra setting. Set `region` (or `UNCOIL_REGION`) only to pin a region; a key from the other region then records nothing. A wrong key, region or host never throws into your code: the client prints one warning (or calls `onError`), and your agent runs as usual.
 
-3. Call `init()` once at startup, then make a normal model call. Every OpenAI and Anthropic call is traced, with no client wrapping:
+3. Install the model library you call (`npm install openai` for this example). Call `init()` once at startup, wrap the function that runs your agent, and mark its tools. Save this as `agent.mjs` and run `node agent.mjs`:
 
 ```typescript
 import OpenAI from "openai";
-import { init } from "@uncoil.dev/sdk";
+import { init, span, traceAgent } from "@uncoil.dev/sdk";
 
-await init().ready;
-
+init(); // records every OpenAI and Anthropic call
 const openai = new OpenAI();
-const reply = await openai.responses.create({ model: process.env.OPENAI_MODEL!, input: "Hello" });
-console.log(reply.output_text);
+
+const agent = traceAgent(async (question) => {
+  const order = await span("find_order", () => "Order 1042: shipped", { type: "tool" });
+  const reply = await openai.chat.completions.create({
+    model: "gpt-6-luna",
+    messages: [{ role: "user", content: `${question}\n${order}` }],
+  });
+  return reply.choices[0].message.content;
+}, { name: "support-agent" });
+
+console.log(await agent("Where is my order?"));
 ```
 
-   The call shows up as a trace with its model, input, output, latency and tokens. `init()` also patches `@anthropic-ai/sdk`; see [Framework one-liners](#framework-one-liners) for LangChain, LangGraph and the Vercel AI SDK. To record steps by hand, see [Manual instrumentation](#manual-instrumentation).
+   The run shows up as one trace named `support-agent`, with the tool call and the model call as its steps. `init()` also records `@anthropic-ai/sdk`; see [Framework one-liners](#framework-one-liners) for LangChain, LangGraph and the Vercel AI SDK. Without `traceAgent`, each model call is a run of its own.
 
 4. Run `npx "@uncoil.dev/sdk" doctor` to [check your setup](#setup-checker).
 

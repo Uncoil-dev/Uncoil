@@ -13,38 +13,9 @@
 
 [Open the live demo](https://www.uncoil.dev/demo/project) · [Start free](https://eu.cloud.uncoil.dev/sign-up) · [Docs](https://www.uncoil.dev/docs) · [Blog](https://www.uncoil.dev/blog) · [Status](https://www.uncoil.dev/status) · [LinkedIn](https://www.linkedin.com/company/uncoil-dev) · [X](https://x.com/uncoil_dev)
 
-[![A failed refund-agent run in Uncoil: every step drawn in order with its time and cost, the send_email step marked as timed out, the fix prompt for a coding agent, and the error rate dropping after the fix](public/media/uncoil-demo.gif)](https://www.uncoil.dev/demo/project)
+[![A failed run in Uncoil: the steps of a refund agent in order, the lookup_order tool marked as timed out, its error and input on the right, and a Copy fix button](docs/images/readme-failed-run.png)](https://www.uncoil.dev/demo/project)
 
-_30 seconds, one failed run from the [live demo](https://www.uncoil.dev/demo/project): every step, its cost, the one that broke, and the fix._
-
-## Your first trace in three lines
-
-```bash
-npm install "@uncoil.dev/sdk"            # or: pip install uncoil-sdk
-export UNCOIL_API_KEY=uncoil_sk_live_...   # free key, no card
-```
-
-```powershell
-# Windows PowerShell
-$env:UNCOIL_API_KEY="uncoil_sk_live_..."
-```
-
-```typescript
-import { init } from "@uncoil.dev/sdk";
-init(); // every OpenAI and Anthropic call is now a trace
-```
-
-Python is `import uncoil; uncoil.init()`. Run your agent once and the trace shows up in seconds. Other setups (OpenTelemetry, the AI gateway, a Claude Code plugin) are in the [Quickstart](#quickstart) below.
-
-## If it helps, star it
-
-Uncoil is MIT licensed and built in the open. A [star on GitHub](https://github.com/Uncoil-dev/Uncoil) helps other agent builders find it. Ideas and bugs go in [Discussions](https://github.com/Uncoil-dev/Uncoil/discussions).
-
-Want to contribute? Start with a [good first issue](https://github.com/Uncoil-dev/Uncoil/issues?q=is%3Aissue%20is%3Aopen%20label%3A%22good%20first%20issue%22) and read [CONTRIBUTING.md](CONTRIBUTING.md).
-
-```text
-capture → diagnose → assign → fix → verify → prevent
-```
+_A failed run in the [live demo](https://www.uncoil.dev/demo/project), which needs no account. The data is made up, the screen is the real one._
 
 ## What you get
 
@@ -57,75 +28,88 @@ capture → diagnose → assign → fix → verify → prevent
 
 ## Quickstart
 
-New here? [Sign up](https://eu.cloud.uncoil.dev/sign-up) and copy your key. Already have an account? Get a key on the [API keys page](https://eu.cloud.uncoil.dev/dashboard/api-keys). The Free plan covers 50k spans a month and needs no card.
-
-### TypeScript
+[Sign up](https://eu.cloud.uncoil.dev/sign-up) and copy your key, or take one from the [API keys page](https://eu.cloud.uncoil.dev/dashboard/api-keys). The Free plan covers 50k spans a month and needs no card.
 
 ```bash
-npm install "@uncoil.dev/sdk"
 export UNCOIL_API_KEY=uncoil_sk_live_...
+export OPENAI_API_KEY=sk-...
 ```
 
 ```powershell
 # Windows PowerShell
 $env:UNCOIL_API_KEY="uncoil_sk_live_..."
+$env:OPENAI_API_KEY="sk-..."
 ```
+
+### TypeScript
+
+```bash
+npm install "@uncoil.dev/sdk" openai
+```
+
+Save this as `agent.mjs` and run `node agent.mjs`:
 
 ```typescript
 import OpenAI from "openai";
-import { init } from "@uncoil.dev/sdk";
+import { init, span, traceAgent } from "@uncoil.dev/sdk";
 
-init(); // traces every OpenAI and Anthropic call, no client wrapping
-
+init(); // records every OpenAI and Anthropic call
 const openai = new OpenAI();
-await openai.chat.completions.create({
-  model: "gpt-6-luna",
-  messages: [{ role: "user", content: "What is agent observability?" }],
-});
+
+const agent = traceAgent(async (question) => {
+  const order = await span("find_order", () => "Order 1042: shipped", { type: "tool" });
+  const reply = await openai.chat.completions.create({
+    model: "gpt-6-luna",
+    messages: [{ role: "user", content: `${question}\n${order}` }],
+  });
+  return reply.choices[0].message.content;
+}, { name: "support-agent" });
+
+console.log(await agent("Where is my order?"));
 ```
 
 ### Python
 
 ```bash
-pip install uncoil-sdk
-export UNCOIL_API_KEY=uncoil_sk_live_...
+pip install uncoil-sdk openai
 ```
 
-```powershell
-# Windows PowerShell
-$env:UNCOIL_API_KEY="uncoil_sk_live_..."
-```
+Save this as `agent.py` and run `python agent.py`:
 
 ```python
 import uncoil
 from openai import OpenAI
 
-uncoil.init()  # traces every OpenAI, Anthropic and LangChain call, no client wrapping
-
+uncoil.init()  # records every OpenAI, Anthropic and LangChain call
 client = OpenAI()
-client.chat.completions.create(
-    model="gpt-6-luna",
-    messages=[{"role": "user", "content": "What is agent observability?"}],
-)
+
+@uncoil.observe(type="tool")
+def find_order():
+    return "Order 1042: shipped"
+
+@uncoil.trace_agent(name="support-agent")
+def agent(question):
+    reply = client.chat.completions.create(
+        model="gpt-6-luna",
+        messages=[{"role": "user", "content": f"{question}\n{find_order()}"}],
+    )
+    return reply.choices[0].message.content
+
+print(agent("Where is my order?"))
 ```
+
+The run shows up in the dashboard in seconds as `support-agent`, with the tool call and the model call as its steps. In your own agent, keep `init()`, wrap the function that runs the agent, and mark its tools the same way. No run? `npx "@uncoil.dev/sdk" doctor` or `uncoil doctor` checks the key and the connection. Full guide: [docs/quickstart](https://www.uncoil.dev/docs/quickstart).
 
 ### OpenTelemetry
 
-Any OTLP HTTP exporter can send traces with the standard variables:
+Any OTLP HTTP exporter can send traces, as protobuf or JSON:
 
 ```bash
 export OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=https://eu.cloud.uncoil.dev/api/otel
 export OTEL_EXPORTER_OTLP_HEADERS=Authorization=Bearer%20uncoil_sk_live_...
-export OTEL_EXPORTER_OTLP_PROTOCOL=http/json
 ```
 
-The endpoint also accepts `http/protobuf`, the default for Python exporters, so `OTEL_EXPORTER_OTLP_PROTOCOL` can stay unset there.
-
-Gzip-compressed bodies (`OTEL_EXPORTER_OTLP_COMPRESSION=gzip`) are accepted; the 4 MB size limit applies after decompression. Other encodings are rejected with 415.
-
-Uncoil ingests traces only. If your exporter shares one endpoint across signals, `/api/otel/v1/logs` and `/api/otel/v1/metrics` accept JSON requests and report every record as rejected, and answer protobuf with a 415, so nothing retries in a loop.
-
-Run it once. Your first trace shows up in the dashboard in seconds. Full guide: [docs/quickstart](https://www.uncoil.dev/docs/quickstart).
+Uncoil takes traces only, no logs or metrics. Limits and formats are in the [OpenTelemetry guide](https://www.uncoil.dev/docs/integrations).
 
 ### AI gateway (no code changes)
 
@@ -152,16 +136,16 @@ See [Uncoil plugin for Claude Code](https://www.uncoil.dev/docs/claude-plugin).
 
 ## Works with your framework
 
-Already using a framework or provider? One line of setup is usually enough. Each guide has the full copy-paste code.
+Each guide has the full code to copy.
 
 | Framework | Setup | Guide |
 | --- | --- | --- |
 | OpenAI, Anthropic (Python) | `uncoil.init()` | [Provider setup](https://www.uncoil.dev/docs/provider-integrations) |
 | OpenAI, Anthropic (TypeScript) | `init()` | [Provider setup](https://www.uncoil.dev/docs/provider-integrations) |
 | LangChain, LangGraph | `uncoil.init()` (Python) or `callbacks: [new UncoilLangGraphHandler()]` (TypeScript) | [LangChain](https://www.uncoil.dev/integrations/langchain) · [LangGraph](https://www.uncoil.dev/integrations/langgraph) |
-| Vercel AI SDK | `wrapLanguageModel({ model, middleware: uncoilMiddleware() as never })` | [Vercel AI SDK](https://www.uncoil.dev/integrations/vercel-ai-sdk) |
+| Vercel AI SDK | `uncoilMiddleware()` on your model | [Vercel AI SDK](https://www.uncoil.dev/integrations/vercel-ai-sdk) |
 | OpenAI Agents SDK, CrewAI, Pydantic AI | `uncoil.init()` plus `@uncoil.trace_agent` | [OpenAI Agents](https://www.uncoil.dev/integrations/openai-agents-sdk) · [CrewAI](https://www.uncoil.dev/integrations/crewai) · [Pydantic AI](https://www.uncoil.dev/integrations/pydantic-ai) |
-| Mastra | `exporters: [new UncoilMastraExporter() as never]` | [Mastra](https://www.uncoil.dev/integrations/mastra) |
+| Mastra | `new UncoilMastraExporter()` in `exporters` | [Mastra](https://www.uncoil.dev/integrations/mastra) |
 | Anything with OpenTelemetry | OTLP over HTTP (protobuf or JSON) | [OpenTelemetry](https://www.uncoil.dev/docs/integrations) |
 
 All guides: [uncoil.dev/integrations](https://www.uncoil.dev/integrations). Runnable starters: [TypeScript](packages/ts-sdk/templates) and [Python](packages/python-sdk/templates).
@@ -191,23 +175,21 @@ Read your data back with the API key: `GET /api/v1` lists every endpoint, for ex
 | `content/docs/` | Docs, its own repo: [Uncoil-dev/docs](https://github.com/Uncoil-dev/docs) |
 | `docs/` | Internal runbooks and specs |
 
-## Run it locally
+## Run it yourself
+
+To look around or change the code, you need Node 22.12 or newer:
 
 ```bash
 git clone --recurse-submodules https://github.com/Uncoil-dev/Uncoil
 cd Uncoil
 npm ci
-npm run dev            # site on http://localhost:3000
-npx convex dev         # backend, in a second terminal
+cp .env.local.example .env.local   # placeholders; every page shows an error without them
+npm run dev
 ```
 
-Before a pull request:
+The website, docs and demo dashboard then work on http://localhost:3000, without an account.
 
-```bash
-npm run lint && npm run test:content && npm run build
-```
-
-Read [docs/releasing.md](docs/releasing.md) before you publish or deploy.
+Signing in and recording runs on your own servers also needs Convex, ClickHouse, Redis and Inngest. The [self-hosting guide](https://www.uncoil.dev/docs/self-hosting) has the steps. A self-hosted copy has no plan limits and no license key.
 
 ## Ideas and questions
 
@@ -215,7 +197,7 @@ Ask for a feature or vote on others in [Ideas](https://github.com/Uncoil-dev/Unc
 
 ## Contributing
 
-See [CONTRIBUTING.md](CONTRIBUTING.md), including the rules for AI-assisted pull requests.
+Start with a [good first issue](https://github.com/Uncoil-dev/Uncoil/issues?q=is%3Aissue%20is%3Aopen%20label%3A%22good%20first%20issue%22) and read [CONTRIBUTING.md](CONTRIBUTING.md), including the rules for AI-assisted pull requests. A [star](https://github.com/Uncoil-dev/Uncoil) helps other developers find Uncoil.
 
 ## Security
 

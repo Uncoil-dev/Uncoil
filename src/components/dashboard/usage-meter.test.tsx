@@ -4,6 +4,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import type { DayUsage } from "@/lib/plan-limits";
+import { withCountedSpans } from "@/lib/counted-spans";
 import { UpgradeBanner } from "./upgrade-banner";
 import { UsageMeterView } from "./usage-meter";
 
@@ -32,6 +33,15 @@ describe("UsageMeterView remaining spans", () => {
   it("uses the singular when one buffer span is left", () => {
     const html = render(219_999, "pro");
     expect(html).toContain("another 1 span,");
+  });
+
+  it("says where the count comes from when the saved runs hold fewer spans than the limit counted", () => {
+    const meter = (spans: number, counted: number) => renderToStaticMarkup(createElement(UsageMeterView, { usage: withCountedSpans({ spans, planTier: "free" }, counted), projectId: "p1" }));
+    const refusedWithNoRuns = meter(0, 50_000);
+    expect(refusedWithNoRuns).toContain("New data paused");
+    expect(refusedWithNoRuns).toContain("50,000 spans of these came in this month");
+    expect(meter(900, 850)).toContain("49,100 spans left");
+    expect(meter(900, 850)).not.toContain("of these came in");
   });
 
   it("keeps the plural for other counts", () => {

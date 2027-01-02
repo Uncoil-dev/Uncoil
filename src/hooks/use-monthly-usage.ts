@@ -7,9 +7,13 @@ import { api } from "convex/_generated/api";
 import type { Id } from "convex/_generated/dataModel";
 import { useLiveRefresh, useRefreshOnChange } from "@/hooks/use-live-refresh";
 import { tweenCount } from "@/lib/count-tween";
+import { readIngestQuota, withCountedSpans } from "@/lib/counted-spans";
+import { hasNoSpanCap } from "@/lib/plan-limits";
 import { DEMO_PROJECT_ID } from "@/lib/demo/demo-config";
 
-export type MonthlyUsage = FunctionReturnType<typeof api.billing.getMonthlyUsage>;
+type Usage = FunctionReturnType<typeof api.billing.getMonthlyUsage>;
+/** `outsideRuns` is the part of `spans` that is not in the saved runs. */
+export type MonthlyUsage = (NonNullable<Usage> & { outsideRuns?: number }) | null;
 
 /** About the time between activity refreshes, so the count keeps moving until the next real number arrives. */
 const CLIMB_MS = 55_000;
@@ -40,6 +44,8 @@ export function useMonthlyUsage(projectId: string | null | undefined, enabled = 
     let cancelled = false;
     convex
       .query(api.billing.getMonthlyUsage, { projectId: projectId as Id<"projects"> })
+      // Shown together, or the page would first say there is room left.
+      .then(async (next) => next && !hasNoSpanCap(next.planTier) ? withCountedSpans(next, (await readIngestQuota(projectId))?.monthSpans) : next)
       .then((next) => { if (!cancelled) setUsage(next); })
       .catch(() => {});
     return () => { cancelled = true; };

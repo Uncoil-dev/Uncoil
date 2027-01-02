@@ -7,6 +7,7 @@ import { usePathname, useSearchParams } from "next/navigation";
 import { useQuery } from "convex/react";
 import { api } from "convex/_generated/api";
 import { useAuthIdentity } from "@/components/auth/auth-identity-context";
+import { useCountedUsage } from "@/hooks/use-counted-usage";
 import { useProjectsOverview } from "@/hooks/use-projects-overview";
 import { dashboardCache } from "@/lib/client-cache";
 import { orderProjects, OVERVIEW_RANGES, parseProjectSort, parseRange, RANGE_BEFORE, RANGE_NAME, worstFailureOf, type OverviewRange, type ProjectNote, type ProjectSort, type SortDirection } from "@/lib/projects-overview";
@@ -50,7 +51,7 @@ export function HubPage({ projects }: { projects: HubProject[] }) {
 
   const { data: overview, error, loading, revalidate } = useProjectsOverview(projects.map((project) => project._id), picked);
   const alertList = useQuery(api.alerts.listNeedingAttention, projects.length ? {} : "skip");
-  const usage = useQuery(api.billing.getMyUsage, {});
+  const usage = useCountedUsage(useQuery(api.billing.getMyUsage, {}));
   // The plan and its spans are the viewer's own; another owner's projects count on that owner's plan.
   const ownUsage = usage && projects.every((project) => project.ownerId === viewer) ? usage : undefined;
 

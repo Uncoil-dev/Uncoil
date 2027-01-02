@@ -9,7 +9,8 @@ vi.mock("@/lib/convex-server", () => ({ getAuthedConvexClient: async () => ({ qu
 vi.mock("@/lib/redis-cache", () => ({ peekRateLimit: (key: string, limit: number) => peekRateLimit(key, limit) }));
 
 const readDayUsage = vi.fn();
-vi.mock("@/lib/plan-limits-server", () => ({ readDayUsage: (project: unknown) => readDayUsage(project) }));
+const readMonthUsage = vi.fn();
+vi.mock("@/lib/plan-limits-server", () => ({ readDayUsage: (project: unknown) => readDayUsage(project), readMonthUsage: (project: unknown) => readMonthUsage(project) }));
 
 import { GET } from "./route";
 

@@ -2,13 +2,12 @@
 
 import { useEffect, useState } from "react";
 import { useLiveRefresh } from "@/hooks/use-live-refresh";
+import { readIngestQuota, type IngestQuotaAnswer } from "@/lib/counted-spans";
 import { dayUsageLevel, type DayUsage } from "@/lib/plan-limits";
 import { pollWhileVisible } from "@/lib/poll-while-visible";
 
-export type DayQuota = { day?: DayUsage | null; available?: boolean };
-
 /** False when the counter could not be read. The last known count then stays, so a short outage does not hide the notice. */
-export function dayIsKnown(quota: DayQuota | null): quota is DayQuota {
+export function dayIsKnown(quota: IngestQuotaAnswer | null): quota is IngestQuotaAnswer {
   return quota !== null && quota.available !== false;
 }
 
@@ -27,10 +26,7 @@ export function useDayUsage(projectId: string | null | undefined, planTier: stri
   useEffect(() => {
     if (!active) return;
     let cancelled = false;
-    fetch(`/api/projects/${active}/ingest-quota`, { cache: "no-store" })
-      .then((res) => (res.ok ? res.json() : null))
-      .then((quota: DayQuota | null) => { if (!cancelled && dayIsKnown(quota)) setRead({ projectId: active, day: quota.day ?? null }); })
-      .catch(() => {});
+    void readIngestQuota(active).then((quota) => { if (!cancelled && dayIsKnown(quota)) setRead({ projectId: active, day: quota.day ?? null }); });
     return () => { cancelled = true; };
   }, [active, tick]);
 

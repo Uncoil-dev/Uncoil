@@ -70,7 +70,7 @@ const g = globalThis as unknown as {
   __counters: Map<string, number>;
   __strings: Map<string, string>;
 };
-const { planLimitResponse, readDayUsage, recordRateLimitStrike, refundPlanUsage, usageCounterKey } = await import("./plan-limits-server.ts");
+const { planLimitResponse, readDayUsage, readMonthUsage, recordRateLimitStrike, refundPlanUsage, usageCounterKey } = await import("./plan-limits-server.ts");
 const { FREE_DAILY_SPAN_LIMIT, ABUSE_BAD_MINUTES, ABUSE_REFUSALS_PER_MINUTE } = await import("./plan-limits.ts");
 
 const free = { _id: "p1", planTier: "free", name: "Demo" };
@@ -361,4 +361,13 @@ test("readDayUsage reports the count that ingest enforces, shared by the owner's
 
 test("readDayUsage has nothing to report on plans without a daily cap", async () => {
   for (const planTier of ["pro", "team", "enterprise"]) assert.equal(await readDayUsage({ _id: "p1", planTier, ownerId: "o9" }), null);
+});
+
+test("readMonthUsage reports the count that refuses new data, from the account whose plan covers the project", async () => {
+  const at = new Date("2026-12-22T10:00:00Z");
+  assert.equal(await planLimitResponse({ _id: "p1", planTier: "team", ownerId: "boss" }, 700, at), null);
+  assert.equal(await readMonthUsage({ _id: "p1", planTier: "team", ownerId: "mate", workspacePlanOwnerId: "boss" }, at), 700);
+  assert.equal(await readMonthUsage({ _id: "p2", planTier: "team", ownerId: "mate", workspacePlanOwnerId: null }, at), 0);
+  assert.equal(await readMonthUsage({ _id: "p1", planTier: "team", ownerId: "boss" }, new Date("2027-01-01T00:00:01Z")), 0);
+  assert.equal(await readMonthUsage({ _id: "p1", planTier: "enterprise", ownerId: "boss" }, at), null);
 });

@@ -5,7 +5,7 @@ type Span = {
   traceId: string; spanId: string; parentSpanId?: string; startTimeUnixNano?: string | number; endTimeUnixNano?: string | number;
   attributes?: Attribute[]; status?: { code?: number; message?: string }; events?: { name: string; attributes?: Attribute[] }[];
 };
-type ResourceSpans<S extends Span> = { scopeSpans?: { spans?: S[] }[] };
+type ResourceSpans<S extends Span> = { scopeSpans?: { scope?: { name?: string }; spans?: S[] }[] };
 type Agent = { parent: string; start: number; end: number; failed: boolean };
 /**
  * What a trace did so far. `agents` has the agent steps that ended last. `answered` is the latest start of a model call that
@@ -22,6 +22,9 @@ const AGENT_OPERATIONS = new Set(["invoke_agent", "invoke_workflow"]);
 /** Somebody stopped the work, or it waits for a person. Neither is a failure. */
 const STOPPED = /(?:^|\.)(?:CancelledError|AbortError|APIUserAbortError|KeyboardInterrupt|GraphInterrupt|NodeInterrupt)$|(?:^|: )(?:context canceled|Request was aborted\.?|This operation was aborted)$/;
 
+/** These mark the outermost step as OK whenever the graph returned, also when a node caught the error of its model. */
+const MARKS_OK_ITSELF = new Set(["openinference.instrumentation.langchain", "@arizeai/openinference-instrumentation-langchain"]);
+
 const textOf = (attributes: Attribute[] | undefined, key: string) => attributes?.find((item) => item.key === key)?.value?.stringValue;
 const timeOf = (value: string | number | undefined) => Number(value ?? 0) || 0;
 /** Ids come from outside and are kept in Redis, so a long one is replaced by its hash. */
@@ -36,7 +39,8 @@ function kindOf({ attributes }: Span): "model" | "agent" | "tool" | undefined {
   if (["chat", "completion"].includes(textOf(attributes, "llm.request.type") ?? "")) return "model";
   // Vercel AI SDK 5 and 6: one of these per try.
   if (/\.do(?:Generate|Stream)$/.test(textOf(attributes, "ai.operationId") ?? "")) return "model";
-  if (operation === "execute_tool" || openInference === "TOOL" || openLlmetry === "tool") return "tool";
+  // A search that worked after the model died gave the run something to answer with, like a tool.
+  if (operation === "execute_tool" || openInference === "TOOL" || openInference === "RETRIEVER" || openLlmetry === "tool") return "tool";
   return AGENT_OPERATIONS.has(operation) || openInference === "AGENT" || openLlmetry === "agent" || openLlmetry === "workflow" ? "agent" : undefined;
 }
 
@@ -76,6 +80,9 @@ function withSteps(before: Outcome, steps: Span[]): Outcome {
   return next;
 }
 
+/** An OK from a tracer says little, but it takes a run where no model answered and no tool worked after that to go against it. */
+const deadBehindOk = ({ answered, lastFailed, toolEnd = 0 }: Outcome) => lastFailed !== undefined && answered === undefined && toolEnd < lastFailed.end;
+
 /** Why the run failed though its outermost step does not say so, and the step behind it. Undefined when it got past its failures. */
 function failureOf({ agents, answered, lastFailed, toolEnd }: Outcome): { reason: string; causeStepId?: string } | undefined {
   if (lastFailed && answered === undefined) return { reason: "Every model call in this run failed.", causeStepId: lastFailed.id };
@@ -96,7 +103,7 @@ function failureOf({ agents, answered, lastFailed, toolEnd }: Outcome): { reason
 /**
  * Some tracers mark the agent or the model call as failed and leave the outermost step without a status, and so does an app
  * that catches the error of its agent inside a step of its own. This fails that outermost step, unless the run got past the
- * failure. A step its sender marked as OK stays OK.
+ * failure. A step its sender marked as OK stays OK, except when a tracer that marks every returned graph did it.
  *
  * A trace arrives in several exports, and a step is sent when it ends, so the outermost one comes last. `update` changes what
  * is stored about a trace and `read` gets it. When either one fails, the outermost steps of this export are left as they were
@@ -111,19 +118,20 @@ export async function failDeadRuns<S extends Span & { failedBy?: string }, T ext
 ): Promise<T[]> {
   const steps = new Map<string, Span[]>();
   const open = new Set<string>();
-  const isOpen = (span: Span) => !span.parentSpanId && span.status?.code !== OK_STATUS && span.status?.code !== ERROR_STATUS;
-  for (const span of resourceSpans.flatMap((resource) => (resource.scopeSpans ?? []).flatMap((scope) => scope.spans ?? []))) {
+  const isOpen = (span: Span, scope?: string) => !span.parentSpanId && span.status?.code !== ERROR_STATUS
+    && (span.status?.code !== OK_STATUS || MARKS_OK_ITSELF.has(scope ?? ""));
+  for (const { span, scope } of resourceSpans.flatMap((resource) => (resource.scopeSpans ?? []).flatMap(({ scope, spans }) => (spans ?? []).map((span) => ({ span, scope: scope?.name }))))) {
     if (skip.has(span.traceId)) continue;
-    if (isOpen(span)) open.add(span.traceId);
+    if (isOpen(span, scope)) open.add(span.traceId);
     if (!kindOf(span)) continue;
     const list = steps.get(span.traceId);
     if (list) list.push(span);
     else steps.set(span.traceId, [span]);
   }
-  const failures = new Map<string, NonNullable<ReturnType<typeof failureOf>>>();
+  const failures = new Map<string, NonNullable<ReturnType<typeof failureOf>> & { behindOk: boolean }>();
   const decide = (traceId: string, outcome: Outcome) => {
     const failure = open.has(traceId) ? failureOf(outcome) : undefined;
-    if (failure) failures.set(traceId, failure);
+    if (failure) failures.set(traceId, { ...failure, behindOk: deadBehindOk(outcome) });
   };
   const stepless = [...open].filter((traceId) => !steps.has(traceId));
   const known = stepless.length > 0 ? store.read(stepless.map(short)).then((stored) => stepless.forEach((traceId, i) => decide(traceId, parse(stored[i] ?? null)))) : undefined;
@@ -135,12 +143,12 @@ export async function failDeadRuns<S extends Span & { failedBy?: string }, T ext
   const missed = (await Promise.allSettled([known, ...updates])).filter((result) => result.status === "rejected");
   if (missed.length > 0) console.error(`${missed.length} runs were only read by the status of their outermost step:`, missed[0].reason);
   if (failures.size === 0) return resourceSpans;
-  const fail = (span: S): S => {
-    const failure = isOpen(span) ? failures.get(span.traceId) : undefined;
-    if (!failure) return span;
+  const fail = (span: S, scope?: string): S => {
+    const failure = isOpen(span, scope) ? failures.get(span.traceId) : undefined;
+    if (!failure || (span.status?.code === OK_STATUS && !failure.behindOk)) return span;
     const exception = { name: "exception", attributes: [{ key: "exception.type", value: { stringValue: "run_failed" } }] };
     // First in the list, because the first exception names the error and the step can hold one its app caught.
     return { ...span, failedBy: failure.causeStepId, status: { code: ERROR_STATUS, message: failure.reason }, events: [exception, ...(Array.isArray(span.events) ? span.events : [])] };
   };
-  return resourceSpans.map((resource) => ({ ...resource, scopeSpans: resource.scopeSpans?.map((scope) => ({ ...scope, spans: scope.spans?.map(fail) })) }));
+  return resourceSpans.map((resource) => ({ ...resource, scopeSpans: resource.scopeSpans?.map((scope) => ({ ...scope, spans: scope.spans?.map((span) => fail(span, scope.scope?.name)) })) }));
 }

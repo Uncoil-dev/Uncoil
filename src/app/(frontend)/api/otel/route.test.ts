@@ -95,11 +95,11 @@ function span(overrides: Record<string, unknown> = {}) {
   };
 }
 
-async function exportSpans(spans: Record<string, unknown>[], apiKey = "uncoil_sk_live_eu_test") {
+async function exportSpans(spans: Record<string, unknown>[], apiKey = "uncoil_sk_live_eu_test", scope?: string) {
   const request = new Request("https://uncoil.test/api/otel", {
     method: "POST",
     headers: { authorization: `Bearer ${apiKey}`, "content-type": "application/json" },
-    body: JSON.stringify({ resourceSpans: [{ scopeSpans: [{ spans }] }] }),
+    body: JSON.stringify({ resourceSpans: [{ scopeSpans: [{ scope: { name: scope }, spans }] }] }),
   });
   return POST(request as never);
 }
@@ -1289,4 +1289,40 @@ test("a run failed for its dead model names the model call, also when a step ran
     assert.equal(g.__sent.find(({ data }) => data.spanId === "session")!.data.errorType, "run_failed");
     assert.equal(endingFailure(g.__sent.map(({ data }) => data) as never)?.step.spanId, id);
   }
+});
+
+test("a graph whose model died is failed though its tracer marks the outermost step as OK by itself", async () => {
+  const kind = (value: string) => ({ attributes: [{ key: "openinference.span.kind", value: { stringValue: value } }] });
+  const model = (spanId: string, second: number, extra = {}) => ran(spanId, "session", "", second, second + 1, { ...kind("LLM"), ...extra });
+  const graph = session({ ...kind("CHAIN"), status: { code: 1 } });
+  const helper = ran("helper_agent", "session", "", 3, 5, { ...kind("AGENT"), ...down });
+  /** Sends every step in the scope of one tracer. */
+  const outcomeIn = async (scope: string, steps: Record<string, unknown>[]) => {
+    g.__strings.clear(); g.__claims.clear(); g.__sent = [];
+    assert.equal((await exportSpans(steps, undefined, scope)).status, 202);
+    return g.__sent.find(({ data }) => data.spanId === "session")!.data.spanType;
+  };
+  for (const scope of ["openinference.instrumentation.langchain", "@arizeai/openinference-instrumentation-langchain"]) {
+    assert.equal(await outcomeIn(scope, [model("dead", 1, down), graph]), "error", scope);
+    assert.equal(await outcomeIn(scope, [model("dead", 1, down), model("backup", 2), graph]), "run_end", "a backup answered");
+    for (const went of ["TOOL", "RETRIEVER"]) assert.equal(await outcomeIn(scope, [model("dead", 1, down), ran("went-on", "session", "", 4, 5, kind(went)), graph]), "run_end", went);
+    assert.equal(await outcomeIn(scope, [model("answer", 1), model("dead", 3, down), helper, graph]), "run_end", "a model answered");
+  }
+  assert.equal(await outcomeIn("my-app", [model("dead", 1, down), graph]), "run_end", "the app said OK");
+});
+
+test("the load step Docker Agent sends beside every run is no run of its own, unless it failed or has other steps", async () => {
+  const scope = "github.com/docker/docker-agent/pkg/teamloader";
+  const load = (traceId: string, extra: Record<string, unknown> = {}) => span({ traceId, spanId: `${traceId}-load`, parentSpanId: undefined, name: "teamloader.load", attributes: [], ...extra });
+  const send = async (spans: Record<string, unknown>[]) => {
+    g.__sent = []; g.__claims.clear();
+    assert.equal((await exportSpans(spans, undefined, scope)).status, 202);
+    return g.__sent.map(({ data }) => data.spanId);
+  };
+  const helper = load("remote", { spanId: "helper-load", parentSpanId: "remote-load" });
+  const other = span({ traceId: "busy", spanId: "other", parentSpanId: "busy-load", attributes: [{ key: "input.value", value: { stringValue: "config" } }] });
+  assert.deepEqual(await send([load("plain"), load("remote"), helper, load("broken", down), load("busy"), other]), ["broken-load", "busy-load", "other"]);
+  assert.deepEqual(await send([load("mine", { name: "my.load" })]), ["mine-load"]);
+  g.__stored = ["otel_split"];
+  try { assert.deepEqual(await send([load("split")]), ["split-load"]); } finally { g.__stored = undefined; }
 });

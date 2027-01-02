@@ -22,7 +22,7 @@ import { ingestLimitPerMinute, MAX_SPANS_PER_REQUEST } from "@/lib/plan-limits";
 import { claimOnce, consumeBatchLimit, consumeRateLimit, extendClaim, getStrings, releaseClaim, updateString } from "@/lib/redis-cache";
 import { exceptionFromEvents } from "@/lib/otel-exception";
 import { getStoredUsage, storedRunIds } from "@/lib/tinybird";
-import { withoutHealthChecks } from "@/lib/otel-health-checks";
+import { idleAgentLoads, withoutHealthChecks } from "@/lib/otel-health-checks";
 import { failUnanswered, rememberCalls } from "@/lib/otel-call-memory";
 import { failDeadRuns } from "@/lib/otel-run-outcome";
 import { idleJobSteps, liveKitTraces, readLiveKitCalls } from "@/lib/otel-livekit";
@@ -699,7 +699,7 @@ async function handlePost(request: NextRequest) {
   const traceBySpan = new Map<unknown, string>();
   /** Model calls with usage, per trace and step. */
   const callsByTrace = new Map<string, Map<string, { step: SpanEvent; report: CallReport }>>();
-  const idle = idleJobSteps(body.resourceSpans);
+  const idle = new Set([...idleJobSteps(body.resourceSpans), ...idleAgentLoads(body.resourceSpans)]);
   if (idle.size > 0) {
     // A run that has steps from an earlier export needs this one to end. When that cannot be looked up, it is kept.
     const runIds = [...idle].map((traceId) => `otel_${traceId}`);

@@ -206,12 +206,7 @@ export function ProjectSwitcher({
               <DropdownMenuItem disabled>Sample project · view only</DropdownMenuItem>
               <DropdownMenuItem onClick={() => router.push("/dashboard")}>My projects</DropdownMenuItem>
               <DropdownMenuItem onClick={() => { setSampleHidden(true); router.push("/dashboard"); }}>Hide sample project</DropdownMenuItem>
-              <DropdownMenuItem onClick={() => window.location.assign("https://www.uncoil.dev/cloud")}>Build a real project</DropdownMenuItem>
-              <DropdownMenuSeparator />
-              <DropdownMenuItem onClick={() => router.push("/onboarding/project")} className="gap-2.5 normal-case">
-                <Plus className="size-4" />
-                <span>New project</span>
-              </DropdownMenuItem>
+              <DropdownMenuItem onClick={() => router.push("/onboarding/project")}>Build a real project</DropdownMenuItem>
             </>
           ) : list(true)}
         </DropdownMenuContent>

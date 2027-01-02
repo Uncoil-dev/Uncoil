@@ -226,6 +226,14 @@ function toolCall(name: string, plan: RunPlan, reply: DemoReply, order: string, 
   }
 }
 
+/** What the model decides before it acts, said with the facts the steps above it returned. */
+function decision(reply: DemoReply, order: string) {
+  if (!reply.refund) return `A person should take this over. Next: create_ticket for ${reply.ticket?.assignee ?? "support"}, then send_email.`;
+  const words = (value: unknown) => String(value).replaceAll("_", " ");
+  const what = reply.refund.amount === "full" ? "it in full" : "the second charge";
+  return `${order} is ${words(reply.order?.status)}. Refund ${what}, reason: ${words(reply.refund.reason)}. Next: issue_refund, then send_email.`;
+}
+
 /** Builds every step of a run. `full` adds the input and output payloads, which the list never needs. */
 export function buildSpans(plan: RunPlan, full: boolean): DemoSpan[] {
   const random = rng(plan.seed ^ 0x9e3779b9);
@@ -248,14 +256,14 @@ export function buildSpans(plan: RunPlan, full: boolean): DemoSpan[] {
   const toolIndexes = steps.map((step, i) => (step.kind === "llm" ? -1 : i)).filter((i) => i >= 0);
   const refundIndex = steps.findIndex((step) => step.name === "issue_refund");
   if (plan.release.startsWith("v1.14.0") && refundIndex >= 0 && random() < 0.34) { failAt = refundIndex; failKind = "timeout"; }
-  else if (looping) { failAt = steps.length - 1; failKind = "kbdown"; }
+  else if (looping) { failAt = steps.length - 1; failKind = "searchdown"; }
   else if (incident === "outage" && answerModel === SONNET && random() < 0.5) { failAt = steps.findLastIndex((step) => step.kind === "llm"); failKind = "overloaded"; }
   else if (random() < baseRate && steps.length) {
     const llmIndexes = steps.map((step, i) => (step.kind === "llm" ? i : -1)).filter((i) => i >= 0);
     if (random() < 0.3) { failAt = pick(random, llmIndexes); failKind = random() < 0.7 ? "ratelimit" : "overloaded"; }
     else if (toolIndexes.length) {
       failAt = weighted(random, toolIndexes.map((i) => [i, FAIL_WEIGHT[steps[i]!.name] ?? 1] as const));
-      failKind = steps[failAt]!.name === "lookup_order" && random() < 0.55 ? "notfound" : steps[failAt]!.kind === "retrieval" ? "kbdown" : "timeout";
+      failKind = steps[failAt]!.name === "lookup_order" && random() < 0.55 ? "notfound" : steps[failAt]!.kind === "retrieval" ? "searchdown" : "timeout";
     }
   }
 
@@ -327,7 +335,7 @@ export function buildSpans(plan: RunPlan, full: boolean): DemoSpan[] {
         const messages: Array<{ role: string; content: string }> = [{ role: "system", content: system }, { role: "user", content: question }];
         if (context.length) messages.push({ role: "tool", content: context.join("\n") });
         input = JSON.stringify(messages);
-        output = errorType ? "" : index === 0 ? plan.scenario : isFinal ? finalAnswer : looping ? "No article matched. I will search again." : "Plan: use the tool results above to answer the customer.";
+        output = errorType ? "" : index === 0 ? plan.scenario : isFinal ? finalAnswer : looping ? "No article matched. I will search again." : decision(reply, order);
       } else {
         const [request, found] = toolCall(step.name, plan, reply, order, question, payload);
         const result = looping ? { results: [] } : found;

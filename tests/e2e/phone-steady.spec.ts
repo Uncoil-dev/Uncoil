@@ -146,7 +146,7 @@ test("the demo's sign-up links leave its next step clear on a phone", async ({ p
   const refuse = page.getByRole("button", { name: "Only necessary" });
   await refuse.click({ timeout: 30_000 });
   await expect(refuse).toBeHidden();
-  expect(await coveredParts(page, "See the failing traces")).toEqual([]);
+  expect(await coveredParts(page, "See the step that broke")).toEqual([]);
   expect(await coveredParts(page, "Start your own free")).toEqual([]);
 });
 

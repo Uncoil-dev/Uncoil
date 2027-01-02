@@ -20,7 +20,8 @@ describe("YesterdayFailuresView", () => {
     expect(html).toContain("Up from 10");
     expect(html).toContain(">New<");
     expect(html).toContain("Likely fix");
-    expect(html).toContain(`/dashboard/p1/tracing?from=${window.yesterday.fromMs}&amp;to=${window.yesterday.toMs}&amp;failedOnly=1&amp;errors=1&amp;errorGroup=aaaa`);
+    expect(html).toContain(`/dashboard/p1/tracing?from=${window.yesterday.fromMs}&amp;to=${window.yesterday.toMs}&amp;failedOnly=1&amp;errorGroup=aaaa`);
+    expect(html).toContain(`&amp;failedOnly=1&amp;panel=errors"`);
     expect(html).toContain("All 4 error groups from yesterday");
   });
 

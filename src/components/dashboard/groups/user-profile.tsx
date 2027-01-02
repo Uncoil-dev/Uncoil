@@ -92,7 +92,7 @@ export function UserProfile({ view, id }: { view: GroupView; id: string }) {
                 <li key={item.id} className="border-t border-[#1c1c19]">
                   <button type="button" onClick={() => view.open("session", item.id)} className="flex w-full items-center gap-3 px-5 py-2 text-left hover:bg-[#121210]">
                     <span className="min-w-0 flex-1 truncate font-mono text-xs">{item.id}</span>
-                    <span className="font-mono text-[11px] text-[#a9a693]">{item.runs} runs</span>
+                    <span className="font-mono text-[11px] text-[#a9a693]">{item.runs} {item.runs === 1 ? "run" : "runs"}</span>
                     {item.failedRuns ? <span className="font-mono text-[11px] text-[#FF8A8A]">{item.failedRuns} failed</span> : null}
                     <span className="font-mono text-[11px] text-[#a9a693]">{costText(item.totalCostUsd, item.unknownCostSteps)}</span>
                   </button>

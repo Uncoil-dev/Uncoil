@@ -1,15 +1,12 @@
-/** Static sample content for the demo pages that are not built from the generated runs. */
+import { demoSummary } from "@/lib/demo/demo-queries";
+
+/** Sample content for the demo pages that have no generated records of their own. */
 export type SampleTable = { title: string; head: string[]; rows: string[][]; right?: number[] };
 export type SamplePage = { title: string; intro: string; tables: SampleTable[]; cta: string };
 
 const CTA = "Create a free project to build your own.";
 
-export const SAMPLE_PAGES: Record<string, SamplePage> = {
-  dashboards: {
-    title: "Dashboards", intro: "Pinned views of the numbers your team checks every day.", cta: CTA,
-    tables: [{ title: "Dashboards in this project", head: ["Name", "Widgets", "Owner", "Updated"], rows: [
-      ["Support health", "8", "Maya", "2 hours ago"], ["Refund agent, weekly", "6", "Jonas", "yesterday"], ["Cost and models", "5", "Maya", "3 days ago"], ["Release watch", "7", "Priya", "last week"]] }],
-  },
+const SAMPLE_PAGES: Record<string, SamplePage> = {
   explore: {
     title: "Explore", intro: "Slice every step by any field and save the question as a view.", cta: CTA,
     tables: [{ title: "Saved questions", head: ["Question", "Group by", "Measure"], rows: [
@@ -17,13 +14,12 @@ export const SAMPLE_PAGES: Record<string, SamplePage> = {
   },
   prompts: {
     title: "Prompts", intro: "Version, compare and roll back the prompts your agents run.", cta: CTA,
-    tables: [{ title: "Prompts", head: ["Prompt", "Live version", "Versions", "Runs (7 days)", "Last change"], right: [3], rows: [
-      ["support-agent", "v18", "18", "2,150", "9 days ago"], ["refund-agent", "v18", "14", "292", "9 days ago"], ["order-status", "v17", "9", "390", "6 weeks ago"], ["onboarding-helper", "v17", "6", "260", "6 weeks ago"]] }],
+    tables: [{ title: "Prompts", head: ["Prompt", "Live version", "Versions", "Runs (7 days)", "Last change"], right: [3], rows: [] }],
   },
   scores: {
     title: "Scores", intro: "Quality scores attached to runs, from people, rules and model judges.", cta: CTA,
-    tables: [{ title: "Score definitions", head: ["Score", "Type", "Scored runs", "Average"], right: [2, 3], rows: [
-      ["Answer is correct", "Model judge", "6,120", "0.91"], ["Polite tone", "Model judge", "6,120", "0.97"], ["Resolved without a human", "Rule", "21,480", "0.84"], ["Customer thumbs up", "User feedback", "1,940", "0.88"]] }],
+    tables: [{ title: "Score definitions", head: ["Score", "Type", "Scored runs (30 days)", "Average"], right: [2, 3], rows: [
+      ["Answer is correct", "Model judge", "", "0.91"], ["Polite tone", "Model judge", "", "0.97"], ["Resolved without a human", "Rule", "", "0.84"], ["Customer thumbs up", "User feedback", "", "0.88"]] }],
   },
   evaluators: {
     title: "Evaluators", intro: "Automatic checks that score new runs as they arrive.", cta: CTA,
@@ -53,3 +49,23 @@ export const SAMPLE_PAGES: Record<string, SamplePage> = {
     ],
   },
 };
+
+const PROMPTS = ["support-agent", "order-status", "onboarding-helper", "refund-agent"];
+const count = (value: number) => Math.round(value).toLocaleString("en-US");
+
+/** A sample page, with its run counts and prompt versions taken from the generated runs so they match the other pages. */
+export function samplePage(view: string, nowMs = Date.now()): SamplePage | undefined {
+  const page = Object.hasOwn(SAMPLE_PAGES, view) ? SAMPLE_PAGES[view]! : undefined;
+  if (!page || (view !== "prompts" && view !== "scores")) return page;
+  const summary = demoSummary(view === "prompts" ? 7 : 30, nowMs);
+  const [table] = page.tables as [SampleTable];
+  if (view === "prompts") {
+    // Every demo agent moved to v19 at the start of the day (see `promptVersion` in demo-project.ts).
+    const rows = PROMPTS.map((name) => [name, "v19", "19", count(summary.traceNames.find((row) => row.name === name)?.traces ?? 0), "today"]);
+    return { ...page, tables: [{ ...table, rows }] };
+  }
+  // The model judges score 10% of production, as the Evaluators page says; the rule scores every run.
+  const judged = count(summary.releases.reduce((sum, row) => sum + row.traces, 0) / 10);
+  const scored = [judged, judged, count(summary.stats.traces), count(summary.stats.traces * 0.06)];
+  return { ...page, tables: [{ ...table, rows: table.rows.map((row, i) => row.map((cell, j) => (j === 2 ? scored[i]! : cell))) }] };
+}

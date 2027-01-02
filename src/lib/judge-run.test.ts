@@ -34,12 +34,29 @@ describe("judgeRun", () => {
     expect(judgeRun(run("ok").filter((item) => item.spanType !== "tool"), "end")).toEqual({ conversation: "the same again with the tool result", steps: [] });
   });
 
+  it("names figures of the answer that stand only in text it cut away, not ones the agent made up", () => {
+    const spans = run(`${"filler ".repeat(200)}limit 4,750 ${"filler ".repeat(400)}`);
+    spans.at(-1)!.output = "The limit is 4750, and 8613 for teams.";
+    spans[2]!.output = "I think 8613 for teams.";
+    const given = judgeRun(spans, "end");
+    expect(given.steps[0]!.output).not.toContain("4,750");
+    expect(given.figuresFoundElsewhere).toEqual(["4750"]);
+    expect(judgeRun(run("limit 20"), "end").figuresFoundElsewhere).toBeUndefined();
+    // A figure the model wrote itself, as a tool input or in an earlier turn, comes back in the next model input. That is no source.
+    const echoed = run("ok");
+    echoed[1]!.input = '{"amount":8613}';
+    echoed[2]!.input = "earlier: I guess 5127. refund(8613) gave ok";
+    echoed[0]!.output = "I guess 5127";
+    echoed.at(-1)!.output = "It is 8613 or 5127.";
+    expect(judgeRun(echoed, "end").figuresFoundElsewhere).toBeUndefined();
+  });
+
   it("stays small on a long run and says what it left out", () => {
     const given = judgeRun(Array.from({ length: 60 }, (_, i) => span(`t${i}`, "tool", i % 60, { toolName: `tool${i}`, input: "i".repeat(9_000), output: "o".repeat(90_000) })), "end");
     expect(given.steps).toHaveLength(MAX_JUDGE_STEPS);
-    expect(given.steps.at(-1)!.tool).toBe("tool59");
+    expect(given.steps.at(-1)).toMatchObject({ n: 60, tool: "tool59" });
     expect(given.earlierStepsLeftOut).toBe(60 - MAX_JUDGE_STEPS);
-    expect(JSON.stringify(given).length).toBeLessThan(40_000);
+    expect(JSON.stringify(given).length).toBeLessThan(45_000);
   });
 });
 
@@ -67,6 +84,14 @@ describe("reportWrongAnswer", () => {
     await reportWrongAnswer("p1", "r1", "The refund step never finished.");
     expect(store.labels).toEqual([expect.objectContaining({ runId: "r1", failureType: "possible_wrong_answer", failureSource: "ai_check", evidenceSpanId: "end", evidence: "Your AI check: The refund step never finished.", steps: 7 })]);
     expect(store.flagged).toEqual(["r1"]);
+  });
+
+  it("points at the step the judge named, and at the answer when that step does not exist", async () => {
+    store.spans = run('{"status":"refused"}');
+    await reportWrongAnswer("p1", "r5", "Step 1 (refund): it was refused, but the answer says refunded.");
+    await reportWrongAnswer("p1", "r6", "Step 9 (refund): refused.");
+    await reportWrongAnswer("p1", "r7", "No step: nothing in the run backs the answer.");
+    expect(store.labels.map((label) => label.evidenceSpanId)).toEqual(["t1", "end", "end"]);
   });
 
   it("counts a run the rules gave another type, keeps that type, and hides what a reason quotes", async () => {

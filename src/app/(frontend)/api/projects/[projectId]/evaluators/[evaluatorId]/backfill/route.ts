@@ -61,7 +61,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
           const run = isJudge && row.spanType === "run_end" ? (await readJudgeRun(projectId, row.runId, row.spanId))?.run : undefined;
           const response = await fetch(`${convexSite}/evaluation/online`, {
             method: "POST",
-            signal: AbortSignal.timeout(60_000),
+            signal: AbortSignal.timeout(90_000),
             headers: { "content-type": "application/json", "x-uncoil-evaluation-secret": secret },
             body: JSON.stringify({ backfillEvaluatorId: evaluator._id, projectId, traceId: row.runId, spanId: row.spanId, spanType: row.spanType, input: row.input, output: row.output, modelId: row.modelId, run, hasAiSwitch: true, judge: own ? { apiKey: own.apiKey, baseUrl: own.baseUrl, model: own.model, provider: own.provider } : undefined }),
           });

@@ -4,7 +4,7 @@ import type { Id } from "convex/_generated/dataModel";
 import { runSummaryFromSpans } from "@/inngest/run-labels";
 import { getConvexClient } from "@/lib/convex";
 import { redactJudgeText } from "@/lib/judge-redaction";
-import { clean, judgeRun } from "@/lib/judge-steps";
+import { clean, judgeRun, namedStep } from "@/lib/judge-steps";
 import { redactCredentials } from "@/lib/redaction";
 import { runLabelRow } from "@/lib/run-labels";
 import { getSpansForRun, insertRunLabels, storedStepCount } from "@/lib/tinybird";
@@ -27,9 +27,9 @@ export const MAX_RUN_TO_GRADE_BYTES = 61_440;
 export async function runToGrade(projectId: string, runId: string) {
   const whole = await readJudgeRun(projectId, runId);
   if (!whole) return null;
-  const { conversation, steps, earlierStepsLeftOut = 0 } = whole.run;
+  const { conversation, steps, earlierStepsLeftOut = 0, figuresFoundElsewhere } = whole.run;
   const error = clean(whole.error, MAX_QUESTION);
-  const ends = { input: clean(whole.input ?? "", MAX_QUESTION), output: clean(whole.output ?? "", MAX_ANSWER), ...(error ? { error } : {}), conversation };
+  const ends = { input: clean(whole.input ?? "", MAX_QUESTION), output: clean(whole.output ?? "", MAX_ANSWER), ...(error ? { error } : {}), conversation, ...(figuresFoundElsewhere ? { figuresFoundElsewhere } : {}) };
   const withStepsFrom = (first: number) => JSON.stringify({
     ...ends, ...(earlierStepsLeftOut + first ? { earlierStepsLeftOut: earlierStepsLeftOut + first } : {}), steps: steps.slice(first),
   });
@@ -53,7 +53,7 @@ export async function reportWrongAnswer(projectId: string, runId: string, reason
     const end = spans.findLast((span) => span.spanType === "run_end");
     // A coding agent may quote the run as it is stored, so its reason is masked like the text a judge reads.
     const evidence = `Your AI check: ${redactJudgeText(redactCredentials(reason))}`.slice(0, MAX_EVIDENCE);
-    await insertRunLabels([{ ...row, failureType: "possible_wrong_answer", failureSource: "ai_check", evidenceSpanId: end?.spanId ?? "", evidence }]);
+    await insertRunLabels([{ ...row, failureType: "possible_wrong_answer", failureSource: "ai_check", evidenceSpanId: (end?.spanId && namedStep(spans, end.spanId, reason)) || end?.spanId || "", evidence }]);
   }
   await getConvexClient().mutation(api.agentRuns.markFlagged, { serverSecret: process.env.EVALUATION_INTERNAL_SECRET ?? "", projectId: projectId as Id<"projects">, runIds: [runId] });
 }

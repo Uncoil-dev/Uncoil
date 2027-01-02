@@ -86,7 +86,7 @@ export const processSpan = inngest.createFunction(
         const response = await fetch(`${convexSite}/evaluation/online`, {
           method: "POST",
           // A stalled evaluation call must not hold the span's background run open until the platform kills it. A judge that reads the whole run is slower.
-          signal: AbortSignal.timeout(run ? 60_000 : 10_000),
+          signal: AbortSignal.timeout(run ? 90_000 : 10_000),
           headers: { "content-type": "application/json", "x-uncoil-evaluation-secret": evaluationSecret },
           body: JSON.stringify({
             projectId: span.projectDocId,

@@ -13,7 +13,7 @@ import { startAi } from "@/lib/free-ai";
 import { hostedKey } from "@/lib/hosted-keys";
 import { redactJudgeText } from "@/lib/judge-redaction";
 import { readJudgeRun } from "@/lib/judge-run";
-import { judgeRubric } from "@/../convex/autoScoring";
+import { judgeReply, judgeRubric } from "@/../convex/autoScoring";
 import { MAX_AGREEMENT_RUNS, summariseAgreement, type AgreementPair } from "@/lib/judge-agreement";
 
 type Item = { traceId?: unknown; input?: unknown; output?: unknown };
@@ -59,10 +59,10 @@ export async function POST(request: NextRequest) {
     const run = wholeRun ? (await readJudgeRun(body.projectId, traceId))?.run : undefined;
     // This check reads finished runs only, live as well as here.
     if (wholeRun && !run) continue;
-    const messages: ChatMessage[] = [{ role: "system", content: `${prompt}\nReturn only JSON with score, passed, and explanation. score must be between 0 and 1.` }, { role: "user", content: JSON.stringify({ input: redactJudgeText(clip(item.input)), ...run, output: redactJudgeText(clip(item.output)) }) }];
+    const messages: ChatMessage[] = [{ role: "system", content: `${prompt}\n${judgeReply(setup.config?.template)}` }, { role: "user", content: JSON.stringify({ input: redactJudgeText(clip(item.input)), ...run, output: redactJudgeText(clip(item.output)) }) }];
     const ai = await startAi({ convex, projectId: body.projectId, own, check: true, calls: [{ model, input: messages.map((message) => message.content), maxOutputTokens: JUDGE_MAX_OUTPUT_TOKENS }] });
     if (!ai.ok) { stopped = ai; break; }
-    const reply = await ai.run(() => tracedJsonRequest<{ choices?: Array<{ message?: { content?: string } }>; error?: { message?: string } }>({ provider: own?.provider ?? "openai", model, operation: "AI judge agreement check", keySource: own ? "project" : "server", usage: openAiUsage }, () => (own ? customerFetch : fetch)(own ? chatUrl(own.baseUrl) : "https://api.openai.com/v1/chat/completions", { method: "POST", redirect: "error", signal: AbortSignal.timeout(15_000), headers: { "content-type": "application/json", authorization: "Bearer " + key }, body: JSON.stringify({ ...ownChatBody(model, messages, { temperature: 0, json: true }), ...ai.judgeLimit(model) }) })), hasVerdict).catch(noReply(own));
+    const reply = await ai.run(() => tracedJsonRequest<{ choices?: Array<{ message?: { content?: string } }>; error?: { message?: string } }>({ provider: own?.provider ?? "openai", model, operation: "AI judge agreement check", keySource: own ? "project" : "server", usage: openAiUsage }, () => (own ? customerFetch : fetch)(own ? chatUrl(own.baseUrl) : "https://api.openai.com/v1/chat/completions", { method: "POST", redirect: "error", signal: AbortSignal.timeout(20_000), headers: { "content-type": "application/json", authorization: "Bearer " + key }, body: JSON.stringify({ ...ownChatBody(model, messages, { temperature: 0, json: true }), ...ai.judgeLimit(model) }) })), hasVerdict).catch(noReply(own));
     const problem = own ? null : hostedProblem(reply);
     if (problem || !reply) return Response.json({ error: problem }, { status: 503 });
     const { response } = reply;

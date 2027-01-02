@@ -5,7 +5,7 @@ import { classifyRefusal, classifyRepeatedCalls, isWriteTool, type EvidenceKind 
 import { endingFailure } from "./ending-failure.ts";
 import { exitCodeText, explainFailure } from "./explain-failure.ts";
 import { actionableFailures, recoveredFailures } from "./step-fix.ts";
-import { requestOf, stepsBefore, toolNames } from "./fix-prompt-steps";
+import { requestOf, stepsBefore, toolNames, withoutObjects } from "./fix-prompt-steps";
 import { hideSecrets } from "./hide-secrets.ts";
 import { LONE_SURROGATE } from "./open-in-tool.ts";
 import { ownCodeFile } from "./own-code-file.ts";
@@ -18,8 +18,10 @@ import type { SpanRow } from "./tinybird";
 export type FixPromptSpan = Pick<SpanRow, "spanId" | "spanType" | "input" | "output" | "modelId" | "toolName" | "parentSpanId" | "errorType" | "errorMessage" | "createdAt"> &
   Partial<Pick<SpanRow, "timedOut" | "traceName" | "stackTrace" | "latencyMs">>;
 
-/** Longest prompt we produce. The Claude app cuts the text of a link at about 14,000 characters. */
+/** Longest prompt inside a link. The Claude app cuts the text of a link at about 14,000 characters. */
 export const FIX_PROMPT_MAX_CHARS = 5600;
+/** Longest prompt for the clipboard, which has no such limit. With more room, fewer values a fix depends on are cut. */
+export const COPIED_PROMPT_MAX_CHARS = 16_000;
 // Grok Build takes a link of 10,000 characters after encoding, and the section about the run needs part of that.
 // JSON grows the most when encoded, so a prompt full of it is built again at a shorter length.
 const MAX_ENCODED_CHARS = 8200;
@@ -101,11 +103,11 @@ function rightCode(failing: FixPromptSpan, tools: string[]): string {
 }
 
 /** How to check the fix for one failing step, built only from what the trace recorded and the matching rule's check. */
-function howToCheck(failing: FixPromptSpan, loop: boolean, ruleCheck?: string): string {
+function howToCheck(failing: FixPromptSpan, loop?: string, ruleCheck?: string): string {
   const name = named(stepName(failing));
   const lines: string[] = [];
   if (needsReconciliation(failing)) lines.push(`Before you run anything again, confirm the original ${name} call did not go through: check its status in the system it calls.`);
-  if (loop) lines.push(`Confirm the run makes at most one ${name} call per distinct input.`);
+  if (loop) lines.push(`Confirm the run makes at most one ${named(loop)} call per distinct input.`);
   if (ruleCheck) lines.push(clean(ruleCheck));
   else if (!loop) lines.push(`Repeat the same request with a stand-in for every call that changes data, and let the stand-in refuse what the real call refused. ${name} should no longer fail, and the run should do what was asked. Skipping ${name} would only hide the error.`);
   // A test with stand-ins would show up in Uncoil as a run that worked.
@@ -136,11 +138,11 @@ const unique = (values: string[]) => [...new Set(values.filter(Boolean))];
 /**
  * Builds a ready-to-paste prompt asking a coding agent to find and fix the cause of a failed run.
  * Every value taken from the run passes through the same redaction rules as stored payloads,
- * and each field is cut short so the whole prompt stays under FIX_PROMPT_MAX_CHARS.
+ * and each field is cut short so the whole prompt stays under `max` characters.
  * Without a step id it covers the first unrecovered failure, or the step whose error ended the run when that is a
  * different error. Returns null when the run has no failing step.
  */
-export function buildFixPrompt(spans: FixPromptSpan[], selectedStepId?: string): string | null {
+export function buildFixPrompt(spans: FixPromptSpan[], selectedStepId?: string, max = FIX_PROMPT_MAX_CHARS): string | null {
   const ordered = [...spans].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
   const failures = actionableFailures(ordered);
   const firstFailure = ordered.find((span) => failures.has(span.spanId));
@@ -164,14 +166,15 @@ export function buildFixPrompt(spans: FixPromptSpan[], selectedStepId?: string):
   const isFirst = firstFailure === failing;
   const error = [failing.timedOut ? "Timed out" : undefined, failing.errorType, hideSecrets(failing.errorMessage ?? "")].filter(Boolean).join(": ") || "The step was marked as an error without a message.";
   const exit = exitCodeText(failing.errorType, failing.errorMessage);
-  const whatBroke = explanation?.stepId === failing.spanId ? explanation.sentence1 : undefined;
+  const whatBroke = explanation && [explanation.stepId, explanation.limitStepId].includes(failing.spanId) ? explanation.sentence1 : undefined;
+  const looped = whatBroke && /looped on|times with the same input/.test(whatBroke) ? explanation?.stepName : undefined;
   const cause = causeFromSteps(ordered, failing.spanId);
   const fix = ruleFixFor(failing);
   const runShows = cause
     ? `${sentenceText([...cause.title, ". ", ...cause.detail], (text) => label(text, 80).replace(/`/g, "'"))} (Worked out from the recorded steps. Check it in the code.)`
-    : fix ? clean(`${fix.cause} ${fix.fix}`) : "";
+    : fix && !fix.vague ? clean(`${fix.cause} ${fix.fix}`) : "";
   // A rule's check is about the error itself, so it only fits when the cause is not in an earlier step.
-  const check = howToCheck(failing, Boolean(whatBroke && /looped on|times with the same input/.test(whatBroke)), cause ? undefined : fix?.check);
+  const check = howToCheck(failing, looped, cause || fix?.vague ? undefined : fix?.check);
   const stepsWithin = stepsBefore(ordered, failing, request);
   const sections = (hasSteps: boolean): Section[] => [
     { text: `One run of my AI agent failed. Please find the cause and fix it.\n${UNTRUSTED_TRACE_NOTICE}` },
@@ -180,7 +183,8 @@ export function buildFixPrompt(spans: FixPromptSpan[], selectedStepId?: string):
       text: `## What to do\n${[
         rightCode(failing, tools),
         `Find where it went wrong before you change anything. ${hasSteps ? "Look at the steps before the failure first: one of them may have returned or passed on a wrong, empty or missing value. If they all look right, start" : "Start"} with the code that runs this step.`,
-        `Make the smallest fix there, and add a test that would have caught it.${shapeAdvice(whatBroke)}`,
+        "The cause can also be outside this code: an account, key, permission or limit, a wrong or missing record, or a service that is down. If the steps show that, don't work around it. Name the record or account, the value that shows it, and who has to change what.",
+        `If the cause is in the code, make the smallest fix there, and add a test that would have caught it.${shapeAdvice(whatBroke)}`,
         `Check it. ${check}`,
         "Tell me in two or three plain sentences what was wrong, what you changed, and how I run the agent again.",
       ].map((job, i) => `${i + 1}. ${job}`).join("\n")}\nValues shown as [REDACTED_…] or [redacted] were hidden on purpose. Don't try to recover them.${hasSteps ? " Where a value was cut short, don't guess what was there, least of all an amount, an id or a field name. Read the whole step in Uncoil. If you can't, make the code stop with a clear message there, and tell me what to look up." : ""}`,
@@ -195,7 +199,7 @@ export function buildFixPrompt(spans: FixPromptSpan[], selectedStepId?: string):
       data: true,
     },
     { text: `## Error\n${data(error)}${exit ? ` (${exit})` : ""}`, data: true },
-    { text: failing.input?.trim() ? `## Input to the failing step\n${data(failing.input)}` : "", data: true },
+    { text: failing.input?.trim() ? `## Input to the failing step\n${data(withoutObjects(failing.input))}` : "", data: true },
     { text: failing.stackTrace?.trim() ? `## Stack trace\n${data(ownFrames(failing.stackTrace), 800)}` : "", data: true },
     { text: `## Models used\n${label(models.join(", ")) || "none recorded"}`, data: true },
     { text: `## Tools used\n${label(tools.join(", ")) || "none recorded"}`, data: true },
@@ -211,10 +215,10 @@ export function buildFixPrompt(spans: FixPromptSpan[], selectedStepId?: string):
     const at = rest.indexOf(`${SEPARATOR}## Models used\n`);
     return `${rest.slice(0, at)}${SEPARATOR}${steps}${rest.slice(at)}`;
   };
-  const longest = within(FIX_PROMPT_MAX_CHARS);
-  if (encodedLength(longest) <= MAX_ENCODED_CHARS) return longest;
-  for (const max of SHORTER_MAX_CHARS) {
-    const shorter = within(max);
+  const longest = within(max);
+  if (max > FIX_PROMPT_MAX_CHARS || encodedLength(longest) <= MAX_ENCODED_CHARS) return longest;
+  for (const length of SHORTER_MAX_CHARS) {
+    const shorter = within(length);
     if (encodedLength(shorter) <= MAX_ENCODED_CHARS) return shorter;
   }
   // Some languages take far more room in a link. Then no length here fits, and a shorter text would gain nothing.

@@ -1,8 +1,12 @@
 import { sanitizePromptLabel } from "./prompt-sanitize.ts";
-import { isModelSpanType, isTimeoutEvidence, TIMEOUT_WORDS } from "./delivery-uncertainty.ts";
+import { isModelSpanType, isTimeoutEvidence, neverSent, TIMEOUT_WORDS } from "./delivery-uncertainty.ts";
 
 /** A short cause and a one-line fix for a group of similar errors, worked out from its tool, type and message without any model call. */
-export type GroupFix = { cause: string; fix: string; check?: string };
+export type GroupFix = {
+  cause: string; fix: string; check?: string;
+  /** The error only says that the call was turned down, and the reason is often a value from an earlier step. */
+  vague?: boolean;
+};
 
 /** `spanType` and `modelId` are the step's recorded evidence of what kind of call it was; both are optional. */
 type GroupFixInput = { traces?: number; recoveredTraces?: number; tool?: string; errorType?: string; message?: string; sample?: string; spanType?: string; modelId?: string };
@@ -111,6 +115,18 @@ export const failsByItself = (step: { errorType?: string; errorMessage?: string 
 const MAY_HAVE_RUN = "It may still have gone through. Check that before you run it again.";
 const REJECTED: ShortFix = { title: "{step} rejected what it was given" };
 
+/** Advice for a request that never left: nobody accepted the connection, or a proxy would not open it. */
+const NEVER_SENT: Record<"refused" | "proxy", Omit<Rule, "test">> = {
+  refused: {
+    short: () => ({ title: "{step} couldn't connect: nothing accepted the connection", line: "Check that the service is up and the address is right. This request never arrived." }),
+    fix: (tool) => ({ cause: `${tool || "A step"} could not connect, because nothing accepted the connection at that address. This request never arrived.`, check: "From the machine the agent runs on, open a connection to the same address and port and confirm it is accepted.", fix: `Check that the service is running and that the address and port are right in this environment. If ${tool || "the step"} makes more than one call, check what the earlier ones did before you run it again.` }),
+  },
+  proxy: {
+    short: () => ({ title: "{step} was blocked by a proxy on the way out", line: "The network the agent runs in doesn't allow that address. The key is not the problem." }),
+    fix: (tool) => ({ cause: `A proxy between ${tool || "the step"} and the service refused to open the connection. The service never saw this request, so its key is not the problem.`, check: "From the machine the agent runs on, open a connection to the same address and confirm the proxy lets it through.", fix: "Allow this address in the network or proxy settings of the place the agent runs, or check the proxy's own sign-in. Code changes won't help unless the address itself is wrong." }),
+  },
+};
+
 const DELIVERY_RULES: Rule[] = [
   {
     test: new RegExp(String.raw`${TIMEOUT_WORDS}|\b(?:HTTP|status|code)[\s:/]*408\b|\b408\s+request\s+time`, "i"),
@@ -133,6 +149,11 @@ const DELIVERY_RULES: Rule[] = [
   },
 ];
 
+function deliveryRule(evidence: string): Omit<Rule, "test"> | undefined {
+  const unsent = neverSent(evidence);
+  return unsent ? NEVER_SENT[unsent] : DELIVERY_RULES.find((candidate) => candidate.test.test(evidence));
+}
+
 // Voice calls where the agent confirmed something whose tool failed. The caller was misinformed whatever the error was.
 const TOLD_CALLER = /\bSaidDoneButFailed\b|The agent told the caller it was done\./;
 
@@ -143,6 +164,9 @@ function toldCallerFix(tool: string, known: GroupFix | null): GroupFix {
     check: "Repeat the call with the tool failing, and check that the agent says so.",
   };
 }
+
+/** An error that says the agent used up the number of steps it may take. */
+export const STEP_LIMIT = /max(?:imum)?[\s_-]?(?:steps|iterations|turns)|\b(?:step|turn|iteration|recursion)[\s_-]?limit|GraphRecursionError/i;
 
 // First match wins. Keep narrow causes above generic status codes.
 const RULES: Rule[] = [
@@ -203,7 +227,7 @@ const RULES: Rule[] = [
   {
     test: new RegExp(String.raw`not[\s_-]?found|${status("404")}|does not exist|no such`, "i"),
     short: () => ({ title: "{step} couldn't find what it was asked for" }),
-    fix: (tool) => ({ cause: `${tool || "A step"} was asked for something that doesn't exist.`, fix: `Return a plain "not found" result from ${tool || "the tool"} that the model can read and recover from, and check the id with the user before calling it.` }),
+    fix: (tool) => ({ cause: `${tool || "A step"} was asked for something that doesn't exist.`, vague: true, fix: `Return a plain "not found" result from ${tool || "the tool"} that the model can read and recover from, and check the id with the user before calling it.` }),
   },
   {
     test: /validation|invalid (argument|parameter|input)|schema|required (field|property)|missing (field|argument|parameter)/i,
@@ -216,7 +240,7 @@ const RULES: Rule[] = [
     fix: () => ({ cause: "The model called a tool that the agent doesn't have.", fix: "Make the tool list sent to the model match the tools the agent registers, and handle unknown tool names with a clear message." }),
   },
   {
-    test: /max(imum)?[\s_-]?(steps|iterations|turns)|step limit|iteration limit|recursion limit/i,
+    test: STEP_LIMIT,
     short: () => ({ title: "The agent hit its step limit before it was done", line: "Look for a step it keeps repeating. Raise the limit only after that." }),
     fix: () => ({ cause: "The agent hit its step limit without finishing.", fix: "Look for a repeated step in an example trace, give the agent a stop condition, and only then raise the limit." }),
   },
@@ -230,7 +254,7 @@ const RULES: Rule[] = [
     test: /refus(?:ed|al)/i,
     when: (tool, billing) => Boolean(tool) && !isModelStep(billing),
     short: () => ({ title: "{step} refused the request" }),
-    fix: (tool) => ({ cause: `${tool} refused the request, for example for a payment or business rule.`, check: "Check with the service that the refused operation was not recorded, and that the next new request is handled as expected.", fix: `Return the refusal to the agent as a normal result and check the rule or account ${tool} applies. Do not retry until that is understood. ${VERIFY_WRITE}` }),
+    fix: (tool) => ({ cause: `${tool} refused the request, for example for a payment or business rule.`, vague: true, check: "Check with the service that the refused operation was not recorded, and that the next new request is handled as expected.", fix: `Return the refusal to the agent as a normal result and check the rule or account ${tool} applies. Do not retry until that is understood. ${VERIFY_WRITE}` }),
   },
 ];
 
@@ -294,7 +318,7 @@ const ruleFor = (evidence: string, tool: string, billing: BillingKind) =>
 /** Cause and one-line fix for an error group, or null when no rule matches (the group then shows no fix line). */
 export function suggestGroupFix(group: GroupFixInput): GroupFix | null {
   const evidence = [group.errorType, group.message, group.sample].filter(Boolean).join(" ");
-  const delivery = DELIVERY_RULES.find((candidate) => candidate.test.test(evidence));
+  const delivery = deliveryRule(evidence);
   // Control and format characters become spaces so a tool name cannot add lines or hidden text to the advice.
   const tool = sanitizePromptLabel(group.tool ?? "", 60);
   const billing = billingEvidence({ ...group, tool });
@@ -339,6 +363,6 @@ export function shortStepFix(step: StepFixInput): ShortFix | null {
   if (shell) return { title: firstSentence(shell.cause).replace(/\.$/, ""), line: shortEnough(firstSentence(shell.fix)) };
   const tool = sanitizePromptLabel(group.tool, 60);
   const billing = billingEvidence({ ...group, tool });
-  const rule = DELIVERY_RULES.find((candidate) => candidate.test.test(evidence)) ?? ruleFor(evidence, tool, billing);
+  const rule = deliveryRule(evidence) ?? ruleFor(evidence, tool, billing);
   return rule ? rule.short(isModelStep(billing) || readsData(tool), billing) : null;
 }

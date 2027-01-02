@@ -20,6 +20,8 @@ test("the button copies the text first, opens the app either way, and says wheth
   vi.stubGlobal("navigator", { clipboard: { writeText: async (text: string) => { did.push(`copied ${text}`); } } });
   expect(await openInTool(claude, "fix it", open)).toEqual({ copied: true, cut: false });
   expect(did).toEqual(["copied fix it", "claude://code/new?q=fix%20it"]);
+  await openInTool(claude, "fix it", open, "fix it, with every step");
+  expect(did.slice(2)).toEqual(["copied fix it, with every step", "claude://code/new?q=fix%20it"]);
   // A browser that asks for permission first must not hold up the app.
   vi.stubGlobal("navigator", { clipboard: { writeText: () => new Promise(() => {}) } });
   expect(await openInTool(claude, "again", open)).toEqual({ copied: false, cut: false });

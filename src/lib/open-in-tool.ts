@@ -34,11 +34,11 @@ export function toolLink(tool: Tool, text: string) {
 const COPY_WAIT_MS = 300;
 
 /**
- * Copies the text, then opens the tool with it typed in. Copying comes first because the app takes the focus,
+ * Copies the text, or the longer `toCopy` that no link has room for, then opens the tool with it typed in. Copying comes first because the app takes the focus,
  * and browsers show nothing when no app is installed.
  */
-export async function openInTool(tool: Tool, text: string, open = (href: string) => window.location.assign(href)) {
-  const copied = await Promise.race([copyText(text), new Promise<boolean>((resolve) => setTimeout(resolve, COPY_WAIT_MS, false))]);
+export async function openInTool(tool: Tool, text: string, open = (href: string) => window.location.assign(href), toCopy = text) {
+  const copied = await Promise.race([copyText(toCopy), new Promise<boolean>((resolve) => setTimeout(resolve, COPY_WAIT_MS, false))]);
   const { href, cut } = toolLink(tool, text);
   open(href);
   return { copied, cut };

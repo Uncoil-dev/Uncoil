@@ -563,3 +563,19 @@ test("failsByItself tells a refused or broken service from an error an earlier s
     assert.equal(failsByItself({ errorType: "ValidationError", errorMessage }), false, errorMessage);
   }
 });
+
+test("a request that never arrived gets advice about the connection, not about the key, the refusal or a second write", () => {
+  const advice = (errorType: string, errorMessage: string) => { const fix = suggestStepFix({ toolName: "create_order", spanType: "tool", errorType, errorMessage })!; return `${fix.cause} ${fix.fix}`; };
+  const refused = advice("ConnectionRefusedError", "[Errno 111] Connect call failed ('127.0.0.1', 5432)");
+  assert.match(refused, /never arrived/);
+  assert.doesNotMatch(refused, /refused the request|original request status/);
+  const proxy = advice("ProxyError", "Tunnel connection failed: 403 Forbidden");
+  assert.match(proxy, /proxy/);
+  assert.match(proxy, /key is not the problem/);
+  assert.match(advice("Error", "403 Forbidden"), /API key/);
+});
+
+test("a limit in the agent's own business is not its step limit", () => {
+  for (const errorMessage of ["Return limit exceeded for this order", "LimitsExceeded: cost limit of $3 exceeded"]) assert.doesNotMatch(suggestStepFix({ toolName: "t", spanType: "tool", errorType: "Error", errorMessage })?.cause ?? "", /step limit/);
+  assert.match(suggestStepFix({ toolName: "agent", spanType: "agent", errorType: "MaxTurnsExceeded", errorMessage: "Max turns (10) exceeded" })!.cause, /step limit/);
+});

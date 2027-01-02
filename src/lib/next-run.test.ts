@@ -44,6 +44,13 @@ describe("checkRun", () => {
     expect(checkRun(run("Hi", model("long", "too long")), "s1", { runId: "r2", at: 0, environment: "", failed: false, steps: run("Hi", model("short")) })!.outcome).toBe("passed");
   });
 
+  it("does not say an agent went through when it failed again with a failed step inside it", () => {
+    const failed = { errorType: "Error", errorMessage: "no answer from the model" };
+    const [before, after] = [run("Write a report"), run("Write a report", { toolName: "search", errorType: "Error", errorMessage: "search is down" })];
+    for (const steps of [before, after]) Object.assign(steps[0], failed);
+    expect(checkRun(before, "s0", { runId: "r2", at: 0, environment: "", failed: true, steps: after })).toMatchObject({ outcome: "same error" });
+  });
+
   it("names the step that broke the run further on", () => {
     expect(check(run("Refund order 7", refund(), { toolName: "send_mail", errorType: "Error", errorMessage: "no address" }), { failed: true })).toMatchObject({ outcome: "passed", brokeAt: "send_mail" });
   });

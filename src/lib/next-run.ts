@@ -74,7 +74,8 @@ export function checkRun(failedRun: FixPromptSpan[], failedStepId: string, later
   const reached = steps.filter(sameStep);
   if (!reached.length) return { ...result, outcome: "not reached" };
   const failures = actionableFailures(steps);
-  const failed = reached.filter((step) => failures.has(step.spanId));
+  // An agent that failed has not gone through, also when a failed step inside it is the one to fix.
+  const failed = reached.filter((step) => failures.has(step.spanId) || (later.failed && !step.parentSpanId && isFailed(step)));
   if (failed.some((step) => sameError(step, failing))) return { ...result, outcome: "same error" };
   if (failed.length) return { ...result, outcome: "other error", error: errorWords(failed[0]) };
   // The step can work for one input and fail for the next. Repeats with the same input count once.

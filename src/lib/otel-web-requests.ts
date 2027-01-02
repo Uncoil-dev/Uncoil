@@ -14,7 +14,7 @@ const ERROR_STATUS = 2;
 /** A kept request is in Redis for an hour, so a large one is stored as a run right away instead. */
 const MAX_KEPT_CHARS = 2_000;
 /** What is kept of a request: what it answered, who asked and which service it was, without its address or headers. */
-const KEPT_ATTRIBUTE = /^(?:http\.(?:request\.method|method|route|response\.status_code|status_code)|(?:session|user|enduser)\.id|service\..+|deployment\.environment.*|telemetry\.sdk\..+|host\.name)$/;
+const KEPT_ATTRIBUTE = /^(?:http\.(?:request\.method|method|route|response\.status_code|status_code)|(?:session|user|enduser)\.id|service\..+|deployment\.environment.*|telemetry\.sdk\..+|host\.name|environment|release)$/;
 /** Names every graph has. The address of the request says more. */
 const SAYS_NOTHING = new Set(["LangGraph", "RunnableSequence"]);
 const RUN_NAME_KEYS = ["uncoil.trace.name", "ai.trace.name"];

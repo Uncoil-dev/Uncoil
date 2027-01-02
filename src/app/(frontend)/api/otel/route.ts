@@ -653,7 +653,8 @@ async function handlePost(request: NextRequest) {
     },
     stored: async (traceIds) => (await storedRunIds(String(project._id), traceIds.map((traceId) => `otel_${traceId}`))).map((runId) => runId.slice("otel_".length)),
     });
-  } catch {
+  } catch (error) {
+    await reportHandledError("POST /api/otel web requests", error);
     return tryAgainResponse("Uncoil could not look up the start of these runs right now. Retry this export.");
   }
   body.resourceSpans = web.resourceSpans;

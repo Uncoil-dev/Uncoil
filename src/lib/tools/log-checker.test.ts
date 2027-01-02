@@ -536,3 +536,12 @@ test("keeps later tries apart, and gives side by side calls their own results", 
   const both = analyzeLog(`${calls}2026-01-02 10:00:03 INFO tool get_order returned ok\n2026-01-02 10:00:04 INFO tool get_order failed: HTTP 500`);
   assert.deepEqual(both.steps.map((s) => [s.status, s.durationMs]), [["ok", 3000], ["error", 3000]]);
 });
+
+test("still sees a failure on a line that also says there was no error", () => {
+  for (const line of ["tool pay stopped without an error message, status 500", "Worker failed without error", "no exception handler for tool pay, crashed"]) assert.equal(analyzeLog(`run started\n${line}`).totals.errors, 1, line);
+});
+
+test("takes the word ERROR at its word when no line says more", () => {
+  const found = analyzeLog(["order 5 rejected by bank", "card not charged", "stock is empty", "customer not notified", "job stopped"].map((l) => `ERROR ${l}`).join("\n"));
+  assert.match(found.firstFailure?.error ?? "", /order 5 rejected by bank/);
+});

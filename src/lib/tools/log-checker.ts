@@ -454,14 +454,14 @@ const ERROR_LINE = /❌|\bERR!|\bpanicked at\b|\b(?:out of memory|segmentation f
 const NOT_LOG = /^[\w ]{0,20}\btraceback\b[\w ]{0,20}:?$|^\{?\s*"(?:role|content|text|description|prompt)"\s*:|^(?!Traceback)\S.{0,300}:\d+: \w+Warning: |^\*\*[^*]+\*\*:?$|^#{1,6}\s+\S|^<\/?[a-z!][^>]*>|^(?:\$|❯|PS [A-Z]:\\[^>]*>) \S|\|\s*(?:grep|tail|head|jq)\s|^echo ["']|^File ".+", line \d+/i;
 /** A bare 500 can be a row count, so the number has to be named as a status. */
 const ERROR_STATUS = /"HTTP\/[\d.]+ 4\d\d\b|\b(?:HTTP(?:\/[\d.]+)?|status(?:[_ ]?code)?|code|error|response|returned|got)\W{1,4}(?:4(?!04)\d\d|50[0234]|529)\b(?!\s+(?:rows?|results?|items?|records?|docs|documents?|tokens?|ms|chars|characters|bytes|lines?|messages?|chunks?)\b)|\brate.?limit\W{1,3}429\b|\b(?:429 Too Many|50[0234] (?:Internal|Bad Gateway|Service|Gateway))/i;
-const NOT_ERROR_LINE = /\b(0 errors|no errors?|error[s]? (?:count|rate)\s*[:=]\s*0|retry(?:ing)? (?:succeeded|ok)|recovered|no (?:exceptions?|failures?)|without (?:an? |any )?(?:errors?|exceptions?|failures?))\b|\berror["']?\s*[:=]\s*(?:null|none|false|""|'')/i;
+const NOT_ERROR_LINE = /\b(0 errors|no errors?|error[s]? (?:count|rate)\s*[:=]\s*0|retry(?:ing)? (?:succeeded|ok)|recovered)\b|\berror["']?\s*[:=]\s*(?:null|none|false|""|'')/i;
 const CALM_LINE = /^(?:time=\S+\s+)?level=["']?(?:info|INFO|debug|DEBUG)\b|^\W{0,3}(?:[\w.]+\W{1,3})?(?:INFO|Info|DEBUG)\b|^\[(?:info|debug)\s*\]/;
 /** On a calm line a lone word "error" can be a state or a topic. */
 const CALM_ERROR = /\b(?:errored|failed|failure|exception|traceback|timed? ?out|refused|denied|unauthorized|forbidden|overloaded|exceeded)\b|\bfatal:|["'][\w.]*(?:Error|Exception): |\berror["']?\s*[:=]/i;
 /** What an agent thinks or plans can speak of an earlier failure. */
 const THOUGHT = /^(?:INFO\s+)?(?:\[[\w.]+\]\s*)?[^\w\s]{0,4}\s*(?:Thought|Thinking|Reasoning|Eval|Memory|Next goal)\s*:(?!\s*fail)/iu;
-/** A limit that was set, not one that was reached, or a count of no failures. */
-const SETTING = /\b(?:failed|failures?|errors?|exceptions?)["']?\s*[:=]\s*0\b(?!\.)|\b0 (?:failed|failures?|exceptions?)\b|\b\w{0,40}(?:timeout|limit)(?!\w{0,40}(?:error|exception|exceeded))\w{0,40}\s*[=:]\s*[\d.]+\s*(?!exceeded|reached)\w*/gi;
+/** A limit that was set, not one that was reached, or words that say nothing failed. The rest of the line can still say that something did. */
+const SETTING = /\bno (?:exceptions?|failures?)\b|\bwithout (?:an? |any )?(?:errors?|exceptions?|failures?)\b|\b(?:failed|failures?|errors?|exceptions?)["']?\s*[:=]\s*0\b(?!\.)|\b0 (?:failed|failures?|exceptions?)\b|\b\w{0,40}(?:timeout|limit)(?!\w{0,40}(?:error|exception|exceeded))\w{0,40}\s*[=:]\s*[\d.]+\s*(?!exceeded|reached)\w*/gi;
 /** Text about what happens when something fails. */
 const TOPIC = /\b(?:error|exception)s?[ _-]handl\w+|\bof an (?:error|exception)\b|\ban (?:error|exception) (?:that|in the|thrown by)\b/gi;
 const ERROR_START_WORD = /^\s*(?:error|exception|traceback|failed)\b/i;
@@ -514,10 +514,17 @@ export function namesInLine(entry: string): { tool: RegExpMatchArray | null; mod
 
 const MARKED_ERROR = /^\[?(?:ERROR|error|ERR)\]?[\s:|-]*/;
 
-/** Some programs print every line as an error, because it came over the error stream. Then the word says nothing. */
+/** What a program says while all is well. */
+const PROGRESS = /(?<!\bnot |n't |never )\b(?:start(?:ed|ing)|launch(?:ed|ing)|connect(?:ed|ing)|initiali[sz](?:ed|ing)|load(?:ed|ing)|install(?:ed|ing)|listening|running|ready|finished|completed?|done|succeeded|success(?:ful|fully)?|ok)\b/i;
+
+/**
+ * Some programs print every line as an error, because it came over the error stream. Then the word says nothing.
+ * Without a line on progress, as in the output of a search for the word, it does.
+ */
 function allMarkedError(lines: string[]): boolean {
   const said = lines.map((l) => l.replace(TS_RE, "").trim()).filter(Boolean);
-  return said.length >= 5 && said.filter((l) => MARKED_ERROR.test(l)).length >= said.length * 0.9;
+  if (said.length < 5 || said.filter((l) => MARKED_ERROR.test(l)).length < said.length * 0.9) return false;
+  return said.some((l) => PROGRESS.test(l));
 }
 
 /** Whether two failures in a row are one, because the second repeats what the first said. */

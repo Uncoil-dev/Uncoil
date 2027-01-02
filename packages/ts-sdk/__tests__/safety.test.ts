@@ -259,14 +259,15 @@ describe("while Uncoil is unreachable", () => {
   });
 
   /** An Uncoil that is down until `up` is set, and always fails for the span named `broken`. */
-  function outage(kind: "refused" | number) {
+  function outage(kind: "refused" | "proxy page" | number) {
     vi.useFakeTimers();
     const state = { up: false, requests: 0, stored: new Set<string>(), errors: [] as UncoilError[] };
     vi.stubGlobal("fetch", vi.fn(async (_url: string, init: RequestInit) => {
       state.requests++;
       const { toolName } = JSON.parse(String(init.body));
       if (!state.up && kind === "refused") throw new TypeError("fetch failed");
-      if (!state.up || toolName === "broken") return new Response("{}", { status: kind === "refused" ? 503 : kind });
+      if (!state.up && kind === "proxy page") return new Response("<h1>404 page not found</h1>", { status: 404, headers: { "Content-Type": "text/html" } });
+      if (!state.up || toolName === "broken") return new Response("{}", { status: typeof kind === "number" ? kind : 503 });
       state.stored.add(toolName);
       return new Response("{}", { status: 202 });
     }));
@@ -275,7 +276,7 @@ describe("while Uncoil is unreachable", () => {
     return { state, client, step };
   }
 
-  it.each(["refused", 503, 502, 522] as const)("keeps every step through a three minute outage (%s) with few requests", async (kind) => {
+  it.each(["refused", "proxy page", 503, 502, 522] as const)("keeps every step through a three minute outage (%s) with few requests", async (kind) => {
     const { state, client, step } = outage(kind);
     for (let i = 0; i < 200; i++) { await step(`s${i}`); await vi.advanceTimersByTimeAsync(900); }
     expect(state.stored.size).toBe(0);
@@ -1096,6 +1097,11 @@ describe("a process that ends early", () => {
     // Answered spans leave the disk, so the next start does not send them again.
     expect(result).toMatchObject({ code: exitCode, onDisk: 0 });
   }, 15_000);
+
+  it("keeps the disk copy when a proxy answers 404 in place of Uncoil", async () => {
+    expect(await runScript("process.exit(3)", { status: 404 })).toMatchObject({ code: 3, onDisk: 2 });
+    expect(await runScript("setTimeout(() => {}, 50)", { status: 404 })).toMatchObject({ onDisk: 2 });
+  }, 30_000);
 
   it.each([["process.exit()", "process.exit(3)"], ["an uncaught error", "throw error"]])("delivers the whole failed run after %s without a disk copy, which is the default", async (_name, ending) => {
     const result = await runScript(ending, { env: { UNCOIL_SPOOL: undefined } });

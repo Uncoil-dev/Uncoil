@@ -24,6 +24,11 @@ export function isFinalStatus(status: number) {
   return status < 500 && status !== 408 && status !== 429;
 }
 
+/** Uncoil answers in JSON, so a 404 that is not comes from a proxy in front of it, for example during an update, and counts as a 503. */
+export function statusOf(response: Response) {
+  return response.status === 404 && !response.headers.get("content-type")?.includes("json") ? 503 : response.status;
+}
+
 // Runs in the worker thread. slots[0] becomes 1 when it is finished, slots[i + 1] is the HTTP status for jobs[i].
 // It stops at a 429, because every refused request counts toward pausing the key, and after a few failures when Uncoil is down.
 const WORKER_SOURCE = `
@@ -36,8 +41,10 @@ async function lane() {
     const { url, apiKey, body } = jobs[i];
     try {
       const response = await fetch(url, { method: "POST", signal: AbortSignal.timeout(waitMs), headers: { Authorization: "Bearer " + apiKey, "Content-Type": "application/json" }, body });
-      Atomics.store(slots, i + 1, response.status);
-      if (response.status === 429 || (response.status >= 500 && ++failures > 16)) next = jobs.length;
+      // As in statusOf() above. A bundler can rename that one, so it is written out here.
+      const status = response.status === 404 && !(response.headers.get("content-type") || "").includes("json") ? 503 : response.status;
+      Atomics.store(slots, i + 1, status);
+      if (status === 429 || (status >= 500 && ++failures > 16)) next = jobs.length;
       await response.arrayBuffer();
     } catch { if (++failures > 16) next = jobs.length; }
   }

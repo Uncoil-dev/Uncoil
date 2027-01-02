@@ -16,7 +16,7 @@ import { countStep, createStepLimit, StepLimitError, type StepLimit } from "./st
 import { nodeModules, Spool } from "./spool";
 import { currentChainId, openChainSteps } from "./integrations/langchain-context";
 import { clock, msSince } from "./clock";
-import { isFinalStatus, sendUnsentSpans, unsentSpans, type UnsentSpan } from "./exit-send";
+import { isFinalStatus, sendUnsentSpans, statusOf, unsentSpans, type UnsentSpan } from "./exit-send";
 import { noteStart, notesAreOff, rememberRun } from "./recent-runs";
 import * as signals from "./signals";
 import { noteOpenSteps, setKeepContext, stepOpened } from "./unfinished";
@@ -1132,6 +1132,7 @@ export class UncoilClient {
     else if (status === 403) this.report(new UncoilError("forbidden", `This API key is not allowed to send data (403${reason}).`, "Check that the key belongs to the project you expect and has not been disabled.", status));
     else if (status === 413) this.report(new UncoilError("payload_too_large", "Uncoil did not accept a span because it was too large (413).", "Shorten very large inputs or outputs, or set captureContent: false to send only metadata.", status));
     else if (status === 429) this.report(new UncoilError("rate_limited", "This project reached its spans per minute limit (429), so Uncoil is getting the rest more slowly.", "Waiting spans are sent again when the minute is over. To stay under the limit, lower the volume with sampleRate (for example 0.2) or upgrade your plan.", status));
+    else if (status !== statusOf(response)) this.report(new UncoilError("network", `${this.host} answered with a 404 page that is not from Uncoil.`, `Check the host setting. Your app keeps running. ${this.outageFate()}`, status));
     else if (status >= 500) this.report(new UncoilError("server_error", `Uncoil had a problem on its side (${status}).`, isOutageStatus(status) ? `Your app keeps running. ${this.outageFate()}` : "Your app is not affected; data from this moment may be missing. Check the status page if it keeps happening.", status));
     else this.report(new UncoilError("rejected", `Uncoil did not accept a span (${status}${reason}).`, "Update the SDK to the latest version; if it still happens, contact support.", status));
     return status === 429;
@@ -1403,15 +1404,16 @@ export class UncoilClient {
         return doFetch();
       });
       // Most of these are over in a moment, so try once more after Retry-After (at most 5s) before holding everything back.
-      if (isOutageStatus(response.status) && this.outageTries === 0 && (this.failingSince === undefined || addressOf(this.ingestUrl).answers)) {
+      if (isOutageStatus(statusOf(response)) && this.outageTries === 0 && (this.failingSince === undefined || addressOf(this.ingestUrl).answers)) {
         await sleep(retryAfterMs(response.headers.get("Retry-After")));
         response = await doFetch();
       }
       this.log(`ingest responded with status ${response.status}`);
+      const status = statusOf(response);
       // After a final answer the span leaves the disk copy; the others are tried again on the next start.
-      if (isFinalStatus(response.status)) this.spool?.done(span.spanId);
+      if (isFinalStatus(status)) this.spool?.done(span.spanId);
       span.accepted = response.ok;
-      if (isOutageStatus(response.status)) {
+      if (isOutageStatus(status)) {
         this.hangs = false;
         this.pauseForOutage(span, retryAfterMs(response.headers.get("Retry-After")), true);
       } else {
@@ -1424,7 +1426,7 @@ export class UncoilClient {
         lastAcceptedAt = clock();
       }
       const refused = await this.checkIngestResponse(response);
-      return isOutageStatus(response.status) ? "unreachable" : refused ? "refused" : "done";
+      return isOutageStatus(status) ? "unreachable" : refused ? "refused" : "done";
     } catch (err) {
       this.hangs = (err as Error)?.name === "TimeoutError";
       if (this.hangs) lastTimeoutAt = clock();

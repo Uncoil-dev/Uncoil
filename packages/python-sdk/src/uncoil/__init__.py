@@ -63,6 +63,8 @@ from .stack import MAX_STACK_TRACE_CHARS, stack_trace
 INGEST_TIMEOUT_SECONDS = 10
 # A cost check sits in front of a model call, so it gives up sooner than other requests.
 COST_CHECK_TIMEOUT_SECONDS = 5
+HALT_CHECK_TIMEOUT_SECONDS = 5
+PROMPT_TIMEOUT_SECONDS = 10
 # Sums of floats fall just short (ten $0.10 calls make 0.9999999999999999), which has to count as reached.
 ROUNDING_USD = 1e-9
 # Runs, days and users whose spend one client remembers; the least recently used is dropped past this.
@@ -79,8 +81,24 @@ _opened_in: "Var[Optional[str]]" = Var("uncoil_opened_in", default=None)
 
 _current_client: "Var[Optional[UncoilClient]]" = Var("uncoil_client", default=None)
 _current_trace: "Var[Optional[str]]" = Var("uncoil_trace", default=None)
+# Set while the SDK makes its own requests and while it runs the app's redact function. An app can trace the HTTP client we send with,
+# a log handler that client writes to, or a helper of its redact function: recording those would make a new step for every step.
+_own_work: "Var[bool]" = Var("uncoil_own_work", default=False)
 # Identity fields (sessionId, endUserId, ...) given to trace_agent for the current call; they apply to every step in it.
 _trace_fields: "Var[Dict[str, Any]]" = Var("uncoil_trace_fields", default={})
+
+
+@contextlib.contextmanager
+def _not_recorded() -> Iterator[None]:
+    token = _own_work.set(True)
+    try:
+        yield
+    finally:
+        restore(_own_work, token, True)
+
+
+def _keep_last_run(run_id: str) -> None:
+    if not _own_work.get(): _last_run.keep(run_id)
 
 
 class _AgentScope:
@@ -568,13 +586,18 @@ def _within(seconds: float, request: Callable[[], Any]) -> Any:
     failure: List[Exception] = []
 
     def work() -> None:
+        _own_work.set(True)
         try:
             answer.append(request())
         except Exception as error:
             failure.append(error)
 
-    thread = threading.Thread(target=work, name="uncoil-cost-check", daemon=True)
-    thread.start()
+    thread = threading.Thread(target=work, name="uncoil-request", daemon=True)
+    try:
+        thread.start()
+    except RuntimeError:  # no more threads: the client's own timeout has to do
+        with _not_recorded():
+            return request()
     thread.join(seconds)
     if failure:
         raise failure[0]
@@ -1241,6 +1264,7 @@ class UncoilClient:
         return item or self._queue.get(timeout=0.25 if self._held else self.SENDER_IDLE_SECONDS)
 
     def _send_queued(self):
+        _own_work.set(True)
         # A sender stops after a few idle seconds, so clients that are no longer used do not keep a thread.
         while True:
             try:
@@ -1510,7 +1534,10 @@ class UncoilClient:
         a cut. ``cleaned`` text only gets the redaction."""
         saved = cleaned and isinstance(value, str)
         text = value if saved else _clean_text(value)
-        masked = self._redactor(text) if self._redactor and text else text
+        masked = text
+        if self._redactor and text:
+            with _not_recorded():
+                masked = self._redactor(text)
         if not isinstance(masked, str):
             raise TypeError("redact did not return a string")
         return masked if saved else cut_text(masked, limit)
@@ -1593,7 +1620,7 @@ class UncoilClient:
     def ingest(self, **kwargs):
         """Send one step. Outside any run, and without a ``runId``, it becomes a run of its own that is closed right away,
         like a wrapped provider call. Otherwise all such steps would pile up in one run that never ends."""
-        if not self.api_key:
+        if not self.api_key or _own_work.get():
             return
         try:
             self._ingest(kwargs)
@@ -1655,7 +1682,7 @@ class UncoilClient:
         if not self.api_key:
             raise UncoilError("missing_key", "The kill switch needs an Uncoil API key.", "Set UNCOIL_API_KEY, or turn remote_kill_switch off.")
         params = {"runId": run_id, **({"agent": agent} if agent else {})}
-        response = (self._http.get if self._http else _requests_fallback.get)(f"{self.host}/api/guard/halts", headers={"Authorization": f"Bearer {self.api_key}"}, params=params, timeout=5)
+        response: Any = _within(HALT_CHECK_TIMEOUT_SECONDS, lambda: (self._http or _requests_fallback).get(f"{self.host}/api/guard/halts", headers={"Authorization": f"Bearer {self.api_key}"}, params=params, timeout=HALT_CHECK_TIMEOUT_SECONDS))
         status = response.status_code
         if status >= 400:
             raise UncoilError("kill_switch_failed", f"The kill switch check failed ({status}).", "Check the API key and host.", status)
@@ -1676,7 +1703,7 @@ class UncoilClient:
         try:
             if self._setup_error:
                 raise self._setup_error
-            response = (self._http.get if self._http else _requests_fallback.get)(f"{self.host}/api/prompts/{quote(name, safe='')}", headers={"Authorization": f"Bearer {self.api_key}"}, params={"environment": environment}, timeout=10)
+            response: Any = _within(PROMPT_TIMEOUT_SECONDS, lambda: (self._http or _requests_fallback).get(f"{self.host}/api/prompts/{quote(name, safe='')}", headers={"Authorization": f"Bearer {self.api_key}"}, params={"environment": environment}, timeout=PROMPT_TIMEOUT_SECONDS))
             if response.status_code >= 400:
                 status = response.status_code
                 where = f"{name!r} with the label {environment!r}"
@@ -1704,7 +1731,7 @@ class UncoilClient:
             return strip_feedback_content(payload)
 
     def _send_feedback(self, payload: Dict[str, Any]):
-        if not self.api_key:
+        if not self.api_key or _own_work.get():
             return
         if not self.project_id:
             say("Uncoil Warning: project_id is required for feedback and score helpers. Pass project_id= to UncoilClient; the id is in the dashboard URL and in project settings.")
@@ -1756,7 +1783,8 @@ class UncoilClient:
         try:
             headers = {"Authorization": f"Bearer {self.api_key}", "Content-Type": "application/json"}
             transport = self._http or _requests_fallback
-            response = transport.post(f"{self.host}/api/feedback", headers=headers, json={"projectId": self.project_id, **body}, timeout=5)
+            with _not_recorded():
+                response = transport.post(f"{self.host}/api/feedback", headers=headers, json={"projectId": self.project_id, **body}, timeout=5)
         except Exception as exc:
             self._report(UncoilError(f"{signal}_failed", f"Failed to record evaluation signal: {type(exc).__name__}.", "Check your connection and host."))
             return
@@ -2185,6 +2213,9 @@ def span(name: str, type: str = "span", input: Any = None, metadata: Optional[Di
     adds the Spend Guard (`guard="safe"` uses the default limits): cost cap, loop stop and kill switch checked before every step of the run.
     `nested` marks an agent called inside another one, which can have limits of its own (used by `trace_agent`).
     """
+    if _own_work.get():
+        yield Span(name, type)
+        return
     is_agent = root or nested
     guard = resolve_guard(guard) if is_agent else None
     if not root:
@@ -2549,21 +2580,21 @@ def trace_agent(client: Optional[UncoilClient] = None, environment: Optional[str
             @contextlib.contextmanager
             def open_run(args, kwargs):
                 run_id, fields, place = open_place()
-                _last_run.keep(run_id)
+                _keep_last_run(run_id)
                 if failed_when is not None: stream_not_checked()
                 root = span(step_name, type="agent", input=describe(args, kwargs), client=make_client(), max_steps=max_steps, guard=guard, **place)
                 try:
                     with StreamStep(root, _STREAM_VARIABLES, {_trace_fields: fields}, MAX_PAYLOAD_CHARS, sent_before=inspect.isasyncgenfunction(func)) as stream:
                         yield stream
                 finally:
-                    _last_run.keep(run_id)
+                    _keep_last_run(run_id)
             return cast(_F, wrap_generator(func, open_run))
 
         if asyncio.iscoroutinefunction(func):
             @functools.wraps(func)
             async def async_wrapper(*args, **kwargs):
                 run_id, fields, place = open_place()
-                _last_run.keep(run_id)
+                _keep_last_run(run_id)
                 fields_token = _trace_fields.set(fields)
                 try:
                     root = span(step_name, type="agent", input=describe(args, kwargs), client=make_client(), max_steps=max_steps, guard=guard, **place)
@@ -2572,13 +2603,13 @@ def trace_agent(client: Optional[UncoilClient] = None, environment: Optional[str
                 finally:
                     _trace_fields.reset(fields_token)
                     # An agent with a separate run called from inside this one set its own id; the outermost call has the last word.
-                    _last_run.keep(run_id)
+                    _keep_last_run(run_id)
             return cast(_F, async_wrapper)
 
         @functools.wraps(func)
         def sync_wrapper(*args, **kwargs):
             run_id, fields, place = open_place()
-            _last_run.keep(run_id)
+            _keep_last_run(run_id)
             fields_token = _trace_fields.set(fields)
             try:
                 root = span(step_name, type="agent", input=describe(args, kwargs), client=make_client(), max_steps=max_steps, guard=guard, **place)
@@ -2587,7 +2618,7 @@ def trace_agent(client: Optional[UncoilClient] = None, environment: Optional[str
             finally:
                 _trace_fields.reset(fields_token)
                 # An agent with a separate run called from inside this one set its own id; the outermost call has the last word.
-                _last_run.keep(run_id)
+                _keep_last_run(run_id)
         return cast(_F, sync_wrapper)
 
     def marked(func: _F) -> _F:

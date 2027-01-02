@@ -1,8 +1,12 @@
 import json
+import logging
 import re
+import socket
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
+import httpx
 import pytest
 import uncoil
 from uncoil import UncoilClient
@@ -563,3 +567,78 @@ def test_metadata_that_json_cannot_hold_does_not_lose_the_step(value, kept):
     assert sent["plain"] == sent["('a', 'b')"] == 1
     assert sent["score"] == kept
     json.dumps(sent, allow_nan=False, ensure_ascii=False).encode("utf-8")
+
+
+@pytest.mark.parametrize("way", ["span", "observe", "trace_agent", "log handler"])
+def test_an_app_that_traces_the_http_client_gets_no_steps_of_the_sdks_own_requests(ingest_server, monkeypatch, way):
+    host, received, rejected, _ = ingest_server
+    client = UncoilClient(api_key=KEY, host=host, project_id="p1")
+    send, calls = httpx.Client.send, []
+
+    def recorded(*args, **kwargs):
+        calls.append(1)
+        if way == "log handler":
+            with uncoil.span("log", client=client): return None
+        return send(*args, **kwargs)
+
+    if way == "span":
+        def traced(*args, **kwargs):
+            with uncoil.span("http", client=client): return recorded(*args, **kwargs)
+    elif way == "observe": traced = uncoil.observe(client=client)(recorded)
+    else: traced = uncoil.trace_agent(client)(recorded)
+    if way == "log handler":
+        handler = logging.Handler()
+        handler.emit = recorded
+        log = logging.getLogger("httpx")
+        monkeypatch.setattr(log, "handlers", [handler])
+        monkeypatch.setattr(log, "level", logging.INFO)
+        monkeypatch.setattr(log, "_cache", {})
+    else:
+        monkeypatch.setattr(httpx.Client, "send", traced)
+
+    with uncoil.span("step", client=client): pass
+    client.feedback("run", True)
+    assert client.flush(5)
+    client.feedback("run", True)
+    time.sleep(0.2)
+    assert len(calls) >= 2 and client.flush(5)
+    assert [step["toolName"] for step in received] == ["step"]
+
+
+def test_a_redact_function_that_calls_traced_code_adds_no_steps(ingest_server):
+    host, received, rejected, _ = ingest_server
+
+    @uncoil.trace_agent()
+    def scrub(text):
+        with uncoil.span("inner", type="llm") as step: step.set(model="m", cost_usd=1)
+        return text.replace("secret", "***")
+
+    client = UncoilClient(api_key=KEY, host=host, redact={"fn": scrub})
+
+    @uncoil.trace_agent(client)
+    def agent(text): return text
+
+    assert agent("a secret") == "a secret"
+    assert client.flush(5) and uncoil.last_run_id() == received[0]["runId"]
+    assert [step["output"] for step in received] == ["a ***"]
+
+
+@pytest.mark.parametrize("ask", [lambda client: client.guard_halt("run"), lambda client: client.get_prompt("greeting")])
+def test_an_answer_that_keeps_dripping_is_given_up_on(monkeypatch, ask):
+    monkeypatch.setattr(uncoil, "HALT_CHECK_TIMEOUT_SECONDS", 0.3)
+    monkeypatch.setattr(uncoil, "PROMPT_TIMEOUT_SECONDS", 0.3)
+    listener = socket.create_server(("127.0.0.1", 0))
+
+    def drip():
+        connection, _ = listener.accept()
+        with connection:
+            for byte in b"HTTP/1.1 200 OK\r\nX-Slow: " + b"1" * 40:
+                connection.sendall(bytes([byte]))
+                time.sleep(0.05)
+
+    threading.Thread(target=drip, daemon=True).start()
+    client = UncoilClient(api_key=KEY, host=f"http://127.0.0.1:{listener.getsockname()[1]}")
+    started = time.monotonic()
+    with listener, pytest.raises(TimeoutError):
+        ask(client)
+    assert time.monotonic() - started < 1.5

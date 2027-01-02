@@ -6,7 +6,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { UncoilClient, UncoilError, span, buildRedactor, sampleBucket, MAX_IN_FLIGHT_SPANS, uncoilMiddleware, integrationPayload, traceTools, traceAgent, flush as flushAll } from "../src/index";
+import { UncoilClient, UncoilError, span, buildRedactor, sampleBucket, MAX_IN_FLIGHT_SPANS, uncoilMiddleware, integrationPayload, traceTools, traceAgent, flush as flushAll, toolCall } from "../src/index";
 
 const KEY = "uncoil_sk_live_eu_abcdefghijklmnop";
 let sent: any[] = [];
@@ -870,6 +870,45 @@ describe("templates", () => {
       expect(output).toBe("");
     } finally { rmSync(work, { recursive: true, force: true }); }
   }, 60_000);
+});
+
+describe("an app that traces its own fetch", () => {
+  const real = globalThis.fetch;
+  const wrappers: Record<string, (send: () => Promise<Response>) => Promise<Response>> = {
+    "span()": (send) => span("http", send),
+    "toolCall()": async (send) => { const response = await send(); await toolCall({ toolName: "http" }); return response; },
+    "traceTools()": (send) => traceTools({ http: send }).http(),
+  };
+  it.each(Object.keys(wrappers))("gets one step for its own request with %s, and none for the requests that send steps", async (kind) => {
+    const steps: any[] = [];
+    const server = createServer((req, res) => {
+      let body = "";
+      req.on("data", (chunk) => (body += chunk)).on("end", () => { if (req.url === "/api/ingest") steps.push(JSON.parse(body)); res.end("{}"); });
+    });
+    await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+    const host = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    let calls = 0;
+    vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+      // The limit only ends the loop this test is about.
+      return ++calls > 20 ? Promise.reject(new Error("loop")) : wrappers[kind](() => real(url, init));
+    });
+    await traceAgent(async () => (await fetch(`${host}/own`)).text(), { apiKey: KEY, host, name: "agent" })();
+    await vi.waitFor(() => expect(steps.length).toBeGreaterThan(1));
+    await new Promise((resolve) => setTimeout(resolve, 50)); // time for a step that should not come
+    server.closeAllConnections();
+    server.close();
+    expect(steps.map((step) => step.toolName).sort()).toEqual(["agent", "http"]);
+    expect(calls).toBe(3);
+  });
+  it("runs the redact function outside the trace, so a step in it does not call it again", async () => {
+    mockFetch();
+    let cleaned = 0;
+    const client = new UncoilClient({ apiKey: KEY, redact: { fn: (text) => { if (++cleaned < 20) void span("clean", async () => text, { client }); return text; } } });
+    await client.ingest({ spanType: "llm_call", runId: "r", input: "a", output: "b" });
+    await client.flush();
+    expect(sent).toHaveLength(1);
+    expect(cleaned).toBe(2);
+  });
 });
 
 describe("package README", () => {

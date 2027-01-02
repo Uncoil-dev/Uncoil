@@ -17,6 +17,7 @@ import { noteStart, notesAreOff, rememberRun } from "./recent-runs";
 import * as signals from "./signals";
 import { noteOpenSteps, setKeepContext, stepOpened } from "./unfinished";
 import { redactNumericParts, SECRET_CONTEXT } from "./diagnostic-tokens";
+import { isUnrecorded, unrecorded } from "./unrecorded";
 import { GuardStopError, SpendGuard, describeStop, resolveGuard, setCurrentAgent, type GuardPolicy, type GuardReceipt, type GuardStepResult } from "./guard";
 
 export { StepLimitError };
@@ -533,7 +534,7 @@ function redactorFor(options: RedactionOptions | undefined, run: (text: string, 
   };
   const ownRules = (text: string) => {
     for (const pattern of patterns) text = text.replace(pattern, replacement);
-    return options!.fn ? options!.fn(text) : text;
+    return options!.fn ? unrecorded(() => options!.fn!(text)) : text;
   };
   const maskPersonal = (text: string) => {
     text = redactNumericParts(text, (part) => part.replace(CARD_NUMBER, maskCard).replace(CARD_GROUPS, maskCard));
@@ -1047,7 +1048,7 @@ export class UncoilClient {
    * provider call. Otherwise all such steps would pile up in one run that never ends.
    */
   async ingest(data: SpanData): Promise<void> {
-    if (!this.apiKey) return;
+    if (!this.apiKey || isUnrecorded()) return;
     if (!data.runId && currentRunId() === 'unknown') return this.ingestAlone(data);
     if (Date.now() < this.planUsedUpUntil) { this.log(`dropped span "${data.toolName ?? data.spanType}": the plan's spans are used up`); return; }
 
@@ -1260,7 +1261,7 @@ export class UncoilClient {
   /** Sends one span. "refused" (too many this minute) and "unreachable" mean it should be sent again after a pause. */
   private async post(span: WaitingSpan): Promise<"done" | "refused" | "unreachable"> {
     this.log(`sending span "${span.name}" to ${this.ingestUrl} (${this.openRequests} in flight)`);
-    const doFetch = async () => fetch(this.ingestUrl, {
+    const doFetch = async () => unrecorded(() => fetch(this.ingestUrl, {
       method: 'POST',
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       headers: {
@@ -1268,7 +1269,7 @@ export class UncoilClient {
         'Content-Type': 'application/json',
       },
       body: span.body,
-    });
+    }));
     try {
       // A dropped connection (reset, DNS blip) is retried once; a timeout is not, so a hung host cannot hold a span for two full timeouts.
       let response = await doFetch().catch(async (err) => {
@@ -1327,7 +1328,7 @@ export class UncoilClient {
     const cached = this.promptCache.get(key);
     if (cached && cached.expiresAt > Date.now()) return cached.value;
     try {
-      const response = await fetch(`${this.host}/api/prompts/${encodeURIComponent(name)}?environment=${encodeURIComponent(environment)}`, { signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS), headers: { Authorization: `Bearer ${this.apiKey}` } });
+      const response = await unrecorded(() => fetch(`${this.host}/api/prompts/${encodeURIComponent(name)}?environment=${encodeURIComponent(environment)}`, { signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS), headers: { Authorization: `Bearer ${this.apiKey}` } }));
       const data = await response.json().catch(() => ({}));
       if (!response.ok) throw promptError(name, environment, response.status, data?.error);
       const value = data as PromptResolution;
@@ -1392,10 +1393,10 @@ export class UncoilClient {
         return;
       }
       try {
-        const response = await fetch(`${this.host}/api/feedback`, {
+        const response = await unrecorded(() => fetch(`${this.host}/api/feedback`, {
           method: "POST", signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
           headers: { Authorization: `Bearer ${this.apiKey}`, "Content-Type": "application/json" }, body: payload,
-        });
+        }));
         if (!response.ok) this.report(new UncoilError(code, `Uncoil rejected the ${kind} (HTTP ${response.status}).`, "Check the key, project and submitted fields.", response.status));
       } catch (error) {
         this.report(new UncoilError(code, `Could not record ${kind} (${error instanceof Error ? error.message : error}).`, "Check your internet connection and the host setting."));
@@ -1434,7 +1435,7 @@ export class UncoilClient {
     if (this.setupError) throw this.setupError;
     if (!this.apiKey) throw new UncoilError("missing_key", "The kill switch needs an Uncoil API key.", "Set UNCOIL_API_KEY, or turn remoteKillSwitch off.");
     const query = new URLSearchParams({ runId, ...(agent ? { agent } : {}) });
-    const response = await fetch(`${this.host}/api/guard/halts?${query}`, { signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS), headers: { Authorization: `Bearer ${this.apiKey}` } });
+    const response = await unrecorded(() => fetch(`${this.host}/api/guard/halts?${query}`, { signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS), headers: { Authorization: `Bearer ${this.apiKey}` } }));
     if (!response.ok) throw new UncoilError("kill_switch_failed", `The kill switch check failed (${response.status}).`, "Check the API key and host.", response.status);
     const body = await response.json() as { halted?: unknown; scope?: "run" | "agent" | "project"; reason?: unknown; maxCostUsd?: unknown };
     if (typeof body?.halted !== "boolean") throw new UncoilError("kill_switch_failed", "The kill switch answer was not readable.", "Check the host setting.");
@@ -1496,7 +1497,7 @@ export class UncoilClient {
     if (!this.apiKey) return { allowed: true, reason: "no_api_key" };
     let failure: string;
     try {
-      const res = await fetch(this.checkCostUrl, {
+      const res = await unrecorded(() => fetch(this.checkCostUrl, {
         method: 'POST',
         headers: {
           'Authorization': `Bearer ${this.apiKey}`,
@@ -1504,7 +1505,7 @@ export class UncoilClient {
         },
         body: JSON.stringify(body),
         signal: AbortSignal.timeout(COST_CHECK_TIMEOUT_MS),
-      });
+      }));
       if (res.ok) return await res.json();
       failure = `HTTP ${res.status}`;
     } catch (error) {
@@ -1794,6 +1795,7 @@ export function defaultClient() {
  *     const docs = await span("search-docs", (step) => search(query), { type: "tool", input: query });
  */
 export async function span<T>(name: string, fn: (step: Step) => T | Promise<T>, options: StepOptions = {}): Promise<T> {
+  if (isUnrecorded()) return fn(new Step(name, options.type ?? 'span', options.input, options.metadata));
   const parent = activeStep();
   const client = options.client ?? parent?.client ?? defaultClient();
   const step = new Step(name, options.type ?? 'span', options.input, options.metadata, (error) => client.report(error));

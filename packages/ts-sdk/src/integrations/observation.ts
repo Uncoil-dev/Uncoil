@@ -12,6 +12,7 @@ import { causeStepId, nextMoment } from "../cause";
 import type { GuardStep } from "../guard";
 import { stepOpened } from "../unfinished";
 import { holdBack, mapToolArguments, saysOff, stripSpanContent, withErrorCode, type SpanPart } from "../privacy";
+import { isUnrecorded } from "../unrecorded";
 
 export type IntegrationOptions = {
   client?: UncoilClient;
@@ -76,7 +77,8 @@ export function observation(
   // Calls observed before they run (no scope) are checked by the run's guard first; a stop throws before the call.
   // Model and tool steps reported by a framework's callbacks (scoped) are checked and counted the same way; the
   // enclosing agent, trace and chain spans are not steps.
-  const countsAsStep = !scope || (!scope.root && !scope.ownGuard && (scope.type === "llm_call" || scope.type === "tool_call"));
+  const unsent = scope?.unsent || isUnrecorded();
+  const countsAsStep = !isUnrecorded() && (!scope || (!scope.root && !scope.ownGuard && (scope.type === "llm_call" || scope.type === "tool_call")));
   let guard = countsAsStep ? context?.guard : undefined;
   const scopedTool = scope?.type === "tool_call";
   const guardStep: GuardStep = {
@@ -116,7 +118,7 @@ export function observation(
       /* Telemetry cannot change application behavior. */
     }
   };
-  const closed = scope?.unsent ? undefined : stepOpened(id, start, () => data, client);
+  const closed = unsent ? undefined : stepOpened(id, start, () => data, client);
   /** The cost and tokens that the guard has for this step. */
   let counted: { cost: number; tokens: number } | undefined;
   /** How the call ended, for a tracing processor that sends it. */
@@ -221,7 +223,7 @@ export function observation(
       if (scope?.reportOnly && error === undefined && !cancelled) guard?.noteOutran(guardStep.type);
       count({ output, error: error ?? (cancelled ? new Error("cancelled") : undefined), vagueError: facts.vagueError });
       Object.assign(outcome, { error, cancelled });
-      if (scope?.unsent) return;
+      if (unsent) return;
       if (scope?.root) data.spanType = data.errorType ? "error" : "run_end";
       safeSend(data);
       if (implicit)

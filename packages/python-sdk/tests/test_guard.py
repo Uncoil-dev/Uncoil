@@ -1,6 +1,10 @@
+import contextvars
 import asyncio
 import json
+import os
 import pathlib
+import signal
+import threading
 import time
 import pytest
 import uncoil
@@ -699,3 +703,56 @@ def test_a_step_reported_late_counts_once_in_the_outer_guard_too_and_a_finished_
     assert inner.ran_past_stop and outer.ran_past_stop
     inner.note_obeyed()
     assert not inner.ran_past_stop and not outer.ran_past_stop
+
+
+@pytest.mark.parametrize("dry_run", [False, True])
+def test_on_stop_can_wait_for_a_step_that_is_still_running(dry_run):
+    heard, ended = [], threading.Event()
+    guard = SpendGuard(GuardPolicy(max_steps=1, dry_run=dry_run, on_stop=lambda receipt: heard.append(ended.wait(3))))
+    step = tool("slow")
+    guard.before_step(step)
+
+    def finish():
+        guard.after_step(step, {"output": "done"})
+        ended.set()
+
+    threading.Timer(0.1, finish).start()
+    try:
+        guard.before_step(tool("next"))
+    except GuardStopError:
+        assert not dry_run
+    assert heard == [True]
+
+
+@pytest.mark.skipif(not hasattr(os, "fork"), reason="needs fork")
+@pytest.mark.filterwarnings("ignore::DeprecationWarning")
+def test_a_forked_child_does_not_wait_for_locks_another_thread_held():
+    guard = SpendGuard(GuardPolicy(max_steps=5), run_id="inherited")
+    taken, done = threading.Event(), threading.Event()
+
+    def hold():
+        with guard_module._lock, guard._lock, uncoil.step_limit._limit.get().lock:
+            taken.set()
+            done.wait(10)
+
+    token, limit = guard_module._current.set(guard), uncoil.step_limit.open_limit(5)
+    holder = threading.Thread(target=contextvars.copy_context().run, args=(hold,))
+    holder.start()
+    taken.wait()
+    child = os.fork()
+    if child == 0:
+        signal.alarm(3)
+        try:
+            uncoil.step_limit.count_step()
+            guard.before_step(tool(1))
+            SpendGuard(run_id="new").close()
+            os._exit(0 if uncoil.kill_run("inherited") else 1)
+        except BaseException:
+            os._exit(2)
+    status = os.waitpid(child, 0)[1]
+    done.set()
+    holder.join()
+    guard_module._current.reset(token)
+    uncoil.step_limit._limit.reset(limit)
+    guard.close()
+    assert status == 0

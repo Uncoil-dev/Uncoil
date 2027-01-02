@@ -27,8 +27,8 @@ from ._tls import trusted
 from ._env_file import MASKED_KEY_FIX as _MASKED_KEY_FIX, ODD_KEY_FIX as _ODD_KEY_FIX, is_masked_key as _is_masked_key, key_under_another_name as _key_under_another_name, read_env_text as _read_env_text, where_env_was_looked_for as _where_env_was_looked_for
 from .region import region_of_host
 from .release import resolve_release
-from .step_limit import StepLimitError as StepLimitError, open_limit, count_step, _limit as _current_limit
-from .guard import describe_stop, resolve_guard, safe_policy as safe_policy, GuardPolicy as GuardPolicy, GuardStep as GuardStep, GuardStopError as GuardStopError, RemoteKillSwitch as RemoteKillSwitch, SpendGuard as SpendGuard, current_guard as current_guard, fingerprint as fingerprint, reset_guard_spend as reset_guard_spend, kill_agent as kill_agent, kill_all as kill_all, kill_run as kill_run, resume_agent as resume_agent, resume_all as resume_all, _current as _current_guard, _current_agent
+from .step_limit import StepLimitError as StepLimitError, reset_after_fork as _reset_limits, open_limit, count_step, _limit as _current_limit
+from .guard import describe_stop, resolve_guard, safe_policy as safe_policy, GuardPolicy as GuardPolicy, GuardStep as GuardStep, GuardStopError as GuardStopError, RemoteKillSwitch as RemoteKillSwitch, SpendGuard as SpendGuard, current_guard as current_guard, fingerprint as fingerprint, reset_guard_spend as reset_guard_spend, kill_agent as kill_agent, kill_all as kill_all, kill_run as kill_run, resume_agent as resume_agent, resume_all as resume_all, reset_after_fork as _reset_guards, _current as _current_guard, _current_agent
 from .version import __version__ as __version__
 from .recent_runs import note_start, notes_are_off, remember_run
 from .spool import Spool
@@ -39,7 +39,7 @@ from _thread import get_ident, start_new_thread
 from ._unfinished import reset_after_fork as _forget_open_steps, step_closed, step_opened
 from ._streams import OpenStep, StreamStep, elapsed_ms, end_open_streams, is_stream_function, note_flush, restore, wrap_generator
 from ._diagnostic_tokens import _after_secret_name, redact_numeric_parts
-from concurrent.futures import Future, ThreadPoolExecutor, TimeoutError as FuturesTimeout
+from concurrent.futures import Future, TimeoutError as FuturesTimeout
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple, Union, TypeVar, cast
 
@@ -579,8 +579,6 @@ def _is_latency_abort(error: Exception) -> bool:
     return isinstance(error, LatencyBudgetExceeded)
 
 
-_EXECUTOR = ThreadPoolExecutor(max_workers=4, thread_name_prefix="uncoil-latency")
-
 
 def _within(seconds: float, request: Callable[[], Any]) -> Any:
     """Run a request and give up on it after ``seconds`` in total. The HTTP client's own timeout starts again with every
@@ -633,39 +631,34 @@ def _run_with_timeout(
         return func(token)
 
     token = CancellationToken()
-    result = [None]
-    exception = [None]
+    result: List[Any] = []
+    failure: List[BaseException] = []
 
     def target():
         try:
-            result[0] = func(token)
-        except Exception as e:
-            exception[0] = e
+            result.append(func(token))
+        except BaseException as e:
+            failure.append(e)
 
-    # Pool threads do not inherit the caller's context, so run in a copy of it to keep the current run and step.
-    future = _EXECUTOR.submit(contextvars.copy_context().run, target)
+    # A thread of its own, so no call waits for another one: that wait would count toward its budget. A daemon, so a call that was
+    # given up on does not hold up the end of the program. It runs in a copy of the caller's context to keep the current run and step.
+    thread = threading.Thread(target=contextvars.copy_context().run, args=(target,), name="uncoil-latency", daemon=True)
     try:
-        future.result(timeout=timeout_ms / 1000)
-    except FuturesTimeout:
+        thread.start()
+    except RuntimeError:  # no more threads: a call without a budget is better than none
+        return func(token)
+    thread.join(min(timeout_ms / 1000, threading.TIMEOUT_MAX))
+    if thread.is_alive():
         token.cancel()
         # Give the function a brief window to notice the cancellation
         # and clean up (e.g., close HTTP connections).
-        try:
-            future.result(timeout=0.5)
-        except (FuturesTimeout, Exception):
-            pass
+        thread.join(0.5)
         raise LatencyBudgetExceeded(
             f"Call exceeded latency budget of {timeout_ms}ms. "
             "The underlying call may still be running in the background."
         )
-    except Exception as e:
-        if exception[0] is not None:
-            raise exception[0]
-        raise
-
-    if exception[0] is not None:
-        raise exception[0]
-
+    if failure:
+        raise failure[0]
     return result[0]
 
 
@@ -738,6 +731,8 @@ def _reset_clients_after_fork() -> None:
     """In a forked child, drop spans the parent already owns so they are not sent twice, and let each client start its own sender."""
     _signals.reset_after_fork()
     _forget_open_steps()
+    _reset_guards()
+    _reset_limits()
     util = sys.modules.get("multiprocessing.util")
     if util is not None:  # a new worker first drops the exit work of its parent, and then runs these
         util.register_after_fork(_flush_when_worker_ends, lambda flush_at_end: flush_at_end())
@@ -2427,6 +2422,12 @@ def span(name: str, type: str = "span", input: Any = None, metadata: Optional[Di
         place.leave(lambda: finish(error))
 
 
+def _is_coroutine_function(func: Callable[..., Any]) -> bool:
+    """`asyncio.iscoroutinefunction`, which Python 3.14 warns about, and which also knows the mark older code puts on other functions."""
+    mark = getattr(asyncio.coroutines, "_is_coroutine", None)
+    return inspect.iscoroutinefunction(func) or mark is not None and getattr(func, "_is_coroutine", None) is mark
+
+
 # What a stream puts in place while its own code runs; see _streams.py.
 _STREAM_VARIABLES = (_current_run, _last_run, _current_span, _opened_in, _current_client, _current_trace, _trace_fields, _current_agent, _current_guard, _current_limit)
 
@@ -2456,7 +2457,7 @@ def in_current_run(func: _F) -> _F:
             for var, token in tokens:
                 cast(Any, var).reset(token)
 
-    if asyncio.iscoroutinefunction(func):
+    if _is_coroutine_function(func):
         @functools.wraps(func)
         async def async_wrapper(*args, **kwargs):
             with joined():
@@ -2505,7 +2506,7 @@ def observe(name: Optional[str] = None, type: str = "span", capture_input: bool 
                 return StreamStep(span(step_name, type=type, input=describe(args, kwargs), client=client), _STREAM_VARIABLES, {}, MAX_PAYLOAD_CHARS, capture_output, sent_before=True)
             return cast(_F, wrap_generator(func, open_stream))
 
-        if asyncio.iscoroutinefunction(func):
+        if _is_coroutine_function(func):
             @functools.wraps(func)
             async def async_wrapper(*args, **kwargs):
                 with OpenStep(span(step_name, type=type, input=describe(args, kwargs), client=client), _STREAM_VARIABLES, MAX_PAYLOAD_CHARS, capture_output) as step:
@@ -2625,7 +2626,7 @@ def trace_agent(client: Optional[UncoilClient] = None, environment: Optional[str
                     _keep_last_run(run_id)
             return cast(_F, wrap_generator(func, open_run))
 
-        if asyncio.iscoroutinefunction(func):
+        if _is_coroutine_function(func):
             @functools.wraps(func)
             async def async_wrapper(*args, **kwargs):
                 run_id, fields, place = open_place()

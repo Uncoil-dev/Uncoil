@@ -259,6 +259,19 @@ def resume_all() -> None:
         _killed_agents.clear()
 
 
+def reset_after_fork() -> None:
+    """In a forked child: another thread of the parent may have held a lock at that moment, and its runs do not go on here. The run
+    this thread is in does."""
+    global _lock
+    _lock = threading.RLock()
+    _active.clear()
+    guard = _current.get()
+    while guard is not None:
+        guard._lock = threading.RLock()
+        if not guard._closed: _active.add(guard)
+        guard = guard._outer
+
+
 MAX_TRACKED = 1000
 
 
@@ -348,6 +361,7 @@ class SpendGuard:
         self._checkpoint: Any = None
         self._receipt: Optional[Dict[str, Any]] = None
         self._would_stop: Optional[Dict[str, Any]] = None  # dry run: the first stop the guard would have made
+        self._untold: List[Dict[str, Any]] = []  # receipts `on_stop` still has to get
         self._remote_ok_at = 0.0
         self._remote_cap: Optional[float] = None
         self._timer: Optional[threading.Timer] = None
@@ -464,9 +478,9 @@ class SpendGuard:
             if not self._closed and (first or _now_ms() - self._remote_ok_at >= remote.max_stale_ms):
                 self._stale_remote(error)
 
-    def _stale_remote(self, cause: Any = None) -> None:
+    def _stale_remote(self, cause: Any = None, locked: bool = False) -> None:
         detail = "" if cause is None else f": {_error_text(cause)}"
-        self._trip("kill_switch", "check_failed", f"The kill switch could not be checked, so the run was stopped to be safe{detail}", failed_closed=True)
+        self._trip("kill_switch", "check_failed", f"The kill switch could not be checked, so the run was stopped to be safe{detail}", failed_closed=True, locked=locked)
 
     def enforce_deadline(self) -> None:
         """Stop a run that has gone past `max_duration_ms`, even in the middle of a step."""
@@ -486,10 +500,13 @@ class SpendGuard:
         """Check a step before it runs. Raises GuardStopError when any limit is reached; returns the cost reserved
         for the step, which `after_step` releases. A check that raises stops the run (fail closed)."""
         if step.agent is None: step.agent = _current_agent.get()
-        with self._lock:
-            reserve = self._check_step(step)
-            if not self._lets_go(self._agent_of(step)): self._steps += 1
-            self._reserved += reserve
+        try:
+            with self._lock:
+                reserve = self._check_step(step)
+                if not self._lets_go(self._agent_of(step)): self._steps += 1
+                self._reserved += reserve
+        finally:
+            self._tell()
         if self._outer:
             outer_reserve = self._outer.before_step(step)
             with self._lock:
@@ -503,7 +520,10 @@ class SpendGuard:
 
     def check(self, step: GuardStep) -> None:
         """The check of `before_step` without counting the step, for frameworks that report the step itself later."""
-        self._check_step(step)
+        try:
+            self._check_step(step)
+        finally:
+            self._tell()
         if self._outer: self._outer.check(step)
 
     def _lets_go(self, agent: Any) -> bool:
@@ -520,7 +540,7 @@ class SpendGuard:
             try:
                 remote = self.policy.remote
                 if remote and self._timer and _now_ms() - self._remote_ok_at >= remote.max_stale_ms:
-                    self._stale_remote()
+                    self._stale_remote(locked=True)
                 if self._receipt:
                     raise GuardStopError(self._receipt)
                 primitive = "cost_cap"
@@ -554,7 +574,8 @@ class SpendGuard:
             except GuardStopError:
                 raise
             except Exception as error:
-                stop = self._trip(primitive, "check_failed", f"A guard check failed, so the run was stopped to be safe: {_error_text(error)}", failed_closed=True, step=step)
+                if raised_by_signal(error): raise
+                stop = self._trip(primitive, "check_failed", f"A guard check failed, so the run was stopped to be safe: {_error_text(error)}", failed_closed=True, step=step, locked=True)
                 if self.policy.dry_run:
                     return 0
                 raise stop from error
@@ -699,12 +720,28 @@ class SpendGuard:
             self._limit(step, "repeated_action" if period == 1 else "action_cycle", repeats, repeats, message, "loop_stop")
 
     def _limit(self, step: GuardStep, reason: str, threshold: float, observed: float, message: str, primitive: str = "cost_cap"):
-        stop = self._trip(primitive, reason, message, threshold=threshold, observed=observed, step=step)
+        stop = self._trip(primitive, reason, message, threshold=threshold, observed=observed, step=step, locked=True)
         if not self.policy.dry_run:
             raise stop
 
+    def _tell(self) -> None:
+        """Call `on_stop` for a stop made under the lock, once that is free: the app's code may wait for a tool that needs it to end."""
+        while self._untold:
+            try:
+                receipt = self._untold.pop()
+            except IndexError:
+                return  # another thread took it
+            self._on_stop(receipt)
+
+    def _on_stop(self, receipt: Dict[str, Any]) -> None:
+        try:
+            if self.policy.on_stop: self.policy.on_stop(receipt)
+        except Exception as error:  # a failing listener cannot reopen the run
+            if raised_by_signal(error): raise
+
     def _trip(self, primitive: str, reason: str, message: str, threshold: Optional[float] = None, observed: Optional[float] = None,
-              failed_closed: bool = False, scope: Optional[str] = None, step: Optional[GuardStep] = None) -> GuardStopError:
+              failed_closed: bool = False, scope: Optional[str] = None, step: Optional[GuardStep] = None, locked: bool = False) -> GuardStopError:
+        """Stop the run. `locked` is for a caller that holds the lock: it calls `_tell` after letting go of it."""
         with self._lock:
             if self._receipt:
                 return GuardStopError(self._receipt)
@@ -725,16 +762,9 @@ class SpendGuard:
                 self._would_stop = receipt
             else:
                 self._receipt = receipt
-        if self.policy.dry_run:
-            try:
-                if self.policy.on_stop: self.policy.on_stop(receipt)
-            except Exception:
-                pass
-            return GuardStopError(receipt)
-        self._cancel_timer()
-        self._signal_stop()
-        try:
-            if self.policy.on_stop: self.policy.on_stop(receipt)
-        except Exception:
-            pass  # a failing listener cannot reopen the run
+        if not self.policy.dry_run:
+            self._cancel_timer()
+            self._signal_stop()
+        if locked: self._untold.append(receipt)
+        else: self._on_stop(receipt)
         return GuardStopError(receipt)

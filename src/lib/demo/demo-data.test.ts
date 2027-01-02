@@ -19,7 +19,7 @@ const hooks = `
 register("data:text/javascript," + encodeURIComponent(hooks));
 
 const { generateDemoTraces, DEMO_MODELS, DEMO_TAGS } = await import("./demo-data.ts");
-const { DEMO_PROMPTS, demoResults } = await import("./playground-demo-data.ts");
+const { DEMO_PROMPTS, DEMO_START, demoResults } = await import("./playground-demo-data.ts");
 
 type Span = {
   id: string;
@@ -129,5 +129,17 @@ test("demoResults latency is always positive across many inputs", () => {
     for (const r of demoResults(models, `prompt-${i}-${(i * 7919).toString(36)}`)) {
       assert.ok(r.latencyMs > 0, `latencyMs ${r.latencyMs} for input ${i}`);
     }
+  }
+});
+
+test("the playground answers a saved prompt from its values and never makes up an answer to changed text", async () => {
+  const { compilePrompt } = await import("../prompt-utils.ts");
+  for (const version of DEMO_PROMPTS.flatMap((p: { versions: { content: string }[] }) => p.versions)) {
+    const { text, missing } = compilePrompt(version.content, DEMO_START.values);
+    assert.deepEqual(missing, []);
+    const [claude, other] = demoResults(DEMO_START.models, text);
+    assert.match(claude.output, /ORD-48213|12 days/);
+    assert.notEqual(claude.output, other.output);
+    assert.match(demoResults(["gpt-6.2-sol"], `${text} edited`)[0].output, /not sent to gpt-6.2-sol/);
   }
 });

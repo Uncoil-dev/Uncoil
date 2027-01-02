@@ -44,8 +44,9 @@ function Headlines({ summary }: { summary: DaySummary }) {
 /** The daily briefing: who it hit, how it moved against the day before, and the likely fix. */
 export function YesterdayFailuresView({ projectId, digest, tracingPath = `/dashboard/${projectId}/tracing` }: { projectId: string; digest: DailyFailureDigest | null | undefined; tracingPath?: string }) {
   const href = (errorGroup?: string) => {
-    const params = new URLSearchParams({ from: String(digest?.from ?? 0), to: String(digest?.to ?? 0), failedOnly: "1", errors: "1" });
+    const params = new URLSearchParams({ from: String(digest?.from ?? 0), to: String(digest?.to ?? 0), failedOnly: "1" });
     if (errorGroup) params.set("errorGroup", errorGroup);
+    else params.set("panel", "errors");
     return `${tracingPath}?${params}`;
   };
   return (

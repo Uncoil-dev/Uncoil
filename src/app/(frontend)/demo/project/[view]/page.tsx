@@ -2,11 +2,11 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 
 import { DemoHeader, Page, Table, panel } from "@/components/demo/demo-ui";
-import { SAMPLE_PAGES } from "@/components/demo/sample-pages";
+import { samplePage } from "@/components/demo/sample-pages";
 
 export default async function DemoSamplePage({ params }: { params: Promise<{ view: string }> }) {
   const { view } = await params;
-  const page = Object.hasOwn(SAMPLE_PAGES, view) ? SAMPLE_PAGES[view] : undefined;
+  const page = samplePage(view);
   if (!page) notFound();
   return (
     <Page>

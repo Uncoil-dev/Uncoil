@@ -79,7 +79,7 @@ export function SessionsView({ view }: { view: GroupView }) {
                     ) : null}
                     <RunCells runs={row.runs} failed={row.failedRuns} order={row.outcomes} className="mt-2.5" />
                     <span className="mt-2 flex items-center gap-3 font-mono text-[10px] uppercase tracking-[0.06em] text-[#8f8c7b]">
-                      <span>{compactNumber(row.runs)} runs</span>
+                      <span>{compactNumber(row.runs)} {row.runs === 1 ? "run" : "runs"}</span>
                       {row.failedRuns ? <span className="text-[#FF8A8A]">{compactNumber(row.failedRuns)} failed</span> : null}
                       <span className="ml-auto">{row.spanSeconds ? formatDuration(row.spanSeconds * 1000) : ""}</span>
                       <span title={costNote(row.unknownCostSteps)}>{costText(row.totalCostUsd, row.unknownCostSteps)}</span>

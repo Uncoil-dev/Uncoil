@@ -168,7 +168,7 @@ export function SessionReader({ view, id }: { view: GroupView; id: string }) {
               <span className="font-mono text-[10px] uppercase tracking-[0.14em] text-[#55534a]">Spoke with</span>
               {detail.siblings.map((item) => (
                 <button key={item.id} type="button" onClick={() => view.open("user", item.id)} className="flex items-center gap-2 border border-[#090909] py-0.5 pl-0.5 pr-2.5 font-mono text-[11px] hover:bg-[#090909] hover:text-[#eceae3]">
-                  <PixelId id={item.id} size={20} /><span className="max-w-[18ch] truncate">{item.id}</span><span className="text-[#55534a]">{item.runs} runs</span>
+                  <PixelId id={item.id} size={20} /><span className="max-w-[18ch] truncate">{item.id}</span><span className="text-[#55534a]">{item.runs} {item.runs === 1 ? "run" : "runs"}</span>
                 </button>
               ))}
             </div>

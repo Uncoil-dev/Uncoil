@@ -36,7 +36,7 @@ export function Table({ head, rows, empty }: { head: ReadonlyArray<string | { la
   const heads = head.map(cell);
   return (
     <div className="overflow-x-auto">
-      <table className="w-full min-w-[640px] text-left">
+      <table className={`w-full text-left ${heads.length > 2 ? "min-w-[640px]" : ""}`}>
         <thead className="font-mono text-[11px] text-[#6B7380]"><tr>{heads.map((h) => <th key={h.label} className={`px-3 py-1.5 font-normal ${h.right ? "text-right" : ""}`}>{h.label}</th>)}</tr></thead>
         <tbody className="text-xs">
           {rows.map((row, i) => (

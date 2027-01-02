@@ -8,6 +8,7 @@ import { demoSummary } from "@/lib/demo/demo-queries";
 export const dynamic = "force-dynamic";
 
 const RANGES = [["7", "7 days"], ["30", "30 days"], ["90", "90 days"]] as const;
+const traces = (count: number) => `${compactNumber(count)} ${count === 1 ? "trace" : "traces"}`;
 const panel = "border border-[#1F242C] bg-[#0E1115]";
 
 function Bars({ rows, format }: { rows: Array<{ label: string; value: number; sub?: string; href?: string }>; format: (value: number) => string }) {
@@ -52,7 +53,7 @@ export default async function DemoCostsPage({ searchParams }: { searchParams: Pr
       <div className="space-y-4 p-4">
         <section aria-label="Summary" className="grid grid-cols-2 gap-px border border-[#1F242C] bg-[#1F242C] md:grid-cols-5">
           {tiles.map((tile) => (
-            <div key={tile.label} className="bg-[#0E1115] px-3 py-2.5">
+            <div key={tile.label} className="bg-[#0E1115] px-3 py-2.5 max-md:last:col-span-2">
               <p className="text-[11px] text-[#8B93A1]">{tile.label}</p>
               <p className={`mt-1 truncate font-mono leading-7 text-white ${tile.value.length > 12 ? "text-base" : "text-xl"}`} title={tile.value}>{tile.value}</p>
               {tile.hint ? <p className="mt-0.5 font-mono text-[11px] text-[#6B7380]">{tile.hint}</p> : null}
@@ -76,15 +77,15 @@ export default async function DemoCostsPage({ searchParams }: { searchParams: Pr
           </section>
           <section className={panel} aria-label="Cost by agent">
             <div className="border-b border-[#1F242C] px-3 py-2"><h2 className="text-xs font-medium">By agent</h2></div>
-            <Bars format={formatCost} rows={summary.traceNames.map((row) => ({ label: row.name, value: row.costUsd, sub: `${compactNumber(row.traces)} traces · ${formatCost(row.costUsd / Math.max(1, row.traces))} each`, href: `${DEMO_BASE_PATH}/tracing?traceName=${encodeURIComponent(row.name)}&range=${days}d` }))} />
+            <Bars format={formatCost} rows={summary.traceNames.map((row) => ({ label: row.name, value: row.costUsd, sub: `${traces(row.traces)} · ${formatCost(row.costUsd / Math.max(1, row.traces))} each`, href: `${DEMO_BASE_PATH}/tracing?traceName=${encodeURIComponent(row.name)}&range=${days}d` }))} />
           </section>
           <section className={panel} aria-label="Cost by customer">
             <div className="border-b border-[#1F242C] px-3 py-2"><h2 className="text-xs font-medium">Top customers by cost</h2></div>
-            <Bars format={formatCost} rows={summary.users.map((row) => ({ label: row.user, value: row.costUsd, sub: `${compactNumber(row.traces)} traces`, href: `${DEMO_BASE_PATH}/tracing?endUserId=${encodeURIComponent(row.user)}&range=${days}d` }))} />
+            <Bars format={formatCost} rows={summary.users.map((row) => ({ label: row.user, value: row.costUsd, sub: traces(row.traces), href: `${DEMO_BASE_PATH}/tracing?endUserId=${encodeURIComponent(row.user)}&range=${days}d` }))} />
           </section>
           <section className={panel} aria-label="Tool use">
             <div className="border-b border-[#1F242C] px-3 py-2"><h2 className="text-xs font-medium">Tool calls and failures</h2></div>
-            <Bars format={(value) => `${compactNumber(value)} traces`} rows={summary.tools.map((row) => ({ label: row.tool, value: row.calls, sub: row.failures ? `${row.failures} traces with a failure` : "no failures", href: `${DEMO_BASE_PATH}/tracing?toolName=${encodeURIComponent(row.tool)}&range=${days}d` }))} />
+            <Bars format={traces} rows={summary.tools.map((row) => ({ label: row.tool, value: row.calls, sub: row.failures ? `${traces(row.failures)} with a failure` : "no failures", href: `${DEMO_BASE_PATH}/tracing?toolName=${encodeURIComponent(row.tool)}&range=${days}d` }))} />
           </section>
         </div>
       </div>

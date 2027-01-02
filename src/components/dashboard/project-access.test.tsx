@@ -196,7 +196,7 @@ describe("pages leave out what the person may not do", () => {
   it("keeps every control in the public demo", () => {
     const Asks = () => <p>{String(useProjectAccess("demo").known)}</p>;
     expect(show(<Asks />, creator)).toBe("<p>false</p>");
-    expect(show(<PlaygroundWorkspace projectId="demo" demo />, undefined)).toContain(">Run<");
+    expect(show(<PlaygroundWorkspace projectId="demo" demo />, undefined)).toContain(">Run on 2 models<");
     const Demo = () => <DashboardsBoard projectId="demo" store={useDemoBoards()} demo basePath="/demo" />;
     const page = show(<Demo />, undefined);
     expect(page).toContain("New board");

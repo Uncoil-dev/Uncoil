@@ -405,6 +405,12 @@ export function demoMetadataKeys(filters: Pick<TraceListFilters, "fromMs" | "toM
   return [...counts.entries()].map(([key, traces]) => ({ key, traces })).sort((a, b) => b.traces - a.traces || a.key.localeCompare(b.key));
 }
 
+/** The newest refund that timed out in the release the Home page's story is about. */
+export function demoStoryRunId(nowMs = Date.now()) {
+  const runs = demoFilter({ fromMs: nowMs - 30 * 86_400_000, toMs: nowMs, status: "error", facets: { traceName: ["refund-agent"], release: ["v1.14.0"] } }, undefined, nowMs);
+  return runs.filter((run) => run.errors.some((error) => error.tool === "issue_refund")).reduce<DemoRun | undefined>((newest, run) => (!newest || run.startMs > newest.startMs ? run : newest), undefined)?.runId;
+}
+
 /** Everything the Overview and Costs pages show for the last `days` days, with the previous period for comparison. */
 export function demoSummary(days: number, nowMs = Date.now()) {
   const span = days * 86_400_000;

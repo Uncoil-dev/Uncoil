@@ -7,8 +7,9 @@ import { failedStepIds } from "@/lib/failed-steps";
 import { recoveredFailures } from "@/lib/step-fix";
 import { callCost, getModel } from "@/lib/tools/models";
 import { detectRetries } from "@/lib/trace-retries";
+import { samplePage } from "@/components/demo/sample-pages";
 import { DEMO_CONVERSATIONS } from "./conversations";
-import { DEMO_DAILY_BUDGET_USD, demoAgentTable, demoAlertHistory, demoCostStats, demoErrorGroups, demoFilter, demoGroups, demoList, demoStats, demoSummary } from "./demo-queries";
+import { DEMO_DAILY_BUDGET_USD, demoAgentTable, demoAlertHistory, demoCostStats, demoErrorGroups, demoFilter, demoGroups, demoList, demoStats, demoStoryRunId, demoSummary } from "./demo-queries";
 import { demoIncidents, demoRunFailed, demoRuns, demoSpans, demoSteps, type DemoRun } from "./demo-project";
 import { DEMO_RETRY_RUN_ID } from "./retry-run";
 import { DEMO_VOICE_RUN_ID } from "./voice-call";
@@ -31,6 +32,26 @@ describe("public demo project", () => {
     expect(spans[0]!.parentSpanId).toBe("");
     expect(spans[0]!.latencyMs).toBe(run.durationMs);
     expect(spans.every((span) => span.runId === run.runId)).toBe(true);
+  });
+
+  it("opens the Home page's story on a refund that timed out, after a decision that names the order", () => {
+    const { run, spans } = demoSpans(demoStoryRunId(NOW)!, NOW)!;
+    expect(run).toMatchObject({ traceName: "refund-agent", release: "v1.14.0" });
+    const at = spans.findIndex((span) => span.errorType);
+    expect(spans[at]).toMatchObject({ toolName: "issue_refund", errorType: "ToolTimeout" });
+    expect(spans[at - 1]!.output).toContain(`${JSON.parse(spans[at]!.input).order_id} is `);
+    expect(spans[at - 1]!.output).toContain("Next: issue_refund");
+  });
+
+  it("shows the same run counts and live prompt version on the sample pages as in the runs", () => {
+    const agents = new Map(demoAgentTable(NOW).map((row) => [row.name, row.runs]));
+    const newest = demoRuns(NOW).findLast((run) => run.environment === "production" && run.meta.prompt_version)!;
+    for (const [name, live, , runs] of samplePage("prompts", NOW)!.tables[0]!.rows) {
+      expect(Number(runs!.replace(",", ""))).toBe(agents.get(name!));
+      expect(newest.meta.prompt_version).toMatch(new RegExp(`@${live}$`));
+    }
+    expect(samplePage("scores", NOW)!.tables[0]!.rows[2]![2]).toBe(demoSummary(30, NOW).stats.traces.toLocaleString("en-US"));
+    expect(samplePage("constructor", NOW)).toBeUndefined();
   });
 
   it("filters, pages and totals like the real Tracing queries", () => {

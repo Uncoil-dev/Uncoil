@@ -38,10 +38,10 @@ const tabs = {
     title: "What broke",
     unit: "traces with this error",
     rows: [
-      { id: "refund", name: "issue_refund · ToolTimeout", value: 59, label: "59", sub: "Refund call gave no answer in 8 s", note: "One bug caused almost a third of all failures. It started with release v1.14.0 and stopped after v1.14.1. Open the failing traces to see the exact step.", href: `${DEMO}/tracing?release=v1.14.0&status=error&range=30d`, hot: true },
-      { id: "docs", name: "search_docs · ConnectionError", value: 35, label: "35", sub: "Docs index reset the connection", note: "Spread evenly over the week, so it looks like a flaky dependency, not a release. A retry with a short wait would hide most of these.", href: `${DEMO}/tracing?status=error&range=7d&errors=1` },
-      { id: "order", name: "lookup_order · ValidationError", value: 15, label: "15", sub: "Order id not found for the customer", note: "The agent passed an order id that does not belong to this customer. Check where it got the id from.", href: `${DEMO}/tracing?status=error&range=7d&errors=1` },
-      { id: "rate", name: "claude-haiku-5-5 · RateLimitError", value: 15, label: "15", sub: "Tokens-per-minute limit hit", note: "Shows up in busy hours. Spread the load or ask for a higher limit.", href: `${DEMO}/tracing?status=error&range=7d&errors=1` },
+      { id: "refund", name: "issue_refund · ToolTimeout", value: 59, label: "59", sub: "Refund call gave no answer in 8 s", note: "One bug caused almost a third of all failures. It started with release v1.14.0 and stopped after v1.14.1. Open the failing traces to see the exact step.", href: `${DEMO}/tracing?traceName=refund-agent&release=v1.14.0&status=error&range=30d`, hot: true },
+      { id: "docs", name: "search_docs · ConnectionError", value: 35, label: "35", sub: "Docs index reset the connection", note: "Spread evenly over the week, so it looks like a flaky dependency, not a release. A retry with a short wait would hide most of these.", href: `${DEMO}/tracing?status=error&range=7d&panel=errors` },
+      { id: "order", name: "lookup_order · ValidationError", value: 15, label: "15", sub: "Order id not found for the customer", note: "The agent passed an order id that does not belong to this customer. Check where it got the id from.", href: `${DEMO}/tracing?status=error&range=7d&panel=errors` },
+      { id: "rate", name: "claude-haiku-5-5 · RateLimitError", value: 15, label: "15", sub: "Tokens-per-minute limit hit", note: "Shows up in busy hours. Spread the load or ask for a higher limit.", href: `${DEMO}/tracing?status=error&range=7d&panel=errors` },
     ],
   },
   slow: {
@@ -50,7 +50,7 @@ const tabs = {
     rows: [
       { id: "s-opus", name: "claude-opus-5-6 call", value: 5.05, label: "5.05 s", sub: "Worst: 10.7 s", note: "The slowest step on average, and a refund makes two of these calls. A smaller model for the last reply would pay off here first.", href: `${DEMO}/tracing?range=7d`, hot: true },
       { id: "s-sonnet", name: "claude-sonnet-5-6 call", value: 3.3, label: "3.30 s", sub: "Worst: 12.3 s", note: "Runs in most traces. The long tail comes from rate limits.", href: `${DEMO}/tracing?range=7d` },
-      { id: "s-refund", name: "issue_refund", value: 2.28, label: "2.28 s", sub: "Worst: 8.0 s (timeouts)", note: "The average looks fine, the worst case does not. The timeouts here are the top error of the week.", href: `${DEMO}/tracing?release=v1.14.0&status=error&range=30d` },
+      { id: "s-refund", name: "issue_refund", value: 2.28, label: "2.28 s", sub: "Worst: 8.0 s (timeouts)", note: "The average looks fine, the worst case does not. The timeouts here are the top error of the week.", href: `${DEMO}/tracing?traceName=refund-agent&release=v1.14.0&status=error&range=30d` },
       { id: "s-haiku", name: "claude-haiku-5-5 call", value: 0.62, label: "0.62 s", sub: "Worst: 7.1 s", note: "Fast on average, with a rare long tail from rate limits.", href: `${DEMO}/tracing?range=7d` },
     ],
   },

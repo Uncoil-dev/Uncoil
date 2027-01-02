@@ -3,7 +3,7 @@ import Link from "next/link";
 import { OverviewChart } from "@/components/demo/overview-chart";
 import { compactNumber, formatCost, formatDuration } from "@/components/dashboard/tracing/format";
 import { DemoHeader, Page, RangeLinks } from "@/components/demo/demo-ui";
-import { demoAgentTable, demoDailyFailures, demoSummary } from "@/lib/demo/demo-queries";
+import { demoAgentTable, demoDailyFailures, demoStoryRunId, demoSummary } from "@/lib/demo/demo-queries";
 import { YesterdayFailuresView } from "@/components/dashboard/yesterday-failures";
 import { AgentsTableView } from "@/components/dashboard/agents-table";
 import { DEMO_BASE_PATH, DEMO_PROJECT_ID } from "@/lib/demo/demo-config";
@@ -35,6 +35,7 @@ export default async function DemoOverviewPage({ searchParams }: { searchParams:
     { label: "Total cost", value: formatCost(stats.totalCostUsd), hint: `${formatCost(stats.totalCostUsd / Math.max(1, stats.traces))} per trace`, delta: change(stats.totalCostUsd, previous.totalCostUsd, true) },
     { label: "Tokens", value: compactNumber(stats.inputTokens + stats.outputTokens), hint: `${compactNumber(stats.inputTokens)} in · ${compactNumber(stats.outputTokens)} out`, delta: null },
   ];
+  const storyRun = demoStoryRunId();
   const groups = summary.errorGroups.groups.slice(0, 5);
 
   return (
@@ -63,7 +64,7 @@ export default async function DemoOverviewPage({ searchParams }: { searchParams:
           <h2 className="mt-1.5 text-base font-semibold text-white">Release v1.14.0 made refunds time out. v1.14.1 fixed it.</h2>
           <p className="mt-1 max-w-3xl text-[#C9CED6]">The refund agent&apos;s payment call started failing after the release and recovered a few days later. Follow the same path you would use on a real incident.</p>
           <div className="mt-3 flex flex-wrap gap-2 font-mono text-xs">
-            <Link href={`${DEMO_BASE_PATH}/tracing?release=v1.14.0&status=error&range=30d`} className="bg-[#f4d44d] px-3 py-1.5 !text-[#090909] hover:bg-[#fff4b5]">See the failing traces</Link>
+            <Link href={`${DEMO_BASE_PATH}/tracing?traceName=refund-agent&release=v1.14.0&status=error&range=30d${storyRun ? `&trace=${storyRun}` : ""}`} className="bg-[#f4d44d] px-3 py-1.5 !text-[#090909] hover:bg-[#fff4b5]">See the step that broke</Link>
             <Link href={`${DEMO_BASE_PATH}/tracing?traceName=refund-agent&release=v1.14.1&range=30d`} className="border border-white/25 px-3 py-1.5 !text-white hover:border-white">See refunds after the fix</Link>
           </div>
         </section>
@@ -79,7 +80,7 @@ export default async function DemoOverviewPage({ searchParams }: { searchParams:
 
         <div className="grid gap-4 xl:grid-cols-2">
           <section className={panel} aria-label="Most common errors">
-            <div className="flex items-center justify-between border-b border-[#1F242C] px-3 py-2"><h2 className="text-xs font-medium">Most common errors</h2><Link href={`${DEMO_BASE_PATH}/tracing?status=error&range=${days}d&errors=1`} className="font-mono text-[11px] !text-[#8AB4FF] hover:underline">All error groups →</Link></div>
+            <div className="flex items-center justify-between border-b border-[#1F242C] px-3 py-2"><h2 className="text-xs font-medium">Most common errors</h2><Link href={`${DEMO_BASE_PATH}/tracing?status=error&range=${days}d&panel=errors`} className="font-mono text-[11px] !text-[#8AB4FF] hover:underline">All error groups →</Link></div>
             {groups.length ? (
               <ul>
                 {groups.map((group) => (
@@ -87,7 +88,7 @@ export default async function DemoOverviewPage({ searchParams }: { searchParams:
                     <Link href={`${DEMO_BASE_PATH}/tracing?errorGroup=${group.id}&range=${days}d`} className="flex items-start gap-3 px-3 py-2 hover:bg-[#111418]">
                       <span className="mt-0.5 min-w-10 font-mono text-sm text-[#FF8A8A]">{group.count}</span>
                       <span className="min-w-0"><span className="block font-mono text-xs text-[#E6E9EE]">{group.tool} · {group.errorType}</span><span className="block truncate text-xs text-[#8B93A1]">{group.message}</span></span>
-                      <span className="ml-auto shrink-0 font-mono text-[11px] text-[#6B7380]">{group.traces} traces</span>
+                      <span className="ml-auto shrink-0 font-mono text-[11px] text-[#6B7380]">{group.traces} {group.traces === 1 ? "trace" : "traces"}</span>
                     </Link>
                   </li>
                 ))}

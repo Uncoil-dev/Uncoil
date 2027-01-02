@@ -19,6 +19,7 @@ import type { SpanEvent } from "@/lib/span-pipeline";
 import { persistSpanInTurn } from "@/lib/span-groups";
 import { queueFollowUp } from "@/lib/queue-follow-up";
 import { withRequestId } from "@/lib/request-id";
+import { parseWellFormed } from "@/lib/well-formed";
 import { isUnfinishedNote, noteOnly, validatePayload } from "@/lib/ingest-payload";
 import { anotherTryFollows, withoutFalseRunFailure } from "@/lib/orchestrate-tries";
 
@@ -94,7 +95,7 @@ async function handlePost(request: NextRequest) {
     if (rawBody.trim() === "") {
       return Response.json({ error: EMPTY_BODY_MESSAGE }, { status: 422 });
     }
-    body = JSON.parse(rawBody) as Record<string, unknown>;
+    body = parseWellFormed(rawBody) as Record<string, unknown>;
   } catch {
     return Response.json({ error: INVALID_JSON_MESSAGE }, { status: 422 });
   }

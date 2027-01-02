@@ -152,6 +152,11 @@ describe("POST /api/ingest rejections", () => {
     expect(res.headers.get("X-Request-Id")).toBeTruthy();
   });
 
+  it("repairs text that was cut inside an emoji, which storage would refuse every time", async () => {
+    await call(JSON.stringify({ ...span, input: "cut \ud83d, whole \ud83d\ude00", sessionId: "s\ud83d" }));
+    expect(vi.mocked(persistSpan).mock.calls[0][0]).toMatchObject({ input: "cut \ufffd, whole \ud83d\ude00", sessionId: "s\ufffd" });
+  });
+
   it("stores a span sent twice only once, so a replayed span is not counted again", async () => {
     const first = await call(JSON.stringify(span));
     const again = await call(JSON.stringify(span));

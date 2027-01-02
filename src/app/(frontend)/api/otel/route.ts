@@ -23,6 +23,8 @@ import { claimOnce, consumeBatchLimit, consumeRateLimit, exchangeStrings, extend
 import { exceptionFromEvents } from "@/lib/otel-exception";
 import { getStoredUsage, storedRunIds } from "@/lib/tinybird";
 import { idleAgentLoads, withoutHealthChecks } from "@/lib/otel-health-checks";
+import { withoutOddValues } from "@/lib/otel-odd-values";
+import { parseWellFormed } from "@/lib/well-formed";
 import { failUnanswered, rememberCalls } from "@/lib/otel-call-memory";
 import { failDeadRuns } from "@/lib/otel-run-outcome";
 import { readWebRequests } from "@/lib/otel-web-requests";
@@ -583,7 +585,7 @@ async function handlePost(request: NextRequest) {
     bodyHash = createHash("sha256").update(rawBytes).digest("hex");
     body = isProtobuf
       ? (decodeTracesRequest(new Uint8Array(rawBytes)) as unknown as OtlpTracesExportRequest)
-      : JSON.parse(rawBytes.toString("utf8"));
+      : (parseWellFormed(rawBytes.toString("utf8")) as OtlpTracesExportRequest);
   } catch {
     return Response.json({ error: isProtobuf ? "Invalid protobuf body" : "Invalid JSON body" }, { status: 422 });
   }
@@ -615,7 +617,8 @@ async function handlePost(request: NextRequest) {
   const denied = keyAccessError(project, "send");
   if (denied) return denied;
 
-  body.resourceSpans = withoutHealthChecks(body.resourceSpans);
+  const { resourceSpans, dropped } = withoutOddValues<OtlpResourceSpans>(body.resourceSpans);
+  body.resourceSpans = withoutHealthChecks(resourceSpans);
   const sentSpanCount = countSpans(body.resourceSpans);
   if (sentSpanCount > MAX_SPANS_PER_REQUEST) {
     return Response.json(
@@ -935,6 +938,8 @@ async function handlePost(request: NextRequest) {
   /** Steps whose usage is saved, here or by another request, also when their run summary failed. */
   const usageSaved = new Set<SpanEvent>();
   let storageError: unknown;
+  /** Steps that storage refused because of a value in them. Sending one again cannot help, so the exporter is told not to. */
+  const refusedForGood = new Map<SpanEvent, unknown>();
   /** Set when storage failed on a whole group, so the groups after it are not tried. */
   let storageDown = false;
   /** Claims the spans no other request is storing, saves them together and remembers them. */
@@ -953,9 +958,13 @@ async function handlePost(request: NextRequest) {
     if (ours.length === 0) return;
     try {
       const refused = await persistSpans(ours, (span) => usageSaved.add(span));
-      if (refused.size > 0) storageError ??= refused.values().next().value;
-      // When nothing of a group gets in and no value was the reason (400), the storage is down.
-      storageDown = refused.size === ours.length && ![...refused.values()].some((reason) => (reason as Error).cause === 400);
+      // A refusal because of a value has status 400.
+      for (const [span, reason] of refused) {
+        if ((reason as Error).cause === 400) refusedForGood.set(span, reason);
+        else storageError ??= reason;
+      }
+      // When nothing of a group gets in and no value was the reason, the storage is down.
+      storageDown = refused.size === ours.length && !ours.some((span) => refusedForGood.has(span));
       stored.push(...ours.filter((span) => !refused.has(span)));
       await Promise.all([...claimed].map((span) => (refused.has(span) ? releaseClaim(seenKeyOf(span)) : extendClaim(seenKeyOf(span), SEEN_SPAN_TTL_SECONDS))));
     } catch (error) {
@@ -991,10 +1000,7 @@ async function handlePost(request: NextRequest) {
   await refundPlanUsage(project, requestedSpanCount - stored.length, countedAt, reserved);
   // A request that was cut off leaves claims behind, so only a span whose claim says it is saved is answered as saved.
   const unfinished = storageError === undefined && (await getStrings(storedElsewhere)).some((value) => value !== "1");
-  if (storageError !== undefined || unfinished) {
-    // Lets the retry in, which a big export would otherwise be refused because of its own first attempt.
-    if (everyStepHasTime) await claimOnce(paidKey, PAID_RETRY_TTL_SECONDS)
-      .catch((error) => console.error("The retry of a failed export counts toward the limit again:", error));
+  if (storageError !== undefined || unfinished || refusedForGood.size > 0) {
     // A step this request did not get to can be saved by an earlier one.
     const unsure = pending.filter((span) => !usageSaved.has(span));
     const marks = await getStrings(unsure.flatMap((span) => [seenKeyOf(span), progressKeyOf(span)]));
@@ -1005,7 +1011,12 @@ async function handlePost(request: NextRequest) {
       await updateString(callsKeyOf(traceId), REPORTED_CALLS_TTL_SECONDS, (state) => forgetSteps(state, spanIds))
         .catch((error) => console.error("Steps that were not stored could not be forgotten:", error));
     }));
-    queueFollowUps();
+  }
+  queueFollowUps();
+  if (storageError !== undefined || unfinished) {
+    // Lets the retry in, which a big export would otherwise be refused because of its own first attempt.
+    if (everyStepHasTime) await claimOnce(paidKey, PAID_RETRY_TTL_SECONDS)
+      .catch((error) => console.error("The retry of a failed export counts toward the limit again:", error));
     if (!unfinished) await reportHandledError("POST /api/otel span storage", storageError);
     return Response.json(
       { error: "Span storage is temporarily unavailable. Retry this export.", code: "storage_unavailable" },
@@ -1013,16 +1024,21 @@ async function handlePost(request: NextRequest) {
     );
   }
 
-  queueFollowUps();
+  if (refusedForGood.size > 0) await reportHandledError("POST /api/otel refused value", refusedForGood.values().next().value);
+  // A 503 would make the exporter send the whole export again, and these steps would be refused every time.
+  const rejected = dropped + refusedForGood.size;
+  const errorMessage = `${rejected} ${rejected === 1 ? "span was" : "spans were"} not saved. ${dropped > 0
+    ? "A span needs a traceId, a spanId and values that are not nested too deeply."
+    : "A value in it cannot be stored."} Sending it again unchanged will not help.`;
 
   if (isProtobuf) {
-    return new Response(encodeTracesResponse(0) as BodyInit, {
+    return new Response(encodeTracesResponse(rejected, errorMessage) as BodyInit, {
       status: 200,
       headers: { "content-type": "application/x-protobuf", "X-RateLimit-Remaining": String(quota.remaining) },
     });
   }
   return Response.json(
-    { ok: true, accepted: pending.length, failed: 0 },
+    { ok: true, accepted: pending.length - refusedForGood.size, failed: rejected, ...(rejected > 0 ? { partialSuccess: { rejectedSpans: rejected, errorMessage } } : {}) },
     { status: 202, headers: { "X-RateLimit-Remaining": String(quota.remaining) } },
   );
 }

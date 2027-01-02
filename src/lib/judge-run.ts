@@ -27,9 +27,9 @@ export const MAX_RUN_TO_GRADE_BYTES = 61_440;
 export async function runToGrade(projectId: string, runId: string) {
   const whole = await readJudgeRun(projectId, runId);
   if (!whole) return null;
-  const { conversation, steps, earlierStepsLeftOut = 0, figuresFoundElsewhere } = whole.run;
+  const { conversation, steps, earlierStepsLeftOut = 0, figuresFoundElsewhere, recordingGap } = whole.run;
   const error = clean(whole.error, MAX_QUESTION);
-  const ends = { input: clean(whole.input ?? "", MAX_QUESTION), output: clean(whole.output ?? "", MAX_ANSWER), ...(error ? { error } : {}), conversation, ...(figuresFoundElsewhere ? { figuresFoundElsewhere } : {}) };
+  const ends = { input: clean(whole.input ?? "", MAX_QUESTION), output: clean(whole.output ?? "", MAX_ANSWER), ...(error ? { error } : {}), conversation, ...(recordingGap ? { recordingGap } : {}), ...(figuresFoundElsewhere ? { figuresFoundElsewhere } : {}) };
   const withStepsFrom = (first: number) => JSON.stringify({
     ...ends, ...(earlierStepsLeftOut + first ? { earlierStepsLeftOut: earlierStepsLeftOut + first } : {}), steps: steps.slice(first),
   });

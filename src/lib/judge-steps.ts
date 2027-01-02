@@ -6,7 +6,7 @@ import { redactCredentials, redactString } from "./redaction.ts";
 export type JudgeSpan = GroundingSpan & { errorMessage?: string };
 export type JudgeStep = { /** Its place among all tool steps of the run, so a judge can name it. */ n: number; tool: string; input: string; output: string; error?: string };
 /** `conversation` is what the model was given: its instructions, earlier messages and the question. */
-export type JudgeRun = { conversation: string; steps: JudgeStep[]; earlierStepsLeftOut?: number; /** Figures of the answer that stand only in text that was cut away. Without them a judge would call them made up. */ figuresFoundElsewhere?: string[] };
+export type JudgeRun = { conversation: string; /** Said right beside the run when `conversation` is missing or holds only the question: a judge overlooks the same rule in its instructions. */ recordingGap?: string; steps: JudgeStep[]; earlierStepsLeftOut?: number; /** Figures of the answer that stand only in text that was cut away. Without them a judge would call them made up. */ figuresFoundElsewhere?: string[] };
 
 /** Newest tool steps kept: a long run ends with the ones its answer rests on. */
 export const MAX_JUDGE_STEPS = 25;
@@ -18,6 +18,8 @@ const MAX_ANSWER = 8_000;
 const MAX_FIGURES = 30;
 /** Long instructions often hold the facts an answer rests on. */
 const MAX_CONVERSATION = 8_000;
+
+const NO_CONVERSATION = "The agent's instructions and earlier messages were not recorded. A detail that no step mentions can come from there, so it is not made up. Only a contradiction, or an action in this run without a step, counts.";
 
 /** Keeps the start and the end, because either can hold what matters, and says that something is missing. */
 function clip(text: string, max: number) {
@@ -78,10 +80,13 @@ export function judgeRun(spans: JudgeSpan[], endSpanId: string): JudgeRun {
   });
   const shown = figures(conversation + steps.map((step) => ` ${step.input} ${step.output}`).join(""));
   const recorded = givenFigures(ordered);
-  const answer = spans.find((span) => span.spanId === endSpanId)?.output ?? "";
+  const end = spans.find((span) => span.spanId === endSpanId);
+  const answer = end?.output ?? "";
+  const nothingButTheQuestion = !given || given.input?.trim() === end?.input?.trim();
   const elsewhere = [...figures(clean(answer, MAX_ANSWER))].filter((figure) => !shown.has(figure) && recorded.has(figure)).slice(0, MAX_FIGURES);
   return {
     conversation,
+    ...(nothingButTheQuestion ? { recordingGap: NO_CONVERSATION } : {}),
     steps,
     ...(tools.length > kept.length ? { earlierStepsLeftOut: tools.length - kept.length } : {}),
     ...(elsewhere.length ? { figuresFoundElsewhere: elsewhere } : {}),

@@ -34,6 +34,14 @@ describe("judgeRun", () => {
     expect(judgeRun(run("ok").filter((item) => item.spanType !== "tool"), "end")).toEqual({ conversation: "the same again with the tool result", steps: [] });
   });
 
+  it("tells the judge when the agent's instructions were not recorded", () => {
+    expect(judgeRun(run("ok"), "end").recordingGap).toBeUndefined();
+    expect(judgeRun(run("ok").filter((item) => item.spanType !== "llm_call"), "end").recordingGap).toContain("not recorded");
+    const onlyQuestion = run("ok");
+    onlyQuestion[0]!.input = "Refund me";
+    expect(judgeRun(onlyQuestion, "end").recordingGap).toContain("not recorded");
+  });
+
   it("names figures of the answer that stand only in text it cut away, not ones the agent made up", () => {
     const spans = run(`${"filler ".repeat(200)}limit 4,750 ${"filler ".repeat(400)}`);
     spans.at(-1)!.output = "The limit is 4750, and 8613 for teams.";

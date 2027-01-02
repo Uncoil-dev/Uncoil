@@ -10,7 +10,6 @@ import { planById } from "./pricing-plans.ts";
 import { freeDay, latePayment, latePaymentText, oldRunsDeleted, type PaymentState } from "./late-payment.ts";
 
 const CREAM = "#eceae3";
-const PAPER = "#e7e5dd";
 const RULE = "#b9b7ad";
 const INK = "#090909";
 const YELLOW = "#f4d44d";
@@ -29,7 +28,7 @@ function firstName(name?: string) {
 }
 
 function button(label: string, url: string) {
-  return `<table role="presentation" cellpadding="0" cellspacing="0"><tr><td bgcolor="${YELLOW}" style="background:${YELLOW};border:2px solid ${INK};border-right-width:6px;border-bottom-width:6px;padding:13px 20px;"><a href="${escapeHtml(url)}" style="color:${INK};text-decoration:none;font-family:${SANS};font-size:16px;font-weight:700;">${escapeHtml(label)}&nbsp; &rarr;</a></td></tr></table>`;
+  return `<table role="presentation" cellpadding="0" cellspacing="0"><tr><td bgcolor="${INK}" style="background:${INK};border:2px solid ${YELLOW};border-right-width:6px;border-bottom-width:6px;padding:13px 20px;"><a href="${escapeHtml(url)}" style="color:${YELLOW};text-decoration:none;font-family:${SANS};font-size:16px;font-weight:700;">${escapeHtml(label)}&nbsp; &rarr;</a></td></tr></table>`;
 }
 
 function codePanel(label: string, lines: string[], wrap = false) {
@@ -37,10 +36,10 @@ function codePanel(label: string, lines: string[], wrap = false) {
   return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" bgcolor="${INK}" style="background:${INK};margin:0 0 10px;"><tr><td style="padding:16px 20px 4px;font-family:${SANS};font-size:14px;line-height:22px;color:${YELLOW};">${escapeHtml(label)}</td></tr><tr><td style="padding:0 20px 18px;font-family:${MONO};font-size:14px;line-height:23px;color:${CREAM};">${body}</td></tr></table>`;
 }
 
-/** A light ruled box with a bold label above each line. */
+/** A ruled box with a bold label above each line. */
 function notePanel(rows: [label: string, body: string][]) {
   const row = (label: string, body: string) => `<tr><td style="padding:16px 20px 0;font-family:${SANS};font-size:15px;line-height:23px;font-weight:700;color:${INK};">${escapeHtml(label)}</td></tr><tr><td style="padding:2px 20px 0;font-family:${SANS};font-size:15px;line-height:24px;color:#33332f;">${escapeHtml(body)}</td></tr>`;
-  return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" bgcolor="#f6f4ee" style="background:#f6f4ee;border:1px solid ${INK};margin:0 0 10px;">${rows.map(([label, body]) => row(label, body)).join("")}<tr><td style="height:18px;"></td></tr></table>`;
+  return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border:1px solid ${RULE};margin:0 0 10px;">${rows.map(([label, body]) => row(label, body)).join("")}<tr><td style="height:18px;"></td></tr></table>`;
 }
 
 /** Why it failed and the fix, the same two lines the failing step shows in the dashboard. */
@@ -52,37 +51,34 @@ function step(n: number, title: string, body: string) {
   return `<tr><td width="40" valign="top" style="padding:16px 0 0;border-top:1px solid ${RULE};font-family:${SANS};font-size:16px;line-height:24px;color:#77776f;">${n}</td><td style="padding:16px 0;border-top:1px solid ${RULE};"><p style="margin:0 0 3px;font-family:${SANS};font-size:16px;line-height:24px;font-weight:700;color:${INK};">${escapeHtml(title)}</p><p style="margin:0;font-family:${SANS};font-size:15px;line-height:24px;color:#4a4a45;">${body}</p></td></tr>`;
 }
 
-/**
- * Outlook.com and the new Outlook repaint light emails in dark mode and ignore the
- * color-scheme meta. They mark each repainted element with data-ogsb (background) or
- * data-ogsc (text), so a class per inline colour plus an !important rule under those
- * attributes puts the original colours back.
- */
-function lockColors(html: string): string {
-  const backgrounds = new Set<string>();
-  const texts = new Set<string>();
+/** Dark text and its light twin, for mail apps that let an email bring its own dark colours (Apple Mail, Outlook on a Mac). */
+const DARK_TEXT: Record<string, string> = { [INK]: "#f4f2ea", "#33332f": "#d6d4cb", "#4a4a45": "#bdbbb1", "#66645d": "#a9a79d", "#77776f": "#a9a79d" };
+
+/** Gives each element with dark text a class, and the head the rules that turn those classes light in dark mode. */
+function darkMode(html: string, assets: string): string {
   const body = html.replace(/<(\w+)((?:(?!style=)[^>])*)style="([^"]*)"/g, (tag, name: string, attrs: string, style: string) => {
-    const classes: string[] = [];
-    const bg = /(?:^|;)\s*background(?:-color)?:\s*#([0-9a-f]{6})/i.exec(style)?.[1]?.toLowerCase();
-    const fg = /(?:^|;)\s*color:\s*#([0-9a-f]{6})/i.exec(style)?.[1]?.toLowerCase();
-    if (bg) { backgrounds.add(bg); classes.push(`ub-${bg}`); }
-    if (fg) { texts.add(fg); classes.push(`uc-${fg}`); }
-    if (!classes.length || /\sclass=/.test(attrs)) return tag;
-    return `<${name}${attrs.trimEnd()} class="${classes.join(" ")}" style="${style}"`;
+    const colour = /(?:^|;)\s*color:\s*(#[0-9a-f]{6})/i.exec(style)?.[1]?.toLowerCase() ?? "";
+    return DARK_TEXT[colour] ? `<${name}${attrs.trimEnd()} class="t${colour.slice(1)}" style="${style}"` : tag;
   });
-  const rules = [...[...backgrounds].map((c) => `[data-ogsb] .ub-${c},.ub-${c}[data-ogsb]{background-color:#${c} !important}`), ...[...texts].map((c) => `[data-ogsc] .uc-${c},.uc-${c}[data-ogsc]{color:#${c} !important}`)].join("");
-  return body.replace("</head>", `<style>${rules}</style></head>`);
+  const text = Object.entries(DARK_TEXT).map(([from, to]) => `.t${from.slice(1)}{color:${to} !important}`).join("");
+  return body.replace("</head>", `<style>:root{color-scheme:light dark;supported-color-schemes:light dark}@media (prefers-color-scheme:dark){.ground{background:#141412 url(${assets}/images/email/ink.png) center top repeat !important}${text}}</style></head>`);
 }
 
+/**
+ * Most mail apps recolour an email in dark mode, and a style sheet can't stop them. Outlook turns every light background
+ * into the same mid grey, so the paper has no background colour at all: ground.png is a see-through tint that makes paper
+ * on white, and stays near-black on the app's own dark page. Dark panels and the text on them are left as they are, and so
+ * are pictures, which is why the button is dark and the logo brings its own dark tile.
+ */
 function shell(args: { heading: string; greeting?: string; intro: string; content: string; footer: string; assets: string }) {
-  const at = (file: string) => `${escapeHtml(args.assets)}/images/email/${file}`;
-  // The grid is a picture that repeats. Where a mail app leaves it out, the plain colour under it stays.
-  const ground = (colour: string, file: string, padding: string, body: string) => `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" bgcolor="${colour}" background="${at(file)}" style="background:${colour} url(${at(file)}) center top repeat;"><tr><td align="center" style="padding:${padding};"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:520px;"><tr><td align="left" style="word-break:break-word;font-family:${SANS};">${body}</td></tr></table></td></tr></table>`;
-  const logo = `<img src="${at("logo-on-light.png")}" width="140" alt="Uncoil" style="display:block;border:0;outline:none;width:140px;height:auto;font-family:${SANS};font-size:22px;color:${INK};">`;
+  const assets = escapeHtml(args.assets);
+  const at = (file: string) => `${assets}/images/email/${file}`;
+  const ground = (attrs: string, file: string, padding: string, body: string) => `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" ${attrs} background="${at(file)}" style="background-image:url(${at(file)});background-position:center top;"><tr><td align="center" style="padding:${padding};"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:520px;"><tr><td align="left" style="word-break:break-word;font-family:${SANS};">${body}</td></tr></table></td></tr></table>`;
+  const logo = `<img src="${at("logo-tile.png")}" width="164" alt="Uncoil" style="display:block;border:0;outline:none;width:164px;height:auto;font-family:${SANS};font-size:22px;color:${INK};">`;
   const greeting = args.greeting ? `<p style="margin:0 0 14px;font-size:16px;line-height:27px;color:#33332f;">${escapeHtml(args.greeting)}</p>` : "";
   const main = `${logo}<div style="height:36px;line-height:36px;font-size:0;">&nbsp;</div>${greeting}<h1 style="margin:0 0 16px;font-family:${SANS};font-size:32px;line-height:38px;letter-spacing:-1px;font-weight:400;color:${INK};">${args.heading}</h1><p style="margin:0 0 26px;font-size:16px;line-height:27px;color:#33332f;">${args.intro}</p>${args.content}`;
   const footer = `<p style="margin:0;font-size:13px;line-height:21px;color:${RULE};">${args.footer}</p>`;
-  return lockColors(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light only"><meta name="supported-color-schemes" content="light only"></head><body style="margin:0;background:${PAPER};">${ground(PAPER, "paper.png", "40px 24px 26px", main)}${ground(INK, "ink.png", "28px 24px 34px", footer)}</body></html>`);
+  return darkMode(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><meta name="supported-color-schemes" content="light dark"></head><body style="margin:0;">${ground(`class="ground"`, "ground.png", "40px 24px 26px", main)}${ground(`bgcolor="${INK}"`, "ink.png", "28px 24px 34px", footer)}</body></html>`, assets);
 }
 
 function signoff() {

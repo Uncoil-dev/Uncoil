@@ -274,20 +274,24 @@ export function firstPart(text: string): string | undefined {
 /** The text holds a place where the first cut left something out. */
 export const isCutFirst = (text: string) => text.includes(MARK);
 
-function cutLongText(text: string): string {
-  if (text.length <= FIRST_CUT_CHARS) return text;
-  const head = safeEnd(text, FIRST_HEAD), tail = safeStart(text, text.length - FIRST_TAIL);
+function cutLongText(text: string, parts = 1): string {
+  if (text.length <= FIRST_CUT_CHARS / parts) return text;
+  const head = safeEnd(text, FIRST_HEAD / parts), tail = safeStart(text, text.length - FIRST_TAIL / parts);
   return `${text.slice(0, head)}${MARK}${tail - head}${MARK}${text.slice(tail)}`;
 }
 
-/** Keeps the items at both ends of a list, and the newest question of a chat. */
+/**
+ * Keeps the items at both ends of a list, and the newest question of a chat. A long text in it is cut to half, so that a few of them
+ * fit at each end: the message before the last one is often sent in part.
+ */
 function cutLongList(items: unknown[]): unknown[] {
   const kept = new Map<number, unknown>();
   let room = 0;
   const keep = (index: number) => {
-    const item = cutValue(items[index]);
+    const item = cutValue(items[index], 2);
     kept.set(index, item);
-    room -= sizeOf(item) + 1;
+    // A long one fills no more than half of the start, so the short ones after it are there too.
+    room -= Math.min(sizeOf(item) + 1, FIRST_HEAD / 2);
   };
   room = FIRST_HEAD;
   for (let index = 0; index < items.length && room > 0; index++) keep(index);
@@ -311,10 +315,10 @@ function cutLongList(items: unknown[]): unknown[] {
   return result;
 }
 
-function cutValue(value: unknown): unknown {
-  if (typeof value === "string") return cutLongText(value);
+function cutValue(value: unknown, parts = 1): unknown {
+  if (typeof value === "string") return cutLongText(value, parts);
   if (Array.isArray(value)) return cutLongList(value);
-  return value && typeof value === "object" ? Object.fromEntries(Object.entries(value).map(([key, item]) => [key, cutValue(item)])) : value;
+  return value && typeof value === "object" ? Object.fromEntries(Object.entries(value).map(([key, item]) => [key, cutValue(item, parts)])) : value;
 }
 
 /**

@@ -1,5 +1,5 @@
 import { describe, expect, it, onTestFinished, vi } from "vitest";
-import { addText, cutText } from "../src/cut";
+import { addText, cutFirst, cutText, isCutFirst } from "../src/cut";
 import { integrationPayload, MAX_PAYLOAD_CHARS, UncoilClient } from "../src/index";
 
 describe("integrationPayload", () => {
@@ -243,6 +243,18 @@ describe("integrationPayload", () => {
     const rows = Array.from({ length: 4_000 }, (_, id) => ({ id, state: `shipped ${id}`, note: say("fine", id % 9) }));
     for (const value of [chat, rows, { model: "m", messages: chat, rows }, say("plain", 20_000), JSON.stringify({ args: JSON.stringify(rows) })]) {
       expect(integrationPayload(value)).toBe(cutText(typeof value === "string" ? value : JSON.stringify(value), MAX_PAYLOAD_CHARS));
+    }
+  });
+
+  it("needs only the first cut of a chat with long messages", () => {
+    for (const lines of [2_500, 3_000, 10_000]) {
+      const chat = Array.from({ length: 30 }, () => [{ role: "user", content: "a line about order 7\n".repeat(lines) }, { role: "assistant", content: "ok" }]).flat();
+      const first = cutFirst(JSON.stringify(chat))!;
+      expect(first.length).toBeLessThan(200_000);
+      expect(isCutFirst(cutText(first, MAX_PAYLOAD_CHARS))).toBe(false);
+      // The first cut counts a line break inside a text as one character, and the JSON of it has two.
+      const withoutCount = (text: string) => text.replace(/truncated \d+ chars/g, "");
+      expect(withoutCount(integrationPayload(chat))).toBe(withoutCount(cutText(JSON.stringify(chat), MAX_PAYLOAD_CHARS)));
     }
   });
 

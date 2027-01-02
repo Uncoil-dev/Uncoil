@@ -3,6 +3,7 @@ import os
 import random
 import contextvars
 import dataclasses
+import functools
 import json
 import re
 import sys
@@ -1302,3 +1303,29 @@ def test_steps_of_the_app_in_on_error_are_recorded_and_guarded():
         recorder._report(uncoil.UncoilError("outage", "", ""))
     contextvars.copy_context().run(sender)
     assert stopped == ["outage"] and "step" in by_name(recorder.sent)
+
+
+@pytest.mark.parametrize("how", ["pool", "later in a pool", "later on this thread", "gevent"])
+def test_traced_code_that_redact_starts_elsewhere_is_not_recorded(how):
+    """Recording it would call redact again, which would start it again, without end."""
+    spawn = pytest.importorskip("gevent").spawn if how == "gevent" else None
+    calls, later = [], []
+    pool = ThreadPoolExecutor(4)
+
+    def helper(text):
+        with uncoil.span("look up names", client=recorder, input=text): return text
+
+    def redact(text):
+        calls.append(text)
+        if len(calls) > 20: return text
+        if spawn: return spawn(contextvars.copy_context().run, helper, text).get()
+        work = functools.partial(contextvars.copy_context().run, helper, text)
+        if how == "pool": return pool.submit(work).result(5)
+        later.append(work)
+        return text
+
+    recorder = Recorder(redact={"fn": redact})
+    recorder.ingest(spanType="tool", runId="r", input="x")
+    for work in later: pool.submit(work).result(5) if how == "later in a pool" else work()
+    pool.shutdown()
+    assert len(recorder.sent) == 1 and len(calls) <= 4

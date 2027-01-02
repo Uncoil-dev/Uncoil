@@ -88,34 +88,47 @@ _opened_in: "Var[Optional[str]]" = Var("uncoil_opened_in", default=None)
 
 _current_client: "Var[Optional[UncoilClient]]" = Var("uncoil_client", default=None)
 _current_trace: "Var[Optional[str]]" = Var("uncoil_trace", default=None)
-# True on the SDK's own threads, and on a thread of the app the frame that makes a request or runs the app's redact function. An app can trace the HTTP client we send with,
+# True on the SDK's own threads, and a mark while a thread of the app makes a request or runs the app's redact function. An app can trace the HTTP client we send with,
 # a log handler that client writes to, or a helper of its redact function: recording those would make a new step for every step.
 _own_work: "Var[Any]" = Var("uncoil_own_work", default=False)
 # Identity fields (sessionId, endUserId, ...) given to trace_agent for the current call; they apply to every step in it.
 _trace_fields: "Var[Dict[str, Any]]" = Var("uncoil_trace_fields", default={})
 
 
+class _Mark:
+    """`frame` is the running call of `_not_recorded`, and None once that ended as it should."""
+    __slots__ = ("frame",)
+
+    def __init__(self, frame: Any):
+        self.frame = frame
+
+
 def _not_recorded(work: Callable[[], _T]) -> _T:
-    """Run something whose steps are not recorded."""
-    frame = sys._getframe()
-    token = _own_work.set(frame)
+    """Run something whose steps are not recorded, also those of a thread or task it starts with a copy of its context."""
+    mark = _Mark(sys._getframe())
+    token = _own_work.set(mark)
     try:
         return work()
     finally:
-        restore(_own_work, token, frame)
+        restore(_own_work, token, mark)
+        if _own_work.get() is not mark: mark.frame = None
 
 
 def _is_own_work() -> bool:
-    """An error raised by a signal handler of the app can stop `_not_recorded` before it takes its mark back. So the mark only counts
-    while its frame is still running: without that, nothing would be recorded or guarded any more."""
+    """An error raised by a signal handler of the app can stop `_not_recorded` before it takes its mark back. Such a mark does not
+    count, nor do copies of it: otherwise nothing would be recorded or guarded any more."""
     mark = _own_work.get()
     if isinstance(mark, bool):
         return mark
-    frame: Any = sys._getframe()
-    while frame is not None:
-        if frame is mark:
-            return True
-        frame = frame.f_back
+    frame = mark.frame
+    if frame is None:
+        return True  # only a copy of the context still has this mark
+    try:
+        frame.clear()
+    except RuntimeError:
+        return True  # Python refuses this for a call that still runs, on whatever thread or greenlet
+    if mark.frame is None:
+        return True  # it ended just now
     if not in_collection(): _own_work.keep(False)
     return False
 

@@ -1,3 +1,4 @@
+import { errorName } from "../cause";
 import {
   UncoilClient,
   currentTraceContext,
@@ -205,7 +206,7 @@ export function observation(
       if (error !== undefined || cancelled) {
         data.errorType = cancelled
           ? "AbortError"
-          : errorField(error, "name") ?? "Error";
+          : errorName(error);
         data.errorMessage = integrationPayload(
           cancelled
             ? "Stream cancelled before completion"

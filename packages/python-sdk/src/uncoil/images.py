@@ -209,6 +209,18 @@ def _bytes_note(data: Any) -> str:
     return str(data)
 
 
+# LlamaIndex's replies that can still hold the stream of their answer.
+_STREAMED_REPLIES = ("StreamingResponse", "AsyncStreamingResponse", "StreamingAgentChatResponse")
+
+
+def streamed_reply(value: Any) -> Optional[str]:
+    """The text a LlamaIndex streaming reply has collected, or a note, and None for any other value. Such a reply must not meet
+    ``str()``: that reads the stream, and then the caller gets none of its pieces and none of its errors."""
+    if not any(kind.__name__ in _STREAMED_REPLIES and kind.__module__.startswith("llama_index.") for kind in type(value).__mro__):
+        return None
+    return getattr(value, "response_txt", None) or getattr(value, "response", None) or "[streamed answer not read]"
+
+
 def without_images(value: Any, inside_of: Tuple[int, ...] = ()) -> Any:
     """Return ``value`` ready for ``json.dumps`` with image data left out, whatever object it came in."""
     if isinstance(value, str):
@@ -218,7 +230,8 @@ def without_images(value: Any, inside_of: Tuple[int, ...] = ()) -> Any:
     if isinstance(value, (bytes, bytearray, memoryview)):
         return hide_image_data(_bytes_note(value))
     if not isinstance(value, (dict, list, tuple)):
-        return hide_image_data(str(value))
+        reply = streamed_reply(value)
+        return hide_image_data(str(value) if reply is None else reply)
     if id(value) in inside_of:
         raise ValueError("circular reference")
     inside_of += (id(value),)

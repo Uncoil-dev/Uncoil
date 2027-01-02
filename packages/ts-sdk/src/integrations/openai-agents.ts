@@ -2,6 +2,7 @@ import { currentRunId, currentTraceContext } from "../index";
 import { withErrorCode } from "../privacy";
 import { openAgentTraces } from "./agents-context";
 import { clientFor, errorField, observation, type Observation, type IntegrationOptions } from "./observation";
+import { errorName } from "../cause";
 
 type Value = Record<string, any>;
 
@@ -257,7 +258,7 @@ export class UncoilTracingProcessor {
         // The SDK often keeps only "Error getting response". The call has the error itself.
         step.data.metadata = withErrorCode(step.data.metadata, call.outcome.error);
         if (shown) vagueError = false;
-        failure = Object.assign(new Error(shown ? text ?? String(call.outcome.error) : failure.message), { name: errorField(call.outcome.error, "name") ?? "Error" });
+        failure = Object.assign(new Error(shown ? text ?? String(call.outcome.error) : failure.message), { name: errorName(call.outcome.error) });
       }
     }
     // The SDK leaves the input empty when sensitive data is off; a call without arguments has "{}".

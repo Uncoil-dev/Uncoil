@@ -85,6 +85,13 @@ describe("traceAgent", () => {
     expect(sent[0]).toMatchObject({ toolName: "helper", spanType: "error", errorType: "TypeError", errorMessage: "bad input", metadata: { stepType: "agent" } });
   });
 
+  it("types the run and tool step errors by class when the class sets no name", async () => {
+    const sent = recordFetch();
+    class RateLimitError extends Error {}
+    await expect(traceAgent(async () => span("search", () => { throw new RateLimitError("slow down"); }, { type: "tool" }), { apiKey, name: "helper" })()).rejects.toBeInstanceOf(RateLimitError);
+    expect(sent.map((s) => [s.toolName, s.errorType])).toEqual([["search", "RateLimitError"], ["helper", "RateLimitError"]]);
+  });
+
   it("names the root from config.name, then the function name, then agent", async () => {
     const sent = recordFetch();
     await traceAgent(async function research() {}, { apiKey, name: "custom" })();

@@ -14,6 +14,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any, Callable, Dict, List, Optional, Tuple, Union
 from ._collecting import Var
+from .images import streamed_reply
 
 TRAIL_SIZE = 10
 MAX_PERIOD = 4
@@ -137,7 +138,8 @@ def _plain(value: Any) -> Any:
         return {str(k): _plain(v) for k, v in value.items()}
     if isinstance(value, (list, tuple)):
         return [_plain(v) for v in value]
-    return value
+    # str() would read a streaming reply and leave the caller nothing. Each one is a new answer, so its id tells it apart.
+    return value if streamed_reply(value) is None else f"stream {id(value)}"
 
 
 def _stable(value: Any) -> str:
@@ -594,6 +596,8 @@ class SpendGuard:
         `shown_error` is what the receipt says in place of an error text that is not sent.
         Spend is counted even when the guard has already stopped the run."""
         result = result or {}
+        # A reply that still streams has no result yet, and reading it for one would take it from the caller.
+        if streamed_reply(result.get("output")) is not None: result = {**result, "output": None}
         if self._outer:
             self._outer.after_step(step, result, self._outer_reserve(step))
         raw_cost = result.get("cost_usd")

@@ -56,26 +56,30 @@ uncoil.init()  # once, at startup
 
 chain.invoke({"question": "What changed in the last release?"})`,
     steps: [
-      { title: "Install", body: "The callback handler lives in an optional part of the Python SDK, so LangChain stays your only extra dependency.", language: "bash", code: `pip install "uncoil-sdk[langgraph]" langchain-core`, time: "1 min" },
+      { title: "Install", body: "The callback handler lives in an optional part of the Python SDK, so LangChain stays your only extra dependency.", language: "bash", code: `pip install "uncoil-sdk[langgraph]" langchain-core
+
+# for the TypeScript step
+npm install "@uncoil.dev/sdk" @langchain/core`, time: "1 min" },
       KEY_STEP,
       { title: "Switch tracing on", body: "Call init() once at startup. From then on every LangChain and LangGraph run in the process is traced, with no callbacks to pass around.", language: "python", code: `import uncoil
 
 uncoil.init()  # once, at startup
 
 result = chain.invoke({"question": "What changed in the last release?"})`, time: "1 min" },
-      { title: "Or pass the handler yourself", body: "Prefer to trace one chain only? Add the handler to the callbacks of any runnable: a chain, a retriever, an agent executor or a LangGraph graph. Child steps inherit it, so you add it once at the top. Use init() or the handler for the same run, not both.", language: "python", code: `import uncoil
+      { title: "Or pass the handler yourself", body: "Prefer to trace one chain only? Add the handler to the callbacks of any runnable: a chain, a retriever, an agent or a LangGraph graph. Child steps inherit it, so you add it once at the top. Use init() or the handler for the same run, not both.", language: "python", code: `import uncoil
 
-handler = uncoil.langgraph_callback()
+handler = uncoil.langgraph_callback(name="my-agent")  # the name of the run
 
-result = agent_executor.invoke(
-    {"input": "Summarize today's failed runs"},
+# agent comes from create_agent in the langchain package
+result = agent.invoke(
+    {"messages": [{"role": "user", "content": "Summarize today's failed runs"}]},
     config={"callbacks": [handler]},
 )`, time: "1 min" },
       { title: "In TypeScript", body: "The TypeScript SDK ships a matching handler. It needs no extra LangChain package of its own.", language: "typescript", code: `import { UncoilLangGraphHandler } from "@uncoil.dev/sdk";
 
 const result = await chain.invoke(
   { question: "What changed in the last release?" },
-  { callbacks: [new UncoilLangGraphHandler()] },
+  { callbacks: [new UncoilLangGraphHandler({ name: "my-chain" })] },
 );`, time: "1 min" },
       verify("Your chain"),
     ],
@@ -147,7 +151,7 @@ reply = gemini.chat.completions.create(
     model="${GUIDE_MODELS.gemini}",
     messages=[{"role": "user", "content": "Hello"}],
 )` },
-      { title: "Chats and the older library", body: "The wrapper does not see client.chats or the older google-generativeai package. Record the call as a step of type llm and copy the model and tokens. Gemini counts thinking tokens apart and bills them as output, so add them. Call send from the function under trace_agent.", language: "python", code: `import uncoil
+      { title: "Chats and the older library", body: "The wrapper does not see client.chats or the older google-generativeai package. Record the call as a step of type llm and copy the model and tokens. Gemini counts thinking tokens apart and bills them as output, so add them. If the chat runs your tools by itself, the usage is that of the last model call only. Call send from the function under trace_agent.", language: "python", code: `import uncoil
 from google import genai
 
 client = genai.Client()  # keep it in a variable, the chat needs it
@@ -155,12 +159,13 @@ chat = client.chats.create(model="${GUIDE_MODELS.gemini}")
 
 def send(message: str) -> str:
     with uncoil.span("gemini", type="llm", input=message) as step:
+        step.set(model="${GUIDE_MODELS.gemini}")  # before the call, so a failed step names it
         reply = chat.send_message(message)
         usage = reply.usage_metadata
         step.set(
-            model="${GUIDE_MODELS.gemini}",
             input_tokens=usage.prompt_token_count or 0,
             output_tokens=(usage.candidates_token_count or 0) + (usage.thoughts_token_count or 0),
+            cacheReadTokens=usage.cached_content_token_count or 0,
         )
         step.set_output(reply.text)
         return reply.text` },
@@ -170,6 +175,7 @@ def send(message: str) -> str:
       { title: "What is recorded", body: "With option A: generate_content and generate_content_stream on client.models and client.aio.models. Calls through client.chats, and through the older google-generativeai package, are not recorded. The chats step above does it for them. If generate_content runs your tools by itself, it shows as one model step with the tokens of the last call only." },
       { title: "init() does not cover google-genai", body: "uncoil.init() records the OpenAI, Anthropic and LangChain libraries. With option B you can call it instead of wrap_openai." },
       { title: "Option B shows the OpenAI label", body: "wrap_openai reads the OpenAI call format, so calls are labeled as OpenAI-style in the trace. The model name you send is always the one shown." },
+      { title: "TypeScript", body: "The TypeScript SDK wraps Google's own library with wrapGoogleGenAI. The provider integrations help page shows how." },
       COST_NOTE,
     ],
     doc: "provider-integrations",
@@ -200,7 +206,10 @@ reply = azure.chat.completions.create(
     messages=[{"role": "user", "content": "Hello"}],
 )`,
     steps: [
-      { title: "Install", body: "Azure OpenAI uses the same library as OpenAI.", language: "bash", code: `pip install uncoil-sdk openai` },
+      { title: "Install", body: "Azure OpenAI uses the same library as OpenAI.", language: "bash", code: `pip install uncoil-sdk openai
+
+# for the TypeScript step
+npm install "@uncoil.dev/sdk" openai` },
       KEY_STEP,
       { title: "Wrap the Azure client", body: "AZURE_OPENAI_API_KEY is read by the OpenAI library as usual. The model you pass is your deployment name, and that is the name Uncoil records.", language: "python", code: `import uncoil
 from openai import AzureOpenAI
@@ -258,17 +267,30 @@ bedrock = boto3.client("bedrock-runtime")
 
 def converse(model_id: str, prompt: str) -> str:
     with uncoil.span("bedrock-converse", type="llm", input=prompt) as step:
+        step.set(model=model_id)  # before the call, so a failed step names it
         response = bedrock.converse(
             modelId=model_id,
             messages=[{"role": "user", "content": [{"text": prompt}]}],
         )
         usage = response["usage"]
-        text = response["output"]["message"]["content"][0]["text"]
-        step.set(model=model_id, input_tokens=usage["inputTokens"], output_tokens=usage["outputTokens"])
+        # With reasoning on, the first block holds no text.
+        text = "".join(block.get("text", "") for block in response["output"]["message"]["content"])
+        # Bedrock counts cached tokens apart from inputTokens.
+        read = usage.get("cacheReadInputTokens", 0)
+        written = usage.get("cacheWriteInputTokens", 0)
+        step.set(
+            input_tokens=usage["inputTokens"] + read + written,
+            output_tokens=usage["outputTokens"],
+            cacheReadTokens=read,
+            cacheWriteTokens=written,
+        )
         step.set_output(text)
         return text`,
     steps: [
-      { title: "Install", body: "Nothing extra beyond boto3 and the Uncoil SDK.", language: "bash", code: `pip install uncoil-sdk boto3` },
+      { title: "Install", body: "Nothing extra beyond boto3 and the Uncoil SDK.", language: "bash", code: `pip install uncoil-sdk boto3
+
+# for the TypeScript step
+npm install "@uncoil.dev/sdk" @aws-sdk/client-bedrock-runtime` },
       KEY_STEP,
       { title: "Record the Converse call as a step", body: "Open a step around the call, then copy the model and the token counts from the response. If Bedrock throws an error such as throttling, the step records it and the error still reaches your code.", language: "python", code: `import boto3
 import uncoil
@@ -277,13 +299,23 @@ bedrock = boto3.client("bedrock-runtime")
 
 def converse(model_id: str, prompt: str) -> str:
     with uncoil.span("bedrock-converse", type="llm", input=prompt) as step:
+        step.set(model=model_id)  # before the call, so a failed step names it
         response = bedrock.converse(
             modelId=model_id,
             messages=[{"role": "user", "content": [{"text": prompt}]}],
         )
         usage = response["usage"]
-        text = response["output"]["message"]["content"][0]["text"]
-        step.set(model=model_id, input_tokens=usage["inputTokens"], output_tokens=usage["outputTokens"])
+        # With reasoning on, the first block holds no text.
+        text = "".join(block.get("text", "") for block in response["output"]["message"]["content"])
+        # Bedrock counts cached tokens apart from inputTokens.
+        read = usage.get("cacheReadInputTokens", 0)
+        written = usage.get("cacheWriteInputTokens", 0)
+        step.set(
+            input_tokens=usage["inputTokens"] + read + written,
+            output_tokens=usage["outputTokens"],
+            cacheReadTokens=read,
+            cacheWriteTokens=written,
+        )
         step.set_output(text)
         return text` },
       { title: "Or in TypeScript", body: "The same pattern with the AWS SDK for JavaScript.", language: "typescript", code: `import { BedrockRuntimeClient, ConverseCommand } from "@aws-sdk/client-bedrock-runtime";
@@ -295,18 +327,24 @@ export function converse(modelId: string, prompt: string) {
   return span(
     "bedrock-converse",
     async (step) => {
+      step.set({ model: modelId }); // before the call, so a failed step names it
       const response = await bedrock.send(
         new ConverseCommand({
           modelId,
           messages: [{ role: "user", content: [{ text: prompt }] }],
         }),
       );
+      // Bedrock counts cached tokens apart from inputTokens.
+      const read = response.usage?.cacheReadInputTokens ?? 0;
+      const written = response.usage?.cacheWriteInputTokens ?? 0;
       step.set({
-        model: modelId,
-        inputTokens: response.usage?.inputTokens,
+        inputTokens: (response.usage?.inputTokens ?? 0) + read + written,
         outputTokens: response.usage?.outputTokens,
+        cacheReadTokens: read,
+        cacheWriteTokens: written,
       });
-      return response.output?.message?.content?.[0]?.text ?? "";
+      // With reasoning on, the first block holds no text.
+      return response.output?.message?.content?.map((block) => block.text ?? "").join("") ?? "";
     },
     { type: "llm", input: prompt },
   );
@@ -348,7 +386,10 @@ reply = groq.chat.completions.create(
     messages=[{"role": "user", "content": "Hello"}],
 )`,
     steps: [
-      { title: "Install", body: "Use Groq's own library, or the OpenAI one if you prefer.", language: "bash", code: `pip install uncoil-sdk groq` },
+      { title: "Install", body: "Use Groq's own library, or the OpenAI one if you prefer.", language: "bash", code: `pip install uncoil-sdk groq
+
+# for the TypeScript step
+npm install "@uncoil.dev/sdk" openai` },
       KEY_STEP,
       { title: "Wrap the Groq client", body: "Groq's library has the same chat.completions shape as OpenAI's, so the OpenAI wrapper records it. GROQ_API_KEY is read by Groq's library as usual.", language: "python", code: `import uncoil
 from groq import Groq
@@ -376,14 +417,13 @@ const reply = await groq.chat.completions.create({
       verify("Your Groq call"),
     ],
     notes: [
-      LABEL_NOTE,
       { title: "Fast models, many calls", body: "Groq is quick, so agents tend to make many calls. In the run you can see every call in order with its time, which makes slow tool steps stand out." },
       COST_NOTE,
     ],
     doc: "provider-integrations",
     faq: [
       openAiCompatibleFaq("Groq"),
-      { q: "Does streaming work?", a: "Yes. The wrapper records streamed responses, including the time to first token, and the stream reaches your code unchanged." },
+      { q: "Does streaming work?", a: "Yes. With SDK 0.12.0 and older, a streamed call through a wrapped groq client raises a TypeError, so stream with the OpenAI client pointed at Groq (base URL https://api.groq.com/openai/v1). The wrapper records the response and the time to first token." },
       { q: "Will rate-limit errors show up?", a: "Yes. A 429 from Groq is recorded on the call and raised again, so you can see exactly when you were limited." },
     ],
   },
@@ -411,7 +451,10 @@ reply = nim.chat.completions.create(
     messages=[{"role": "user", "content": "Hello"}],
 )`,
     steps: [
-      { title: "Install", body: "NIM speaks the OpenAI API, so the OpenAI library is all you need next to the Uncoil SDK.", language: "bash", code: `pip install uncoil-sdk openai` },
+      { title: "Install", body: "NIM speaks the OpenAI API, so the OpenAI library is all you need next to the Uncoil SDK.", language: "bash", code: `pip install uncoil-sdk openai
+
+# for the TypeScript step
+npm install "@uncoil.dev/sdk" openai` },
       KEY_STEP,
       { title: "Point the client at NIM and wrap it", body: "Set the base URL to the NIM endpoint and pass your NVIDIA API key, which the client sends as a bearer token. For a self-hosted NIM container, use its own /v1 URL instead.", language: "python", code: `import os
 import uncoil
@@ -446,7 +489,7 @@ const reply = await nim.chat.completions.create({
     ],
     notes: [
       LABEL_NOTE,
-      COST_NOTE,
+      { title: "About cost", body: "The public price lists have no price for nvidia/nemotron-3.5-lightning-30b-a3b, so its calls show tokens and no cost. To see dollars, save your own price in the project settings, or give the wrapper your rates with calculate_cost (Python) or calculateCost (TypeScript)." },
     ],
     doc: "provider-integrations",
     faq: [
@@ -476,7 +519,10 @@ reply = ollama.chat.completions.create(
 )`,
     steps: [
       { title: "Make sure Ollama is running", body: "Start Ollama and pull a model once. The compatible API listens on port 11434.", language: "bash", code: `ollama pull mimo-v2.6` },
-      { title: "Install", body: "The OpenAI library talks to Ollama, so no Ollama-specific package is needed.", language: "bash", code: `pip install uncoil-sdk openai` },
+      { title: "Install", body: "The OpenAI library talks to Ollama, so no Ollama-specific package is needed.", language: "bash", code: `pip install uncoil-sdk openai
+
+# for the TypeScript step
+npm install "@uncoil.dev/sdk" openai` },
       KEY_STEP,
       { title: "Wrap the client", body: "Ollama ignores the API key but the library wants one, so any text works.", language: "python", code: `import uncoil
 from openai import OpenAI
@@ -504,7 +550,7 @@ const reply = await ollama.chat.completions.create({
       verify("Your local call"),
     ],
     notes: [
-      LABEL_NOTE,
+      { title: "Labels in the trace", body: "The TypeScript wrapper labels these calls ollama. The Python wrapper labels them as OpenAI. The model name you send is always the one shown." },
       { title: "Your prompts leave your machine", body: "The model runs locally, but Uncoil is a hosted service, so the prompts and answers you record are sent to it. To keep content out, turn off input and output capture on the wrapper, or use the redaction options in the SDK." },
       { title: "Local models cost nothing per call", body: "Local models are not on Uncoil's list of public prices, so they show tokens and no dollar cost. If a local model uses a vendor's model name, save it with a price of 0 in the project settings, or put in an estimate of your hardware cost per token." },
     ],
@@ -566,6 +612,7 @@ reply = litellm.completion(
     notes: [
       { title: "Pick one route per service", body: "Option A traces at the proxy and Option B in your app. Running both for the same calls records each call twice. Use the proxy route for apps you cannot change, and the wrapper where you want calls grouped into agent runs." },
       { title: "What each proxy request becomes", body: "With Option A each request is its own short run, named litellm_request, with the model, provider, tokens, cost, prompt and reply on it. LiteLLM also sends a raw response span with no content, which Uncoil skips, and traces the health checks of your load balancer or Kubernetes, which Uncoil leaves out." },
+      { title: "TypeScript", body: "For option B in TypeScript, wrap the OpenAI client with wrapOpenAI. The provider integrations help page shows how." },
       { title: "About cost", body: "LiteLLM sends its own price for each call, and Uncoil uses it. Calls without one are priced from public list prices, or from your own prices in the project settings." },
     ],
     doc: "provider-integrations",
@@ -631,7 +678,6 @@ reply = openrouter.chat.completions.create(
       verify("Your OpenRouter call"),
     ],
     notes: [
-      LABEL_NOTE,
       { title: "Compare models in one place", body: "Because the model slug is recorded on every call, you can run the same agent on two models and compare their runs side by side in Uncoil." },
       COST_NOTE,
     ],
@@ -697,7 +743,7 @@ reply = deepseek.chat.completions.create(
       verify("Your DeepSeek call"),
     ],
     notes: [
-      LABEL_NOTE,
+      { title: "Labels in the trace", body: "The TypeScript wrapper labels these calls deepseek. The Python wrapper labels them as OpenAI. The model name you send is always the one shown." },
       COST_NOTE,
     ],
     doc: "provider-integrations",
@@ -724,12 +770,13 @@ mistral = Mistral(api_key=os.environ["MISTRAL_API_KEY"])
 def ask(prompt: str) -> str:
     messages = [{"role": "user", "content": prompt}]
     with uncoil.span("mistral-chat", type="llm", input=messages) as step:
+        step.set(model="mistral-large-latest")  # before the call, so a failed step names it
         response = mistral.chat.complete(model="mistral-large-latest", messages=messages)
         text = response.choices[0].message.content
         step.set(
-            model="mistral-large-latest",
             input_tokens=response.usage.prompt_tokens,
             output_tokens=response.usage.completion_tokens,
+            usage=response.usage.model_dump(),  # holds the cached tokens, which cost less
         )
         step.set_output(text)
         return text`,
@@ -745,12 +792,13 @@ mistral = Mistral(api_key=os.environ["MISTRAL_API_KEY"])
 def ask(prompt: str) -> str:
     messages = [{"role": "user", "content": prompt}]
     with uncoil.span("mistral-chat", type="llm", input=messages) as step:
+        step.set(model="mistral-large-latest")  # before the call, so a failed step names it
         response = mistral.chat.complete(model="mistral-large-latest", messages=messages)
         text = response.choices[0].message.content
         step.set(
-            model="mistral-large-latest",
             input_tokens=response.usage.prompt_tokens,
             output_tokens=response.usage.completion_tokens,
+            usage=response.usage.model_dump(),  # holds the cached tokens, which cost less
         )
         step.set_output(text)
         return text` },
@@ -776,7 +824,7 @@ def run(question: str) -> str:
     name: "DSPy",
     title: "Trace DSPy programs",
     description: "Trace DSPy modules and optimizer runs in Uncoil: one trace per program call, with the model calls, tokens and cost inside it.",
-    answer: "To trace DSPy with Uncoil, add a small DSPy callback that records each model call, and wrap the function that calls your program with trace_agent. Open a step around each module you want to see.",
+    answer: "To trace DSPy with Uncoil, add a small DSPy callback that records each model and tool call, and wrap the function that calls your program with trace_agent. Open a step around each module you want to see.",
     captures: ["One trace per program call", "Each model call with its prompt, tokens and cost", "A step for each module you mark", "Inputs and outputs of each module", "Errors and slow modules in order"],
     language: "python",
     code: `import dspy
@@ -812,6 +860,18 @@ class UncoilCallback(BaseCallback):
                 break
         call.__exit__(None, None, None)
 
+    def on_tool_start(self, call_id, instance, inputs):
+        call = uncoil.span(instance.name, type="tool", input=inputs.get("kwargs", inputs))
+        self.calls[call_id] = (call, call.__enter__())
+
+    def on_tool_end(self, call_id, outputs, exception=None):
+        call, step = self.calls.pop(call_id)
+        if exception:
+            call.__exit__(type(exception), exception, exception.__traceback__)
+            return
+        step.set_output(outputs)
+        call.__exit__(None, None, None)
+
 dspy.configure(lm=dspy.LM("openai/${GUIDE_MODELS.openai}"), callbacks=[UncoilCallback()])
 
 program = dspy.ChainOfThought("question -> answer")
@@ -822,7 +882,7 @@ def answer(question: str) -> str:
     steps: [
       { title: "Install", body: "DSPy and the Uncoil SDK.", language: "bash", code: `pip install uncoil-sdk "dspy>=3.5"` },
       KEY_STEP,
-      { title: "Record the model calls", body: "DSPy tells a callback when each model call starts and ends. This one records the call as a step with its prompt, answer, model and tokens. Paste it once, and put your own model name in dspy.LM.", language: "python", code: `import dspy
+      { title: "Record the model and tool calls", body: "DSPy tells a callback when each model and tool call starts and ends. This one records a model call as a step with its prompt, answer, model and tokens, and a tool call with its input, output and error. Paste it once, and put your own model name in dspy.LM.", language: "python", code: `import dspy
 import uncoil
 from dspy.utils.callback import BaseCallback
 
@@ -855,6 +915,18 @@ class UncoilCallback(BaseCallback):
                 break
         call.__exit__(None, None, None)
 
+    def on_tool_start(self, call_id, instance, inputs):
+        call = uncoil.span(instance.name, type="tool", input=inputs.get("kwargs", inputs))
+        self.calls[call_id] = (call, call.__enter__())
+
+    def on_tool_end(self, call_id, outputs, exception=None):
+        call, step = self.calls.pop(call_id)
+        if exception:
+            call.__exit__(type(exception), exception, exception.__traceback__)
+            return
+        step.set_output(outputs)
+        call.__exit__(None, None, None)
+
 dspy.configure(lm=dspy.LM("openai/${GUIDE_MODELS.openai}"), callbacks=[UncoilCallback()])` },
       { title: "Wrap the program call", body: "trace_agent turns each call into one run. The model calls made inside it join that run.", language: "python", code: `program = dspy.ChainOfThought("question -> answer")
 
@@ -879,7 +951,7 @@ def answer(question: str) -> str:
     notes: [
       { title: "Why a callback", body: "DSPy has its own model client, so uncoil.init() does not see its calls. The callback above was run with DSPy 3.5." },
       { title: "Cached answers", body: "DSPy keeps answers and reuses them for the same question. Those calls show in the run with 0 tokens, because nothing was sent to the provider." },
-      { title: "Tracing during optimization", body: "Optimizers can run your program hundreds of times. Use the sample rate option on the client so you only keep a share of those runs." },
+      { title: "Tracing during optimization", body: "Optimizers can run your program hundreds of times. Use the sample rate option on the client so you only keep a share of those runs. End an optimizer script with uncoil.flush(timeout=None), which waits until every step is sent." },
     ],
     doc: "python",
     faq: [
@@ -993,6 +1065,7 @@ class OrdersPlugin:
     notes: [
       { title: "Python only for now", body: "The Uncoil SDKs are available for Python and TypeScript. For Semantic Kernel in .NET or Java, you can send traces to the Uncoil API directly." },
       { title: "Model calls", body: "Semantic Kernel's OpenAI, Azure OpenAI and Anthropic connectors use the official libraries, so uncoil.init() records their calls. With another connector, open a step around the call and set the model and tokens yourself." },
+      { title: "Multi-agent runtimes", body: "If you use InProcessRuntime, start it inside the traced function. A runtime started earlier does not see the run, so its model and plugin calls land in runs of their own." },
       { title: "Streamed answers", body: "In Python SDK versions before 0.9.0, streamed OpenAI answers in Semantic Kernel fail once init() is on. On those versions call kernel.invoke, not kernel.invoke_stream." },
     ],
     doc: "python",
@@ -1050,6 +1123,7 @@ def run(task: str):
     notes: [
       { title: "Code agents write code", body: "A CodeAgent calls your tools from the Python it writes. Each piece of code is one step named python_interpreter, with the code, what it printed and any error from a tool. Leave uncoil.span out of the tools: smolagents runs that code in another thread, so those steps would land in runs of their own." },
       { title: "Cost", body: "Uncoil has no list price for most open models, so they show tokens and $0. Save your own price in the project settings to see dollars." },
+      { title: "Text left out of failed steps", body: "With a ToolCallingAgent, a tool that raised has no input, and the model step that asked for it has no reply. When an error stops the agent, such as a model that does not answer, the agent and model steps show only its type, and the run shows the message. Set UNCOIL_CAPTURE_ALL_TEXT=true to send this text too." },
       { title: "Do not add uncoil.init() here", body: "The callback already records the model calls. With init() as well, models that use the OpenAI or Anthropic library are recorded twice." },
     ],
     doc: "python",
@@ -1077,7 +1151,10 @@ agent = Agent(model=OpenAIChat(id="${GUIDE_MODELS.openai}", reasoning_effort="no
 
 @uncoil.trace_agent(name="agno-support")
 def ask(question: str) -> str:
-    return agent.run(question).content`,
+    result = agent.run(question)
+    if result.status == "ERROR":  # Agno returns a model error instead of raising it
+        raise RuntimeError(result.content)
+    return result.content`,
     steps: [
       { title: "Install", body: "The Uncoil SDK sits next to Agno and the OpenAI library that Agno's OpenAI models use.", language: "bash", code: `pip install uncoil-sdk agno openai`, time: "1 min" },
       KEY_STEP,
@@ -1105,7 +1182,10 @@ agent = Agent(
 
 @uncoil.trace_agent(name="agno-support")
 def ask(question: str) -> str:
-    return agent.run(question).content
+    result = agent.run(question)
+    if result.status == "ERROR":  # Agno returns a model error instead of raising it
+        raise RuntimeError(result.content)
+    return result.content
 
 print(ask("Where is order A1?"))`, time: "2 min" },
       verify("Your agent run"),

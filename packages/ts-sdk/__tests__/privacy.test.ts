@@ -170,7 +170,16 @@ describe("UNCOIL_CAPTURE_CONTENT", () => {
     expect(JSON.stringify(spans)).not.toContain("hello");
     const llm = spans.find((s) => s.spanType === "llm_call" && !s.errorType);
     expect(llm).toMatchObject({ inputTokens: 8, outputTokens: 3 });
-    expect(spans.some((s) => s.spanType === "llm_call" && s.errorType === "Error")).toBe(true);
+    expect(spans.some((s) => s.spanType === "llm_call" && s.errorType === "BadRequestError")).toBe(true);
+  });
+
+  it("does not take the name of a thrown plain object for an error type", async () => {
+    process.env.UNCOIL_CAPTURE_CONTENT = "false";
+    const client = make();
+    await expect(span("lookup", async () => { throw { name: "Jane", message: "unknown user" }; }, { client })).rejects.toMatchObject({ name: "Jane" });
+    await client.flush();
+    expect(JSON.stringify(spansSent())).not.toContain("Jane");
+    expect(spansSent()[0].errorType).toBe("Error");
   });
 
   it("keeps streamed tool call arguments out of the metadata", async () => {

@@ -10,6 +10,7 @@ runs the end of its step inside whatever the thread was doing at that moment, wh
 - The thread may be holding a lock. Waiting for it there would never end, so the client only sets the span aside
   (see `UncoilClient._send_span`).
 """
+import atexit
 import gc
 import threading
 from contextvars import ContextVar, Token, copy_context
@@ -42,7 +43,19 @@ _changes = _Changes()
 _APART: Any = object()
 _MISSING: Any = object()
 # Python implementations without this hook do not collect garbage in the middle of an operation.
-getattr(gc, "callbacks", []).extend([partial(getattr, _state), partial(getattr, _changes)])
+_hooks = [partial(getattr, _state), partial(getattr, _changes)]
+getattr(gc, "callbacks", []).extend(_hooks)
+
+
+def _unhook() -> None:
+    for hook in _hooks:
+        if hook in gc.callbacks: gc.callbacks.remove(hook)
+
+
+# gevent and eventlet put their own class in the place of `threading.local`. It no longer works once Python shuts down, and every
+# collection from there on would print an error.
+if threading.local.__module__ != "_thread":
+    atexit.register(_unhook)
 
 
 def in_collection() -> bool:

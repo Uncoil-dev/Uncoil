@@ -1781,6 +1781,9 @@ class UncoilClient:
                     raise UncoilError("prompt_not_found", f"Prompt {name!r} has no version deployed to {environment!r} (404).", f"Check that a prompt named {name!r} with the label {environment!r} exists on the Prompts page.", status)
                 raise UncoilError("prompt_failed", f"Prompt resolution failed ({status}): {response.text[:300]}.", f"Try again shortly; if it keeps happening, check that a prompt named {where} exists and check the status page.", status)
             value = response.json()
+            version = value.get("version") if isinstance(value, dict) else None
+            if not isinstance(version, dict) or not isinstance(version.get("content"), str):
+                raise UncoilError("prompt_failed", f"The answer for prompt {name!r} holds no prompt.", "Check the host setting, or try again in a moment.", response.status_code)
             self._prompt_cache[key] = {"value": value, "expires_at": now + cache_ttl_seconds}
             return value
         except Exception:

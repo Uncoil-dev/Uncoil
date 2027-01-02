@@ -28,6 +28,9 @@ beforeEach(() => {
     if (botCheckStatus && url.includes("/api/v1/")) return Response.json({ message: "refused" }, { status: botCheckStatus });
     if (puzzle && url.includes("/identify/")) return Response.json({ visitorId: "v1", requestId: "r1" });
     if (puzzle && url.endsWith("/security/check")) return Response.json({ action: "challenge", reason: "rate_limited", challenge: "puzzle" });
+    if (url.startsWith("https://github.com/login/oauth/access_token")) return Response.json({ access_token: "t", token_type: "bearer", scope: "user:email" });
+    if (url === "https://api.github.com/user") return Response.json({ id: 7, login: "dev", name: "Dev", email: "dev@acme.com" });
+    if (url === "https://api.github.com/user/emails") return Response.json([{ email: "dev@acme.com", primary: true, verified: true, visibility: "public" }]);
     if (url.startsWith("https://api.pwnedpasswords.com/")) return new Response("");
     if (!url.startsWith(SITEVERIFY)) return realFetch(input, init);
     asked.push(JSON.parse(String(init?.body)));
@@ -36,18 +39,22 @@ beforeEach(() => {
 });
 afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
 
+const cookies = (response: Response) => response.headers.getSetCookie().map((cookie) => cookie.split(";")[0]).join("; ");
+
 /** Posts to the real auth endpoints and looks the account up afterwards. */
 function setup() {
   const t = convexTest(schema, modules);
   t.registerComponent("betterAuth", authSchema, import.meta.glob("./betterAuth/**/*.ts"));
-  const post = (path: string, headers: Record<string, string> = {}) =>
+  const from = () => ({ host: "eu.cloud.uncoil.dev", origin: "https://eu.cloud.uncoil.dev", "cf-connecting-ip": `203.0.113.${++n}` });
+  const get = (path: string, cookie: string) => t.fetch(`/api/auth/${path}`, { headers: { ...from(), cookie }, redirect: "manual" });
+  const post = (path: string, headers: Record<string, string> = {}, body: object = { name: "Dev", email: "dev@acme.com", password: "long-enough-password" }) =>
     t.fetch(`/api/auth/${path}`, {
       method: "POST",
-      headers: { host: "eu.cloud.uncoil.dev", origin: "https://eu.cloud.uncoil.dev", "content-type": "application/json", "cf-connecting-ip": `203.0.113.${++n}`, ...headers },
-      body: JSON.stringify({ name: "Dev", email: "dev@acme.com", password: "long-enough-password" }),
+      headers: { ...from(), "content-type": "application/json", ...headers },
+      body: JSON.stringify(body),
     });
   const account = () => t.query(components.betterAuth.adapter.findOne, { model: "user", where: [{ field: "email", value: "dev@acme.com" }] } as never);
-  return { post, account };
+  return { get, post, account };
 }
 
 test("an email sign-up without a passed bot check creates no account", async () => {
@@ -105,5 +112,25 @@ test("a used-up bot check allowance stops no sign-up or sign-in, while its other
   botCheckStatus = 402;
   expect((await s.post("sign-up/email")).status).toBe(400); // Cloudflare's check still asks for its token.
   expect((await s.post("sign-up/email", headers)).status).toBe(200);
-  expect((await s.post("sign-in/email")).status).toBe(200);
+  const signedIn = await s.post("sign-in/email");
+  expect(signedIn.status).toBe(200);
+
+  // Two days later the session is renewed, which asks the service about the account again.
+  vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + 2 * 24 * 60 * 60_000 });
+  const renewed = await s.get("get-session", cookies(signedIn));
+  vi.useRealTimers();
+  expect([renewed.status, (await renewed.json())?.user?.email]).toEqual([200, "dev@acme.com"]);
+});
+
+test("a new person can sign up with GitHub when the bot check allowance is used up", async () => {
+  vi.stubEnv("BETTER_AUTH_API_KEY", "test-only");
+  vi.stubEnv("GITHUB_CLIENT_ID", "id");
+  vi.stubEnv("GITHUB_CLIENT_SECRET", "secret");
+  botCheckStatus = 402;
+  const s = setup();
+  const start = await s.post("sign-in/social", {}, { provider: "github", callbackURL: "/dashboard" });
+  const state = new URL((await start.json()).url).searchParams.get("state");
+  const back = await s.get(`callback/github?code=c&state=${state}`, cookies(start));
+  expect([back.status, back.headers.get("location")]).toEqual([302, expect.stringMatching(/\/dashboard$/)]);
+  expect(await s.account()).toMatchObject({ email: "dev@acme.com", emailVerified: true });
 });

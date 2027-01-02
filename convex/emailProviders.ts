@@ -97,7 +97,7 @@ export async function emailsLeft(env: Env = process.env, doFetch: Fetch = fetch)
   ]);
   if (brevo === null) return null;
   if (!env.RESEND_API_KEY) return env.BREVO_API_KEY ? brevo : null;
-  // Account email only reaches Brevo once Resend refuses it, so an empty Brevo means both are used up.
+  // Account email reaches Brevo once Resend refuses it, so an empty Brevo nearly always means both are used up.
   if (!usage) return env.BREVO_API_KEY && brevo <= 0 ? 0 : null;
   const day = usage.dailyLimit === null ? Infinity : usage.dailyLimit - usage.dailyUsed;
   const month = usage.monthlyLimit === null ? Infinity : usage.monthlyLimit - usage.monthlyUsed;

@@ -73,6 +73,38 @@ export function nearResendCap(usage: ResendUsage | null, reserve: number) {
   return usage.monthlyLimit !== null && usage.monthlyUsed >= usage.monthlyLimit - reserve;
 }
 
+/** What is left of Brevo's day on its free plan, or of the month on a paid one. Null when Brevo does not say. */
+async function readBrevoLeft(apiKey: string, doFetch: Fetch): Promise<number | null> {
+  try {
+    const response = await doFetch("https://api.brevo.com/v3/account", { headers: { "api-key": apiKey, Accept: "application/json" }, signal: AbortSignal.timeout(5_000) });
+    if (!response.ok) return null;
+    const { plan } = (await response.json()) as { plan?: { type?: string; creditsType?: string; credits?: number }[] };
+    const credits = plan?.find((item) => item.creditsType === "sendLimit" && item.type !== "sms")?.credits;
+    return typeof credits === "number" ? credits : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * How many emails both providers still take now, or null when that is not known. Past its limit Brevo answers "accepted"
+ * and holds the email until later, so a sign-up link can arrive after it has run out and no error shows it.
+ */
+export async function emailsLeft(env: Env = process.env, doFetch: Fetch = fetch): Promise<number | null> {
+  const [usage, brevo] = await Promise.all([
+    env.RESEND_API_KEY ? readResendUsage(env, doFetch) : null,
+    env.BREVO_API_KEY ? readBrevoLeft(env.BREVO_API_KEY, doFetch) : 0,
+  ]);
+  if (brevo === null) return null;
+  if (!env.RESEND_API_KEY) return env.BREVO_API_KEY ? brevo : null;
+  // Account email only reaches Brevo once Resend refuses it, so an empty Brevo means both are used up.
+  if (!usage) return env.BREVO_API_KEY && brevo <= 0 ? 0 : null;
+  const day = usage.dailyLimit === null ? Infinity : usage.dailyLimit - usage.dailyUsed;
+  const month = usage.monthlyLimit === null ? Infinity : usage.monthlyLimit - usage.monthlyUsed;
+  const left = Math.max(0, Math.min(day, month)) + Math.max(0, brevo);
+  return Number.isFinite(left) ? left : null;
+}
+
 function reserveFrom(env: Env) {
   const parsed = Number(env.EMAIL_DAILY_RESERVE);
   return env.EMAIL_DAILY_RESERVE && Number.isFinite(parsed) && parsed >= 0 ? parsed : DEFAULT_RESERVE;

@@ -14,6 +14,7 @@ import schema from "./schema";
 import { ac, roles } from "./roles";
 import { orgClaims } from "./orgClaims";
 import { samlFinish } from "./samlFinish";
+import { openWhenAllowanceIsUsedUp, withoutBotCheck } from "./botCheckAllowance";
 import { signUpBotCheck } from "./signUpBotCheck";
 import { oneAccountPerMailbox } from "./oneAccountPerMailbox";
 import { checkNewPassword } from "./passwordRule";
@@ -332,7 +333,11 @@ export const createAuthOptions = (ctx: GenericCtx<DataModel>) => {
 
 export const options = createAuthOptions({} as GenericCtx<DataModel>);
 export const createAuth = (ctx: GenericCtx<DataModel>) => {
-  const auth = betterAuth(createAuthOptions(ctx));
+  const authOptions = createAuthOptions(ctx);
+  const auth = betterAuth(authOptions);
   const { handler } = auth;
-  return Object.assign(auth, { handler: async (request: Request) => handler(await withVisitor(request)) });
+  return Object.assign(auth, {
+    handler: async (request: Request) =>
+      openWhenAllowanceIsUsedUp(await withVisitor(request), authOptions, handler, () => betterAuth(withoutBotCheck(authOptions)).handler),
+  });
 };

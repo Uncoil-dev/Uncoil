@@ -11,6 +11,7 @@ import { MIN_PASSWORD_LENGTH } from "@/lib/password-rule";
 import { captureAnalytics } from "@/lib/analytics";
 import { startSignUpCheck } from "@/lib/sign-up-check";
 import { checkEmailPath } from "@/components/auth/confirm-email";
+import { EmailFullNote } from "@/components/auth/email-full-note";
 import { parseEntryIntent, safeRelativePath, withAuthContext } from "@/lib/navigation-context";
 
 /** What went wrong on the way back from a company sign-in (SAML), by the reason the server sends. */
@@ -177,6 +178,8 @@ export function BetterAuthForm({ mode, titled = true }: { mode: "sign-in" | "sig
       </form> : null}
 
       <div className="my-6 flex items-center gap-3 font-mono laptop:my-3 text-[10px] uppercase tracking-[0.16em] text-black/60"><span className="h-0.5 flex-1 bg-[#090909]/20" />or with email<span className="h-0.5 flex-1 bg-[#090909]/20" /></div>
+
+      {mode === "sign-up" ? <EmailFullNote on="signUp" /> : null}
 
       <form onSubmit={submit} className="space-y-4 laptop:space-y-2.5">
         {mode === "sign-up" ? <Field label="Full name" value={name} onChange={setName} autoComplete="name" /> : null}

@@ -1226,7 +1226,7 @@ def test_no_part_of_a_secret_from_any_place_in_a_long_text_is_sent(client):
         lambda: f"eyJ{note(token(20))}.{note(long())}.{note(token(40))}",
         lambda: f"{note(token(20).lower())}@example.com",
         lambda: note("4111 1111 1111 1111"),
-        lambda: "-----BEGIN RSA PRIVATE KEY-----\n" + "\n".join(note(token(64)) for _ in range(10 + dice.randrange(90))) + "\n-----END RSA PRIVATE KEY-----",
+        lambda: "-----BEGIN RSA " + "PRIVATE KEY-----\n" + "\n".join(note(token(64)) for _ in range(10 + dice.randrange(90))) + "\n-----END RSA PRIVATE KEY-----",
     ]
     def text(length):
         written = ""

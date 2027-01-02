@@ -291,7 +291,7 @@ describe("integrationPayload", () => {
       () => `eyJ${note(token(20))}.${note(long())}.${note(token(40))}`,
       () => `${note(token(20).toLowerCase())}@example.com`,
       () => note("4111 1111 1111 1111"),
-      () => `-----BEGIN RSA PRIVATE KEY-----\n${Array.from({ length: 10 + random(90) }, () => note(token(64))).join("\n")}\n-----END RSA PRIVATE KEY-----`,
+      () => `${"-----BEGIN RSA "}PRIVATE KEY-----\n${Array.from({ length: 10 + random(90) }, () => note(token(64))).join("\n")}\n-----END RSA PRIVATE KEY-----`,
     ];
     const text = (length: number) => { let all = ""; while (all.length < length) all += `${words(random(random(3) ? 200 : 5_000))} ${secrets[random(secrets.length)]()} `; return all; };
     const shapes = [

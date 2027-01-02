@@ -1053,7 +1053,8 @@ def kept(times):
     gc.collect()
     return sum(type(thing) is _Entry for thing in gc.get_objects())
 
-print(kept(5) == kept(50))
+few = kept(5)
+print(kept(50) <= few + 3)  # the sender has a few of its own, which come and go
 """, first="import asyncio, gc") == ["True"]
 
 
